@@ -332,7 +332,10 @@
     "affiliationAgency": "321.inc",
     "iconImage": "assets/images/talents/rinsei_shirasu-icon-ed0c0153-e5f8-4721-8b67-ac9eba0cd814.png",
     "avatarImage": "",
-    "avatarImages": [],
+    "avatarImages": [
+      "assets/images/talents/rinsei_shirasu-look-32e15673-d237-4115-9647-dab354eea95a.png",
+      "assets/images/talents/rinsei_shirasu-look-f6b06c00-05e5-48c0-8686-c7fa39403af5.png"
+    ],
     "emoji": "",
     "catchphrase": "好きを語って、心をほどいて。",
     "bio": "好きを語って、心をほどいて。\n\n白栖 凜生（しらす りんせい）です🐺🥝\n君の日常に寄り添う、愛されたいオタクライバー。\n\n眠くなる声と、好きなことへの熱量。\nまったり雑談、ときどき全力オタクトーク！\n\n☕ 君の日常に、ちょっとしたよりみちを。",
