@@ -9,19 +9,16 @@ const failed=datasetFailed("data/talents.json"),settingsFailed=datasetFailed("da
 const make=(tag,className,value)=>{const el=document.createElement(tag);if(className)el.className=className;if(value!==undefined)el.textContent=value;return el};
 const empty=(el,message)=>el.replaceChildren(make("p","empty-state",message));
 const days=e=>Math.round((Date.parse(e.date)-Date.parse(today))/86400000);
-function eventRow(e,countdown){
+function homeEventRow(e){
  const a=make("a","anniversary-event");a.href=e.href;
  const date=make("time","anniversary-event-date",e.date.replaceAll("-","/"));date.dateTime=e.date;
  const info=make("div","anniversary-event-info");info.append(make("span","anniversary-kind "+e.kind,labels[e.kind]),make("strong","",publicAnniversaryTitle(e)));if(e.shifted)info.append(make("small","anniversary-shift-note",publicText("2月29日の記念日（平年は3月1日）")));a.append(date,info);
- if(countdown)a.append(make("span","anniversary-countdown-label",publicDaysAway(days(e))));return a;
+ a.append(make("span","anniversary-countdown-label",publicDaysAway(days(e))));return a;
 }
-function upcomingAnniversaryGroups(events,limit=3){
- const groups=new Map();for(const e of events){if(!groups.has(e.date)){if(groups.size>=limit)break;groups.set(e.date,[])}groups.get(e.date).push(e)}return [...groups].map(([date,events])=>({date,events}));
-}
-const upcoming=nextAnniversaryEvents(records,today);
 if(home){
+ const upcoming=nextAnniversaryEvents(records,today);
  if(failed||settingsFailed){empty(home,publicText("一部の記念日情報を取得できませんでした。"));return}
- home.replaceChildren(...upcoming.slice(0,3).map(e=>eventRow(e,true)));if(!upcoming.length)empty(home,publicText("掲載中の記念日はありません。"));return;
+ home.replaceChildren(...upcoming.slice(0,3).map(homeEventRow));if(!upcoming.length)empty(home,publicText("掲載中の記念日はありません。"));return;
 }
 const status=$("anniversary-status"),member=$("anniversary-member"),kind=$("anniversary-kind"),list=$("anniversary-list"),up=$("anniversary-upcoming");
 const people=new Map(records.filter(e=>e.id).map(e=>[e.id,e.name]));
@@ -30,35 +27,163 @@ const params=new URLSearchParams(location.search),id=params.get("member");if(peo
 if([...kind.options].some(o=>o.value===params.get("kind")))kind.value=params.get("kind");
 let year=thisYear,month=thisMonth;
 const dateParam=params.get("month");if(/^\d{4}-(0[1-9]|1[0-2])$/.test(dateParam||"")){const [y,m]=dateParam.split("-").map(Number);if(y>=1900&&y<=9998){year=y;month=m}}
-const filter=r=>(!member.value||r.id===member.value)&&(!kind.value||r.kind===kind.value);
-const iso=(y,m,d)=>String(y).padStart(4,"0")+"-"+String(m).padStart(2,"0")+"-"+String(d).padStart(2,"0");
-function syncUrl(){try{const u=new URL(location.href);for(const [key,value] of [["member",member.value],["kind",kind.value],["month",iso(year,month,1).slice(0,7)]]){if(value)u.searchParams.set(key,value);else u.searchParams.delete(key)}if(u.href!==location.href)history.replaceState(history.state,"",u.href)}catch{}}
-function upcomingGroup(group){const section=make("section","anniversary-upcoming-group"),header=make("div","anniversary-upcoming-heading"),time=make("time","",publicDateLabel(group.date));time.dateTime=group.date;const label=make("span","anniversary-countdown-label",publicDaysAway(days(group.events[0]))),jump=make("button","anniversary-jump",publicText("カレンダーで見る"));jump.type="button";jump.addEventListener("click",()=>{[year,month]=group.date.split("-").map(Number);render();const target=$("anniversary-date-"+Number(group.date.slice(8)));if(target){target.scrollIntoView({block:"start",behavior:matchMedia("(prefers-reduced-motion: reduce)").matches?"instant":"smooth"});target.focus({preventScroll:true})}});header.append(time,label,jump);section.append(header,...group.events.map(e=>eventRow(e,false)));return section}
-function render(){
- const filtered=records.filter(filter),next=nextAnniversaryEvents(filtered,today);
- up.replaceChildren(...upcomingAnniversaryGroups(next).map(upcomingGroup));if(!next.length)empty(up,publicText("対象の記念日はありません。"));
- $("anniversary-filter-note").textContent=publicFormat("anniversaryFilter",member.value?people.get(member.value):publicFormat("allMembers"),kind.value?kind.selectedOptions[0].textContent:publicFormat("allTypes"))??(publicEnglish?((member.value||kind.value?"Filtered: ":"Showing all: ")+(member.value?people.get(member.value):"All members and community")+" / "+(kind.value?kind.selectedOptions[0].textContent:"All types")+". Applies to the calendar and list below."):(member.value||kind.value?"絞り込み中：":"すべて表示：")+(member.value?people.get(member.value):"全メンバー・コミュニティ")+" / "+(kind.value?kind.selectedOptions[0].textContent:"全種類")+"。以下の一覧とカレンダーに適用します。");
- $("anniversary-reset").disabled=!member.value&&!kind.value;
- syncUrl();
- $("anniversary-month").textContent=publicMonth(year,month);$("anniversary-list-heading").textContent=publicFormat("anniversaryMonth",publicMonth(year,month))??(publicEnglish?"Anniversaries in "+publicMonth(year,month):year+"年"+month+"月の記念日");
- const events=filtered.map(r=>anniversaryOccurrence(r,year)).filter(e=>e&&e.month===month).sort((a,b)=>a.day-b.day||a.name.localeCompare(b.name,"ja"));
- status.textContent=publicLanguage!=="ja"&&!publicEnglish?((failed||settingsFailed?publicFormat("partial")+" ":"")+publicMonth(year,month)+": "+publicCount(events.length,"anniversaries")):publicEnglish?((failed||settingsFailed?"Some data could not be loaded. ":"")+publicMonth(year,month)+": "+publicCount(events.length,"anniversaries")):(failed||settingsFailed?"一部のデータを取得できませんでした。 ":"")+year+"年"+month+"月の記念日："+events.length+"件";
- const table=make("table","anniversary-table");table.setAttribute("aria-label",publicMonth(year,month)+" "+publicText("カレンダー"));const head=make("thead"),tr=make("tr");
- for(const label of ["日","月","火","水","木","金","土"]){const th=make("th","",publicText(label));th.scope="col";tr.append(th)}head.append(tr);table.append(head);
- const first=new Date(Date.UTC(year,month-1,1)).getUTCDay(),last=new Date(Date.UTC(year,month,0)).getUTCDate(),body=make("tbody");
- for(let offset=0;offset<first+last;offset+=7){const row=make("tr");for(let col=0;col<7;col++){
- const d=offset+col-first+1,cell=make("td",d<1||d>last?"outside":"");
- if(d>=1&&d<=last){
- const key=iso(year,month,d),dayEvents=events.filter(e=>e.day===d);if(key===today)cell.classList.add("is-today");
- const number=make("span","anniversary-day",String(d));if(key===today)number.setAttribute("aria-label",publicDateLabel(key,true)+" "+publicText("本日"));cell.append(number);
- if(dayEvents.length){const button=make("button","anniversary-day-events",publicCount(dayEvents.length));button.type="button";button.setAttribute("aria-label",publicDateLabel(key,true)+" "+publicText("記念日")+" "+dayEvents.map(publicAnniversaryTitle).join(" / "));button.addEventListener("click",()=>{const target=$("anniversary-date-"+d);if(target){target.scrollIntoView({block:"start",behavior:matchMedia("(prefers-reduced-motion: reduce)").matches?"instant":"smooth"});target.focus({preventScroll:true})}});cell.append(button);const names=make("small","anniversary-cell-names",dayEvents.map(e=>e.name).join("・"));names.setAttribute("aria-hidden","true");cell.append(names)}
- }row.append(cell)}body.append(row)}table.append(body);calendar.replaceChildren(table);
- list.replaceChildren();
- for(const d of [...new Set(events.map(e=>e.day))]){const section=make("section","anniversary-day-group");section.id="anniversary-date-"+d;section.tabIndex=-1;section.append(make("h4","",publicLanguage!=="ja"?new Intl.DateTimeFormat(publicLanguage,{calendar:"gregory",month:"short",day:"numeric",timeZone:"UTC"}).format(new Date(Date.UTC(year,month-1,d))):month+"月"+d+"日"));section.append(...events.filter(e=>e.day===d).map(e=>eventRow(e,false)));list.append(section)}
- if(!events.length)empty(list,publicText("選択した月の記念日はありません。"));
- $("anniversary-prev").disabled=year===1900&&month===1;$("anniversary-next").disabled=year===9998&&month===12;
+const overview = $("anniversary-overview");
+const wideScreen = matchMedia("(min-width: 800px)");
+overview.open = wideScreen.matches;
+wideScreen.addEventListener("change", event => { overview.open = event.matches });
+
+const dateKey = day => [year, String(month).padStart(2, "0"), String(day).padStart(2, "0")].join("-");
+const dateFormat = options => new Intl.DateTimeFormat(publicLanguage, {
+  calendar: "gregory", timeZone: "UTC", month: "short", day: "numeric", weekday: "short", ...options
+});
+const monthlyDate = dateFormat();
+const upcomingDate = dateFormat({year: "numeric"});
+let filteredRecords = [];
+
+function syncUrl() {
+  const url = new URL(location.href);
+  for (const [key, value] of [["member", member.value], ["kind", kind.value], ["month", dateKey(1).slice(0, 7)]]) {
+    if (value) url.searchParams.set(key, value);
+    else url.searchParams.delete(key);
+  }
+  if (url.href !== location.href) {
+    // The calendar also runs in embedded previews where the URL can be read-only.
+    try { history.replaceState(history.state, "", url.href) } catch {}
+  }
 }
-function move(delta){const d=new Date(Date.UTC(year,month-1+delta,1));year=d.getUTCFullYear();month=d.getUTCMonth()+1;render()}
-$("anniversary-prev").addEventListener("click",()=>move(-1));$("anniversary-next").addEventListener("click",()=>move(1));$("anniversary-today").addEventListener("click",()=>{year=thisYear;month=thisMonth;render()});
-member.addEventListener("change",render);kind.addEventListener("change",render);$("anniversary-reset").addEventListener("click",()=>{member.value="";kind.value="";render();member.focus()});render();
+
+function groupByDate(events) {
+  const groups = new Map();
+  for (const event of events) {
+    if (!groups.has(event.date)) groups.set(event.date, []);
+    groups.get(event.date).push(event);
+  }
+  return groups;
+}
+
+function focusDate(key) {
+  const target = $("anniversary-date-" + Number(key.slice(8)));
+  if (!target) return;
+  target.focus({preventScroll: true});
+  target.scrollIntoView({block: "start", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth"});
+}
+
+function groupedEvent(event) {
+  const link = make("a", "anniversary-member-event");
+  link.href = event.href;
+  link.append(make("strong", "anniversary-name", event.name),
+    make("span", "anniversary-kind " + event.kind, publicAnniversaryLabel(event)));
+  if (event.shifted) link.append(make("small", "anniversary-shift-note", publicText("2月29日の記念日（平年は3月1日）")));
+  return link;
+}
+
+function dateGroup(key, events, isUpcoming) {
+  const section = make("section", "anniversary-date-group");
+  const header = make("div", "anniversary-date-header");
+  const heading = make(isUpcoming ? "h3" : "h4");
+  const formatter = isUpcoming ? upcomingDate : monthlyDate;
+  const time = make("time", "", formatter.format(new Date(key + "T00:00:00Z")));
+  time.dateTime = key;
+  heading.append(time);
+  header.append(heading);
+  if (isUpcoming) {
+    header.append(make("span", "anniversary-countdown-label", publicDaysAway(days(events[0]))));
+  } else {
+    section.id = "anniversary-date-" + events[0].day;
+    section.tabIndex = -1;
+    heading.id = section.id + "-heading";
+    section.setAttribute("aria-labelledby", heading.id);
+    if (key === today) header.append(make("span", "anniversary-countdown-label", publicText("本日")));
+  }
+  section.append(header, ...events.map(groupedEvent));
+  if (isUpcoming) {
+    const jump = make("button", "anniversary-jump", publicText("カレンダーで見る"));
+    jump.type = "button";
+    jump.addEventListener("click", () => {
+      [year, month] = key.split("-").map(Number);
+      renderMonth();
+      focusDate(key);
+    });
+    section.append(jump);
+  }
+  return section;
+}
+
+function monthGrid(groups) {
+  const table = make("table", "anniversary-table");
+  table.setAttribute("aria-label", publicMonth(year, month) + " " + publicText("カレンダー"));
+  const week = table.createTHead().insertRow();
+  for (const day of ["日", "月", "火", "水", "木", "金", "土"]) {
+    const cell = make("th", "", publicText(day));
+    cell.scope = "col";
+    week.append(cell);
+  }
+  const first = new Date(Date.UTC(year, month - 1, 1)).getUTCDay();
+  const last = new Date(Date.UTC(year, month, 0)).getUTCDate();
+  const body = table.createTBody();
+  for (let offset = 0; offset < first + last; offset += 7) {
+    const row = body.insertRow();
+    for (let column = 0; column < 7; column++) {
+      const cell = row.insertCell();
+      const day = offset + column - first + 1;
+      if (day < 1 || day > last) continue;
+      const key = dateKey(day);
+      const events = groups.get(key);
+      const number = make(events ? "button" : "span", "anniversary-day", day);
+      if (key === today) {
+        number.classList.add("is-today");
+        number.setAttribute("aria-current", "date");
+      }
+      if (events) {
+        number.type = "button";
+        number.setAttribute("aria-label", publicDateLabel(key, true) + " · " + events.map(publicAnniversaryTitle).join(" / "));
+        number.addEventListener("click", () => focusDate(key));
+      }
+      cell.append(number);
+    }
+  }
+  return table;
+}
+
+function renderMonth() {
+  const events = filteredRecords.map(record => anniversaryOccurrence(record, year))
+    .filter(event => event && event.month === month)
+    .sort((a, b) => a.day - b.day || a.name.localeCompare(b.name, "ja"));
+  const groups = groupByDate(events);
+  $("anniversary-month").textContent = publicMonth(year, month);
+  const count = publicCount(events.length, "anniversaries");
+  status.textContent = failed || settingsFailed ? publicText("一部の記念日情報を取得できませんでした。") + " " + count : count;
+  calendar.replaceChildren(monthGrid(groups));
+  list.replaceChildren(...Array.from(groups, ([key, items]) => dateGroup(key, items, false)));
+  if (!events.length) empty(list, publicText("選択した月の記念日はありません。"));
+  $("anniversary-prev").disabled = year === 1900 && month === 1;
+  $("anniversary-next").disabled = year === 9998 && month === 12;
+  syncUrl();
+}
+
+function applyFilters() {
+  filteredRecords = records.filter(record => (!member.value || record.id === member.value)
+    && (!kind.value || record.kind === kind.value));
+  $("anniversary-filter-note").textContent = [people.get(member.value), kind.value && kind.selectedOptions[0].textContent]
+    .filter(Boolean).join(" / ");
+  $("anniversary-reset").disabled = !member.value && !kind.value;
+  const groups = Array.from(groupByDate(nextAnniversaryEvents(filteredRecords, today))).slice(0, 3);
+  up.replaceChildren(...groups.map(([key, items]) => dateGroup(key, items, true)));
+  if (!groups.length) empty(up, publicText("対象の記念日はありません。"));
+  renderMonth();
+}
+
+function move(delta) {
+  const target = new Date(Date.UTC(year, month - 1 + delta, 1));
+  year = target.getUTCFullYear();
+  month = target.getUTCMonth() + 1;
+  renderMonth();
+}
+$("anniversary-prev").addEventListener("click", () => move(-1));
+$("anniversary-next").addEventListener("click", () => move(1));
+$("anniversary-today").addEventListener("click", () => { year = thisYear; month = thisMonth; renderMonth() });
+member.addEventListener("change", applyFilters);
+kind.addEventListener("change", applyFilters);
+$("anniversary-reset").addEventListener("click", () => { member.value = ""; kind.value = ""; applyFilters(); member.focus() });
+applyFilters();
 })().catch(()=>{const el=document.getElementById("anniversary-status")||document.getElementById("home-anniversary-list");if(el)el.textContent=publicText("記念日を取得できませんでした。ページを再読み込みしてください。")});

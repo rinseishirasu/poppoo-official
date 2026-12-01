@@ -1,8 +1,5 @@
-/* Public anniversary calendar */
-.anniversary-content{max-width:1060px;display:grid;gap:20px}
-.anniversary-panel{min-width:0;padding:clamp(16px,3vw,30px);background:#fff;border:1px solid #e6e6e6;border-radius:16px}
-.anniversary-panel h2{margin:6px 0 18px;color:#282828}
-.anniversary-upcoming,#home-anniversary-list,#anniversary-list{display:grid;gap:10px}
+/* Anniversary preview on the home page */
+#home-anniversary-list{display:grid;gap:10px}
 .anniversary-event{display:grid;grid-template-columns:minmax(95px,120px) minmax(0,1fr) auto;align-items:center;gap:12px;padding:14px;background:#fafafa;border:1px solid #e6e6e6;border-radius:10px;color:#282828;text-decoration:none}
 .anniversary-event:hover{border-color:#454545;background:#f5f5f5}
 .anniversary-event-date{font-weight:800;font-size:.92rem;font-variant-numeric:tabular-nums}
@@ -14,60 +11,211 @@
 .anniversary-kind.other{background:#efe9fa;color:#635095}
 .anniversary-kind.community{background:#fff0d6;color:#80520a}
 .anniversary-countdown-label{font-size:.82rem;color:#404040;font-weight:800;white-space:nowrap}
-.anniversary-controls{display:flex;flex-wrap:wrap;gap:12px;margin:12px 0 20px}
-.anniversary-controls label{flex:1 1 180px;min-width:0;display:grid;gap:5px;font-size:.85rem;font-weight:700}
-.anniversary-controls select{width:100%;min-height:44px;padding:8px 12px;border:1px solid #dadada;border-radius:8px;background:white;color:#282828;font:inherit}
-.anniversary-month-nav{display:grid;grid-template-columns:44px minmax(0,1fr) 44px auto;gap:8px;align-items:center;margin-bottom:12px}
-.anniversary-month-nav h3{text-align:center;margin:0;font-size:1.25rem}
-.anniversary-month-nav button{min-height:44px;border:1px solid #dadada;border-radius:8px;background:white;color:#282828;font:inherit;font-weight:750;cursor:pointer}
-#anniversary-today{padding-inline:12px}
-.anniversary-month-nav button:disabled{opacity:.4;cursor:default}
-.anniversary-table{width:100%;table-layout:fixed;border-collapse:collapse;border:1px solid #e6e6e6}
-.anniversary-table th{background:#f5f5f5;padding:8px 2px;color:#282828;font-size:.85rem}
-.anniversary-table td{height:92px;border:1px solid #e6e6e6;vertical-align:top;padding:6px;overflow-wrap:anywhere}
-.anniversary-table td.outside{background:#f7f7f7}
-.anniversary-day{display:block;font-size:.85rem;font-weight:700}
-.anniversary-table td.is-today{background:#f2f2f2;box-shadow:inset 0 0 0 2px #454545}
-.anniversary-day-events{display:block;width:100%;min-height:32px;margin:3px 0;border:0;border-radius:6px;background:#3b3b3b;color:#fff;cursor:pointer;font:inherit;font-size:.78rem;font-weight:750}
-.anniversary-cell-names{display:block;font-size:.7rem;line-height:1.3;color:#555555;overflow-wrap:anywhere}
-.anniversary-legend{display:flex;flex-wrap:wrap;gap:6px;margin:16px 0 24px}
-.anniversary-day-group{display:grid;gap:8px;scroll-margin-top:12px}
-.anniversary-day-group h4{margin:8px 0 0;color:#282828}
-#anniversary-status{color:#555555;font-size:.9rem;margin:0}
-.anniversary-panel .small{margin-top:18px;color:#555555}
 .renewal-home .pop-anniversary-section{background:#f8f8f8}
-@media(max-width:760px){.anniversary-table td{height:67px;padding:3px}.anniversary-cell-names{display:none}.anniversary-event{grid-template-columns:minmax(0,1fr) auto;gap:5px 10px;padding:12px}.anniversary-event-info{grid-column:1/-1;grid-row:2}.anniversary-countdown-label{grid-column:2;grid-row:1}.anniversary-day-events{font-size:.68rem;min-height:34px}.anniversary-month-nav h3{font-size:1rem}.anniversary-controls select{font-size:16px}.anniversary-panel{padding:14px}}
-
-@media(max-width:760px){
- .anniversary-panel{min-width:0}
- .anniversary-table th{font-size:.78rem}
- .anniversary-table td{height:74px}
- .anniversary-day-events{min-height:44px;padding:2px;line-height:1.25;overflow-wrap:anywhere}
- .anniversary-month-nav button{min-width:0}
-}
-@media(max-width:380px){
- .anniversary-month-nav{grid-template-columns:44px minmax(0,1fr) 44px}
- #anniversary-today{grid-column:1/-1}
- .anniversary-table td{padding:2px}
-}
-
-/* Shared filters precede both the upcoming list and the monthly view. */
-.anniversary-filter-panel{border:1px solid #e6e6e6;background:#fff;border-radius:12px;padding:clamp(12px,2.5vw,20px)}
-.anniversary-filter-panel .anniversary-controls{margin:0;align-items:end}
-.anniversary-filter-panel button{min-height:44px}
-.anniversary-filter-panel button:disabled{opacity:.5}
-#anniversary-filter-note{margin:8px 0 0;color:#555;line-height:1.6;overflow-wrap:anywhere}
-.anniversary-panel-lead{font-size:.85rem;color:#555;margin:-10px 0 16px;line-height:1.6}
-.anniversary-upcoming-group{display:grid;gap:6px;min-width:0}
-.anniversary-upcoming-group+.anniversary-upcoming-group{border-top:1px solid #e5e5e5;padding-top:14px;margin-top:6px}
-.anniversary-upcoming-heading{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
-.anniversary-upcoming-heading time{font-size:.93rem;font-weight:800}
-.anniversary-jump{margin-left:auto;min-height:44px;padding:6px 10px;background:#fff;border:1px solid #ddd;border-radius:8px;color:#404040;font:inherit;font-size:.8rem;cursor:pointer}
-.anniversary-upcoming-group .anniversary-event{grid-template-columns:minmax(0,1fr);padding:10px 12px}
-.anniversary-upcoming-group .anniversary-event-date{display:none}
-.anniversary-upcoming-group .anniversary-event-info{grid-column:1;grid-row:1}
-.anniversary-day-group{scroll-margin-top:96px}
-@media(max-width:760px){.anniversary-filter-panel .anniversary-controls{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.anniversary-filter-panel button{grid-column:1/-1}.anniversary-filter-panel .anniversary-controls label{font-size:.78rem}.anniversary-filter-panel select{padding:8px 5px}.anniversary-upcoming-heading{gap:6px}.anniversary-jump{font-size:.75rem;padding:6px 8px}}
-@media(max-width:340px){.anniversary-filter-panel .anniversary-controls{grid-template-columns:minmax(0,1fr)}}
-
 .anniversary-event-info .anniversary-shift-note{display:block;font-size:.72rem;line-height:1.5;color:#666;overflow-wrap:anywhere}
+@media(max-width:760px){
+  .anniversary-event{grid-template-columns:minmax(0,1fr) auto;gap:5px 10px;padding:12px}
+  .anniversary-event-info{grid-column:1/-1;grid-row:2}
+  .anniversary-event .anniversary-countdown-label{grid-column:2;grid-row:1}
+}
+
+/* Monthly calendar and agenda */
+.pop-anniversary {
+  --calendar-ink: #20334b;
+  --calendar-accent: #225b91;
+  --calendar-tint: #edf4fb;
+  --calendar-line: #d7e0e8;
+}
+.pop-anniversary .content { padding-block: clamp(16px, 3vw, 36px); }
+.anniversary-content {
+  display: grid;
+  gap: clamp(12px, 2vw, 22px);
+  max-width: 1040px;
+  color: var(--calendar-ink);
+}
+.anniversary-panel, .anniversary-filters {
+  min-width: 0;
+  border: 1px solid var(--calendar-line);
+  border-radius: 14px;
+  background: #fff;
+}
+.anniversary-panel { padding: clamp(14px, 2.5vw, 28px); }
+.anniversary-panel h2 {
+  margin: 0;
+  color: var(--calendar-ink);
+  font-size: clamp(1.25rem, 2vw, 1.6rem);
+  line-height: 1.4;
+}
+.anniversary-content summary {
+  cursor: pointer;
+  min-height: 44px;
+  padding: 10px 14px;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+.anniversary-content summary::marker { color: var(--calendar-accent); }
+#anniversary-filter-note { font-size: .875rem; font-weight: 500; color: #42566d; }
+#anniversary-filter-note:not(:empty) { display: inline-block; margin-inline-start: .75em; }
+.anniversary-controls {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr)) auto;
+  align-items: end;
+  gap: 12px;
+  padding: 4px 16px 16px;
+}
+.anniversary-controls label { display: grid; gap: 4px; min-width: 0; font-size: .875rem; font-weight: 700; }
+.anniversary-controls select, .anniversary-content button:not(.anniversary-day) {
+  min-height: 44px;
+  padding: 6px 12px;
+  border: 1px solid var(--calendar-line);
+  border-radius: 8px;
+  background-color: #fff;
+  color: var(--calendar-ink);
+  font: inherit;
+  cursor: pointer;
+}
+.anniversary-controls select { width: 100%; font-size: 1rem; }
+.anniversary-content button:disabled { opacity: .5; cursor: default; }
+.anniversary-content :is(button:not(:disabled), summary):hover { background-color: var(--calendar-tint); }
+.anniversary-content :is(a, button, select, summary, section[tabindex]):focus-visible {
+  outline: 3px solid var(--calendar-accent);
+  outline-offset: 2px;
+}
+.anniversary-month-nav, .anniversary-list-header, .anniversary-date-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+}
+.anniversary-month-nav {
+  padding-bottom: 14px;
+  margin-bottom: 18px;
+  border-bottom: 1px solid var(--calendar-line);
+}
+.anniversary-month-nav h2 { font-size: clamp(1.35rem, 3vw, 2rem); }
+.anniversary-month-actions { display: flex; gap: 4px; }
+.anniversary-month-actions button { min-width: 44px; }
+.anniversary-month-actions :is(#anniversary-prev, #anniversary-next) { font-size: 1.5rem; line-height: 1; }
+.anniversary-month-body {
+  display: grid;
+  grid-template-columns: minmax(0, .8fr) minmax(0, 1.2fr);
+  align-items: start;
+  gap: clamp(18px, 3vw, 36px);
+}
+.anniversary-overview {
+  min-width: 0;
+  border: 1px solid var(--calendar-line);
+  border-radius: 10px;
+}
+.anniversary-overview[open] summary { border-bottom: 1px solid var(--calendar-line); }
+.anniversary-table {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: collapse;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.anniversary-table th {
+  padding: 8px 0 2px;
+  color: #536578;
+  font-size: .875rem;
+  word-break: break-word;
+}
+.anniversary-table td { padding: 0; height: 44px; }
+.anniversary-day {
+  display: inline-grid;
+  place-items: center;
+  width: min(100%, 44px);
+  min-height: 44px;
+  border: 0;
+  border-radius: 10px;
+  color: #485767;
+  font: inherit;
+}
+button.anniversary-day {
+  background: var(--calendar-tint);
+  color: var(--calendar-accent);
+  font-weight: 800;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+button.anniversary-day:hover { box-shadow: inset 0 0 0 1px var(--calendar-accent); }
+.anniversary-day.is-today { outline: 2px solid var(--calendar-accent); outline-offset: -3px; }
+.anniversary-key {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  padding: 8px 12px;
+  margin-top: 6px;
+  border-top: 1px solid var(--calendar-line);
+  color: #43566a;
+  font-size: .875rem;
+}
+.anniversary-key span { display: inline-flex; align-items: center; gap: 6px; }
+.anniversary-key span::before { content: ""; width: 12px; height: 12px; border-radius: 4px; }
+.key-event::before { background: var(--calendar-tint); border-bottom: 2px solid var(--calendar-accent); }
+.key-today::before { border: 2px solid var(--calendar-accent); }
+.anniversary-list-header { margin-bottom: 10px; }
+.anniversary-list-header h3, .anniversary-date-header :is(h3,h4) { margin: 0; font-size: 1rem; line-height: 1.5; }
+#anniversary-status { color: #4b6076; font-size: .875rem; }
+#anniversary-list, .anniversary-upcoming { display: grid; gap: 12px; }
+.anniversary-upcoming { grid-template-columns: repeat(auto-fit,minmax(min(100%,245px),1fr)); align-items: start; }
+.anniversary-date-group {
+  min-width: 0;
+  scroll-margin-block-start: calc(var(--public-header-height, 80px) + 16px);
+  border: 1px solid var(--calendar-line);
+  border-radius: 10px;
+}
+.anniversary-date-header {
+  padding: 8px 12px;
+  border-radius: 9px 9px 0 0;
+  background: var(--calendar-tint);
+  color: #254b70;
+}
+.anniversary-date-header .anniversary-countdown-label { color: #365977; font-size: .875rem; }
+.anniversary-member-event {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  min-height: 48px;
+  padding: 9px 12px;
+  color: var(--calendar-ink);
+  text-decoration: none;
+}
+.anniversary-member-event + .anniversary-member-event { border-top: 1px solid #e7edf2; }
+.anniversary-name { min-width: 0; overflow-wrap: anywhere; line-height: 1.5; font-size: 1rem; }
+.anniversary-member-event:hover .anniversary-name { color: var(--calendar-accent); text-decoration: underline; }
+.anniversary-member-event .anniversary-kind {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  font-size: .875rem;
+  font-weight: 650;
+}
+.anniversary-member-event .anniversary-shift-note { flex-basis: 100%; color: #536578; font-size: .875rem; }
+.anniversary-content .anniversary-jump {
+  margin: 0 12px 8px;
+  padding: 4px 0;
+  border: 0;
+  color: var(--calendar-accent);
+  font-size: .875rem;
+  text-decoration: underline;
+  text-underline-offset: .2em;
+}
+.anniversary-content .empty-state { margin: 0; padding: 18px; color: #42566d; }
+.anniversary-panel-lead, .anniversary-footnote { color: #506070; font-size: .875rem; line-height: 1.7; }
+.anniversary-panel-lead { margin: 4px 0 16px; }
+.anniversary-footnote { margin: 0; }
+@media (max-width: 799px) {
+  .anniversary-month-body { grid-template-columns: minmax(0,1fr); gap: 14px; }
+  .anniversary-month-nav { margin-bottom: 12px; padding-bottom: 12px; }
+  .anniversary-controls { grid-template-columns: repeat(2, minmax(0,1fr)); }
+  .anniversary-controls button { grid-column: 1/-1; }
+}
+@media (max-width: 380px) {
+  .anniversary-controls { grid-template-columns: minmax(0,1fr); }
+  .anniversary-month-nav { gap: 8px; }
+}
