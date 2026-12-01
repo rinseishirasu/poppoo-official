@@ -331,7 +331,7 @@
     ],
     "affiliationAgency": "321.inc",
     "iconImage": "assets/images/talents/rinsei_shirasu-icon-ed0c0153-e5f8-4721-8b67-ac9eba0cd814.png",
-    "avatarImage": "",
+    "avatarImage": "assets/images/talents/rinsei_shirasu-look-32e15673-d237-4115-9647-dab354eea95a.png",
     "avatarImages": [
       "assets/images/talents/rinsei_shirasu-look-32e15673-d237-4115-9647-dab354eea95a.png",
       "assets/images/talents/rinsei_shirasu-look-f6b06c00-05e5-48c0-8686-c7fa39403af5.png"
@@ -402,7 +402,19 @@
         "catchphrase": "Talk about what you love, and let your heart unwind.",
         "bio": "Talk about what you love and let your guard down.\n\nI’m Rinsei Shirasu🐺🥝\nA beloved otaku liver who’s always by your side in your daily life.\n\nA voice that makes you drowsy and a passion for the things I love.\nRelaxed chit-chat, with the occasional all-out otaku talk!\n\n☕ Let me add a little detour to your daily life."
       }
-    }
+    },
+    "lookbook": [
+      {
+        "src": "assets/images/talents/rinsei_shirasu-look-32e15673-d237-4115-9647-dab354eea95a.png",
+        "title": "通常衣装（凜生）",
+        "description": ""
+      },
+      {
+        "src": "assets/images/talents/rinsei_shirasu-look-f6b06c00-05e5-48c0-8686-c7fa39403af5.png",
+        "title": "通常衣装（凜音）",
+        "description": ""
+      }
+    ]
   },
   {
     "id": "sakurabachi_kamui",
