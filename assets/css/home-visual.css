@@ -379,10 +379,18 @@
 @media(prefers-reduced-motion:reduce){.renewal-home .home-mosaic-grid .home-mosaic-member .pop-member-art>img{transition:none}}
 
 
-/* Keep pagination geometry independent of the current members' intrinsic widths. */
-.renewal-home #home-featured.home-member-mosaic{display:grid;width:100%;min-width:0;max-width:100%;grid-template-columns:minmax(0,1fr);justify-content:stretch;justify-items:stretch;align-items:stretch}
-.renewal-home #home-featured .home-mosaic-grid{width:100%;min-width:0;max-width:100%;grid-template-columns:repeat(2,minmax(0,1fr));grid-template-rows:repeat(2,1fr);justify-content:stretch;justify-items:stretch;align-items:stretch}
-.renewal-home #home-featured .home-mosaic-grid .home-mosaic-member{width:100%;min-width:0;max-width:100%;box-sizing:border-box;justify-self:stretch}
-.renewal-home #home-featured .home-mosaic-caption{grid-template-rows:minmax(2.7em,auto) auto;min-height:86px}
-.renewal-home #home-featured .home-mosaic-caption strong{align-self:center}
-@media(max-width:760px){.renewal-home #home-featured .home-mosaic-caption{min-height:80px}}
+/* Keep the home showcase compact and independent of the current page's content. */
+.renewal-home .pop-stage:has(>#home-featured.home-member-mosaic){width:100%;max-width:360px;min-width:0;justify-self:center;align-self:center}
+.renewal-home #home-featured.home-member-mosaic{display:grid;width:100%;min-width:0;max-width:100%;grid-template-columns:minmax(0,1fr);justify-content:stretch;justify-items:stretch;align-items:stretch;gap:9px}
+.renewal-home #home-featured .home-mosaic-grid{width:100%;min-width:0;max-width:100%;grid-template-columns:repeat(2,minmax(0,1fr));grid-template-rows:repeat(2,1fr);justify-content:stretch;justify-items:stretch;align-items:stretch;gap:10px}
+.renewal-home #home-featured .home-mosaic-grid .home-mosaic-member{width:100%;min-width:0;max-width:100%;box-sizing:border-box;justify-self:stretch;border-radius:12px}
+.renewal-home #home-featured .home-mosaic-caption{grid-template-rows:minmax(2.7em,auto) auto;min-height:66px;padding:7px 9px;gap:2px 5px}
+.renewal-home #home-featured .home-mosaic-caption strong{align-self:center;font-size:.84rem;line-height:1.35}
+.renewal-home #home-featured .home-mosaic-caption small{padding:2px 6px;font-size:.65rem}
+.renewal-home #home-featured .pop-spotlight-controls button{width:40px;height:40px}
+@media(max-width:760px){
+ .renewal-home .pop-stage:has(>#home-featured.home-member-mosaic){max-width:340px}
+ .renewal-home #home-featured .home-mosaic-grid{gap:8px}
+ .renewal-home #home-featured .home-mosaic-caption{min-height:64px;padding:7px 8px}
+}
+@media(max-width:360px){.renewal-home #home-featured .home-mosaic-caption strong{font-size:.78rem}}
