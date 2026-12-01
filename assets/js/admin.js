@@ -13,7 +13,7 @@ const singleton=k=>["home","settings"].includes(k);
 const SCHEMAS={
  settings:[["published","設定を有効にする","checkbox"],["openCohorts","期生の登録可否（運営用）","cohortPolicy"],["operator","運営者名","text"],["representative","代表者","text"],["chair","盛り上げ会長","text"],["managementIds","ABOUT運営メンバー紹介","managementOrder"],["founded","設立・活動開始日（表示用）","text"],["base","活動拠点","text"],["aboutLead","コミュニティ紹介","textarea"],["communityPolicy","運営方針","textarea"],["joinIntro","参加案内の紹介文","textarea"],["requirements","募集対象（1行に1項目）","textarea"],["applicationUrl","応募窓口URL（HTTPS・任意）","url"],["contactUrl","お問い合わせ窓口URL（HTTPS・任意）","url"],["footerText","フッター紹介文","textarea"],["seoTitle","検索・SNS表示タイトル（トップページ）","text"],["seoDescription","検索・SNS表示説明文（トップページ）","textarea"],["seoImage","SNS共有画像パス（画像ライブラリからコピー）","text"]],
  home:[["published","設定を有効にする","checkbox"],["headline1","キャッチコピー1行目","text"],["headline2","キャッチコピー2行目","text"],["lead","紹介メッセージ","textarea"],["heroImage","メインビジュアル画像（任意）","image"],["featuredIds","ピックアップメンバー","memberSelect"],["notice","トップページのお知らせ（任意）","textarea"],["aboutText","コミュニティ紹介文","textarea"],["joinText","参加案内メッセージ","text"],...["News","Schedule","Members","About","Join"].map((v,i)=>["hide"+v,["最新情報","配信予定","メンバー","概要","参加案内"][i]+"を非表示","checkbox"])],
- talents:[["id","ID","text",true],["published","公開する","checkbox"],["name","活動名","text",true],["imageColor","イメージカラー（任意）","themeColor"],["cohort","期生","cohort"],["roles","コミュニティ内の役職（複数はカンマ区切り）","roles"],["affiliationAgency","所属事務所（任意）","agency"],["iconImage","プロフィールアイコン画像","image"],["avatarImages","アバター画像（先頭がメイン）","gallery"],["catchphrase","キャッチコピー","text"],["bio","自己紹介","textarea"],["achievements","活動実績（1行に「日付 | 内容 | 詳細」）","achievements"],["hiddenSections","公式サイトに表示しない項目","visibility"],["birthday","誕生日（例：1月1日）","text"],["debutDate","REALITYデビュー日","date"],["joinDate","ぽっぽー加入日","date"],["anniversaries","その他の記念日（1行に 日付 | 記念日名）","anniversaries"],["activityStatus","活動状況（例：活動中・休止中）","text"],["regularSchedule","定期配信（例：毎週金曜21:00）","text"],["fanName","ファンネーム","text"],["oshiMark","推しマーク","text"],["streamTag","配信タグ","text"],["fanArtTag","ファンアートタグ","text"],["likes","趣味・好きなもの","textarea"],["tags","主な配信ジャンル（カンマ区切り）","tags"],["links","公式リンク（1行に「表示名 | URL」）","links"],["voiceIntro","自己紹介ボイス","voice"],["voiceIntroText","自己紹介ボイスの文字起こし（任意）","voiceText"],["voiceGreeting","挨拶ボイス","voice"],["voiceGreetingText","挨拶ボイスの文字起こし（任意）","voiceText"]],
+ talents:[["id","ID","text",true],["published","公開する","checkbox"],["name","活動名","text",true],["imageColor","イメージカラー（任意）","themeColor"],["cohort","期生","cohort"],["roles","コミュニティ内の役職（複数はカンマ区切り）","roles"],["affiliationAgency","所属事務所（任意）","agency"],["iconImage","プロフィールアイコン画像","image"],["avatarImages","LOOKBOOK（アバター画像）","gallery"],["catchphrase","キャッチコピー","text"],["bio","自己紹介","textarea"],["achievements","活動実績（1行に「日付 | 内容 | 詳細」）","achievements"],["hiddenSections","公式サイトに表示しない項目","visibility"],["birthday","誕生日（例：1月1日）","text"],["debutDate","REALITYデビュー日","date"],["joinDate","ぽっぽー加入日","date"],["anniversaries","その他の記念日（1行に 日付 | 記念日名）","anniversaries"],["activityStatus","活動状況（例：活動中・休止中）","text"],["regularSchedule","定期配信（例：毎週金曜21:00）","text"],["fanName","ファンネーム","text"],["oshiMark","推しマーク","text"],["streamTag","配信タグ","text"],["fanArtTag","ファンアートタグ","text"],["likes","趣味・好きなもの","textarea"],["tags","主な配信ジャンル（カンマ区切り）","tags"],["links","公式リンク（1行に「表示名 | URL」）","links"],["voiceIntro","自己紹介ボイス","voice"],["voiceIntroText","自己紹介ボイスの文字起こし（任意）","voiceText"],["voiceGreeting","挨拶ボイス","voice"],["voiceGreetingText","挨拶ボイスの文字起こし（任意）","voiceText"]],
  schedule:[["published","公開する","checkbox"],["memberId","参加メンバー","scheduleMember"],["talent","参加メンバー名","scheduleName",true],["date","配信日","date",true],["time","開始時刻","time",true],["title","配信タイトル","text",true],["platform","配信プラットフォーム","text"],["url","配信先URL（任意）","url"]],
  news:[["id","ID（自動生成）","newsId",true],["title","タイトル","text",true],["date","投稿日","date",true],["category","カテゴリー","newsCategory"],["body","本文","textarea",true],["summary","概要（任意・未入力時は本文から自動生成）","textarea"],["memberIds","関連メンバー","newsMembers"],["thumbnailImage","サムネイル画像（任意）","image"],["published","公開する","checkbox"]],
 };
@@ -123,7 +123,7 @@ function fieldHtml(field){
  if(type==="voice")return `<div class="admin-field admin-field-wide admin-voice-field"><span>${label}</span><input type="file" name="${key}Audio" accept=".mp3,.m4a,.wav,audio/mpeg,audio/mp4,audio/wav"><small>MP3・M4A・WAV、各5MB以下。アップロード時点で公開GitHubに保存されます。本人の掲載許諾を確認してください。</small><input type="hidden" name="${key}"><div data-voice-path="${key}"></div></div>`;
  if(type==="voiceText")return `<label class="admin-field admin-field-wide"><span>${label}</span><textarea name="${key}" rows="3" maxlength="2000"></textarea><small>聞き取りが難しい方にも内容が伝わるよう、可能な範囲で入力してください。</small></label>`;
  if(type==="image")return `<div class="admin-field admin-field-wide admin-image-field"><span>${label}</span><input type="file" name="${key}File" accept="image/png,image/jpeg,image/webp,image/gif"><small>画像を選ぶとGitHubの ${key==="heroImage"?"assets/images/home/":key==="thumbnailImage"?"assets/images/news/":"assets/images/talents/"} にアップロードします。PNG・JPG・WebP・GIF、最大8MB。</small><input type="hidden" name="${key}"><span class="admin-image-path" data-image-path="${key}"></span></div>`;
- if(type==="gallery")return `<div class="admin-field admin-field-wide admin-image-field"><span>${label}</span><input type="file" name="${key}File" accept="image/png,image/jpeg,image/webp,image/gif" multiple><small>先頭の画像がメインアバター、2枚目以降がギャラリーになります。PNG・JPG・WebP・GIF、1枚8MB以下。画像は選択・アップロード時点で公開GitHubに保存されます。</small><input type="hidden" name="${key}"><div class="admin-gallery-path" data-image-path="${key}"></div></div>`;
+ if(type==="gallery")return `<div class="admin-field admin-field-wide admin-image-field"><span>${label}</span><input type="file" name="${key}File" accept="image/png,image/jpeg,image/webp,image/gif" multiple><small>すべてのアバターをLOOKBOOKに掲載します。衣装名を空欄にすると「LOOK 01」のように掲載順で表示します。PNG・JPG・WebP・GIF、1枚8MB以下。画像は選択・アップロード時点で公開GitHubに保存されます。</small><input type="hidden" name="${key}"><div class="admin-gallery-path" data-image-path="${key}"></div></div>`;
  if(type==="textarea")return `<label class="admin-field admin-field-wide"><span>${label}${mark}</span><textarea name="${key}" rows="4"${req}></textarea></label>`;
  if(type==="roles")return `<label class="admin-field admin-field-wide"><span>${label}</span><textarea name="${key}" rows="2" placeholder="代表者, 盛り上げ会長"></textarea><small>入力した役職はメンバーカードとプロフィールに表示されます。</small></label>`;
  if(type==="agency")return `<label class="admin-field"><span>${label}</span><input name="${key}" type="text" placeholder="例：〇〇プロダクション"><small>ぽっぽー以外に所属事務所がある場合のみ入力してください。</small></label>`;
@@ -168,12 +168,24 @@ function renderGallery(input){
  const note=$("content-form").querySelector('[data-image-path="avatarImages"]');if(!note||!input)return;
  const values=galleryValues(input);
  note.replaceChildren();
- if(!values.length){note.textContent="画像未登録（プロフィールアイコン、または活動名の頭文字を表示）";return}
- values.forEach((v,i)=>{
-  const row=document.createElement("div");row.className="admin-management-row admin-gallery-row";row.append(adminImagePreview(v,"アバター "+(i+1)));
-  const label=document.createElement("div");label.className="admin-image-info";const heading=document.createElement("strong");heading.textContent=(i===0?"メインアバター":"アバター "+(i+1));const filename=document.createElement("small");filename.textContent=v;label.append(heading,filename);row.append(label);
+ if(!values.length){note.textContent="LOOKBOOKに掲載する画像は未登録です。";return}
+ values.forEach((entry,i)=>{
+  const row=document.createElement("div");row.className="admin-management-row admin-gallery-row";row.append(adminImagePreview(entry.src,"LOOK "+(i+1)));
+  const info=document.createElement("div");info.className="admin-image-info";
+  const filename=document.createElement("small");filename.textContent=entry.src;
+  info.append(filename);
+  for(const [key,caption,tag] of [["title","衣装名・表示名","input"],["description","説明","textarea"]]){
+   const label=document.createElement("label"),field=document.createElement(tag);
+   label.textContent=(i+1)+"枚目の"+caption+"（任意）";
+   field.value=entry[key]||"";
+   if(key==="title")field.placeholder="LOOK "+String(i+1).padStart(2,"0");
+   else field.rows=2;
+   field.addEventListener("input",()=>{entry[key]=field.value;input.value=JSON.stringify(values)});
+   label.append(field);info.append(label);
+  }
+  row.append(info);
   const controls=document.createElement("div");controls.className="admin-management-controls";controls.style.flexWrap="wrap";
-  for(const [action,title,disabled] of [["main","メインにする",i===0],["up","上へ",i===0],["down","下へ",i===values.length-1],["delete","掲載解除",false]]){
+  for(const [action,title,disabled] of [["main","先頭へ",i===0],["up","上へ",i===0],["down","下へ",i===values.length-1],["delete","掲載解除",false]]){
    const b=document.createElement("button");b.type="button";b.textContent=title;b.className="admin-small-button"+(action==="delete"?" danger":"");b.disabled=disabled;b.setAttribute("aria-label",(i+1)+"枚目 "+title);
    if(action==="delete")b.dataset.galleryDelete=String(i);else{b.dataset.galleryMove=action;b.dataset.galleryIndex=String(i)}controls.append(b)
   }
@@ -189,7 +201,7 @@ function moveGallery(action,index){
  const [value]=values.splice(index,1);values.splice(to,0,value);input.value=JSON.stringify(values);renderGallery(input);input.dispatchEvent(new Event("input",{bubbles:true}));status("アバターの掲載順を変更しました。保存・公開すると反映されます。")
 }
 const profileChecklist=[
- ["活動名",t=>t.name],["期生",t=>t.cohort?.length],["キャッチコピー",t=>t.catchphrase],["プロフィール画像",t=>t.iconImage||t.avatarImages?.length],["自己紹介",t=>t.bio],["誕生日",t=>t.birthday],["活動ジャンル",t=>t.tags?.length],["公式リンク",t=>t.links?.length],["ファン情報",t=>t.fanName||t.oshiMark||t.streamTag||t.fanArtTag],["趣味・好きなもの",t=>t.likes]
+ ["活動名",t=>t.name],["期生",t=>t.cohort?.length],["キャッチコピー",t=>t.catchphrase],["プロフィール画像",t=>t.iconImage],["自己紹介",t=>t.bio],["誕生日",t=>t.birthday],["活動ジャンル",t=>t.tags?.length],["公式リンク",t=>t.links?.length],["ファン情報",t=>t.fanName||t.oshiMark||t.streamTag||t.fanArtTag],["趣味・好きなもの",t=>t.likes]
 ];
 function updateProfileSummary(){
  const box=$("admin-live-profile");if(!box||current!=="talents")return;
@@ -258,7 +270,7 @@ function renderForm(item={}){
 
   else if(type==="voice"){el.value=item[key]||"";renderVoiceField(key,el.value,item.id||"")}
   else if(type==="image"){el.value=item[key]||"";renderSingleImage(key,el.value)}
-  else if(type==="gallery"){const values=Array.isArray(item[key])?item[key]:item[key]?[item[key]]:[];el.value=JSON.stringify(values);renderGallery(el)}
+  else if(type==="gallery"){el.value=JSON.stringify(memberLookbook(item));renderGallery(el)}
   else if(type==="tags"||type==="roles")el.value=Array.isArray(item[key])?item[key].join(", "):(item[key]||"");
   else if(type==="links")el.value=Array.isArray(item[key])?item[key].map(x=>(x.label||"")+" | "+(x.url||"")).join("\n"):"";
   else el.value=item[key]??"";
@@ -269,7 +281,7 @@ function renderForm(item={}){
  const id=form.elements.namedItem("id");if(id&&editing>=0&&item.id){id.readOnly=true;const hint=form.querySelector("[data-id-hint]");if(hint)hint.textContent="登録済みID（変更不可）。配信予定や関連ニュースとの紐づけに使用します。"}
  const intro=fields.querySelector('[data-profile-group="2"]');if(intro){const p=document.createElement("p");p.className="admin-field-wide admin-form-guide";p.textContent="自己紹介には挨拶・特技・活動目標・本人メッセージなどを自由に記載できます。旧項目の表示対象の情報は自動で引き継がれます。";intro.querySelector("h3")?.after(p)}
  const basics=fields.querySelector('[data-profile-group="0"]');if(basics){const p=document.createElement("p");p.className="admin-field-wide admin-form-guide";p.textContent="活動名とIDが必須です。その他は任意です。分かる情報から登録できます。";basics.querySelector("h3")?.after(p)}
- const images=fields.querySelector('[data-profile-group="1"]');if(images){const p=document.createElement("p");p.className="admin-field-wide admin-form-guide";p.textContent="画像は登録順に表示されます。アップロード時点でGitHubに公開されるため、掲載許諾を確認してください。";images.querySelector("h3")?.after(p)}
+ const images=fields.querySelector('[data-profile-group="1"]');if(images){const p=document.createElement("p");p.className="admin-field-wide admin-form-guide";p.textContent="メンバー一覧とプロフィールの先頭にはアイコンを表示します。LOOKBOOKにはアバターを登録順に表示します。アップロード時点でGitHubに公開されるため、掲載許諾を確認してください。";images.querySelector("h3")?.after(p)}
  const publish=fields.querySelector('[data-profile-group="7"]');if(publish){const p=document.createElement("p");p.className="admin-field-wide admin-form-guide";p.textContent="公開設定は下書きを保存した後、公開操作を行うと公式サイトに反映されます。";publish.querySelector("h3")?.after(p)}
  }
  if(current==="schedule"){
@@ -432,7 +444,14 @@ function formObject(){
   else if(type==="cohortPolicy")obj[key]=Array.from($("content-form").querySelectorAll('input[name="openCohortChoice"]:checked')).map(input=>input.value);
   else if(type==="cohort")obj[key]=editableMemberCohorts(baseline.talents?.find(t=>t.id===data.talents[editing]?.id)?.cohort,Array.from($("content-form").querySelectorAll('input[name="cohort"]:checked')).map(input=>input.value),openCohorts(baseline.settings));
   else if(type==="image")obj[key]=el.value;
-  else if(type==="gallery"){try{obj[key]=JSON.parse(el.value||"[]")}catch{obj[key]=[]}}
+  else if(type==="gallery"){
+   const entries=galleryValues(el);
+   obj[key]=entries.map(entry=>entry.src);
+   const captions=entries.map(({src,title="",description=""})=>({src,title:title.trim(),description:description.trim()}))
+    .filter(entry=>entry.title||entry.description);
+   if(captions.length||data.talents[editing]?.lookbook!==undefined)obj.lookbook=captions;
+   if(data.talents[editing]?.avatarImage!==undefined)obj.avatarImage=obj[key][0]||"";
+  }
   else if(type==="tags"||type==="roles")obj[key]=el.value.split(",").map(s=>s.trim()).filter(Boolean);
   else if(type==="links")obj[key]=parseProfileLinks(el.value);
   else obj[key]=el.value.trim();
@@ -524,7 +543,6 @@ async function uploadTalentImage(input){
  imageBusy=true;updateAuthUI();input.disabled=true;status(files.length+"枚の画像をGitHubへアップロードしています...");
  try{
   const gallery=key==="avatarImages",hidden=form.elements.namedItem(key);
-  const existing=gallery?JSON.parse(hidden.value||"[]"):[];
   let uploaded=[];
   for(let i=0;i<files.length;i++){
    const file=files[i],ext=allowed[file.type];
@@ -539,7 +557,7 @@ async function uploadTalentImage(input){
   }
   if(!hidden.isConnected){status("画像は保存されましたが、編集画面が切り替わったため登録されていません。");return}
   if(gallery){
-   const values=[...existing,...uploaded];hidden.value=JSON.stringify(values);
+   const values=[...galleryValues(hidden),...uploaded.map(src=>({src}))];hidden.value=JSON.stringify(values);
    renderGallery(hidden);
   }else{
    if(!hidden.isConnected){status("画像は保存されましたが、編集画面が切り替わったため登録されていません。");return}
@@ -747,7 +765,7 @@ $("cms-media-close").onclick=()=>{mediaPanel.hidden=true};
 $("cms-media-load").onclick=mediaLoad;
 for(const id of ["cms-media-search","cms-media-category","cms-media-unused"])$(id).addEventListener("input",renderMedia);
 $("cms-media-copy").onclick=async()=>{try{await navigator.clipboard.writeText($("cms-media-path").value);$("cms-media-status").textContent="画像パスをコピーしました。"}catch{$("cms-media-path").select();$("cms-media-status").textContent="選択されたパスをコピーしてください。"}};
-$("cms-media-apply").onclick=()=>{if(imageBusy||publishing||!dataReady){$("cms-media-status").textContent="処理中は設定できません。";return}const path=$("cms-media-path").value,key=$("cms-media-field").value,el=$("content-form").elements.namedItem(key);if(!mediaFiles.some(f=>f.path===path)||!el||!SCHEMAS[current].some(f=>f[0]===key&&["image","gallery"].includes(f[2]))){$("cms-media-status").textContent="対象の編集カテゴリ・画像欄を選択してください。";return}const folder=key==="thumbnailImage"?"news":key==="heroImage"?"home":"talents";if(!path.startsWith("assets/images/"+folder+"/")){$("cms-media-status").textContent="この画像欄には対応するカテゴリの画像を選択してください。";return}if(key==="avatarImages"){const values=galleryValues(el);if(!values.includes(path))values.push(path);el.value=JSON.stringify(values);renderGallery(el)}else{el.value=path;renderSingleImage(key,path)}formDirty=true;updateProfileSummary();editorMode(true);const group=el.closest("[data-profile-group]");if(group&&group.hidden)$("cms-profile-tabs").children[Number(group.dataset.profileGroup)]?.click();$("cms-media-status").textContent="編集フォームに設定しました。保存してから公開してください。"};
+$("cms-media-apply").onclick=()=>{if(imageBusy||publishing||!dataReady){$("cms-media-status").textContent="処理中は設定できません。";return}const path=$("cms-media-path").value,key=$("cms-media-field").value,el=$("content-form").elements.namedItem(key);if(!mediaFiles.some(f=>f.path===path)||!el||!SCHEMAS[current].some(f=>f[0]===key&&["image","gallery"].includes(f[2]))){$("cms-media-status").textContent="対象の編集カテゴリ・画像欄を選択してください。";return}const folder=key==="thumbnailImage"?"news":key==="heroImage"?"home":"talents";if(!path.startsWith("assets/images/"+folder+"/")){$("cms-media-status").textContent="この画像欄には対応するカテゴリの画像を選択してください。";return}if(key==="avatarImages"){const values=galleryValues(el);if(!values.some(entry=>entry.src===path))values.push({src:path});el.value=JSON.stringify(values);renderGallery(el)}else{el.value=path;renderSingleImage(key,path)}formDirty=true;updateProfileSummary();editorMode(true);const group=el.closest("[data-profile-group]");if(group&&group.hidden)$("cms-profile-tabs").children[Number(group.dataset.profileGroup)]?.click();$("cms-media-status").textContent="編集フォームに設定しました。保存してから公開してください。"};
 $("cms-media-upload").onclick=async()=>{if(mediaBusy)return;mediaBusy=true;try{if(!authReady())throw Error("GitHubへログインしてください。");const folder=$("cms-media-upload-folder").value; if(!["talents","news","home","common"].includes(folder))throw Error("保存先が不正です");const files=Array.from($("cms-media-files").files);for(const file of files){const ext=({"image/png":"png","image/jpeg":"jpg","image/webp":"webp","image/gif":"gif"})[file.type];if(!ext||file.size>8*1024*1024)throw Error("PNG/JPG/WebP/GIF、8MB以下の画像を選択してください。")}for(const file of files){const ext=({"image/png":"png","image/jpeg":"jpg","image/webp":"webp","image/gif":"gif"})[file.type],path="assets/images/"+folder+"/"+crypto.randomUUID()+"."+ext;const bytes=new Uint8Array(await file.arrayBuffer());let binary="";for(let i=0;i<bytes.length;i+=8192)binary+=String.fromCharCode(...bytes.subarray(i,i+8192));const r=await githubRequest("/repos/"+REPO+"/contents/"+path,{method:"PUT",body:JSON.stringify({message:"Upload media "+path,content:btoa(binary),branch:BRANCH})});if(!r.ok)throw Error("アップロード失敗 ("+r.status+")。先に成功した画像はGitHubに残ります。")} $("cms-media-files").value="";$("cms-media-status").textContent="アップロード完了。画像は公開リポジトリに保存されました。"}catch(e){$("cms-media-status").textContent=e.message}finally{mediaBusy=false}};
 const historyPanel=$("cms-history-panel"),historyKind=$("cms-history-kind"),historyList=$("cms-history-list"),historyStatus=$("cms-history-status");
 let historySnapshot=null,historyBusy=false;

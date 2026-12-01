@@ -501,6 +501,22 @@ function normalizedMemberProfile(t){
  return {...t,bio,likes,avatarImages};
 }
 
+// The image list controls membership and order. Captions follow the image path.
+function memberLookbook(member) {
+ const captions = new Map();
+ for (const item of Array.isArray(member.lookbook) ? member.lookbook : []) {
+  if (typeof item?.src === "string") captions.set(item.src, item);
+ }
+ return member.avatarImages.map(src => {
+  const caption = captions.get(src);
+  return {src, title: typeof caption?.title === "string" ? caption.title : "",
+   description: typeof caption?.description === "string" ? caption.description : ""};
+ });
+}
+function lookbookLabel(entry,index) {
+ return entry.title.trim() || "LOOK " + String(index + 1).padStart(2, "0");
+}
+
 // Static search metadata. Only published detail pages enter the sitemap.
 const SEO_PUBLIC_PAGES=["","about.html","talents.html","schedule.html","anniversary.html","activity.html","news.html","audition.html","contact.html","policy.html"];
 function sitemapXml(talents,news){
@@ -542,9 +558,7 @@ function sharePageHtml(kind,item){
  const member=kind==="talents",name=String(member?item.name:item.title||"").trim();
  if(!name)return null;
  const title=name+" | 架空事務所 ぽっぽー",description=member?item.catchphrase:newsExcerpt(item,180),defaultDesc=member?"架空事務所 ぽっぽーの参加メンバー、"+name+"のプロフィールです。":"架空事務所 ぽっぽーからのお知らせです。",desc=(typeof description==="string"&&description.trim()?description:defaultDesc).replace(/\s+/g," ").trim().slice(0,180);
- const hidden=Array.isArray(item.hiddenSections)&&item.hiddenSections.includes("gallery");
- const avatars=member?normalizedMemberProfile(item).avatarImages:[];
- const candidates=member?[...(!hidden?avatars:[]),item.iconImage]:[item.thumbnailImage];
+ const candidates=member?[item.iconImage]:[item.thumbnailImage];
  const imagePath=candidates.find(x=>typeof x==="string"&&/^assets\/(?:image|images)\/[A-Za-z0-9_./-]+\.(png|jpe?g|webp|gif)$/i.test(x)&&!x.split("/").includes(".."))||"assets/image/poppoo-icon.png";
  const url=SHARE_BASE+path,image=SHARE_BASE+imagePath;
  const e=v=>String(v??"").replace(/[&<>"']/g,ch=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[ch]));

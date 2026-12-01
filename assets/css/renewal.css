@@ -668,3 +668,17 @@
 .pop-favorites .favorite-event>div,.pop-favorites .favorite-event>strong{min-width:0;overflow-wrap:anywhere}
 
 .pop-profile .profile-voices{grid-column:1/-1}.profile-voice-list{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr));gap:12px}.profile-voice-item{min-width:0;padding:12px;border:1px solid var(--member-border,#ddd);background:var(--member-surface,#fafafa);border-radius:10px}.profile-voice-item h3{margin:0 0 10px;font-size:1rem}.profile-voice-item audio{width:100%;max-width:100%;display:block}.profile-voice-error{font-size:.85rem;color:#555;margin:8px 0 0}.profile-voice-error[hidden]{display:none!important}.profile-voice-transcript summary{font-size:.85rem;min-height:44px;padding:10px 0;cursor:pointer}.profile-voice-transcript p{overflow-wrap:anywhere;line-height:1.75;margin:0}
+
+/* LOOKBOOK captions sit below the image and can grow with the author's text. */
+.pop-profile .avatar-lookbook-grid { align-items: start; }
+.pop-profile .avatar-lookbook-item {
+  display: block;
+  aspect-ratio: auto;
+  background: white;
+  color: #28323a;
+  border: 1px solid var(--member-border, #ddd);
+}
+.pop-profile .lookbook-caption { padding: 10px 12px; overflow-wrap: anywhere; }
+.pop-profile .lookbook-caption strong { display: block; font-size: 1rem; line-height: 1.5; }
+.pop-profile .lookbook-caption p { margin: 4px 0 0; font-size: .9rem; line-height: 1.65; white-space: pre-line; }
+.pop-profile a.avatar-lookbook-item:focus-visible { outline: 3px solid var(--member-ink, #345); outline-offset: 2px; }

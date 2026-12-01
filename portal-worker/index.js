@@ -785,9 +785,7 @@ function sharePageHtml(kind,item){
  const member=kind==="talents",name=String(member?item.name:item.title||"").trim();
  if(!name)return null;
  const title=name+" | 架空事務所 ぽっぽー",description=member?item.catchphrase:newsExcerpt(item,180),defaultDesc=member?"架空事務所 ぽっぽーの参加メンバー、"+name+"のプロフィールです。":"架空事務所 ぽっぽーからのお知らせです。",desc=(typeof description==="string"&&description.trim()?description:defaultDesc).replace(/\s+/g," ").trim().slice(0,180);
- const hidden=Array.isArray(item.hiddenSections)&&item.hiddenSections.includes("gallery");
- const avatars=member?normalizedMemberProfile(item).avatarImages:[];
- const candidates=member?[...(!hidden?avatars:[]),item.iconImage]:[item.thumbnailImage];
+ const candidates=member?[item.iconImage]:[item.thumbnailImage];
  const imagePath=candidates.find(x=>typeof x==="string"&&/^assets\/(?:image|images)\/[A-Za-z0-9_./-]+\.(png|jpe?g|webp|gif)$/i.test(x)&&!x.split("/").includes(".."))||"assets/image/poppoo-icon.png";
  const url=SHARE_BASE+path,image=SHARE_BASE+imagePath;
  const e=v=>String(v??"").replace(/[&<>"']/g,ch=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[ch]));
