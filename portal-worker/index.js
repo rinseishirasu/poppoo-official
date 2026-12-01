@@ -73,10 +73,10 @@ const PORTAL_NAV={
  member:[["home","/","HOME","ダッシュボード"],["profile","/profile","PROFILE","プロフィール"],["avatars","/avatars","AVATAR","画像管理"],["schedule","/schedule","SCHEDULE","配信予定"],["activity","/activity","ACTIVITY","活動・記念日"],["notices","/notices","NOTICES","お知らせ"],["messages","/messages","MESSAGES","個別メッセージ"],["applications","/applications","REQUESTS","各種申請"],["account","/account","ACCOUNT","アカウント設定"]],
  admin:[["admin","/admin","DASHBOARD","運営ダッシュボード"],["adminAccounts","/admin/accounts","ACCOUNTS","アカウント管理"],["reviews","/admin/reviews","REVIEWS","プロフィール・画像審査"],["operations","/admin/operations","OPERATIONS","運営連絡・申請管理"],["notificationLog","/admin/notifications","DISCORD","通知履歴"],["adminMessages","/admin/messages","MESSAGES","個別メッセージ"],["activityReport","/admin/activity-report","REPORT","活動状況集計"],["tasks","/admin/tasks","TASKS","運営タスク"],["dossier","/admin/dossier","MEMBERS","メンバーカルテ"],["audit","/admin/audit","AUDIT","監査履歴"],["account","/account","ACCOUNT","アカウント設定"]]
 };
-const PORTAL_TITLES={administrators:"運営管理者管理",csrf:"操作画面の再読み込み",setup:"初期管理者登録",login:"ログイン",activate:"初回パスワード設定",home:"ダッシュボード",admin:"運営ダッシュボード",adminAccounts:"アカウント管理",profile:"プロフィール変更申請",avatars:"アバター画像管理",schedule:"配信スケジュール",activity:"活動記録・記念日",notices:"運営からのお知らせ",applications:"各種申請",operations:"運営連絡・申請管理",reviews:"プロフィール・画像審査",account:"アカウント設定",audit:"監査履歴",notificationLog:"Discord通知履歴",messages:"個別メッセージ",adminMessages:"個別メッセージ",activityReport:"活動状況集計",tasks:"運営タスク管理",dossier:"メンバーカルテ"};
+const PORTAL_TITLES={accountDelete:"アカウント削除確認",administrators:"運営管理者管理",csrf:"操作画面の再読み込み",setup:"初期管理者登録",login:"ログイン",activate:"初回パスワード設定",home:"ダッシュボード",admin:"運営ダッシュボード",adminAccounts:"アカウント管理",profile:"プロフィール変更申請",avatars:"アバター画像管理",schedule:"配信スケジュール",activity:"活動記録・記念日",notices:"運営からのお知らせ",applications:"各種申請",operations:"運営連絡・申請管理",reviews:"プロフィール・画像審査",account:"アカウント設定",audit:"監査履歴",notificationLog:"Discord通知履歴",messages:"個別メッセージ",adminMessages:"個別メッセージ",activityReport:"活動状況集計",tasks:"運営タスク管理",dossier:"メンバーカルテ"};
 function portalRole(mode,role){
  if(mode==="account")return ["admin","member"].includes(role)?role:"";
- if(["admin","administrators","adminAccounts","reviews","operations","audit","notificationLog","adminMessages","activityReport","tasks","dossier"].includes(mode))return "admin";
+ if(["admin","accountDelete","administrators","adminAccounts","reviews","operations","audit","notificationLog","adminMessages","activityReport","tasks","dossier"].includes(mode))return "admin";
  if(["home","profile","avatars","schedule","activity","notices","applications","messages"].includes(mode))return "member";
  return "";
 }
@@ -675,7 +675,7 @@ async function adminOverview(env,session){
  count("SELECT COUNT(*) AS n FROM message_notifications WHERE state IN ('failed','uncertain') OR (state='sending' AND claimed_at<?)",now()-120),
  count("SELECT COUNT(*) AS n FROM accounts WHERE role='member' AND status='active'"),
  count("SELECT COUNT(*) AS n FROM accounts WHERE role='member' AND status='invited'"),
- count("SELECT COUNT(*) AS n FROM accounts WHERE role='member' AND status='suspended'")
+ count("SELECT COUNT(*) AS n FROM accounts WHERE role='member' AND status='suspended' AND NOT EXISTS(SELECT 1 FROM account_deletions d WHERE d.account_id=accounts.id)")
  ]);
  const sum=(...v)=>v.some(x=>x===null)?null:v.reduce((a,b)=>a+b,0);
  const pending=sum(profile,image,applications),failed=sum(failedReview,failedMessage);
@@ -705,11 +705,11 @@ const adminNotPublishing="NOT EXISTS(SELECT 1 FROM publication_jobs WHERE actor_
 async function administratorsPage(env,session,issued="",message="",status=200){
  const db=env.DB;
  if(!await systemAdmin(db,session))return json({error:"Forbidden"},403);
- const rows=(await db.prepare("SELECT a.id,a.email,a.status,p.level,p.display_name FROM accounts a LEFT JOIN administrator_authority p ON p.account_id=a.id WHERE a.role='admin' ORDER BY p.level DESC,a.email").all()).results;
+ const rows=(await db.prepare("SELECT a.id,a.email,a.status,p.level,p.display_name FROM accounts a LEFT JOIN administrator_authority p ON p.account_id=a.id WHERE a.role='admin' AND NOT EXISTS(SELECT 1 FROM account_deletions d WHERE d.account_id=a.id) ORDER BY p.level DESC,a.email").all()).results;
  const password='<label>現在の自分のパスワード<input name="current" type="password" autocomplete="current-password" maxlength="1024" required></label>';
  const levels=selected=>'<label>管理権限<select name="level"><option value="operations"'+(selected==="operations"?" selected":"")+'>運営管理者</option><option value="system"'+(selected==="system"?" selected":"")+'>システム管理者</option></select></label>';
  const form=(a,action,label,extra="")=>'<form method="post" action="/admin/administrators">'+hInput("id",a.id)+hInput("action",action)+extra+password+'<label><input type="checkbox" name="confirm" value="yes" required>対象と操作内容を確認しました</label><button>'+esc(label)+'</button></form>';
- const list=rows.map(a=>'<article><h3>'+esc(a.display_name||"権限未設定")+'</h3><p>'+esc(a.email)+' / '+esc(adminLevelLabel(a.level))+' / '+esc(accountLabels[a.status]||a.status)+'</p>'+(a.id===session.id?'<p>自分のアカウントは変更できません。</p>':!a.level?'<p>権限設定が不足しています。システム担当者に確認してください。</p>':!productionReady(env)?'<p>管理者操作は停止中です。</p>':'<details><summary>管理操作</summary>'+form(a,"invite",a.status==="invited"?"招待コード再発行":"利用再開・パスワード再設定")+(a.status!=="suspended"?form(a,"suspend","利用停止・全セッション失効"):"")+(a.status==="active"?form(a,"level","権限を変更",levels(a.level)):"")+'</details>')+'</article>').join("");
+ const list=rows.map(a=>'<article><h3>'+esc(a.display_name||"権限未設定")+'</h3><p>'+esc(a.email)+' / '+esc(adminLevelLabel(a.level))+' / '+esc(accountLabels[a.status]||a.status)+'</p>'+(a.id===session.id?'<p>自分のアカウントは変更できません。</p>':!a.level?'<p>権限設定が不足しています。システム担当者に確認してください。</p>':!productionReady(env)?'<p>管理者操作は停止中です。</p>':'<details><summary>管理操作</summary>'+form(a,"invite",a.status==="invited"?"招待コード再発行":"利用再開・パスワード再設定")+(a.status!=="suspended"?form(a,"suspend","利用停止・全セッション失効"):"")+(a.status==="active"?form(a,"level","権限を変更",levels(a.level)):"")+accountDeleteLink(a,true)+'</details>')+'</article>').join("");
  const create=productionReady(env)?'<form method="post" action="/admin/administrators">'+hInput("action","issue")+'<label>運営スタッフ名<input name="display_name" maxlength="80" required></label><label>メールアドレス<input name="email" type="email" maxlength="254" required></label>'+levels("operations")+password+'<label><input type="checkbox" name="confirm" value="yes" required>管理権限を付与する本人であることを確認しました</label><button>管理者を招待</button></form>':"<p>管理者の発行は停止中です。</p>";
  return page("administrators",message,status,adminBack+'<p class="portal-notice">システム管理者専用。管理者はメンバーとは別のメールアドレスで登録します。</p>'+(issued?'<article><h2>招待コード（24時間有効）</h2><p>本人にだけ安全な経路で共有してください。再表示されません。</p><label>招待コード<input readonly value="'+esc(issued)+'"></label><p><a href="/activate">初回設定ページ</a></p></article>':"")+'<h2>管理者の招待</h2>'+create+'<h2>登録済み管理者</h2>'+(list||"<p>管理者情報がありません。</p>"),"admin");
 }
@@ -796,14 +796,42 @@ async function changeMemberEmail(env,session,form){
  return adminPage(db,"メールアドレスを変更しました。本人へ新しいログイン情報を案内してください。初回設定待ちの場合は招待コードを再発行してください。",200,memberModeEnabled(env));
 }
 
-async function adminPage(db,message="",status=200,testEnabled=false,issued=""){
- const rows=(await db.prepare("SELECT id,email,member_id,role,status FROM accounts ORDER BY role,email").all()).results;
+// A deletion is one D1 statement. The migration's trigger verifies the live
+// authority and eligibility, then purges only unreferenced accounts or archives them.
+function accountDeleteLink(a,enabled){
+ return enabled&&a.status==="suspended"&&!a.archived?'<p><a href="/admin/account-delete?id='+encodeURIComponent(a.id)+'">アカウント削除の確認 →</a></p>':"";
+}
+async function accountDeletePage(env,session,id){
+ const db=env.DB;
+ if(!productionReady(env)||!await systemAdmin(db,session))return json({error:"Forbidden"},403);
+ if(!safeId(id)||id===session.id)return json({error:"Invalid account"},400);
+ const a=await db.prepare("SELECT id,email,role,member_id,mode FROM account_deletion_candidates WHERE id=?").bind(id).first();
+ if(!a)return page("accountDelete","利用停止済みで削除可能なアカウントが見つかりません。",409,adminBack,"admin");
+ const mode=a.mode==="purge"?"完全削除（関連履歴なし）":"履歴保持削除（ログイン情報のみ削除）";
+ const back=a.role==="admin"?"/admin/administrators":"/admin/accounts";
+ return page("accountDelete","",200,'<p><a href="'+back+'">一覧へ戻る</a></p><article><h2>アカウント削除の確認</h2><p>対象：'+esc(a.email)+' / '+esc(a.role==="admin"?"管理者":a.member_id)+'</p><p>処理方式：'+esc(mode)+'</p><p>削除後は元に戻せません。メールアドレスは再利用できます。公式HPは変更しません。履歴保持削除の場合、メンバーIDは履歴との紐づけのため保持され、同一IDの再発行はできません。</p><form method="post" action="/admin/account-delete">'+hInput("id",a.id)+hInput("expected_email",a.email)+hInput("expected_role",a.role)+hInput("expected_mode",a.mode)+'<label>現在の自分のパスワード<input name="current" type="password" autocomplete="current-password" maxlength="1024" required></label><label><input type="checkbox" name="confirm" value="yes" required>対象・削除方式を確認し、削除に同意します</label><button>アカウントを削除する</button></form></article>',"admin");
+}
+async function deleteStoppedAccount(env,session,form){
+ const db=env.DB;
+ if(!productionReady(env)||!await systemAdmin(db,session))return json({error:"Forbidden"},403);
+ const id=form.get("id"),email=form.get("expected_email"),role=form.get("expected_role"),mode=form.get("expected_mode"),current=form.get("current");
+ if(!safeId(id)||id===session.id||!validEmail(email)||!["member","admin"].includes(role)||!["purge","archive"].includes(mode)||form.get("confirm")!=="yes"||typeof current!=="string"||encoder.encode(current).length>1024)return json({error:"Invalid deletion confirmation"},400);
+ if(!await limit(db,"account-deletion:"+session.id,5))return json({error:"Too many attempts"},429);
+ const actor=await db.prepare("SELECT password_hash FROM accounts WHERE id=? AND role='admin' AND status='active' AND "+ADMIN_GUARD).bind(session.id,session.id).first();
+ if(!actor||!await verifyPassword(current,actor.password_hash,env))return json({error:"Current password incorrect"},403);
+ const result=await db.prepare("INSERT INTO account_deletions(account_id,mode,actor_id) SELECT id,mode,? FROM account_deletion_candidates WHERE id=? AND email=? AND role=? AND mode=? AND id<>? AND "+ADMIN_GUARD+" AND EXISTS(SELECT 1 FROM accounts WHERE id=? AND password_hash=?) RETURNING 1 AS affected").bind(session.id,id,email,role,mode,session.id,session.id,session.id,actor.password_hash).all();
+ if(!oneAffected(result))return page("accountDelete","状態または削除方式が変更されました。対象一覧から確認し直してください。",409,adminBack,"admin");
+ return redirect(role==="admin"?"/admin/administrators":"/admin/accounts");
+}
+
+async function adminPage(db,message="",status=200,testEnabled=false,issued="",canDelete=false){
+ const rows=(await db.prepare("SELECT a.id,a.email,a.member_id,a.role,a.status,CASE WHEN d.account_id IS NULL THEN 0 ELSE 1 END AS archived FROM accounts a LEFT JOIN account_deletions d ON d.account_id=a.id ORDER BY a.role,a.email").all()).results;
  let members=[],warning="";try{members=await publishedMembers();}catch{warning="<p>公開メンバー情報を取得できません。アカウント発行は停止中です。</p>";}
  const eligible=members.filter(m=>!rows.some(a=>a.member_id===m.id));
  const labels={active:"有効",invited:"初回設定待ち",suspended:"利用停止"};
- const list=rows.map(a=>'<article><strong>'+esc(members.find(m=>m.id===a.member_id)?.name||a.member_id||"運営管理者")+'</strong><p>'+esc(a.email)+'<br>'+esc(a.role==="admin"?"管理者":labels[a.status]||a.status)+'</p>'+memberEmailEditor(a,testEnabled)+(testEnabled&&a.role==="member"&&a.status==="invited"?'<form method="post" action="/admin/invite"><input type="hidden" name="id" value="'+esc(a.id)+'"><button>招待コードを発行・再発行</button></form>':"")+(testEnabled&&a.role==="member"&&a.status!=="invited"?'<form method="post" action="/admin/reset-account"><input type="hidden" name="id" value="'+esc(a.id)+'"><label><input type="checkbox" name="confirm" value="yes" required>本人確認済み・旧パスワードと全セッションを無効にする</label><button>'+(a.status==="suspended"?"利用再開・再招待":"パスワード再設定・再招待")+'</button></form>':"")+(a.role==="member"&&a.status!=="suspended"?'<form method="post" action="/admin/suspend"><input type="hidden" name="id" value="'+esc(a.id)+'"><label><span>利用停止を実行する場合のみ押してください</span><button>利用停止・セッション失効</button></label></form>':"")+'</article>').join("");
+ const list=rows.filter(a=>!a.archived).map(a=>'<article><strong>'+esc(members.find(m=>m.id===a.member_id)?.name||a.member_id||"運営管理者")+'</strong><p>'+esc(a.email)+'<br>'+esc(a.role==="admin"?"管理者":labels[a.status]||a.status)+'</p>'+memberEmailEditor(a,testEnabled)+accountDeleteLink(a,canDelete&&testEnabled&&a.role==="member")+(testEnabled&&a.role==="member"&&a.status==="invited"?'<form method="post" action="/admin/invite"><input type="hidden" name="id" value="'+esc(a.id)+'"><button>招待コードを発行・再発行</button></form>':"")+(testEnabled&&a.role==="member"&&a.status!=="invited"?'<form method="post" action="/admin/reset-account"><input type="hidden" name="id" value="'+esc(a.id)+'"><label><input type="checkbox" name="confirm" value="yes" required>本人確認済み・旧パスワードと全セッションを無効にする</label><button>'+(a.status==="suspended"?"利用再開・再招待":"パスワード再設定・再招待")+'</button></form>':"")+(a.role==="member"&&a.status!=="suspended"?'<form method="post" action="/admin/suspend"><input type="hidden" name="id" value="'+esc(a.id)+'"><label><span>利用停止を実行する場合のみ押してください</span><button>利用停止・セッション失効</button></label></form>':"")+'</article>').join("");
  const form=!testEnabled?"<p>アカウント発行は現在停止しています。</p>":eligible.length?'<form method="post" action="/admin/accounts"><label>公開メンバー<select name="member_id" required><option value="">選択してください</option>'+eligible.map(m=>'<option value="'+esc(m.id)+'">'+esc(m.name)+'</option>').join("")+'</select></label><label>メールアドレス<input name="email" type="email" required maxlength="254"></label><button>アカウントを仮発行</button></form>':"<p>発行可能な公開メンバーはいません。</p>";
- return page("adminAccounts",message,status,adminBack+"<p>運営専用。"+(testEnabled?"招待機能が利用できます。":"招待機能は停止中です。")+"</p>"+(issued?'<article><h2>招待コード（24時間有効）</h2><label>一度だけ表示します<input readonly value="'+esc(issued)+'"></label><p><a href="/activate">初回設定ページ</a></p></article>':"")+"<h2>アカウント仮発行</h2>"+warning+form+"<h2>登録済みアカウント</h2>"+list);
+ return page("adminAccounts",message,status,adminBack+"<p>運営専用。"+(testEnabled?"招待機能が利用できます。":"招待機能は停止中です。")+"</p>"+(issued?'<article><h2>招待コード（24時間有効）</h2><label>一度だけ表示します<input readonly value="'+esc(issued)+'"></label><p><a href="/activate">初回設定ページ</a></p></article>':"")+"<h2>アカウント仮発行</h2>"+warning+form+"<h2>登録済みアカウント</h2>"+list+(canDelete?'<h2>削除済み（履歴保持）</h2>'+(rows.filter(a=>a.archived).map(a=>'<p>'+esc(a.role==="admin"?"運営管理者":members.find(m=>m.id===a.member_id)?.name||a.member_id)+' / '+esc(a.id)+'</p>').join("")||"<p>該当なし</p>"):""));
 }
 function activationPage(message="",status=200){return page("activate",message,status,'<p>運営から受け取った招待コードを入力してください。</p><form method="post" action="/activate"><label>招待コード<input name="token" required maxlength="64" autocomplete="off" spellcheck="false"></label><label>新しいパスワード（20文字以上）<input name="password" type="password" required minlength="20" maxlength="1024" autocomplete="new-password"></label><label>パスワード確認<input name="confirm" type="password" required minlength="20" maxlength="1024" autocomplete="new-password"></label><button>初回設定を完了</button></form><p><a href="/">ログインに戻る</a></p>');}
 // Publication writes are disabled unless explicitly enabled for a controlled release test.
@@ -1298,7 +1326,7 @@ async function githubConnectionDiagnostic(env){
  const anonymous=await probe("anonymous-read",githubBaseHeaders(),false);
  const authenticated=format?await probe("authenticated-read",githubHeaders(env),false):{ok:false,githubReason:configured?"token-format":"token-missing"};
  const noStore=authenticated.ok?await probe("authenticated-no-store",githubHeaders(env),true):{ok:false,githubReason:"skipped"};
- return json({revision:"release-1.0-rc10-admin2",tokenConfigured:configured,tokenFormatValid:format,anonymous,authenticated,noStore});
+ return json({revision:"release-1.0-rc10-admin3",tokenConfigured:configured,tokenFormatValid:format,anonymous,authenticated,noStore});
 }
 async function reviewRegistry(env){
  const configured=publicationReady(env);
@@ -1496,11 +1524,11 @@ async function handleRequest(request,env){
  let step="request";
  try{
  if(request.method==="GET"&&path==="/health"){
- const tables=["accounts","sessions","activation_tokens","profile_requests","audit_log","login_limits","avatar_requests","member_activity","portal_notices","notice_reads","member_applications","publication_jobs","collab_publication_jobs","review_notifications","direct_messages","message_notifications","operations_tasks","administrator_authority"];
- const triggers=["audit_account_create","audit_account_status","audit_password_change","audit_profile_submit","audit_profile_status","audit_notice_create","audit_notice_status","audit_application_create","audit_application_status","audit_publication_start","audit_publication_status","audit_collab_start","audit_collab_status","collab_finish_application","notify_profile_insert","notify_profile_submit","notify_avatar_insert","notify_avatar_replace","notify_application_insert","audit_direct_message","notify_direct_message","audit_task_create","audit_task_update","admin_authority_bootstrap","admin_last_system_status","admin_last_system_level","admin_last_system_delete"];
- const found=(await db.prepare("SELECT name,type FROM sqlite_master WHERE type IN ('table','trigger')").all()).results;
- const schemaReady=tables.every(t=>found.some(x=>x.name===t&&x.type==="table"))&&triggers.every(t=>found.some(x=>x.name===t&&x.type==="trigger"));
- return json({ok:schemaReady,stage:productionReady(env)?"production":"release-validation",authenticationEnabled:true,revision:"release-1.0-rc10-admin2",schemaReady,passwordPepperConfigured:pepperReady(env),passwordKdfIterations:configuredIterations(env),passwordKdfConfigValid:kdfConfigValid(env),passwordKdfProductionReady:false,csrfPolicy:"stable-browser-token-v1",adminSessionMaxSeconds:ADMIN_SESSION_SECONDS,memberSessionMaxSeconds:MEMBER_SESSION_SECONDS,authIpLimitPer15Minutes:AUTH_IP_LIMIT,authEmailLimitPer15Minutes:AUTH_EMAIL_LIMIT,productionEnabled:schemaReady&&productionReady(env),memberModeEnabled:schemaReady&&memberModeEnabled(env),testModeEnabled:env.PORTAL_TEST_MODE==="true",maintenanceEnabled:env.PORTAL_MAINTENANCE==="true",reconciliationEnabled:reconciliationReady(env),publicationEnabled:publicationReady(env),discordEnabled:notificationEnabled(env),discordWebhookConfigured:discordWebhookValid(env.DISCORD_WEBHOOK_URL),directMessagesEnabled:schemaReady&&memberModeEnabled(env),activityReportEnabled:schemaReady,messageDiscordEnabled:schemaReady&&notificationEnabled(env),operationsTasksEnabled:schemaReady,memberDossierEnabled:schemaReady,adminDashboardEnabled:schemaReady,administratorManagementEnabled:schemaReady,memberEmailChangeEnabled:schemaReady&&productionReady(env)},schemaReady?200:503);
+ const tables=["accounts","sessions","activation_tokens","profile_requests","audit_log","login_limits","avatar_requests","member_activity","portal_notices","notice_reads","member_applications","publication_jobs","collab_publication_jobs","review_notifications","direct_messages","message_notifications","operations_tasks","administrator_authority","account_deletions"];
+ const triggers=["audit_account_create","audit_account_status","audit_password_change","audit_profile_submit","audit_profile_status","audit_notice_create","audit_notice_status","audit_application_create","audit_application_status","audit_publication_start","audit_publication_status","audit_collab_start","audit_collab_status","collab_finish_application","notify_profile_insert","notify_profile_submit","notify_avatar_insert","notify_avatar_replace","notify_application_insert","audit_direct_message","notify_direct_message","audit_task_create","audit_task_update","admin_authority_bootstrap","admin_last_system_status","admin_last_system_level","admin_last_system_delete","account_delete_execute","account_delete_audit","account_archive_no_update","account_archive_no_delete","account_deleted_no_reinsert","account_deletion_no_update","account_deletion_no_delete"];
+ const found=(await db.prepare("SELECT name,type FROM sqlite_master WHERE type IN ('table','trigger','view')").all()).results;
+ const schemaReady=found.some(x=>x.name==="account_deletion_candidates"&&x.type==="view")&&tables.every(t=>found.some(x=>x.name===t&&x.type==="table"))&&triggers.every(t=>found.some(x=>x.name===t&&x.type==="trigger"));
+ return json({ok:schemaReady,stage:productionReady(env)?"production":"release-validation",authenticationEnabled:true,revision:"release-1.0-rc10-admin3",schemaReady,passwordPepperConfigured:pepperReady(env),passwordKdfIterations:configuredIterations(env),passwordKdfConfigValid:kdfConfigValid(env),passwordKdfProductionReady:false,csrfPolicy:"stable-browser-token-v1",adminSessionMaxSeconds:ADMIN_SESSION_SECONDS,memberSessionMaxSeconds:MEMBER_SESSION_SECONDS,authIpLimitPer15Minutes:AUTH_IP_LIMIT,authEmailLimitPer15Minutes:AUTH_EMAIL_LIMIT,productionEnabled:schemaReady&&productionReady(env),memberModeEnabled:schemaReady&&memberModeEnabled(env),testModeEnabled:env.PORTAL_TEST_MODE==="true",maintenanceEnabled:env.PORTAL_MAINTENANCE==="true",reconciliationEnabled:reconciliationReady(env),publicationEnabled:publicationReady(env),discordEnabled:notificationEnabled(env),discordWebhookConfigured:discordWebhookValid(env.DISCORD_WEBHOOK_URL),directMessagesEnabled:schemaReady&&memberModeEnabled(env),activityReportEnabled:schemaReady,messageDiscordEnabled:schemaReady&&notificationEnabled(env),operationsTasksEnabled:schemaReady,memberDossierEnabled:schemaReady,adminDashboardEnabled:schemaReady,administratorManagementEnabled:schemaReady,memberEmailChangeEnabled:schemaReady&&productionReady(env),accountDeletionEnabled:schemaReady&&productionReady(env)},schemaReady?200:503);
  }
  if(env.PORTAL_MAINTENANCE==="true"&&!(request.method==="GET"&&["/","/admin","/admin/accounts","/admin/reviews","/admin/operations","/admin/audit","/account"].includes(path))&&!(request.method==="POST"&&["/login","/logout","/admin/reconcile","/admin/collab-reconcile"].includes(path)))return json({error:"Maintenance mode"},503);
  if(request.method==="GET"&&path==="/account"){const session=await readSession(db,cookie(request));if(!session)return redirect("/");if(session.role!=="admin"&&(!memberModeEnabled(env)||env.PORTAL_MAINTENANCE==="true"))return json({error:"Forbidden"},403);return await accountPage(env,session);}
@@ -1537,9 +1565,10 @@ async function handleRequest(request,env){
  return path==="/avatars"?await avatarPage(env,session):await privateAvatar(db,session,url.searchParams.get("slot"),url.searchParams.get("v"));
  }
  if(request.method==="GET"&&path==="/activate"){if(!memberModeEnabled(env))return json({error:"Activation disabled"},404);return activationPage();}
+ if(request.method==="GET"&&path==="/admin/account-delete"){const session=await readSession(db,cookie(request));return accountDeletePage(env,session,url.searchParams.get("id"));}
  if(request.method==="GET"&&path==="/admin/administrators"){const session=await readSession(db,cookie(request));return administratorsPage(env,session);}
- if(request.method==="GET"&&(path==="/admin"||path==="/admin/accounts")){const session=await readSession(db,cookie(request));if(!session)return redirect("/");if(session.role!=="admin")return json({error:"Forbidden"},403);return path==="/admin"?await adminOverview(env,session):await adminPage(db,"",200,memberModeEnabled(env)); }
- if(request.method!=="POST"||!["/setup","/login","/logout","/admin/accounts","/admin/suspend","/admin/invite","/admin/administrators","/activate","/profile/save","/profile/withdraw","/avatars/upload","/avatars/withdraw","/schedule/save","/schedule/delete","/schedule/collab","/activity/save","/activity/delete","/activity/publish","/notices/read","/applications/submit","/applications/withdraw","/admin/notice-create","/admin/notice-toggle","/admin/application-review","/admin/collab-publish","/admin/collab-reconcile","/admin/review","/admin/reconcile","/account/password","/admin/reset-account","/admin/member-email","/admin/notification-retry","/messages/send","/messages/read","/admin/messages/send","/admin/messages/read","/messages/read-all","/admin/messages/read-all","/admin/tasks/save"].includes(path))return json({error:"Not found"},404);
+ if(request.method==="GET"&&(path==="/admin"||path==="/admin/accounts")){const session=await readSession(db,cookie(request));if(!session)return redirect("/");if(session.role!=="admin")return json({error:"Forbidden"},403);return path==="/admin"?await adminOverview(env,session):await adminPage(db,"",200,memberModeEnabled(env),"",productionReady(env)&&await systemAdmin(db,session)); }
+ if(request.method!=="POST"||!["/setup","/login","/logout","/admin/accounts","/admin/suspend","/admin/invite","/admin/account-delete","/admin/administrators","/activate","/profile/save","/profile/withdraw","/avatars/upload","/avatars/withdraw","/schedule/save","/schedule/delete","/schedule/collab","/activity/save","/activity/delete","/activity/publish","/notices/read","/applications/submit","/applications/withdraw","/admin/notice-create","/admin/notice-toggle","/admin/application-review","/admin/collab-publish","/admin/collab-reconcile","/admin/review","/admin/reconcile","/account/password","/admin/reset-account","/admin/member-email","/admin/notification-retry","/messages/send","/messages/read","/admin/messages/send","/admin/messages/read","/messages/read-all","/admin/messages/read-all","/admin/tasks/save"].includes(path))return json({error:"Not found"},404);
  const origin=request.headers.get("Origin");
  if(origin!==url.origin||["cross-site","same-site"].includes(request.headers.get("Sec-Fetch-Site")))return json({error:"Cross-origin request rejected"},403);
 
@@ -1613,6 +1642,7 @@ async function handleRequest(request,env){
  if(path.startsWith("/admin/")){
  step="admin-session";
  const session=await readSession(db,cookie(request));if(session?.role!=="admin")return json({error:"Forbidden"},403);
+ if(path==="/admin/account-delete")return await deleteStoppedAccount(env,session,form);
  if(path==="/admin/administrators")return await mutateAdministrators(env,session,form);
  if(path==="/admin/tasks/save")return await saveTask(env,session,form);
  if(path==="/admin/notification-retry")return await retryNotification(env,session,form);
@@ -1682,7 +1712,7 @@ async function handleRequest(request,env){
  const session=await createSession(db,account.id,account.password_hash,email);
  try{await audit(db,account.id,"login",account.id);}catch{}
  return redirect("/",sessionCookie(session.token,account.role));
- }catch(error){const diagnostic=safeGitDiagnostic(error);console.error("Portal operation failed",step,error?.name||"Error",diagnostic);return json({error:"Service unavailable",step,revision:"release-1.0-rc10-admin2",...(["schedule-read","schedule-publication","review-read","review-submit"].includes(step)?diagnostic:{})},503);}
+ }catch(error){const diagnostic=safeGitDiagnostic(error);console.error("Portal operation failed",step,error?.name||"Error",diagnostic);return json({error:"Service unavailable",step,revision:"release-1.0-rc10-admin3",...(["schedule-read","schedule-publication","review-read","review-submit"].includes(step)?diagnostic:{})},503);}
 }
 export default {
  async fetch(request,env,ctx){
