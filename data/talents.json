@@ -395,7 +395,14 @@
     ],
     "joinDate": "2026-11-25",
     "anniversaries": [],
-    "profileFormat": 2
+    "profileFormat": 2,
+    "translations": {
+      "en": {
+        "name": "Shirasu Rinsei",
+        "catchphrase": "Talk about what you love, and let your heart unwind.",
+        "bio": "Talk about what you love and let your guard down.\n\nI’m Rinsei Shirasu🐺🥝\nA beloved otaku liver who’s always by your side in your daily life.\n\nA voice that makes you drowsy and a passion for the things I love.\nRelaxed chit-chat, with the occasional all-out otaku talk!\n\n☕ Let me add a little detour to your daily life."
+      }
+    }
   },
   {
     "id": "sakurabachi_kamui",
