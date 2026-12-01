@@ -377,3 +377,12 @@
  .renewal-home .home-mosaic-grid .home-mosaic-member .home-mosaic-caption strong{font-size:.78rem}
 }
 @media(prefers-reduced-motion:reduce){.renewal-home .home-mosaic-grid .home-mosaic-member .pop-member-art>img{transition:none}}
+
+
+/* Keep pagination geometry independent of the current members' intrinsic widths. */
+.renewal-home #home-featured.home-member-mosaic{display:grid;width:100%;min-width:0;max-width:100%;grid-template-columns:minmax(0,1fr);justify-content:stretch;justify-items:stretch;align-items:stretch}
+.renewal-home #home-featured .home-mosaic-grid{width:100%;min-width:0;max-width:100%;grid-template-columns:repeat(2,minmax(0,1fr));grid-template-rows:repeat(2,1fr);justify-content:stretch;justify-items:stretch;align-items:stretch}
+.renewal-home #home-featured .home-mosaic-grid .home-mosaic-member{width:100%;min-width:0;max-width:100%;box-sizing:border-box;justify-self:stretch}
+.renewal-home #home-featured .home-mosaic-caption{grid-template-rows:minmax(2.7em,auto) auto;min-height:86px}
+.renewal-home #home-featured .home-mosaic-caption strong{align-self:center}
+@media(max-width:760px){.renewal-home #home-featured .home-mosaic-caption{min-height:80px}}
