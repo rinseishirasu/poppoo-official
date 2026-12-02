@@ -1556,6 +1556,7 @@ async function eventImage(db,session,admin,url){
 }
 async function eventsPage(env,session,admin){
  const db=env.DB;
+ const counts=admin?(await db.prepare("SELECT state,COUNT(*) AS total FROM participation_events GROUP BY state").all()).results:[];
  const rows=(await (admin?db.prepare("SELECT id,account_id,member_id,json_remove(payload,'$.imageData') AS payload,state,note,revision,was_public,remove_requested,commit_sha FROM participation_events ORDER BY (state='pending') DESC,updated_at DESC LIMIT 200"):db.prepare("SELECT id,account_id,member_id,json_remove(payload,'$.imageData') AS payload,state,note,revision,was_public,remove_requested,commit_sha FROM participation_events WHERE account_id=? ORDER BY updated_at DESC LIMIT 100").bind(session.id)).all()).results;
  const cards=rows.map(row=>{
  const h=hInput("id",row.id)+hInput("revision",row.revision);
@@ -1568,7 +1569,7 @@ async function eventsPage(env,session,admin){
  }else if(!locked){actions='<details><summary>登録内容を編集</summary>'+eventForm(row)+'</details><form method="post" action="/events/withdraw">'+h+'<button>'+(row.was_public?"辞退・掲載取り消し申請":"登録を取り下げる")+'</button></form>';}
  return '<article>'+(admin?'<p>メンバーID：'+esc(row.member_id)+'</p>':"")+eventSummary(row,admin)+(row.remove_requested?'<p>掲載取り消し希望</p>':"")+actions+'</article>';
  }).join("");
- return page(admin?"adminEvents":"events","",200,(admin?adminBack:memberBack)+(admin?'<p>承認された公開申請のみ公式HPへ反映します。ガチ走りはNEWSも同一コミットで作成します。</p>':'<h2>新しい参加イベント</h2>'+eventForm(null))+'<h2>参加イベント一覧</h2>'+(cards||"<p>登録はありません。</p>"));
+ return page(admin?"adminEvents":"events","",200,(admin?adminBack:memberBack)+(admin?'<p>承認された公開申請のみ公式HPへ反映します。ガチ走りはNEWSも同一コミットで作成します。</p><p>'+counts.map(c=>esc(eventStates[c.state])+'：'+esc(c.total)+'件').join(' / ')+'</p>':'<h2>新しい参加イベント</h2>'+eventForm(null))+'<h2>参加イベント一覧</h2>'+(cards||"<p>登録はありません。</p>"));
 }
 async function saveEvent(env,session,f,path){
  const db=env.DB,id=f.get("id")||"",revision=f.get("revision")||"";
@@ -1643,11 +1644,11 @@ async function eventPublish(env,session,f,path){
  if(e.style==="serious"){
  item.newsId=newsId;const period=eventLocal(e.start).replace("T"," ")+" ～ "+eventLocal(e.end).replace("T"," ")+" JST";
  const body=member.name+"が「"+e.title+"」に参加します。\n\n開催期間："+period+(e.goal?"\n目標："+e.goal:"")+(e.message?"\n\n本人からのメッセージ\n"+e.message:"")+"\n\n皆さまの温かい応援をよろしくお願いいたします。";
- nextNews.push({id:newsId,published:true,date:oldNews?.date||jstDate(),category:"イベント参加",title:member.name+" イベント参加のお知らせ",summary:e.title,body});
+ nextNews.push({id:newsId,published:true,date:oldNews?.date||jstDate(),category:"イベント参加",memberIds:[row.member_id],title:member.name+" イベント参加のお知らせ",summary:e.title,body});
  }
  if(e.style==="serious"&&e.result&&Date.parse(e.end)<=Date.now()){
  item.resultNewsId=resultId;
- nextNews.push({id:resultId,published:true,date:oldResult?.date||jstDate(),category:"イベント結果",title:member.name+" イベント結果のお知らせ",summary:e.title+" / "+e.result,body:member.name+"が参加した「"+e.title+"」の結果をお知らせします。\n\n結果："+e.result+"\n\n応援いただいた皆さま、ありがとうございました。"});
+ nextNews.push({id:resultId,published:true,date:oldResult?.date||jstDate(),category:"イベント結果",memberIds:[row.member_id],title:member.name+" イベント結果のお知らせ",summary:e.title+" / "+e.result,body:member.name+"が参加した「"+e.title+"」の結果をお知らせします。\n\n結果："+e.result+"\n\n応援いただいた皆さま、ありがとうございました。"});
  }
  nextEvents.push(item);}
  if(allowedPath(oldPath)&&oldPath!==imagePath)imageEntries.push({path:oldPath,mode:"100644",type:"blob",sha:null});
@@ -1679,7 +1680,7 @@ async function handleRequest(request,env){
  try{
  if(request.method==="GET"&&path==="/health"){
  const tables=["accounts","sessions","activation_tokens","profile_requests","audit_log","login_limits","avatar_requests","member_activity","portal_notices","notice_reads","member_applications","publication_jobs","collab_publication_jobs","review_notifications","direct_messages","message_notifications","operations_tasks","administrator_authority","account_deletions","participation_events","event_notification_ids"];
- const triggers=["audit_account_create","audit_account_status","audit_password_change","audit_profile_submit","audit_profile_status","audit_notice_create","audit_notice_status","audit_application_create","audit_application_status","audit_publication_start","audit_publication_status","audit_collab_start","audit_collab_status","collab_finish_application","notify_profile_insert","notify_profile_submit","notify_avatar_insert","notify_avatar_replace","notify_application_insert","audit_direct_message","notify_direct_message","audit_task_create","audit_task_update","admin_authority_bootstrap","admin_last_system_status","admin_last_system_level","admin_last_system_delete","account_delete_execute","account_delete_audit","account_archive_no_update","account_archive_no_delete","account_deleted_no_reinsert","account_deletion_no_update","account_deletion_no_delete","audit_event_insert","audit_event_update","notify_event_insert","notify_event_update"];
+ const triggers=["audit_account_create","audit_account_status","audit_password_change","audit_profile_submit","audit_profile_status","audit_notice_create","audit_notice_status","audit_application_create","audit_application_status","audit_publication_start","audit_publication_status","audit_collab_start","audit_collab_status","collab_finish_application","notify_profile_insert","notify_profile_submit","notify_avatar_insert","notify_avatar_replace","notify_application_insert","audit_direct_message","notify_direct_message","audit_task_create","audit_task_update","admin_authority_bootstrap","admin_last_system_status","admin_last_system_level","admin_last_system_delete","account_delete_execute","account_delete_audit","account_archive_no_update","account_archive_no_delete","account_deleted_no_reinsert","account_deletion_no_update","account_deletion_no_delete","audit_event_insert","audit_event_update","notify_event_insert","notify_event_update","guard_event_account_status","guard_event_account_delete"];
  const found=(await db.prepare("SELECT name,type FROM sqlite_master WHERE type IN ('table','trigger','view')").all()).results;
  const schemaReady=found.some(x=>x.name==="account_deletion_candidates"&&x.type==="view")&&tables.every(t=>found.some(x=>x.name===t&&x.type==="table"))&&triggers.every(t=>found.some(x=>x.name===t&&x.type==="trigger"));
  return json({ok:schemaReady,stage:productionReady(env)?"production":"release-validation",authenticationEnabled:true,revision:"release-1.0-rc10-events2",schemaReady,passwordPepperConfigured:pepperReady(env),passwordKdfIterations:configuredIterations(env),passwordKdfConfigValid:kdfConfigValid(env),passwordKdfProductionReady:false,csrfPolicy:"stable-browser-token-v1",adminSessionMaxSeconds:ADMIN_SESSION_SECONDS,memberSessionMaxSeconds:MEMBER_SESSION_SECONDS,authIpLimitPer15Minutes:AUTH_IP_LIMIT,authEmailLimitPer15Minutes:AUTH_EMAIL_LIMIT,productionEnabled:schemaReady&&productionReady(env),memberModeEnabled:schemaReady&&memberModeEnabled(env),testModeEnabled:env.PORTAL_TEST_MODE==="true",maintenanceEnabled:env.PORTAL_MAINTENANCE==="true",reconciliationEnabled:reconciliationReady(env),publicationEnabled:publicationReady(env),discordEnabled:notificationEnabled(env),discordWebhookConfigured:discordWebhookValid(env.DISCORD_WEBHOOK_URL),directMessagesEnabled:schemaReady&&memberModeEnabled(env),activityReportEnabled:schemaReady,messageDiscordEnabled:schemaReady&&notificationEnabled(env),operationsTasksEnabled:schemaReady,memberDossierEnabled:schemaReady,adminDashboardEnabled:schemaReady,administratorManagementEnabled:schemaReady,memberEmailChangeEnabled:schemaReady&&productionReady(env),accountDeletionEnabled:schemaReady&&productionReady(env)},schemaReady?200:503);
@@ -1873,7 +1874,7 @@ async function handleRequest(request,env){
 export default {
  async fetch(request,env,ctx){
  const response=await handleRequest(request,env);
- if(ctx&&request.method==="POST"&&response.status===303&&["/profile/save","/avatars/upload","/activity/publish","/applications/submit","/schedule/collab","/messages/send"].includes(new URL(request.url).pathname)&&notificationEnabled(env)){
+ if(ctx&&request.method==="POST"&&response.status===303&&["/profile/save","/avatars/upload","/activity/publish","/applications/submit","/schedule/collab","/messages/send","/events/save","/events/withdraw"].includes(new URL(request.url).pathname)&&notificationEnabled(env)){
  ctx.waitUntil(deliverNotifications(env).catch(()=>{}));
  }
  return preserveCsrf(request,response);
