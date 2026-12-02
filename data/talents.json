@@ -330,11 +330,11 @@
       "広報担当"
     ],
     "affiliationAgency": "321.inc",
-    "iconImage": "assets/images/talents/rinsei_shirasu-icon-ed0c0153-e5f8-4721-8b67-ac9eba0cd814.png",
-    "avatarImage": "assets/images/talents/rinsei_shirasu-look-32e15673-d237-4115-9647-dab354eea95a.png",
+    "iconImage": "assets/images/talents/rinsei_shirasu-icon-1f7d8f6a-3156-4064-811d-6d30410f7077.png",
+    "avatarImage": "assets/images/talents/rinsei_shirasu-look-c8cfb5b8-0868-4445-b529-0ae80b73fa45.png",
     "avatarImages": [
-      "assets/images/talents/rinsei_shirasu-look-32e15673-d237-4115-9647-dab354eea95a.png",
-      "assets/images/talents/rinsei_shirasu-look-f6b06c00-05e5-48c0-8686-c7fa39403af5.png"
+      "assets/images/talents/rinsei_shirasu-look-c8cfb5b8-0868-4445-b529-0ae80b73fa45.png",
+      "assets/images/talents/rinsei_shirasu-look-8fc1734b-6f36-4d7e-8fb5-d399db0e09b1.png"
     ],
     "emoji": "",
     "catchphrase": "好きを語って、心をほどいて。",
@@ -405,13 +405,13 @@
     },
     "lookbook": [
       {
-        "src": "assets/images/talents/rinsei_shirasu-look-32e15673-d237-4115-9647-dab354eea95a.png",
-        "title": "通常衣装（凜生）",
+        "src": "assets/images/talents/rinsei_shirasu-look-c8cfb5b8-0868-4445-b529-0ae80b73fa45.png",
+        "title": "通常衣装(凜生)",
         "description": ""
       },
       {
-        "src": "assets/images/talents/rinsei_shirasu-look-f6b06c00-05e5-48c0-8686-c7fa39403af5.png",
-        "title": "通常衣装（凜音）",
+        "src": "assets/images/talents/rinsei_shirasu-look-8fc1734b-6f36-4d7e-8fb5-d399db0e09b1.png",
+        "title": "通常衣装(凜音)",
         "description": ""
       }
     ]
