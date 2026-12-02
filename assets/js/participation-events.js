@@ -52,5 +52,6 @@
  if(grid.childElementCount)wrap.append(grid);
  if(history.childElementCount){if(grid.childElementCount)wrap.append(node("h3",historyLabel[lang],"participation-history-title"));wrap.append(history);}
  root.append(wrap);root.hidden=false;
+ root.dispatchEvent(new Event("participation-events:ready"));
  }catch{/* Fail closed on missing public registry/event data. */}
 })();
