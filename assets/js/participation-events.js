@@ -12,6 +12,8 @@
  th:["กิจกรรมเด่น","กิจกรรมและผลงาน","กิจกรรมที่กำลังจัดและกำลังจะมาถึง","แข่งขันเต็มที่","เข้าร่วมปกติ","เข้าร่วมสบาย ๆ","สิ้นสุด","กำลังจะเข้าร่วม","กำลังเข้าร่วม","เป้าหมาย","ผลลัพธ์","ข่าวการเข้าร่วม","ข่าวผลลัพธ์","ตารางไลฟ์ในช่วงกิจกรรม (อาจไม่ใช่ไลฟ์กิจกรรม)","รายละเอียดกิจกรรม"]};
  const lang=typeof publicLanguage==="string"&&Object.hasOwn(dictionaries,publicLanguage)?publicLanguage:Object.hasOwn(dictionaries,params.get("lang"))?params.get("lang"):"ja";
  const t=dictionaries[lang],style={serious:t[3],normal:t[4],casual:t[5]};
+ const organizerLabels={ja:["アプリ内イベント","外部事務所主催","その他のイベント","主催","外部事務所の主催イベントです。ぽっぽーはメンバーの参加情報をご案内しています。"],en:["In-app event","External agency event","Other event","Organizer","Organized by an external agency; Poppoo is sharing member participation information."],ko:["앱 내 이벤트","외부 소속사 주최","기타 이벤트","주최","외부 소속사가 주최하는 이벤트이며, Poppoo는 멤버의 참가 정보를 안내합니다."],"zh-Hant":["應用程式內活動","外部事務所主辦","其他活動","主辦","此活動由外部事務所主辦，Poppoo 僅提供成員參加資訊。"],"zh-Hans":["应用内活动","外部事务所主办","其他活动","主办","此活动由外部事务所主办，Poppoo 仅提供成员参加信息。"],id:["Acara dalam aplikasi","Acara agensi eksternal","Acara lainnya","Penyelenggara","Acara diselenggarakan oleh agensi eksternal; Poppoo membagikan informasi partisipasi anggota."],th:["กิจกรรมในแอป","กิจกรรมของต้นสังกัดภายนอก","กิจกรรมอื่น ๆ","ผู้จัด","กิจกรรมจัดโดยต้นสังกัดภายนอก Poppoo เพียงแจ้งข้อมูลการเข้าร่วมของสมาชิก"]};
+ const ol=organizerLabels[lang],kinds={app:ol[0],agency:ol[1],other:ol[2]};
  const get=async p=>{const r=await fetch(p,{cache:"no-cache"});if(!r.ok)throw Error("dataset unavailable");const v=await r.json();if(!Array.isArray(v))throw Error("invalid dataset");return v;};
  const node=(tag,text,cls)=>{const e=document.createElement(tag);if(text)e.textContent=text;if(cls)e.className=cls;return e;};
  const localLink=(path,key,val)=>{const p=new URLSearchParams();if(key)p.set(key,val);if(lang!=="ja")p.set("lang",lang);return path+(p.size?"?"+p.toString():"");};
@@ -33,6 +35,9 @@
  const card=node("article","","participation-card"),ended=Date.parse(e.end)<=now,status=ended?t[6]:Date.parse(e.start)>now?t[7]:t[8];
  if(typeof e.image==="string"&&/^[a-f0-9-]{36}$/.test(e.id)&&["png","jpg","webp"].some(ext=>e.image==="assets/images/events/"+e.id+"."+ext)){const img=node("img","","participation-image");img.src=e.image;img.alt=e.title;img.loading="lazy";img.addEventListener("error",()=>img.remove());card.append(img);}
  card.append(node("p",status+" ｜ "+style[e.style],"participation-status"),node("h3",e.title),node("p",fmt.format(new Date(e.start))+" ～ "+fmt.format(new Date(e.end))+" JST","participation-date"));
+ if(Object.hasOwn(kinds,e.kind))card.append(node("p",kinds[e.kind],"participation-kind"));
+ if(typeof e.organizer==="string"&&e.organizer.trim())card.append(node("p",ol[3]+"： "+e.organizer));
+ if(e.kind==="agency")card.append(node("p",ol[4],"participation-date"));
  const m=registry.get(e.memberId),a=node("a",m.name);a.href=localLink("talent.html","id",m.id);card.append(a);
  if(e.goal)card.append(node("p",t[9]+"： "+e.goal));if(e.message)card.append(node("p",e.message));
  if(e.result&&ended)card.append(node("p",t[10]+"： "+e.result));
