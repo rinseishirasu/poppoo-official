@@ -15,10 +15,13 @@ END;
 CREATE TRIGGER IF NOT EXISTS audit_event_update AFTER UPDATE OF revision ON participation_events WHEN OLD.revision<>NEW.revision BEGIN
  INSERT INTO audit_log(id,actor_id,action,target_id) VALUES(lower(hex(randomblob(16))),NEW.actor_id,'event.'||NEW.state,NEW.id);
 END;
--- Reuse existing durable generic request notification queue; only public member ID is sent.
+-- Reuse durable review outbox, tagging event notifications separately without rebuilding existing queue.
+CREATE TABLE IF NOT EXISTS event_notification_ids (id TEXT PRIMARY KEY);
 CREATE TRIGGER IF NOT EXISTS notify_event_insert AFTER INSERT ON participation_events WHEN NEW.state='pending' AND json_extract(NEW.payload,'$.style')='serious' BEGIN
+ INSERT INTO event_notification_ids(id) VALUES(NEW.id);
  INSERT INTO review_notifications(id,kind,member_id) VALUES(NEW.id,'other',NEW.member_id);
 END;
 CREATE TRIGGER IF NOT EXISTS notify_event_update AFTER UPDATE OF revision ON participation_events WHEN NEW.state='pending' AND NEW.actor_id=NEW.account_id AND json_extract(NEW.payload,'$.style')='serious' BEGIN
- INSERT INTO review_notifications(id,kind,member_id) VALUES(lower(hex(randomblob(16))),'other',NEW.member_id);
+ INSERT INTO event_notification_ids(id) VALUES(NEW.id||'-'||NEW.revision);
+ INSERT INTO review_notifications(id,kind,member_id) VALUES(NEW.id||'-'||NEW.revision,'other',NEW.member_id);
 END;
