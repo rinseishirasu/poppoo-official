@@ -26,13 +26,16 @@
  const registry=new Map(members.filter(m=>m.published===true).map(m=>[m.id,m]));
  const now=Date.now();
  const valid=events.filter(e=>e.published===true&&registry.has(e.memberId)&&typeof e.title==="string"&&Object.hasOwn(style,e.style)&&Number.isFinite(Date.parse(e.start))&&Number.isFinite(Date.parse(e.end))&&Date.parse(e.start)<Date.parse(e.end)&&!e.cancelled);
- const rows=valid.filter(e=>home?e.style==="serious"&&Date.parse(e.end)>now:schedule?Date.parse(e.end)>now:e.memberId===id).sort((a,b)=>{const rank=e=>Date.parse(e.end)<=now?2:Date.parse(e.start)>now?1:0;return rank(a)-rank(b)||Date.parse(a.start)-Date.parse(b.start);}).slice(0,home?6:50);
+ const rank=e=>Date.parse(e.end)<=now?6:(e.style==="serious"?0:e.style==="normal"?2:4)+(Date.parse(e.start)>now?1:0);
+ const rows=valid.filter(e=>home?e.style==="serious"&&Date.parse(e.end)>now:schedule?Date.parse(e.end)>now:e.memberId===id).sort((a,b)=>rank(a)-rank(b)||(rank(a)===6?Date.parse(b.end)-Date.parse(a.end):Date.parse(a.start)-Date.parse(b.start))).slice(0,home?6:50);
  if(!rows.length)return;
- const wrap=node("div","","container"),heading=node("div","","pop-heading");heading.append(node("h2",home?t[0]:schedule?t[2]:t[1]));wrap.append(heading);
- const grid=node("div","","participation-grid");
+ const wrap=node("div","",scope==="member"?"participation-profile-inner":"container"),heading=node("div","","pop-heading");heading.append(node("h2",home?t[0]:schedule?t[2]:t[1]));wrap.append(heading);
+ const grid=node("div","","participation-grid"),history=node("div","","participation-grid");
+ const historyLabel={ja:"終了済みイベント・活動実績",en:"Past events & results",ko:"종료된 이벤트 및 결과","zh-Hant":"已結束活動與成果","zh-Hans":"已结束活动与成果",id:"Acara selesai & hasil",th:"กิจกรรมที่ผ่านมาและผลลัพธ์"};
  const fmt=new Intl.DateTimeFormat(lang==="ja"?"ja-JP":lang,{timeZone:"Asia/Tokyo",year:"numeric",month:"numeric",day:"numeric",hour:"2-digit",minute:"2-digit",hourCycle:"h23"});
  for(const e of rows){
  const card=node("article","","participation-card"),ended=Date.parse(e.end)<=now,status=ended?t[6]:Date.parse(e.start)>now?t[7]:t[8];
+ card.dataset.status=ended?"ended":Date.parse(e.start)>now?"upcoming":"live";card.dataset.style=e.style;
  if(typeof e.image==="string"&&/^[a-f0-9-]{36}$/.test(e.id)&&["png","jpg","webp"].some(ext=>e.image==="assets/images/events/"+e.id+"."+ext)){const img=node("img","","participation-image");img.src=e.image;img.alt=e.title;img.loading="lazy";img.addEventListener("error",()=>img.remove());card.append(img);}
  card.append(node("p",status+" ｜ "+style[e.style],"participation-status"),node("h3",e.title),node("p",fmt.format(new Date(e.start))+" ～ "+fmt.format(new Date(e.end))+" JST","participation-date"));
  if(Object.hasOwn(kinds,e.kind))card.append(node("p",kinds[e.kind],"participation-kind"));
@@ -45,7 +48,9 @@
  const url=safeHttps(e.url);if(url){const link=node("a",t[14]+" ↗");link.href=url;link.rel="noopener noreferrer";link.target="_blank";card.append(link);}
  const related=streams.filter(s=>scheduleMatches(s,e)&&Date.parse(s.date+"T"+s.time+":00+09:00")>=now).sort((a,b)=>(a.date+a.time).localeCompare(b.date+b.time)).slice(0,5);
  if(related.length){const detail=node("details","","participation-streams"),summary=node("summary",t[13]+" ("+related.length+")"),list=node("ul");for(const s of related){const li=node("li",fmt.format(new Date(s.date+"T"+s.time+":00+09:00"))+" "+s.title);list.append(li);}detail.append(summary,list);card.append(detail);}
- grid.append(card);}
- wrap.append(grid);root.append(wrap);root.hidden=false;
+ (ended?history:grid).append(card);}
+ if(grid.childElementCount)wrap.append(grid);
+ if(history.childElementCount){if(grid.childElementCount)wrap.append(node("h3",historyLabel[lang],"participation-history-title"));wrap.append(history);}
+ root.append(wrap);root.hidden=false;
  }catch{/* Fail closed on missing public registry/event data. */}
 })();
