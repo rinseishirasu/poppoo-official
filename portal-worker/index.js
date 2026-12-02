@@ -492,13 +492,13 @@ async function notificationDashboard(db){
  }catch{return '<p>未審査件数を取得できません。</p><p><a href="/admin/notifications">Discord通知履歴</a></p>';}
 }
 async function notificationPage(env){
- const rows=(await env.DB.prepare("SELECT id,kind,member_id,state,attempts,last_result,created_at,updated_at,claimed_at FROM review_notifications UNION ALL SELECT id,'message' AS kind,member_id,state,attempts,last_result,created_at,updated_at,claimed_at FROM message_notifications ORDER BY created_at DESC,id DESC LIMIT 100").all()).results;
+ const rows=(await env.DB.prepare("SELECT id,CASE WHEN EXISTS(SELECT 1 FROM event_notification_ids e WHERE e.id=review_notifications.id) THEN 'event' ELSE kind END AS kind,member_id,state,attempts,last_result,created_at,updated_at,claimed_at FROM review_notifications UNION ALL SELECT id,'message' AS kind,member_id,state,attempts,last_result,created_at,updated_at,claimed_at FROM message_notifications ORDER BY created_at DESC,id DESC LIMIT 100").all()).results;
  const labels={pending:"送信待ち",sending:"送信中",sent:"送信済み",failed:"送信失敗",uncertain:"送信結果不明"};
  const active=notificationEnabled(env);
  return page("notificationLog","",200,adminBack+'<p class="portal-notice">'+(active?"Discord通知：有効":"Discord通知：停止中または未設定")+'</p><p>申請本文・メッセージ本文・画像・メールアドレスは通知しません。送信結果不明の場合は、Discordを確認してから再送してください。</p>'+rows.map(r=>'<article><strong>'+esc(notificationLabels[r.kind]||r.kind)+' / '+esc(labels[r.state]||r.state)+'</strong><p>'+esc(r.member_id)+' / 試行 '+esc(r.attempts)+' 回</p><small>'+esc(displayJst(r.created_at))+' / '+esc(r.last_result)+'</small>'+(active&&(["pending","failed","uncertain"].includes(r.state)||r.state==="sending"&&r.claimed_at<now()-120)?'<form method="post" action="/admin/notification-retry">'+hInput("id",r.id)+hInput("queue",r.kind==="message"?"message":"review")+'<label><input type="checkbox" name="confirm" value="yes" required>Discordの受信状況を確認しました</label><button>送信・再送</button></form>':"")+'</article>').join("")+(rows.length?"":"<p>通知履歴はありません。</p>"));
 }
 async function retryNotification(env,session,form){
- const id=form.get("id"),queue=form.get("queue")||"review";if(!["review","message"].includes(queue)||!notificationEnabled(env)||!safeId(id)||form.get("confirm")!=="yes")return json({error:"Retry unavailable"},403);
+ const id=form.get("id"),queue=form.get("queue")||"review";if(!["review","message"].includes(queue)||!notificationEnabled(env)||!(safeId(id)||queue==="review"&&/^[a-f0-9-]{36}-[1-9][0-9]{0,8}$/.test(id)&&safeId(id.slice(0,36)))||form.get("confirm")!=="yes")return json({error:"Retry unavailable"},403);
  const result=await env.DB.prepare("UPDATE "+(queue==="message"?"message_notifications":"review_notifications")+" SET state='pending',last_result='',claim_id=NULL,claimed_at=NULL,updated_at=CURRENT_TIMESTAMP WHERE id=? AND (state IN ('pending','failed','uncertain') OR (state='sending' AND claimed_at<?)) AND EXISTS(SELECT 1 FROM accounts WHERE id=? AND role='admin' AND status='active') RETURNING 1 AS affected").bind(id,now()-120,session.id).all();
  if(!oneAffected(result))return json({error:"Notification unavailable"},409);
  try{await deliverNotifications(env,id,queue)}catch{}
@@ -1327,7 +1327,7 @@ async function githubConnectionDiagnostic(env){
  const anonymous=await probe("anonymous-read",githubBaseHeaders(),false);
  const authenticated=format?await probe("authenticated-read",githubHeaders(env),false):{ok:false,githubReason:configured?"token-format":"token-missing"};
  const noStore=authenticated.ok?await probe("authenticated-no-store",githubHeaders(env),true):{ok:false,githubReason:"skipped"};
- return json({revision:"release-1.0-rc10-events1",tokenConfigured:configured,tokenFormatValid:format,anonymous,authenticated,noStore});
+ return json({revision:"release-1.0-rc10-events2",tokenConfigured:configured,tokenFormatValid:format,anonymous,authenticated,noStore});
 }
 async function reviewRegistry(env){
  const configured=publicationReady(env);
@@ -1536,15 +1536,27 @@ function eventPayload(f){
 function eventForm(row){
  const e=row?JSON.parse(row.payload):{},opts=(name,map)=>'<label>'+esc(name==="style"?"参加スタイル":"イベント種別")+'<select name="'+name+'">'+Object.entries(map).map(([k,v])=>'<option value="'+k+'"'+(e[name]===k?' selected':'')+'>'+esc(v)+'</option>').join("")+'</select></label>';
  const field=(name,label,max)=>'<label>'+esc(label)+'<input name="'+name+'" maxlength="'+max+'" value="'+esc(e[name]||"")+'"></label>';
- return '<form method="post" action="/events/save">'+(row?hInput("id",row.id)+hInput("revision",row.revision):"")+inputField("title","イベント名",150,e.title||"")+opts("kind",eventKinds)+opts("style",eventStyles)+["start","end"].map(k=>'<label>'+(k==="start"?"開始日時":"終了日時")+'（日本時間）<input type="datetime-local" name="'+k+'" value="'+(e[k]?esc(eventLocal(e[k])):"")+'" required></label>').join("")+field("goal","目標",200)+field("url","イベント詳細URL（HTTPS）",500)+textField("message","意気込み",1000,e.message||"")+field("result","結果（終了後のみ）",300)+'<label>公開設定<select name="visibility"><option value="public"'+(row?.state!=="private"?' selected':'')+'>公式HP掲載を申請</option><option value="private"'+(row?.state==="private"?' selected':'')+'>運営のみ</option></select></label><p>公開申請には運営承認が必要です。公開済みイベントの編集は、承認まで以前の内容が表示されます。</p><button>登録・保存</button></form>';
+ return '<form method="post" action="/events/save" enctype="multipart/form-data">'+(row?hInput("id",row.id)+hInput("revision",row.revision):"")+inputField("title","イベント名",150,e.title||"")+opts("kind",eventKinds)+opts("style",eventStyles)+["start","end"].map(k=>'<label>'+(k==="start"?"開始日時":"終了日時")+'（日本時間）<input type="datetime-local" name="'+k+'" value="'+(e[k]?esc(eventLocal(e[k])):"")+'" required></label>').join("")+field("goal","目標",200)+field("url","イベント詳細URL（HTTPS）",500)+textField("message","意気込み",1000,e.message||"")+field("result","結果（終了後のみ）",300)+'<label>告知画像（任意、PNG・JPEG・WebP、512KiB以下）<input type="file" name="image" accept="image/png,image/jpeg,image/webp"></label>'+(e.imageMime?'<label><input type="checkbox" name="removeImage" value="yes">登録画像を削除する</label>':"")+'<p>掲載許諾を得た画像のみ登録してください。画像は承認まで非公開です。</p>'+'<label>公開設定<select name="visibility"><option value="public"'+(row?.state!=="private"?' selected':'')+'>公式HP掲載を申請</option><option value="private"'+(row?.state==="private"?' selected':'')+'>運営のみ</option></select></label><p>公開申請には運営承認が必要です。公開済みイベントの編集は、承認まで以前の内容が表示されます。</p><button>登録・保存</button></form>';
 }
-function eventSummary(row){
+function eventSummary(row,admin){
  const e=JSON.parse(row.payload);
- return '<h3>'+esc(e.title)+'</h3><p>'+esc(eventStyles[e.style])+' / '+esc(eventKinds[e.kind])+' / '+esc(eventStates[row.state])+'</p><p>'+esc(eventLocal(e.start))+' ～ '+esc(eventLocal(e.end))+' JST</p><p>目標：'+esc(e.goal)+'</p><p>'+esc(e.message)+'</p>'+(e.url?'<p>URL：'+esc(e.url)+'</p>':"")+(e.result?'<p>結果：'+esc(e.result)+'</p>':"")+(row.note?'<p>運営コメント：'+esc(row.note)+'</p>':"");
+ return '<h3>'+esc(e.title)+'</h3><p>'+esc(eventStyles[e.style])+' / '+esc(eventKinds[e.kind])+' / '+esc(eventStates[row.state])+'</p><p>'+esc(eventLocal(e.start))+' ～ '+esc(eventLocal(e.end))+' JST</p><p>目標：'+esc(e.goal)+'</p><p>'+esc(e.message)+'</p>'+(e.url?'<p>URL：'+esc(e.url)+'</p>':"")+(e.result?'<p>結果：'+esc(e.result)+'</p>':"")+(row.note?'<p>運営コメント：'+esc(row.note)+'</p>':"")+(e.imageMime?'<p><img alt="登録された告知画像" width="320" src="'+(admin?'/admin':'')+'/events/image?id='+esc(row.id)+'&amp;revision='+esc(row.revision)+'"></p>':"");
+}
+async function eventImage(db,session,admin,url){
+ const id=url.searchParams.get("id"),revision=url.searchParams.get("revision");
+ if(!safeId(id)||!/^\d+$/.test(revision||""))return json({error:"Not found"},404);
+ const stmt=db.prepare("SELECT payload FROM participation_events WHERE id=? AND revision=?"+(admin?"":" AND account_id=?"));
+ const row=await (admin?stmt.bind(id,Number(revision)):stmt.bind(id,Number(revision),session.id)).first();
+ if(!row)return json({error:"Not found"},404);
+ const e=JSON.parse(row.payload);
+ if(!e.imageData||!["image/png","image/jpeg","image/webp"].includes(e.imageMime))return json({error:"Not found"},404);
+ const bytes=Uint8Array.from(atob(e.imageData),c=>c.charCodeAt(0));
+ if(imageMime(bytes)!==e.imageMime)return json({error:"Not found"},404);
+ return new Response(bytes,{headers:{"Content-Type":e.imageMime,"Cache-Control":"private, no-store","X-Content-Type-Options":"nosniff","Content-Security-Policy":"default-src 'none'","Cross-Origin-Resource-Policy":"same-origin"}});
 }
 async function eventsPage(env,session,admin){
  const db=env.DB;
- const rows=(await (admin?db.prepare("SELECT * FROM participation_events ORDER BY (state='pending') DESC,updated_at DESC LIMIT 200"):db.prepare("SELECT * FROM participation_events WHERE account_id=? ORDER BY updated_at DESC LIMIT 100").bind(session.id)).all()).results;
+ const rows=(await (admin?db.prepare("SELECT id,account_id,member_id,json_remove(payload,'$.imageData') AS payload,state,note,revision,was_public,remove_requested,commit_sha FROM participation_events ORDER BY (state='pending') DESC,updated_at DESC LIMIT 200"):db.prepare("SELECT id,account_id,member_id,json_remove(payload,'$.imageData') AS payload,state,note,revision,was_public,remove_requested,commit_sha FROM participation_events WHERE account_id=? ORDER BY updated_at DESC LIMIT 100").bind(session.id)).all()).results;
  const cards=rows.map(row=>{
  const h=hInput("id",row.id)+hInput("revision",row.revision);
  const locked=["publishing","cancelled"].includes(row.state);
@@ -1554,7 +1566,7 @@ async function eventsPage(env,session,admin){
  if(row.state==="publishing"&&row.commit_sha)actions='<form method="post" action="/admin/events/reconcile">'+h+'<button>公開結果を照合</button></form>';
  if(!locked&&row.was_public)actions+='<form method="post" action="/admin/events/remove">'+h+'<label><input type="checkbox" name="confirm" value="yes" required> 公開イベント・関連NEWSを取り下げる</label><button>掲載取り消し</button></form>';
  }else if(!locked){actions='<details><summary>登録内容を編集</summary>'+eventForm(row)+'</details><form method="post" action="/events/withdraw">'+h+'<button>'+(row.was_public?"辞退・掲載取り消し申請":"登録を取り下げる")+'</button></form>';}
- return '<article>'+(admin?'<p>メンバーID：'+esc(row.member_id)+'</p>':"")+eventSummary(row)+(row.remove_requested?'<p>掲載取り消し希望</p>':"")+actions+'</article>';
+ return '<article>'+(admin?'<p>メンバーID：'+esc(row.member_id)+'</p>':"")+eventSummary(row,admin)+(row.remove_requested?'<p>掲載取り消し希望</p>':"")+actions+'</article>';
  }).join("");
  return page(admin?"adminEvents":"events","",200,(admin?adminBack:memberBack)+(admin?'<p>承認された公開申請のみ公式HPへ反映します。ガチ走りはNEWSも同一コミットで作成します。</p>':'<h2>新しい参加イベント</h2>'+eventForm(null))+'<h2>参加イベント一覧</h2>'+(cards||"<p>登録はありません。</p>"));
 }
@@ -1568,6 +1580,19 @@ async function saveEvent(env,session,f,path){
  }else{
  const e=eventPayload(f),visibility=f.get("visibility");if(!e||!["public","private"].includes(visibility))return json({error:"Invalid event fields"},400);
  const state=visibility==="public"?"pending":"private";
+ const file=f.get("image"),removeImage=f.get("removeImage")==="yes";
+ if(file&&typeof file.arrayBuffer!=="function")return json({error:"Invalid image"},400);
+ if(file?.size){
+ if(removeImage||file.size>524288)return json({error:"Invalid image or size"},400);
+ const bytes=new Uint8Array(await file.arrayBuffer()),mime=imageMime(bytes);
+ if(!mime||mime!==file.type)return json({error:"Unsupported image structure, metadata or dimensions"},400);
+ e.imageData=bytesBase64(bytes);e.imageMime=mime;
+ }else if(id&&!removeImage){
+ const old=await db.prepare("SELECT payload FROM participation_events WHERE id=? AND account_id=? AND revision=?").bind(id,session.id,Number(revision)).first();
+ if(!old)return json({error:"Event changed"},409);
+ const previous=JSON.parse(old.payload);
+ if(previous.imageMime&&previous.imageData){e.imageMime=previous.imageMime;e.imageData=previous.imageData;}
+ }
  if(id)q=db.prepare("UPDATE participation_events SET payload=?,state=CASE WHEN was_public=1 THEN 'pending' ELSE ? END,remove_requested=CASE WHEN was_public=1 AND ?='private' THEN 1 ELSE 0 END,revision=revision+1,note='',actor_id=?,updated_at=CURRENT_TIMESTAMP WHERE id=? AND account_id=? AND revision=? AND state NOT IN ('publishing','cancelled') AND EXISTS(SELECT 1 FROM accounts WHERE id=? AND role='member' AND status='active') RETURNING 1 AS affected").bind(JSON.stringify(e),state,state,session.id,id,session.id,Number(revision),session.id);
  else q=db.prepare("INSERT INTO participation_events(id,account_id,member_id,payload,state,actor_id) SELECT ?,id,member_id,?,?,id FROM accounts WHERE id=? AND role='member' AND status='active' AND (SELECT COUNT(*) FROM participation_events WHERE account_id=? AND state<>'cancelled')<100 RETURNING 1 AS affected").bind(crypto.randomUUID(),JSON.stringify(e),state,session.id,session.id);
  }
@@ -1602,17 +1627,32 @@ async function eventPublish(env,session,f,path){
  if(!remove&&!member)throw Error("Member not public");
  const active=await db.prepare("SELECT id FROM accounts WHERE id=? AND role='member' AND status='active' AND member_id=?").bind(row.account_id,row.member_id).first();
  if(!remove&&!active)throw Error("Member inactive");
- const newsId="event-"+id,oldNews=news.data.find(n=>n.id===newsId),nextEvents=events.data.filter(x=>x.id!==id),nextNews=news.data.filter(n=>n.id!==newsId);
+ const newsId="event-"+id,resultId="event-result-"+id,oldNews=news.data.find(n=>n.id===newsId),oldResult=news.data.find(n=>n.id===resultId),oldEvent=events.data.find(x=>x.id===id),nextEvents=events.data.filter(x=>x.id!==id),nextNews=news.data.filter(n=>n.id!==newsId&&n.id!==resultId),imageEntries=[];
+ const oldPath=oldEvent?.image;
+ const allowedPath=p=>typeof p==="string"&&["png","jpg","webp"].some(ext=>p==="assets/images/events/"+id+"."+ext);
+ let imagePath="";
  if(!remove){
- const item={id,memberId:row.member_id,published:true,...e};
+ const {imageData,imageMime:storedMime,...publicFields}=e;
+ const item={id,memberId:row.member_id,published:true,...publicFields};
+ if(imageData){
+ const bytes=Uint8Array.from(atob(imageData),c=>c.charCodeAt(0)),mime=imageMime(bytes),ext={"image/png":"png","image/jpeg":"jpg","image/webp":"webp"}[mime];
+ if(!ext||mime!==storedMime)throw Error("Invalid event image");
+ imagePath="assets/images/events/"+id+"."+ext;item.image=imagePath;
+ imageEntries.push({path:imagePath,mode:"100644",type:"blob",sha:await gitBlob(env,imageData)});
+ }
  if(e.style==="serious"){
  item.newsId=newsId;const period=eventLocal(e.start).replace("T"," ")+" ～ "+eventLocal(e.end).replace("T"," ")+" JST";
- const body=member.name+"が「"+e.title+"」に参加します。\n\n開催期間："+period+(e.goal?"\n目標："+e.goal:"")+(e.message?"\n\n本人からのメッセージ\n"+e.message:"")+(e.result?"\n\n結果："+e.result:"")+"\n\n皆さまの温かい応援をよろしくお願いいたします。";
+ const body=member.name+"が「"+e.title+"」に参加します。\n\n開催期間："+period+(e.goal?"\n目標："+e.goal:"")+(e.message?"\n\n本人からのメッセージ\n"+e.message:"")+"\n\n皆さまの温かい応援をよろしくお願いいたします。";
  nextNews.push({id:newsId,published:true,date:oldNews?.date||jstDate(),category:"イベント参加",title:member.name+" イベント参加のお知らせ",summary:e.title,body});
  }
+ if(e.style==="serious"&&e.result&&Date.parse(e.end)<=Date.now()){
+ item.resultNewsId=resultId;
+ nextNews.push({id:resultId,published:true,date:oldResult?.date||jstDate(),category:"イベント結果",title:member.name+" イベント結果のお知らせ",summary:e.title+" / "+e.result,body:member.name+"が参加した「"+e.title+"」の結果をお知らせします。\n\n結果："+e.result+"\n\n応援いただいた皆さま、ありがとうございました。"});
+ }
  nextEvents.push(item);}
+ if(allowedPath(oldPath)&&oldPath!==imagePath)imageEntries.push({path:oldPath,mode:"100644",type:"blob",sha:null});
  const blobs=await Promise.all([nextEvents,nextNews].map(v=>gitBlob(env,encodeGitHubJson(v))));
- const tree=await gitCall(env,"/git/trees","POST",{base_tree:head.tree,tree:["events","news"].map((k,i)=>({path:"data/"+k+".json",mode:"100644",type:"blob",sha:blobs[i]}))});
+ const tree=await gitCall(env,"/git/trees","POST",{base_tree:head.tree,tree:[...["events","news"].map((k,i)=>({path:"data/"+k+".json",mode:"100644",type:"blob",sha:blobs[i]})),...imageEntries]});
  if(!shaValid(tree.sha))throw Error("Invalid tree");
  const commit=await gitCall(env,"/git/commits","POST",{message:"Publish approved participation event",tree:tree.sha,parents:[head.sha]});
  if(!shaValid(commit.sha))throw Error("Invalid commit");
@@ -1642,10 +1682,10 @@ async function handleRequest(request,env){
  const triggers=["audit_account_create","audit_account_status","audit_password_change","audit_profile_submit","audit_profile_status","audit_notice_create","audit_notice_status","audit_application_create","audit_application_status","audit_publication_start","audit_publication_status","audit_collab_start","audit_collab_status","collab_finish_application","notify_profile_insert","notify_profile_submit","notify_avatar_insert","notify_avatar_replace","notify_application_insert","audit_direct_message","notify_direct_message","audit_task_create","audit_task_update","admin_authority_bootstrap","admin_last_system_status","admin_last_system_level","admin_last_system_delete","account_delete_execute","account_delete_audit","account_archive_no_update","account_archive_no_delete","account_deleted_no_reinsert","account_deletion_no_update","account_deletion_no_delete","audit_event_insert","audit_event_update","notify_event_insert","notify_event_update"];
  const found=(await db.prepare("SELECT name,type FROM sqlite_master WHERE type IN ('table','trigger','view')").all()).results;
  const schemaReady=found.some(x=>x.name==="account_deletion_candidates"&&x.type==="view")&&tables.every(t=>found.some(x=>x.name===t&&x.type==="table"))&&triggers.every(t=>found.some(x=>x.name===t&&x.type==="trigger"));
- return json({ok:schemaReady,stage:productionReady(env)?"production":"release-validation",authenticationEnabled:true,revision:"release-1.0-rc10-events1",schemaReady,passwordPepperConfigured:pepperReady(env),passwordKdfIterations:configuredIterations(env),passwordKdfConfigValid:kdfConfigValid(env),passwordKdfProductionReady:false,csrfPolicy:"stable-browser-token-v1",adminSessionMaxSeconds:ADMIN_SESSION_SECONDS,memberSessionMaxSeconds:MEMBER_SESSION_SECONDS,authIpLimitPer15Minutes:AUTH_IP_LIMIT,authEmailLimitPer15Minutes:AUTH_EMAIL_LIMIT,productionEnabled:schemaReady&&productionReady(env),memberModeEnabled:schemaReady&&memberModeEnabled(env),testModeEnabled:env.PORTAL_TEST_MODE==="true",maintenanceEnabled:env.PORTAL_MAINTENANCE==="true",reconciliationEnabled:reconciliationReady(env),publicationEnabled:publicationReady(env),discordEnabled:notificationEnabled(env),discordWebhookConfigured:discordWebhookValid(env.DISCORD_WEBHOOK_URL),directMessagesEnabled:schemaReady&&memberModeEnabled(env),activityReportEnabled:schemaReady,messageDiscordEnabled:schemaReady&&notificationEnabled(env),operationsTasksEnabled:schemaReady,memberDossierEnabled:schemaReady,adminDashboardEnabled:schemaReady,administratorManagementEnabled:schemaReady,memberEmailChangeEnabled:schemaReady&&productionReady(env),accountDeletionEnabled:schemaReady&&productionReady(env)},schemaReady?200:503);
+ return json({ok:schemaReady,stage:productionReady(env)?"production":"release-validation",authenticationEnabled:true,revision:"release-1.0-rc10-events2",schemaReady,passwordPepperConfigured:pepperReady(env),passwordKdfIterations:configuredIterations(env),passwordKdfConfigValid:kdfConfigValid(env),passwordKdfProductionReady:false,csrfPolicy:"stable-browser-token-v1",adminSessionMaxSeconds:ADMIN_SESSION_SECONDS,memberSessionMaxSeconds:MEMBER_SESSION_SECONDS,authIpLimitPer15Minutes:AUTH_IP_LIMIT,authEmailLimitPer15Minutes:AUTH_EMAIL_LIMIT,productionEnabled:schemaReady&&productionReady(env),memberModeEnabled:schemaReady&&memberModeEnabled(env),testModeEnabled:env.PORTAL_TEST_MODE==="true",maintenanceEnabled:env.PORTAL_MAINTENANCE==="true",reconciliationEnabled:reconciliationReady(env),publicationEnabled:publicationReady(env),discordEnabled:notificationEnabled(env),discordWebhookConfigured:discordWebhookValid(env.DISCORD_WEBHOOK_URL),directMessagesEnabled:schemaReady&&memberModeEnabled(env),activityReportEnabled:schemaReady,messageDiscordEnabled:schemaReady&&notificationEnabled(env),operationsTasksEnabled:schemaReady,memberDossierEnabled:schemaReady,adminDashboardEnabled:schemaReady,administratorManagementEnabled:schemaReady,memberEmailChangeEnabled:schemaReady&&productionReady(env),accountDeletionEnabled:schemaReady&&productionReady(env)},schemaReady?200:503);
  }
  if(env.PORTAL_MAINTENANCE==="true"&&!(request.method==="GET"&&["/","/admin","/admin/accounts","/admin/reviews","/admin/operations","/admin/audit","/account","/admin/events"].includes(path))&&!(request.method==="POST"&&["/login","/logout","/admin/reconcile","/admin/collab-reconcile","/admin/events/reconcile"].includes(path)))return json({error:"Maintenance mode"},503);
- if(request.method==="GET"&&["/events","/admin/events"].includes(path)){const session=await readSession(db,cookie(request)),admin=path.startsWith("/admin/");if(!session||session.role!==(admin?"admin":"member")||(!admin&&!memberModeEnabled(env)))return json({error:"Forbidden"},403);return await eventsPage(env,session,admin);}
+ if(request.method==="GET"&&["/events","/admin/events","/events/image","/admin/events/image"].includes(path)){const session=await readSession(db,cookie(request)),admin=path.startsWith("/admin/");if(!session||session.role!==(admin?"admin":"member")||(!admin&&!memberModeEnabled(env)))return json({error:"Forbidden"},403);return path.endsWith("/image")?await eventImage(db,session,admin,url):await eventsPage(env,session,admin);}
  if(request.method==="GET"&&path==="/account"){const session=await readSession(db,cookie(request));if(!session)return redirect("/");if(session.role!=="admin"&&(!memberModeEnabled(env)||env.PORTAL_MAINTENANCE==="true"))return json({error:"Forbidden"},403);return await accountPage(env,session);}
  if(request.method==="GET"&&["/messages","/admin/messages","/admin/activity-report","/messages/updates","/admin/messages/updates","/admin/tasks","/admin/dossier"].includes(path)){
  const session=await readSession(db,cookie(request));const admin=path.startsWith("/admin/");if(!session||session.role!==(admin?"admin":"member")||(!admin&&!memberModeEnabled(env)))return json({error:"Forbidden"},403);
@@ -1690,7 +1730,7 @@ async function handleRequest(request,env){
  const ip=request.headers.get("CF-Connecting-IP")||"unknown";
  if(["/login","/activate","/setup","/account/password"].includes(path)&&!await limit(db,"auth-ip:"+ip,AUTH_IP_LIMIT))return page(path==="/setup"?"setup":"login","試行回数の上限です。15分後にお試しください。",429);
  if(!["/login","/activate","/setup","/account/password","/logout"].includes(path)&&!await limit(db,"mutation-ip:"+ip,120))return json({error:"Too many requests"},429);
- const upload=path==="/avatars/upload",contentType=request.headers.get("Content-Type")||"";
+ const upload=path==="/avatars/upload"||path==="/events/save"&&(request.headers.get("Content-Type")||"").startsWith("multipart/form-data;"),contentType=request.headers.get("Content-Type")||"";
  if(upload?!contentType.startsWith("multipart/form-data;"):!contentType.startsWith("application/x-www-form-urlencoded"))return json({error:"Invalid request"},400);
  if(upload){const session=await readSession(db,cookie(request));if(session?.role!=="member"||!memberModeEnabled(env))return json({error:"Forbidden"},403);}
  const reader=request.body?.getReader();let size=0;const chunks=[];if(reader){while(true){const {done,value}=await reader.read();if(done)break;size+=value.length;if(size>(upload?540672:path==="/profile/save"?131072:32768)){await reader.cancel();return json({error:"Request too large"},413);}chunks.push(value);}}
@@ -1828,7 +1868,7 @@ async function handleRequest(request,env){
  const session=await createSession(db,account.id,account.password_hash,email);
  try{await audit(db,account.id,"login",account.id);}catch{}
  return redirect("/",sessionCookie(session.token,account.role));
- }catch(error){const diagnostic=safeGitDiagnostic(error);console.error("Portal operation failed",step,error?.name||"Error",diagnostic);return json({error:"Service unavailable",step,revision:"release-1.0-rc10-events1",...(["schedule-read","schedule-publication","review-read","review-submit"].includes(step)?diagnostic:{})},503);}
+ }catch(error){const diagnostic=safeGitDiagnostic(error);console.error("Portal operation failed",step,error?.name||"Error",diagnostic);return json({error:"Service unavailable",step,revision:"release-1.0-rc10-events2",...(["schedule-read","schedule-publication","review-read","review-submit"].includes(step)?diagnostic:{})},503);}
 }
 export default {
  async fetch(request,env,ctx){
