@@ -5,7 +5,7 @@ import {DatabaseSync} from "node:sqlite";
 import {createHash,timingSafeEqual} from "node:crypto";
 const root=new URL("../",import.meta.url),read=p=>readFileSync(new URL(p,root),"utf8"),sql=new DatabaseSync(":memory:");
 sql.exec("PRAGMA foreign_keys=ON;");sql.exec(read("install-v1.sql"));
-for(const name of readdirSync(new URL("migrations/",root)).filter(n=>/^(001[0-9]|002[0-9]|003[01])_.*\.sql$/.test(n)).sort())sql.exec(read("migrations/"+name));
+for(const name of readdirSync(new URL("migrations/",root)).filter(n=>/^(001[0-9]|002[0-9]|003[0-2])_.*\.sql$/.test(n)).sort())sql.exec(read("migrations/"+name));
 class Statement{constructor(q,params=[]){this.q=q;this.params=params;}bind(...p){return new Statement(this.q,p);}async first(col){const r=sql.prepare(this.q).get(...this.params);return col?r?.[col]??null:r??null;}async all(){return {success:true,results:sql.prepare(this.q).all(...this.params)};}async run(){const x=sql.prepare(this.q).run(...this.params);return {success:true,meta:{changes:Number(x.changes)}};}}
 const DB={prepare:q=>new Statement(q),async batch(xs){sql.exec("BEGIN");try{const out=[];for(const x of xs)out.push(/\bRETURNING\b/i.test(x.q)||/^\s*SELECT/i.test(x.q)?await x.all():await x.run());sql.exec("COMMIT");return out;}catch(e){sql.exec("ROLLBACK");throw e;}}};
 if(!crypto.subtle.timingSafeEqual)Object.defineProperty(crypto.subtle,"timingSafeEqual",{value:(a,b)=>timingSafeEqual(Buffer.from(a),Buffer.from(b))});
@@ -150,3 +150,24 @@ ok("resource audit",sql.prepare("SELECT COUNT(*) AS n FROM audit_log WHERE targe
 ok("no resource publication to public site",head===initialHead);
 ok("MS5 foreign keys",sql.prepare("PRAGMA foreign_key_check").all().length===0);
 console.log("MEMBER SUPPORT MS5 PASS "+count);
+
+r=await normal(requestBase+"/create",{...requestData,title:"MS6_ASSIGNMENT_CASE"},memberToken);ok("MS6 case created",r.status===303);
+const acase=sql.prepare("SELECT * FROM member_support_requests WHERE title='MS6_ASSIGNMENT_CASE'").get(),assign="/admin/member-support/assign";
+const assignment={id:acase.id,revision:"0",request_revision:String(acase.revision),assignee_id:admin,priority:"high"};
+r=await normal(assign,assignment,memberToken);ok("member assignment denied",r.status===403);
+r=await normal(assign,{...assignment,assignee_id:b},parent);ok("member assignee denied",r.status===409);
+r=await normal(assign,assignment,parent);ok("admin assignment created",r.status===303);
+const ar=()=>sql.prepare("SELECT * FROM member_support_assignments WHERE request_id=?").get(acase.id);
+ok("assignment stored",ar().assignee_id===admin&&ar().priority==="high");
+r=await normal(assign,assignment,parent);ok("stale assignment denied",r.status===409);
+r=await view(adminBase+"?assignee=mine",parent);ok("mine filter",r.status===200&&(await r.text()).includes("MS6_ASSIGNMENT_CASE"));
+r=await view(adminBase+"?assignee=unassigned",parent);ok("unassigned filter excludes assigned",r.status===200&&!(await r.text()).includes("MS6_ASSIGNMENT_CASE"));
+r=await view(adminBase+"?member="+a+"&state=all",parent);ok("member history",r.status===200&&(await r.text()).includes("MS6_ASSIGNMENT_CASE"));
+r=await view(adminBase+"?member="+b+"&state=all",parent);ok("other member filter",r.status===200&&!(await r.text()).includes("MS6_ASSIGNMENT_CASE"));
+r=await normal(assign,{...assignment,revision:"1",assignee_id:"",priority:"low"},parent);ok("unassign and lower priority",r.status===303&&ar().assignee_id===null&&ar().priority==="low");
+r=await normal(adminBase+"/state",{id:acase.id,revision:String(acase.revision),state:"resolved"},parent);ok("resolve assigned case",r.status===303);
+r=await normal(assign,{...assignment,revision:"2",request_revision:String(acase.revision+1)},parent);ok("resolved assignment denied",r.status===409);
+ok("assignment audit",sql.prepare("SELECT COUNT(*) AS n FROM audit_log WHERE target_id=? AND action LIKE 'support.assignment.%'").get(acase.id).n===2);
+ok("MS6 no publication",head===initialHead);
+ok("MS6 foreign keys",sql.prepare("PRAGMA foreign_key_check").all().length===0);
+console.log("MEMBER SUPPORT MS6 PASS "+count);
