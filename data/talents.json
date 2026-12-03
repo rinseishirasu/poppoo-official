@@ -64,7 +64,9 @@
     ],
     "joinDate": "2026-11-25",
     "anniversaries": [],
-    "profileFormat": 2
+    "profileFormat": 2,
+    "isManagement": true,
+    "managementSortOrder": "1"
   },
   {
     "id": "dondoko",
@@ -121,7 +123,9 @@
     ],
     "joinDate": "2026-11-25",
     "anniversaries": [],
-    "profileFormat": 2
+    "profileFormat": 2,
+    "isManagement": true,
+    "managementSortOrder": "3"
   },
   {
     "id": "kakao_choco",
@@ -182,7 +186,8 @@
     ],
     "joinDate": "2026-11-25",
     "anniversaries": [],
-    "profileFormat": 2
+    "profileFormat": 2,
+    "isManagement": false
   },
   {
     "id": "yu_zi_n_pecorino",
@@ -230,7 +235,9 @@
     "links": [],
     "joinDate": "2026-11-25",
     "anniversaries": [],
-    "profileFormat": 2
+    "profileFormat": 2,
+    "isManagement": true,
+    "managementSortOrder": "2"
   },
   {
     "id": "yu_hinsun",
@@ -270,7 +277,8 @@
     "illustrator": "",
     "modeler": "",
     "message": "",
-    "joinDate": "2026-11-25"
+    "joinDate": "2026-11-25",
+    "isManagement": false
   },
   {
     "id": "yucchi",
@@ -317,7 +325,8 @@
     "joinDate": "2026-11-25",
     "anniversaries": [],
     "tags": [],
-    "links": []
+    "links": [],
+    "isManagement": false
   },
   {
     "id": "rinsei_shirasu",
@@ -414,7 +423,9 @@
         "title": "通常衣装(凜音)",
         "description": ""
       }
-    ]
+    ],
+    "isManagement": true,
+    "managementSortOrder": "4"
   },
   {
     "id": "sakurabachi_kamui",
@@ -460,7 +471,8 @@
     "links": [],
     "joinDate": "2026-11-25",
     "anniversaries": [],
-    "profileFormat": 2
+    "profileFormat": 2,
+    "isManagement": false
   },
   {
     "id": "nanase_neki",
@@ -518,7 +530,8 @@
     ],
     "joinDate": "2026-11-25",
     "anniversaries": [],
-    "profileFormat": 2
+    "profileFormat": 2,
+    "isManagement": false
   },
   {
     "id": "ezonii",
@@ -551,7 +564,8 @@
     "likes": "",
     "tags": [],
     "links": [],
-    "profileFormat": 2
+    "profileFormat": 2,
+    "isManagement": false
   },
   {
     "id": "thukithan",
@@ -582,7 +596,8 @@
     "likes": "",
     "tags": [],
     "links": [],
-    "profileFormat": 2
+    "profileFormat": 2,
+    "isManagement": false
   },
   {
     "id": "yukichika_solt",
@@ -613,7 +628,8 @@
     "likes": "",
     "tags": [],
     "links": [],
-    "profileFormat": 2
+    "profileFormat": 2,
+    "isManagement": false
   },
   {
     "id": "whitekuma",
@@ -644,6 +660,7 @@
     "likes": "",
     "tags": [],
     "links": [],
-    "profileFormat": 2
+    "profileFormat": 2,
+    "isManagement": false
   }
 ]

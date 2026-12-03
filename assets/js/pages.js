@@ -1,6 +1,6 @@
 (async()=>{
- const [talents,news,schedule,settings]=await Promise.all([
-  loadPublicData("data/talents.json"),loadPublicData("data/news.json"),loadPublicData("data/schedule.json"),loadPublicData("data/settings.json")
+ const [talents,news,schedule]=await Promise.all([
+  loadPublicData("data/talents.json"),loadPublicData("data/news.json"),loadPublicData("data/schedule.json")
  ]);
  const unavailable=(el,label,back="")=>{
  if(!el)return;el.replaceChildren();
@@ -43,8 +43,7 @@ function publicFavoriteMembers(members,ids){const selected=new Set(validFavorite
  updateSummary("home-summary-news","news",publicCount(published(news).length));
 
  const safeExternalLink=value=>{try{if(!value)return "";const u=new URL(value,location.href);return ["http:","https:"].includes(u.protocol)?u.href:""}catch{return ""}};
- const managementKnown=!datasetFailed("data/settings.json"),managementIds=new Set(managementMembers(talents,settings).map(t=>t.id));
- const memberCategory=t=>managementKnown?(managementIds.has(t.id)?"management":"liver"):"";
+ const memberCategory=t=>isManagementMember(t)?"management":"liver";
  const memberCategoryLabel=t=>memberCategory(t)==="management"?publicText("運営メンバー兼所属ライバー"):memberCategory(t)==="liver"?publicText("所属ライバー"):"";
  const categoryBadge=t=>memberCategory(t)?'<span class="pill member-category-pill '+(memberCategory(t)==="management"?"is-management":"is-liver")+'">'+escapeHtml(memberCategoryLabel(t))+'</span>':"";
  const cohortBadges=t=>{const values=Array.isArray(t.cohort)?t.cohort:(t.cohort?[t.cohort]:[]);return values.filter(Boolean).map(v=>`<span class="pill cohort-pill">${escapeHtml(publicCohort(v))}</span>`).join("")};
@@ -82,7 +81,6 @@ function publicFavoriteMembers(members,ids){const selected=new Set(validFavorite
  const q=document.querySelector("#talent-search"),filter=document.querySelector("#cohort-filter"),role=document.querySelector("#role-filter"),category=document.querySelector("#member-category-filter"),activity=document.querySelector("#activity-filter"),genre=document.querySelector("#genre-filter"),sort=document.querySelector("#member-sort"),reset=document.querySelector("#member-reset"),count=document.querySelector("#member-count"),active=document.querySelector("#member-active-filters"),viewButtons=[...document.querySelectorAll("[data-member-view]")],all=published(talents);
  const memberTags=t=>(sectionVisible(t,"activity")&&Array.isArray(t.tags)?t.tags:[]).filter(v=>typeof v==="string"&&v.trim());
  const options=(el,values)=>{if(el)[...new Set(values.filter(v=>typeof v==="string"&&v.trim()))].sort((a,b)=>a.localeCompare(b,"ja",{numeric:true})).forEach(v=>{const o=document.createElement("option");o.value=v;o.textContent=v;el.append(o)})};
- if(category&&!managementKnown){category.disabled=true;category.closest("label").hidden=true;}
  options(filter,all.flatMap(cohorts));options(role,all.flatMap(roles));options(activity,all.map(t=>publicStatus(originalPublicRecord(t))));if(activity)for(const option of activity.options){if(!option.value)continue;const member=all.find(t=>publicStatus(originalPublicRecord(t))===option.value);if(member)option.textContent=publicStatus(member)||option.value}options(genre,all.flatMap(memberTags));
  const fields=[["q",q,"検索"],["cohort",filter,"期生"],["role",role,"役職"],["category",category,"メンバー区分"],["status",activity,"活動状況"],["genre",genre,"ジャンル"],["sort",sort,"表示順"]];
  const params=new URLSearchParams(location.search);let view=params.get("view")==="list"?"list":"grid";
@@ -92,7 +90,7 @@ function publicFavoriteMembers(members,ids){const selected=new Set(validFavorite
  const rank=t=>Math.min(Infinity,...cohorts(t).map(v=>{const m=String(v).match(/^(\d+)期生$/);return m?Number(m[1]):Infinity}));
  const directoryCard=t=>{const tags=memberTags(t).slice(0,3);const card=talentCard(t);return tags.length?card.replace('<span class="pop-member-more">','<div class="member-card-genres">'+tags.map(tag=>'<span>'+escapeHtml(tag)+'</span>').join("")+'</div><span class="pop-member-more">'):card};
  const render=()=>{
- const terms=searchText(q?.value||"").split(/\s+/).filter(Boolean),group=filter?.value||"",job=role?.value||"",type=managementKnown?category?.value||"":"",state=activity?.value||"",tag=genre?.value||"";
+ const terms=searchText(q?.value||"").split(/\s+/).filter(Boolean),group=filter?.value||"",job=role?.value||"",type=category?.value||"",state=activity?.value||"",tag=genre?.value||"";
  const list=all.filter(t=>(!group||cohorts(t).includes(group))&&(!job||roles(t).includes(job))&&(!type||memberCategory(t)===type)&&(!state||publicStatus(originalPublicRecord(t))===state)&&(!tag||memberTags(t).includes(tag))&&terms.every(v=>memberSearch(t).includes(v)));
  if(sort?.value==="name")list.sort((a,b)=>String(a.name||"").localeCompare(String(b.name||""),"ja"));
  if(sort?.value==="cohort")list.sort((a,b)=>rank(a)-rank(b)||0);

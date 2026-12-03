@@ -673,13 +673,11 @@ function publicActivityRecords(talents){
  }
  return rows.sort((a,b)=>b.dateKey.localeCompare(a.dateKey)||a.name.localeCompare(b.name,"ja"));
 }
-// Default order follows the explicitly agreed initial management team.
-const DEFAULT_MANAGEMENT_IDS=["itsumin","yu_zi_n_pecorino","dondoko","rinsei_shirasu"];
-function managementMembers(talents,settings){
- const config=(Array.isArray(settings)?settings:[]).find(x=>x?.published===true);
- const ids=Array.isArray(config?.managementIds)?config.managementIds:DEFAULT_MANAGEMENT_IDS;
- const members=(Array.isArray(talents)?talents:[]).filter(t=>t?.published===true&&typeof t.id==="string"&&/^[A-Za-z0-9_-]+$/.test(t.id)&&typeof t.name==="string"&&t.name.trim());
- return [...new Set(ids)].map(id=>members.find(t=>t.id===id)).filter(Boolean);
+// Only the explicit member-level setting grants public management classification.
+function isManagementMember(member){return member?.isManagement===true;}
+function managementMembers(talents){
+ const order=t=>/^[1-9][0-9]{0,3}$/.test(String(t.managementSortOrder??""))?Number(t.managementSortOrder):Infinity;
+ return (Array.isArray(talents)?talents:[]).filter(t=>t?.published===true&&isManagementMember(t)&&typeof t.id==="string"&&/^[A-Za-z0-9_-]+$/.test(t.id)&&typeof t.name==="string"&&t.name.trim()).sort((a,b)=>order(a)-order(b)||0);
 }
 // Member palette: retain the exact registered color for decoration; derive readable text.
 function memberPalette(value){
