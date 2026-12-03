@@ -125,7 +125,7 @@
     "anniversaries": [],
     "profileFormat": 2,
     "isManagement": true,
-    "managementSortOrder": "3"
+    "managementSortOrder": "4"
   },
   {
     "id": "kakao_choco",
@@ -187,7 +187,8 @@
     "joinDate": "2026-11-25",
     "anniversaries": [],
     "profileFormat": 2,
-    "isManagement": false
+    "isManagement": true,
+    "managementSortOrder": "2"
   },
   {
     "id": "yu_zi_n_pecorino",
@@ -237,7 +238,7 @@
     "anniversaries": [],
     "profileFormat": 2,
     "isManagement": true,
-    "managementSortOrder": "2"
+    "managementSortOrder": "3"
   },
   {
     "id": "yu_hinsun",
@@ -425,7 +426,7 @@
       }
     ],
     "isManagement": true,
-    "managementSortOrder": "4"
+    "managementSortOrder": "9999"
   },
   {
     "id": "sakurabachi_kamui",
