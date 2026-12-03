@@ -487,7 +487,7 @@ function validateDataset(kind,items){
    if(ids.has(item.id))return "ID「"+item.id+"」が重複しています。";
    ids.add(item.id);
   }
-  if(kind==="news"&&item.published===true&&hasNewsPlaceholder(item))return (i+1)+"件目: お知らせテンプレートの要入力部分を置き換えてください。";
+  if(kind==="news"&&hasNewsPlaceholder(item))return (i+1)+"件目: お知らせテンプレートの要入力部分を置き換えてください（非公開データも公開リポジトリに保存されます）。";
   if(kind==="news"&&item.memberIds!==undefined&&(!Array.isArray(item.memberIds)||item.memberIds.some(id=>typeof id!=="string"||!/^[A-Za-z0-9_-]+$/.test(id))||new Set(item.memberIds).size!==item.memberIds.length))return (i+1)+"件目: 関連メンバーIDを確認してください。";
   if(kind==="schedule"&&item.scheduleSource!==undefined&&(!["admin","member"].includes(item.scheduleSource)||item.scheduleSource==="member"&&(item.published!==true||typeof item.memberId!=="string"||!item.memberId||typeof item.id!=="string"||!(/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/).test(item.id))))return (i+1)+"件目: 配信予定の管理区分を確認してください。";
   if(kind==="schedule"){const error=scheduleParticipantError(item);if(error)return (i+1)+"件目: "+error;}

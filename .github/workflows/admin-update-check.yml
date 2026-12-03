@@ -1,0 +1,19 @@
+name: Admin update checks
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'assets/js/admin.js'
+      - 'admin.html'
+      - 'scripts/check-admin-update.mjs'
+      - '.github/workflows/admin-update-check.yml'
+permissions:
+  contents: read
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+      - run: node scripts/check-admin-update.mjs
+      - run: node --check assets/js/admin.js
