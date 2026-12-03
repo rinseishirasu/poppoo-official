@@ -684,7 +684,7 @@ function isNewPublicMember(t,todayJST){
  const days=(parse(todayJST)-parse(t.joinDate))/86400000;
  return days>=0&&days<30;
 }
-function memberActivityTone(value){return ({"活動中":"active","活動休止中":"paused","休止中":"paused","準備中":"preparing","活動準備中":"preparing","不定期活動":"occasional"})[String(value??"").trim()]||"neutral";}
+function memberActivityTone(value){const tones={"活動中":"active","活動休止中":"paused","休止中":"paused","準備中":"preparing","活動準備中":"preparing","不定期活動":"occasional"},key=String(value??"").trim();return Object.hasOwn(tones,key)?tones[key]:"neutral";}
 function isManagementMember(member){return member?.isManagement===true;}
 function managementMembers(talents){
  const order=t=>/^[1-9][0-9]{0,3}$/.test(String(t.managementSortOrder??""))?Number(t.managementSortOrder):Infinity;
