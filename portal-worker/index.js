@@ -136,7 +136,12 @@ async function memberDashboard(env,session){
  const cards=[["プロフィール・アバター","プロフィール変更申請・非公開画像提出"],["配信スケジュール","本人の配信予定の登録・更新"],["活動記録・記念日","活動実績や記念日の管理"],["運営からのお知らせ","メンバー向けの連絡事項"],["各種申請","活動休止・その他の申請"],["アカウント設定","パスワード変更・アカウント設定"]] .map(([title,description],i)=>'<section class="portal-tile"><span class="portal-card-code">'+["PROFILE / AVATAR","SCHEDULE","ACTIVITY","NOTICES","REQUESTS","ACCOUNT"][i]+'</span><h3>'+esc(title)+'</h3><p>'+esc(description)+'</p>'+(i===0?'<a class="portal-link" href="/profile">プロフィールを編集・申請</a><br><a class="portal-link" href="/avatars">アバター・アイコン画像管理</a>':i===1?'<a class="portal-link" href="/schedule">配信予定を管理</a>':i===2?'<a class="portal-link" href="/activity">活動記録・記念日を管理</a>':i===3?'<a class="portal-link" href="/notices">お知らせを確認</a>':i===4?'<a class="portal-link" href="/applications">申請・履歴を確認</a>':'<a class="portal-link" href="/account">パスワードを変更</a>')+'</section>').join("");
  const metrics=[["プロフィール審査待ち",count("pending"),"/profile"],["未読のお知らせ",unread===null?"取得不可":unread+"件","/notices"],["各種申請の審査待ち",applications===null?"取得不可":applications+"件","/applications"],["未読の個別メッセージ",messageUnread===null?"取得不可":messageUnread+"件","/messages"]].map(([label,value,href])=>'<a class="portal-metric" href="'+href+'"><small>'+esc(label)+'</small><strong>'+esc(value)+'</strong></a>').join("");
  const html='<div class="portal-hero"><small>MEMBER DASHBOARD</small><h2>おかえりなさい'+(member?'、'+esc(member.name)+'さん':'')+'</h2><p>あなたの配信活動を、ひとつの場所から。</p></div><p class="portal-notice">公開機能の利用は運営の案内に従ってください。</p><div class="portal-metrics">'+metrics+'</div><div class="portal-grid"><section class="portal-tile"><h2>マイプロフィール</h2>'+profile+'</section><section class="portal-tile"><h2>プロフィール申請状況</h2><p>審査待ち：'+esc(count("pending"))+'</p><p>差し戻し：'+esc(count("returned"))+'</p><p>下書き：'+esc(count("draft"))+'</p><small>承認されるまで公式サイトに反映されません。</small></section></div><section class="portal-section"><h2>メンバーメニュー</h2><div class="portal-grid">'+cards+'</div></section><p><a href="'+base+'" target="_blank" rel="noopener noreferrer">ぽっぽー公式サイト</a></p>';
- return page("home","",200,html);
+ let surveyLink="";
+ if(surveyEnabled(env)){
+  const pending=await db.prepare("SELECT COUNT(*) AS total FROM communication_surveys s WHERE s.state='open' AND (s.deadline IS NULL OR s.deadline>unixepoch()) AND (s.recipient_id IS NULL OR s.recipient_id=?) AND NOT EXISTS(SELECT 1 FROM communication_survey_answers r WHERE r.survey_id=s.id AND r.account_id=?)").bind(session.id,session.id).first();
+  surveyLink='<article><h2>アンケート</h2><p>未回答：'+esc(pending?.total??0)+'件</p><a href="/surveys">アンケートを開く</a></article>';
+ }
+ return page("home","",200,html+surveyLink);
 }
 // Only these text fields may be requested by members. Identity, roles, publication and images are administrator-controlled.
 const LEGACY_PROFILE_FIELDS=[["catchphrase","キャッチフレーズ",100],["bio","自己紹介",800],["hobbies","趣味",200],["skills","特技",200],["fanName","ファンネーム",60],["oshiMark","推しマーク",60],["streamTag","配信タグ",100],["fanArtTag","ファンアートタグ",100],["message","メッセージ",400],["greeting","挨拶",200],["likes","好きなもの",200],["dislikes","苦手なもの",200],["favoriteFood","好きな食べ物",200],["favoriteWorks","好きな作品",300],["activityGoal","活動目標",400],["regularSchedule","定期配信時間",150],["illustrator","イラストレーター",100],["modeler","モデラー",100],["height","身長",40],["bloodType","血液型",40],["affiliationAgency","所属事務所",150]];
@@ -1118,6 +1123,20 @@ function surveySummary(s,answers){
  for(const a of answers){if(s.kind!=="text"){const values=JSON.parse(a.answer_json);for(const i of values)if(counts[i])counts[i].count++;}}
  return '<p>回答数：'+answers.length+'件</p>'+counts.map(x=>'<p>'+esc(x.label)+'：'+x.count+'件</p>').join("");
 }
+function surveyCsvCell(value){
+ const raw=String(value??""),safe=/^[\s]*[=+\-@\t\r\n]/.test(raw)?"'"+raw:raw;
+ return '"'+safe.replace(/"/g,'""')+'"';
+}
+async function surveyCsv(db,id){
+ if(!safeId(id))return json({error:"Invalid survey"},400);
+ const s=await db.prepare("SELECT * FROM communication_surveys WHERE id=?").bind(id).first();
+ if(!s)return json({error:"Not found"},404);
+ const answers=(await db.prepare("SELECT r.answer_json,a.member_id FROM communication_survey_answers r JOIN accounts a ON a.id=r.account_id WHERE r.survey_id=? ORDER BY a.member_id").bind(id).all()).results;
+ const options=JSON.parse(s.options_json);
+ const rows=[s.anonymous?["回答"]:["メンバーID","回答"],...answers.map(r=>{const v=JSON.parse(r.answer_json),answer=s.kind==="text"?v:v.map(i=>options[i]).join("、");return s.anonymous?[answer]:[r.member_id,answer];})];
+ if(s.anonymous)rows.splice(1,rows.length-1,...rows.slice(1).sort((a,b)=>String(a[0]).localeCompare(String(b[0]))));
+ return new Response("\uFEFF"+rows.map(row=>row.map(surveyCsvCell).join(",")).join("\r\n"),{headers:{"Content-Type":"text/csv; charset=utf-8","Content-Disposition":'attachment; filename="survey-'+id+'.csv"',"Cache-Control":"no-store","X-Content-Type-Options":"nosniff"}});
+}
 async function surveyPage(env,session,admin){
  const db=env.DB;
  if(admin){
@@ -1126,9 +1145,11 @@ async function surveyPage(env,session,admin){
   let list="";
   for(const v of surveys.results){
    const answers=(await db.prepare("SELECT r.answer_json,a.member_id FROM communication_survey_answers r JOIN accounts a ON a.id=r.account_id WHERE r.survey_id=? ORDER BY r.updated_at").bind(v.id).all()).results;
-   const details=answers.map(r=>'<p>'+(!v.anonymous?esc(r.member_id)+'：':'')+esc(v.kind==="text"?JSON.parse(r.answer_json):JSON.parse(r.answer_json).map(i=>JSON.parse(v.options_json)[i]).join("、"))+'</p>').join("");
+   const eligible=members.results.filter(m=>!v.recipient_id||v.recipient_id===m.id),eligibleIds=new Set(eligible.map(m=>m.member_id)),activeAnswers=answers.filter(r=>eligibleIds.has(r.member_id)).length;
+   const displayAnswers=v.anonymous?[...answers].sort((a,b)=>a.answer_json.localeCompare(b.answer_json)):answers;
+   const details=displayAnswers.map(r=>'<p>'+(!v.anonymous?esc(r.member_id)+'：':'')+esc(v.kind==="text"?JSON.parse(r.answer_json):JSON.parse(r.answer_json).map(i=>JSON.parse(v.options_json)[i]).join("、"))+'</p>').join("");
    const action=v.state==="draft"?"open":v.state==="open"?"closed":"";
-   list+='<article><strong>'+esc(v.title)+'</strong><p>'+esc(v.state)+' / '+esc(surveyKinds[v.kind])+'</p><pre>'+esc(v.question)+'</pre>'+surveySummary(v,answers)+'<details><summary>回答内容</summary>'+details+'</details>'+(action?'<form method="post" action="/admin/surveys/state">'+hInput("id",v.id)+hInput("state",action)+'<button>'+(action==="open"?"公開する":"受付を終了する")+'</button></form>':'')+'</article>';
+   list+='<article><strong>'+esc(v.title)+'</strong><p>'+esc(v.state)+' / '+esc(surveyKinds[v.kind])+'</p><pre>'+esc(v.question)+'</pre>'+surveySummary(v,answers)+'<p>有効メンバーの回答率：'+activeAnswers+' / '+eligible.length+'（'+(eligible.length?Math.round(activeAnswers*100/eligible.length):0)+'%）</p><p><a href="/admin/surveys/csv?id='+encodeURIComponent(v.id)+'">CSV出力</a></p>'+(v.state==='draft'?'<form method="post" action="/admin/surveys/edit">'+hInput('id',v.id)+inputField('title','件名',150,v.title)+textField('question','質問',2000,v.question)+'<button>下書きの件名・質問を保存</button></form><form method="post" action="/admin/surveys/delete">'+hInput('id',v.id)+'<label>削除確認<input type="checkbox" name="confirm" value="yes" required></label><button>下書きを削除</button></form>':'')+'<details><summary>回答内容</summary>'+details+'</details>'+(action?'<form method="post" action="/admin/surveys/state">'+hInput("id",v.id)+hInput("state",action)+'<button>'+(action==="open"?"公開する":"受付を終了する")+'</button></form>':'')+'</article>';
   }
   return page("operations","",200,adminBack+'<h2>アンケート管理</h2>'+form+list);
  }
@@ -1157,6 +1178,21 @@ async function mutateSurvey(env,session,form,path){
   return redirect("/admin/surveys");
  }
  const id=form.get("id");if(!safeId(id))return json({error:"Invalid survey"},400);
+ if(path==="/admin/surveys/edit"||path==="/admin/surveys/delete"){
+  const guard=" WHERE id=? AND state='draft' AND NOT EXISTS(SELECT 1 FROM communication_survey_answers WHERE survey_id=communication_surveys.id) AND EXISTS(SELECT 1 FROM accounts WHERE id=? AND role='admin' AND status='active')";
+  let result;
+  if(path.endsWith("/edit")){
+   const title=getText(form,"title",150,true),question=getText(form,"question",2000,true);
+   if(!title||!question)return json({error:"Invalid survey"},400);
+   result=await db.prepare("UPDATE communication_surveys SET title=?,question=?"+guard+" RETURNING 1 AS affected").bind(title,question,id,session.id).all();
+  }else{
+   if(form.get("confirm")!=="yes")return json({error:"Confirmation required"},400);
+   result=await db.prepare("DELETE FROM communication_surveys"+guard+" RETURNING 1 AS affected").bind(id,session.id).all();
+  }
+  if(!oneAffected(result))return json({error:"Draft unavailable"},409);
+  await audit(db,session.id,path.endsWith("/edit")?"survey.edit":"survey.delete",id);
+  return redirect("/admin/surveys");
+ }
  if(path==="/admin/surveys/state"){
   const state=form.get("state"),expected=state==="open"?"draft":state==="closed"?"open":null;
   if(!expected)return json({error:"Invalid state"},400);
@@ -1461,7 +1497,7 @@ async function githubConnectionDiagnostic(env){
  const anonymous=await probe("anonymous-read",githubBaseHeaders(),false);
  const authenticated=format?await probe("authenticated-read",githubHeaders(env),false):{ok:false,githubReason:configured?"token-format":"token-missing"};
  const noStore=authenticated.ok?await probe("authenticated-no-store",githubHeaders(env),true):{ok:false,githubReason:"skipped"};
- return json({revision:"communication-update-c3-dev1",tokenConfigured:configured,tokenFormatValid:format,anonymous,authenticated,noStore});
+ return json({revision:"communication-update-c3-dev2",tokenConfigured:configured,tokenFormatValid:format,anonymous,authenticated,noStore});
 }
 async function reviewRegistry(env){
  const configured=publicationReady(env);
@@ -2207,7 +2243,7 @@ async function handleRequest(request,env){
  const triggers=["audit_account_create","audit_account_status","audit_password_change","audit_profile_submit","audit_profile_status","audit_notice_create","audit_notice_status","audit_application_create","audit_application_status","audit_publication_start","audit_publication_status","audit_collab_start","audit_collab_status","collab_finish_application","notify_profile_insert","notify_profile_submit","notify_avatar_insert","notify_avatar_replace","notify_application_insert","audit_direct_message","notify_direct_message","audit_task_create","audit_task_update","admin_authority_bootstrap","admin_last_system_status","admin_last_system_level","admin_last_system_delete","account_delete_execute","account_delete_audit","account_archive_no_update","account_archive_no_delete","account_deleted_no_reinsert","account_deletion_no_update","account_deletion_no_delete","audit_event_insert","audit_event_update","notify_event_insert","notify_event_update","guard_event_account_status","guard_event_account_delete","audit_event_master_insert","guard_event_master_update","guard_event_master_delete","audit_event_master_update","guard_event_participant_insert","sync_event_master_participants","guard_event_unlinked_insert","guard_event_unlinked_update","guard_master_job_insert","guard_master_job_update","guard_master_job_delete","finish_master_job","lock_master_job_participant_insert","lock_master_job_participant_update","lock_master_job_account","lock_master_job_new_key","guard_master_image_insert","guard_master_image_update","guard_master_image_delete","audit_master_image_insert","audit_master_image_update"];
  const found=(await db.prepare("SELECT name,type FROM sqlite_master WHERE type IN ('table','trigger','view')").all()).results;
  const schemaReady=(!surveyEnabled(env)||(["communication_surveys","communication_survey_answers"].every(t=>found.some(x=>x.name===t&&x.type==="table"))&&["survey_answer_insert_guard","survey_answer_update_guard","survey_create_audit"].every(t=>found.some(x=>x.name===t&&x.type==="trigger"))))&&(!communicationEnabled(env)||(["notice_metadata","targeted_notices","targeted_notice_reads","notice_deletion_requests"].every(t=>found.some(x=>x.name===t&&x.type==="table"))&&["audit_notice_metadata_insert","audit_notice_metadata_update","audit_targeted_notice_update","guard_scheduled_notice_legacy_publish","guard_notice_deletion","execute_notice_deletion","reset_global_notice_reads","reset_targeted_notice_reads"].every(t=>found.some(x=>x.name===t&&x.type==="trigger"))))&&found.some(x=>x.name==="account_deletion_candidates"&&x.type==="view")&&tables.every(t=>found.some(x=>x.name===t&&x.type==="table"))&&triggers.every(t=>found.some(x=>x.name===t&&x.type==="trigger"));
- return json({ok:schemaReady,stage:productionReady(env)?"production":"release-validation",authenticationEnabled:true,revision:"communication-update-c3-dev1",schemaReady,passwordPepperConfigured:pepperReady(env),passwordKdfIterations:configuredIterations(env),passwordKdfConfigValid:kdfConfigValid(env),passwordKdfProductionReady:false,csrfPolicy:"stable-browser-token-v1",adminSessionMaxSeconds:ADMIN_SESSION_SECONDS,memberSessionMaxSeconds:MEMBER_SESSION_SECONDS,authIpLimitPer15Minutes:AUTH_IP_LIMIT,authEmailLimitPer15Minutes:AUTH_EMAIL_LIMIT,productionEnabled:schemaReady&&productionReady(env),memberModeEnabled:schemaReady&&memberModeEnabled(env),testModeEnabled:env.PORTAL_TEST_MODE==="true",maintenanceEnabled:env.PORTAL_MAINTENANCE==="true",reconciliationEnabled:reconciliationReady(env),publicationEnabled:publicationReady(env),discordEnabled:notificationEnabled(env),discordWebhookConfigured:discordWebhookValid(env.DISCORD_WEBHOOK_URL),directMessagesEnabled:schemaReady&&memberModeEnabled(env),activityReportEnabled:schemaReady,messageDiscordEnabled:schemaReady&&notificationEnabled(env),operationsTasksEnabled:schemaReady,memberDossierEnabled:schemaReady,adminDashboardEnabled:schemaReady,administratorManagementEnabled:schemaReady,memberEmailChangeEnabled:schemaReady&&productionReady(env),accountDeletionEnabled:schemaReady&&productionReady(env),communicationEnabled:schemaReady&&communicationEnabled(env),surveyEnabled:schemaReady&&surveyEnabled(env),cmsEventsEnabled:schemaReady&&cmsEventsEnabled(env)},schemaReady?200:503);
+ return json({ok:schemaReady,stage:productionReady(env)?"production":"release-validation",authenticationEnabled:true,revision:"communication-update-c3-dev2",schemaReady,passwordPepperConfigured:pepperReady(env),passwordKdfIterations:configuredIterations(env),passwordKdfConfigValid:kdfConfigValid(env),passwordKdfProductionReady:false,csrfPolicy:"stable-browser-token-v1",adminSessionMaxSeconds:ADMIN_SESSION_SECONDS,memberSessionMaxSeconds:MEMBER_SESSION_SECONDS,authIpLimitPer15Minutes:AUTH_IP_LIMIT,authEmailLimitPer15Minutes:AUTH_EMAIL_LIMIT,productionEnabled:schemaReady&&productionReady(env),memberModeEnabled:schemaReady&&memberModeEnabled(env),testModeEnabled:env.PORTAL_TEST_MODE==="true",maintenanceEnabled:env.PORTAL_MAINTENANCE==="true",reconciliationEnabled:reconciliationReady(env),publicationEnabled:publicationReady(env),discordEnabled:notificationEnabled(env),discordWebhookConfigured:discordWebhookValid(env.DISCORD_WEBHOOK_URL),directMessagesEnabled:schemaReady&&memberModeEnabled(env),activityReportEnabled:schemaReady,messageDiscordEnabled:schemaReady&&notificationEnabled(env),operationsTasksEnabled:schemaReady,memberDossierEnabled:schemaReady,adminDashboardEnabled:schemaReady,administratorManagementEnabled:schemaReady,memberEmailChangeEnabled:schemaReady&&productionReady(env),accountDeletionEnabled:schemaReady&&productionReady(env),communicationEnabled:schemaReady&&communicationEnabled(env),surveyEnabled:schemaReady&&surveyEnabled(env),cmsEventsEnabled:schemaReady&&cmsEventsEnabled(env)},schemaReady?200:503);
  }
  if(env.PORTAL_MAINTENANCE==="true"&&!(request.method==="GET"&&["/","/admin","/admin/accounts","/admin/reviews","/admin/operations","/admin/audit","/account","/admin/events"].includes(path))&&!(request.method==="POST"&&["/login","/logout","/admin/reconcile","/admin/collab-reconcile","/admin/events/reconcile","/admin/events/master-reconcile","/admin/events/master-recover"].includes(path)))return json({error:"Maintenance mode"},503);
  if(request.method==="GET"&&["/events","/admin/events","/events/image","/admin/events/image","/admin/events/master-image"].includes(path)){const session=await readSession(db,cookie(request)),admin=path.startsWith("/admin/");if(!session||session.role!==(admin?"admin":"member")||(!admin&&!memberModeEnabled(env)))return json({error:"Forbidden"},403);return path==="/admin/events/master-image"?await previewMasterImage(db,url):path.endsWith("/image")?await eventImage(db,session,admin,url):await eventsPage(env,session,admin,url);}
@@ -2223,10 +2259,10 @@ async function handleRequest(request,env){
   return page("setup");
  }
  if(request.method==="GET"&&path==="/"){const session=await readSession(db,cookie(request));return session?.role==="admin"?redirect("/admin"):session&&session.role==="member"&&memberModeEnabled(env)&&env.PORTAL_MAINTENANCE!=="true"?await memberDashboard(env,session):page("login");}
- if(request.method==="GET"&&["/surveys","/admin/surveys"].includes(path)){
+ if(request.method==="GET"&&["/surveys","/admin/surveys","/admin/surveys/csv"].includes(path)){
  const session=await readSession(db,cookie(request)),admin=path.startsWith("/admin/");
  if(!surveyEnabled(env)||!session||session.role!==(admin?"admin":"member")||(!admin&&!memberModeEnabled(env)))return json({error:"Forbidden"},403);
- return await surveyPage(env,session,admin);
+ return path==="/admin/surveys/csv"?await surveyCsv(db,new URL(request.url).searchParams.get("id")):await surveyPage(env,session,admin);
  }
  if(request.method==="GET"&&["/activity","/notices","/applications"].includes(path)){
  const session=await readSession(db,cookie(request));if(!session)return redirect("/");if(session.role!=="member"||!memberModeEnabled(env))return json({error:"Forbidden"},403);
@@ -2253,7 +2289,7 @@ async function handleRequest(request,env){
  if(request.method==="GET"&&path==="/admin/account-delete"){const session=await readSession(db,cookie(request));return accountDeletePage(env,session,url.searchParams.get("id"));}
  if(request.method==="GET"&&path==="/admin/administrators"){const session=await readSession(db,cookie(request));return administratorsPage(env,session);}
  if(request.method==="GET"&&(path==="/admin"||path==="/admin/accounts")){const session=await readSession(db,cookie(request));if(!session)return redirect("/");if(session.role!=="admin")return json({error:"Forbidden"},403);return path==="/admin"?await adminOverview(env,session):await adminPage(db,"",200,memberModeEnabled(env),"",productionReady(env)&&await systemAdmin(db,session)); }
- if(request.method!=="POST"||!["/setup","/login","/logout","/admin/accounts","/admin/suspend","/admin/invite","/admin/account-delete","/admin/administrators","/activate","/profile/save","/profile/withdraw","/avatars/upload","/avatars/withdraw","/schedule/save","/schedule/delete","/schedule/collab","/activity/save","/activity/delete","/activity/publish","/notices/read","/notices/target-read","/surveys/answer","/admin/surveys/create","/admin/surveys/state","/applications/submit","/applications/withdraw","/admin/notice-create","/admin/notice-toggle","/admin/notice-metadata","/admin/notice-target-save","/admin/notice-delete","/admin/application-review","/admin/collab-publish","/admin/collab-reconcile","/admin/review","/admin/reconcile","/account/password","/admin/reset-account","/admin/member-email","/admin/notification-retry","/messages/send","/messages/read","/admin/messages/send","/admin/messages/read","/messages/read-all","/admin/messages/read-all","/admin/tasks/save","/events/save","/events/withdraw","/admin/events/master-create","/admin/events/master-link","/admin/events/master-edit","/admin/events/master-merge","/admin/events/master-reconcile","/admin/events/master-recover","/admin/events/master-image-save","/admin/events/connect","/admin/events/bulk-add","/admin/events/add","/admin/events/edit","/admin/events/publish","/admin/events/return","/admin/events/remove","/admin/events/reconcile"].includes(path))return json({error:"Not found"},404);
+ if(request.method!=="POST"||!["/setup","/login","/logout","/admin/accounts","/admin/suspend","/admin/invite","/admin/account-delete","/admin/administrators","/activate","/profile/save","/profile/withdraw","/avatars/upload","/avatars/withdraw","/schedule/save","/schedule/delete","/schedule/collab","/activity/save","/activity/delete","/activity/publish","/notices/read","/notices/target-read","/surveys/answer","/admin/surveys/create","/admin/surveys/state","/admin/surveys/edit","/admin/surveys/delete","/applications/submit","/applications/withdraw","/admin/notice-create","/admin/notice-toggle","/admin/notice-metadata","/admin/notice-target-save","/admin/notice-delete","/admin/application-review","/admin/collab-publish","/admin/collab-reconcile","/admin/review","/admin/reconcile","/account/password","/admin/reset-account","/admin/member-email","/admin/notification-retry","/messages/send","/messages/read","/admin/messages/send","/admin/messages/read","/messages/read-all","/admin/messages/read-all","/admin/tasks/save","/events/save","/events/withdraw","/admin/events/master-create","/admin/events/master-link","/admin/events/master-edit","/admin/events/master-merge","/admin/events/master-reconcile","/admin/events/master-recover","/admin/events/master-image-save","/admin/events/connect","/admin/events/bulk-add","/admin/events/add","/admin/events/edit","/admin/events/publish","/admin/events/return","/admin/events/remove","/admin/events/reconcile"].includes(path))return json({error:"Not found"},404);
  const origin=request.headers.get("Origin");
  if(origin!==url.origin||["cross-site","same-site"].includes(request.headers.get("Sec-Fetch-Site")))return json({error:"Cross-origin request rejected"},403);
 
@@ -2330,7 +2366,7 @@ async function handleRequest(request,env){
   if(!oneAffected(results[0]))return activationPage("招待コードが無効または期限切れです。",400);
   return redirect("/");
  }
- if(path==="/surveys/answer"||["/admin/surveys/create","/admin/surveys/state"].includes(path)){
+ if(path==="/surveys/answer"||["/admin/surveys/create","/admin/surveys/state","/admin/surveys/edit","/admin/surveys/delete"].includes(path)){
  const session=await readSession(db,cookie(request)),admin=path.startsWith("/admin/");
  if(!session||session.role!==(admin?"admin":"member")||(!admin&&!memberModeEnabled(env)))return json({error:"Forbidden"},403);
  return await mutateSurvey(env,session,form,path);
@@ -2409,7 +2445,7 @@ async function handleRequest(request,env){
  try{await audit(db,account.id,"login",account.id);}catch{}
  const cms=url.searchParams.get("cms");
  return redirect(account.role==="admin"&&cmsEventsEnabled(env)&&cmsChallenge(cms)?"/admin/events/connect?challenge="+cms:"/",sessionCookie(session.token,account.role));
- }catch(error){const diagnostic=safeGitDiagnostic(error);console.error("Portal operation failed",step,error?.name||"Error",diagnostic);return json({error:"Service unavailable",step,revision:"communication-update-c3-dev1",...(["schedule-read","schedule-publication","review-read","review-submit"].includes(step)?diagnostic:{})},503);}
+ }catch(error){const diagnostic=safeGitDiagnostic(error);console.error("Portal operation failed",step,error?.name||"Error",diagnostic);return json({error:"Service unavailable",step,revision:"communication-update-c3-dev2",...(["schedule-read","schedule-publication","review-read","review-submit"].includes(step)?diagnostic:{})},503);}
 }
 export default {
  async fetch(request,env,ctx){
