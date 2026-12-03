@@ -5,7 +5,7 @@ import {DatabaseSync} from "node:sqlite";
 import {createHash,timingSafeEqual} from "node:crypto";
 const root=new URL("../",import.meta.url),read=p=>readFileSync(new URL(p,root),"utf8"),sql=new DatabaseSync(":memory:");
 sql.exec("PRAGMA foreign_keys=ON;");sql.exec(read("install-v1.sql"));
-for(const name of readdirSync(new URL("migrations/",root)).filter(n=>/^(001[0-9]|002[0-8])_.*\.sql$/.test(n)).sort())sql.exec(read("migrations/"+name));
+for(const name of readdirSync(new URL("migrations/",root)).filter(n=>/^(001[0-9]|002[0-9])_.*\.sql$/.test(n)).sort())sql.exec(read("migrations/"+name));
 class Statement{constructor(q,params=[]){this.q=q;this.params=params;}bind(...p){return new Statement(this.q,p);}async first(col){const r=sql.prepare(this.q).get(...this.params);return col?r?.[col]??null:r??null;}async all(){return {success:true,results:sql.prepare(this.q).all(...this.params)};}async run(){const x=sql.prepare(this.q).run(...this.params);return {success:true,meta:{changes:Number(x.changes)}};}}
 const DB={prepare:q=>new Statement(q),async batch(xs){sql.exec("BEGIN");try{const out=[];for(const x of xs)out.push(/\bRETURNING\b/i.test(x.q)||/^\s*SELECT/i.test(x.q)?await x.all():await x.run());sql.exec("COMMIT");return out;}catch(e){sql.exec("ROLLBACK");throw e;}}};
 if(!crypto.subtle.timingSafeEqual)Object.defineProperty(crypto.subtle,"timingSafeEqual",{value:(a,b)=>timingSafeEqual(Buffer.from(a),Buffer.from(b))});
@@ -85,3 +85,21 @@ r=await normal(state,{id:g.id,revision:"4",state:"active"},memberToken);ok("goal
 r=await normal(save,goal,memberToken,{...env,PORTAL_MEMBER_SUPPORT_ENABLED:"false"});ok("disabled goal writes denied",r.status===403);
 ok("no public changes",head===initialHead);
 console.log("MEMBER SUPPORT MS2 PASS "+count);
+
+const eventA=uid(51),eventB=uid(52),eventC=uid(53);
+for(const [id,owner,member,title,status] of [[eventA,a,"member-a","MY_PRIVATE_EVENT","private"],[eventB,b,"member-b","OTHER_PRIVATE_EVENT","private"],[eventC,a,"member-a","CANCELLED_EVENT","cancelled"]])sql.prepare("INSERT INTO participation_events(id,account_id,member_id,payload,state,actor_id) VALUES(?,?,?,?,?,?)").run(id,owner,member,JSON.stringify({title}),status,owner);
+r=await normal(save,{...goal,title:"Event goal",category:"event"},memberToken);ok("event goal created",r.status===303);
+const eg=sql.prepare("SELECT * FROM member_support_goals WHERE account_id=? AND category='event'").get(a),link="/member-support/goals/event";
+r=await normal(link,{id:eg.id,revision:"1",event_id:eventB},memberToken);ok("foreign event denied",r.status===409);
+r=await normal(link,{id:eg.id,revision:"1",event_id:eventC},memberToken);ok("cancelled event denied",r.status===409);
+r=await normal(link,{id:eg.id,revision:"1",event_id:eventA},memberB);ok("foreign goal denied",r.status===409);
+r=await normal(link,{id:eg.id,revision:"1",event_id:eventA},memberToken);ok("own event linked",r.status===303);
+ok("link persisted",sql.prepare("SELECT event_id FROM member_support_event_links WHERE goal_id=?").get(eg.id)?.event_id===eventA);
+r=await normal(link,{id:eg.id,revision:"1",event_id:""},memberToken);ok("stale unlink denied",r.status===409);
+r=await view("/member-support/goals",memberToken);const html=await r.text();ok("own event only",r.status===200&&html.includes("MY_PRIVATE_EVENT")&&!html.includes("OTHER_PRIVATE_EVENT"));
+let rev=sql.prepare("SELECT revision FROM member_support_goals WHERE id=?").get(eg.id).revision;
+r=await normal(link,{id:eg.id,revision:String(rev),event_id:""},memberToken);ok("unlink allowed",r.status===303&&!sql.prepare("SELECT * FROM member_support_event_links WHERE goal_id=?").get(eg.id));
+ok("event state unchanged",getRow("participation_events",eventA).state==="private");
+ok("no public event changes",head===initialHead);
+ok("MS3 foreign keys",sql.prepare("PRAGMA foreign_key_check").all().length===0);
+console.log("MEMBER SUPPORT MS3 PASS "+count);
