@@ -365,6 +365,7 @@ function publicDateLabel(value,short=false){
  return new Intl.DateTimeFormat(publicLanguage,{calendar:"gregory",...(short?{}:{year:"numeric"}),month:"numeric",day:"numeric",timeZone:"UTC"}).format(date);
 }
 for(const [lang,entries] of Object.entries({"en":{"メンバー区分":"Member category","すべてのメンバー区分":"All member categories","運営メンバー兼所属ライバー":"Staff & affiliated streamer","所属ライバー":"Affiliated streamer"},"ko":{"メンバー区分":"멤버 구분","すべてのメンバー区分":"모든 멤버 구분","運営メンバー兼所属ライバー":"운영진 겸 소속 스트리머","所属ライバー":"소속 스트리머"},"zh-Hant":{"メンバー区分":"成員類別","すべてのメンバー区分":"所有成員類別","運営メンバー兼所属ライバー":"營運成員兼所屬直播主","所属ライバー":"所屬直播主"},"zh-Hans":{"メンバー区分":"成员类别","すべてのメンバー区分":"所有成员类别","運営メンバー兼所属ライバー":"运营成员兼所属主播","所属ライバー":"所属主播"},"id":{"メンバー区分":"Kategori anggota","すべてのメンバー区分":"Semua kategori anggota","運営メンバー兼所属ライバー":"Staf & streamer anggota","所属ライバー":"Streamer anggota"},"th":{"メンバー区分":"ประเภทสมาชิก","すべてのメンバー区分":"ทุกประเภทสมาชิก","運営メンバー兼所属ライバー":"ทีมงานและสตรีมเมอร์ในสังกัด","所属ライバー":"สตรีมเมอร์ในสังกัด"}}))Object.assign(lang==="en"?PUBLIC_EN_TEXT:PUBLIC_OTHER_TEXT[lang],entries);
+for(const [lang,entries] of Object.entries({"en":{"運営設定順":"Editorial order","新メンバー":"New member","活動中":"Active","活動休止中":"On hiatus","休止中":"On hiatus","準備中":"Preparing","活動準備中":"Preparing","不定期活動":"Occasional activity"},"ko":{"運営設定順":"운영 설정 순서","新メンバー":"신규 멤버","活動中":"활동 중","活動休止中":"활동 휴식 중","休止中":"휴식 중","準備中":"준비 중","活動準備中":"활동 준비 중","不定期活動":"비정기 활동"},"zh-Hant":{"運営設定順":"營運設定順序","新メンバー":"新成員","活動中":"活動中","活動休止中":"活動暫停中","休止中":"暫停中","準備中":"準備中","活動準備中":"活動準備中","不定期活動":"不定期活動"},"zh-Hans":{"運営設定順":"运营设置顺序","新メンバー":"新成员","活動中":"活动中","活動休止中":"活动暂停中","休止中":"暂停中","準備中":"准备中","活動準備中":"活动准备中","不定期活動":"不定期活动"},"id":{"運営設定順":"Urutan pengelola","新メンバー":"Anggota baru","活動中":"Aktif","活動休止中":"Hiatus","休止中":"Hiatus","準備中":"Persiapan","活動準備中":"Persiapan aktivitas","不定期活動":"Aktivitas tidak tetap"},"th":{"運営設定順":"ลำดับที่ทีมงานกำหนด","新メンバー":"สมาชิกใหม่","活動中":"กำลังทำกิจกรรม","活動休止中":"พักกิจกรรม","休止中":"พักกิจกรรม","準備中":"กำลังเตรียมตัว","活動準備中":"กำลังเตรียมกิจกรรม","不定期活動":"ทำกิจกรรมไม่ประจำ"}}))Object.assign(lang==="en"?PUBLIC_EN_TEXT:PUBLIC_OTHER_TEXT[lang],entries);
 function translateStaticPublic(root){
  if(publicLanguage==="ja"||!root)return;
  const walker=document.createTreeWalker(root,NodeFilter.SHOW_TEXT);let node;
@@ -674,6 +675,16 @@ function publicActivityRecords(talents){
  return rows.sort((a,b)=>b.dateKey.localeCompare(a.dateKey)||a.name.localeCompare(b.name,"ja"));
 }
 // Only the explicit member-level setting grants public management classification.
+// Member lifecycle and public presentation. Editorial fields are not portal account permissions.
+function memberDisplayRank(t){const value=String(t?.memberDisplayOrder??"");return /^[1-9][0-9]{0,3}$/.test(value)?Number(value):Infinity;}
+function orderedMembers(rows){return [...rows].sort((a,b)=>memberDisplayRank(a)-memberDisplayRank(b)||0);}
+function isNewPublicMember(t,todayJST){
+ if(t?.published!==true||t.isRetired===true||t.hideNewMemberBadge===true||t.hiddenSections?.includes?.("facts"))return false;
+ const parse=v=>{if(typeof v!=="string"||!/^\d{4}-\d{2}-\d{2}$/.test(v))return NaN;const d=new Date(v+"T00:00:00Z");return Number.isFinite(d.getTime())&&d.toISOString().slice(0,10)===v?d.getTime():NaN;};
+ const days=(parse(todayJST)-parse(t.joinDate))/86400000;
+ return days>=0&&days<30;
+}
+function memberActivityTone(value){return ({"活動中":"active","活動休止中":"paused","休止中":"paused","準備中":"preparing","活動準備中":"preparing","不定期活動":"occasional"})[String(value??"").trim()]||"neutral";}
 function isManagementMember(member){return member?.isManagement===true;}
 function managementMembers(talents){
  const order=t=>/^[1-9][0-9]{0,3}$/.test(String(t.managementSortOrder??""))?Number(t.managementSortOrder):Infinity;

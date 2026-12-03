@@ -1853,3 +1853,6 @@ body.lightbox-open{overflow:hidden}
 
 /* Public membership classification; distinct from role and cohort pills. */
 .member-category-pill.is-management{background:#e7effb;color:#234c81;border:1px solid #b8cdea;font-weight:700}.member-category-pill.is-liver{background:#f4f6f8;color:#475569;border:1px solid #d8dfe7;font-weight:600}.home-mosaic-caption .home-mosaic-category{white-space:normal;overflow-wrap:anywhere;line-height:1.35;font-size:.68rem;display:block;max-width:100%;color:inherit}.home-mosaic-caption .home-mosaic-category.is-management{font-weight:700}.home-mosaic-caption .home-mosaic-category.is-liver{font-weight:500}
+
+/* Member update: low-noise newcomer and activity indicators. */
+.member-new-pill{background:#e8f5ed;color:#245b3a;border:1px solid #b9dfc6;font-weight:700;letter-spacing:.035em}.home-mosaic-caption .member-new-pill{font-size:.65rem;align-self:flex-start;max-width:100%;padding:1px 6px}.pop-member-status.activity-tone-active{background:#e8f5ed;color:#245b3a;border-color:#b9dfc6}.pop-member-status.activity-tone-paused{background:#f5f1e8;color:#725421;border-color:#dfd1ad}.pop-member-status.activity-tone-preparing{background:#e8effb;color:#234c81;border-color:#b8cdea}.pop-member-status.activity-tone-occasional,.pop-member-status.activity-tone-neutral{background:#f3f5f7;color:#475569;border-color:#d8dfe7}
