@@ -51,6 +51,8 @@
  if(typeof e.organizer==="string"&&e.organizer.trim())card.append(node("p",ol[3]+"： "+e.organizer));
  if(e.kind==="agency")card.append(node("p",ol[4],"participation-date"));
  const url=safeHttps(e.url);if(url){const link=node("a",t[14]+" ↗");link.href=url;link.rel="noopener noreferrer";link.target="_blank";card.append(link);}
+ const shared=group.find(p=>typeof p.masterImage==="string"&&typeof p.masterId==="string"&&/^[a-f0-9-]{36}$/.test(p.masterId)&&["png","jpg","webp"].some(ext=>p.masterImage==="assets/images/event-masters/"+p.masterId+"."+ext));
+ if(shared){const img=node("img","","participation-image");img.src=shared.masterImage;img.alt=e.title;img.loading="lazy";img.addEventListener("error",()=>img.remove());card.append(img);}
  if(scope!=="member")card.append(node("p",memberLabel[lang]+" ("+group.length+")","participation-member-count"));
  for(const p of group){
  const participant=node("div","","participation-person"),m=registry.get(p.memberId),link=node("a",m.name);link.href=localLink("talent.html","id",m.id);participant.append(link);

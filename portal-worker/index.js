@@ -1327,7 +1327,7 @@ async function githubConnectionDiagnostic(env){
  const anonymous=await probe("anonymous-read",githubBaseHeaders(),false);
  const authenticated=format?await probe("authenticated-read",githubHeaders(env),false):{ok:false,githubReason:configured?"token-format":"token-missing"};
  const noStore=authenticated.ok?await probe("authenticated-no-store",githubHeaders(env),true):{ok:false,githubReason:"skipped"};
- return json({revision:"release-1.0-rc10-events4-dev4",tokenConfigured:configured,tokenFormatValid:format,anonymous,authenticated,noStore});
+ return json({revision:"release-1.0-rc10-events4-dev5",tokenConfigured:configured,tokenFormatValid:format,anonymous,authenticated,noStore});
 }
 async function reviewRegistry(env){
  const configured=publicationReady(env);
@@ -1611,8 +1611,36 @@ async function bulkEventAdd(env,session,f){
  return redirect("/admin/events?master="+masterId);
 }
 
+
+const masterRecoveryDecision=(j,comparison,head,parent)=>{if(j.state==="prepared"&&!j.commit_sha)return "cancel-prepared";if(j.state!=="ready"||!shaValid(j.commit_sha)||!shaValid(head)||!shaValid(parent))return "stop";if(comparison.behind_by===0&&["ahead","identical"].includes(comparison.status)&&comparison.merge_base_commit?.sha===j.commit_sha)return "finish";if(head===parent&&comparison.status==="behind"&&comparison.merge_base_commit?.sha===parent)return "retry";if(comparison.status==="diverged"&&comparison.behind_by>0&&comparison.ahead_by>0)return "cancel-diverged";return "stop";};
+async function recoverMasterJob(env,session,f){
+ const db=env.DB,id=f.get("jobId");
+ if(!reconciliationReady(env)||f.get("confirm")!=="yes"||!safeId(id))return json({error:"Recovery mode and explicit confirmation required"},403);
+ const j=await db.prepare("SELECT * FROM event_master_jobs WHERE id=? AND state IN ('prepared','ready') AND created_at<=datetime('now','-15 minutes')").bind(id).first();
+ if(!j)return json({error:"Job unavailable or not stale"},409);
+ let decision="stop";
+ if(j.state==="prepared"&&!j.commit_sha)decision="cancel-prepared";
+ else if(shaValid(j.commit_sha)){
+ const head=await gitHead(env),candidate=await gitCall(env,"/git/commits/"+j.commit_sha);
+ if(candidate.sha!==j.commit_sha||candidate.parents?.length!==1||!shaValid(candidate.parents[0].sha))return json({error:"Cannot verify candidate"},409);
+ const parent=candidate.parents[0].sha,comparison=await gitCall(env,"/compare/"+j.commit_sha+"..."+head.sha);
+ decision=masterRecoveryDecision(j,comparison,head.sha,parent);
+ if(decision==="cancel-diverged"){
+ const ancestry=await gitCall(env,"/compare/"+parent+"..."+head.sha);
+ if(ancestry.behind_by!==0||!["ahead","identical"].includes(ancestry.status)||ancestry.merge_base_commit?.sha!==parent)decision="stop";
+ }
+ if(decision==="finish"){await finishMasterJob(db,id,j.commit_sha);return redirect("/admin/events");}
+ // Never re-send a commit in recovery mode. It requires a separate reviewed release operation.
+ if(decision==="retry")return json({error:"Candidate not applied; original head unchanged. Keep locked for reviewed recovery."},409);
+ if(decision==="cancel-diverged"&&(await gitHead(env)).sha!==head.sha)return json({error:"Head changed during recovery"},409);
+ }
+ if(!["cancel-prepared","cancel-diverged"].includes(decision))return json({error:"Cannot prove safe cancellation; keep locked"},409);
+ const changed=await db.prepare("UPDATE event_master_jobs SET state='cancelled' WHERE id=? AND state=? AND commit_sha IS ? AND EXISTS(SELECT 1 FROM accounts WHERE id=? AND role='admin' AND status='active') RETURNING 1 AS affected").bind(id,j.state,j.commit_sha,session.id).all();
+ return oneAffected(changed)?redirect("/admin/events"):json({error:"Job changed"},409);
+}
+
 const masterJobCommon=j=>JSON.parse(j.proposal);
-const masterJobStatus=j=>'<article><p>共通情報公開ジョブ：'+esc(j.id)+' / '+esc(j.state)+'</p>'+(j.commit_sha?'<p>Git commit：'+esc(j.commit_sha)+'</p><form method="post" action="/admin/events/master-reconcile">'+hInput("jobId",j.id)+'<button>公開結果を照合して確定</button></form>':"")+'</article>';
+const masterJobStatus=j=>'<article><p>共通情報公開ジョブ：'+esc(j.id)+' / '+esc(j.state)+'</p>'+(j.commit_sha?'<p>Git commit：'+esc(j.commit_sha)+'</p><form method="post" action="/admin/events/master-reconcile">'+hInput("jobId",j.id)+'<button>公開結果を照合して確定</button></form>':"")+'<form method="post" action="/admin/events/master-recover">'+hInput("jobId",j.id)+'<label><input type="checkbox" name="confirm" value="yes" required> 復旧モードで中断ジョブを照合し、安全に取り消せる場合のみ解除する</label><button>中断ジョブの復旧</button></form></article>';
 function correctedPublicData(events,news,talents,participants,master,common,targetId){
  const ids=new Set(participants.map(r=>r.id));
  const sourceKey=master.event_key;
@@ -1675,8 +1703,11 @@ async function publishMasterCorrection(env,session,f,master,path){
  if(!rows.length)throw Error("No published participant");
  const head=await gitHead(env),[events,news,talents]=await Promise.all(["events","news","talents"].map(k=>githubDataset(env,k,head.sha)));
  const updated=correctedPublicData(events.data,news.data,talents.data,rows,master,common,target?.id);
+ const commonImage=await stageMasterImage(env,target?.id||master.id);
+ const changedIds=new Set(rows.map(r=>r.id));
+ for(const item of updated.events)if(changedIds.has(item.id)){delete item.masterImage;if(commonImage)item.masterImage=commonImage.path;}
  const blobs=await Promise.all([updated.events,updated.news].map(v=>gitBlob(env,encodeGitHubJson(v))));
- const tree=await gitCall(env,"/git/trees","POST",{base_tree:head.tree,tree:["events","news"].map((k,i)=>({path:"data/"+k+".json",mode:"100644",type:"blob",sha:blobs[i]}))});
+ const tree=await gitCall(env,"/git/trees","POST",{base_tree:head.tree,tree:[...["events","news"].map((k,i)=>({path:"data/"+k+".json",mode:"100644",type:"blob",sha:blobs[i]})),...(commonImage?[commonImage]:[])]});
  if(!shaValid(tree.sha))throw Error("Invalid tree");
  const commit=await gitCall(env,"/git/commits","POST",{message:"Correct approved shared event and linked news",tree:tree.sha,parents:[head.sha]});
  if(!shaValid(commit.sha))throw Error("Invalid commit");
@@ -1690,6 +1721,33 @@ async function publishMasterCorrection(env,session,f,master,path){
  if(!attempted)await db.prepare("UPDATE event_master_jobs SET state='cancelled' WHERE id=? AND state IN ('prepared','ready')").bind(jobId).run();
  return json({error:attempted?"Master publication unconfirmed; reconcile before retry":"Master correction stopped before branch update"},409);
  }
+}
+
+
+const masterImagePath=(id,mime)=>{const ext={"image/png":"png","image/jpeg":"jpg","image/webp":"webp"}[mime];return safeId(id)&&ext?"assets/images/event-masters/"+id+"."+ext:"";};
+const masterImageRow=(db,id)=>db.prepare("SELECT mime,data FROM event_master_images WHERE master_id=? AND removed=0").bind(id).first();
+function masterImageForm(master,hasImage){return '<details><summary>共通イベント告知画像</summary>'+(hasImage?'<p><img width="320" alt="共通告知画像" src="/admin/events/master-image?id='+esc(master.id)+'"></p>':"<p>共通画像は未登録です。</p>")+'<form method="post" enctype="multipart/form-data" action="/admin/events/master-image-save">'+hInput("masterId",master.id)+hInput("masterRevision",master.revision)+'<label>共通告知画像（PNG・JPEG・WebP、512KiB以下）<input type="file" name="image" accept="image/png,image/jpeg,image/webp"></label><label><input type="checkbox" name="removeImage" value="yes"> 共通画像を削除する</label><label><input type="checkbox" name="confirm" value="yes" required> 主催者等の掲載許諾を確認した</label><button>画像を保存</button></form><p>公開履歴がないイベントのみ変更できます。承認済みの参加情報が公開される際に共通画像を掲載します。</p></details>';}
+async function saveMasterImage(env,session,f){
+ const db=env.DB,id=f.get("masterId"),revision=f.get("masterRevision");
+ if(!productionReady(env)||f.get("confirm")!=="yes"||!safeId(id)||!/^\d+$/.test(revision||""))return json({error:"Master image unavailable"},403);
+ const file=f.get("image"),remove=f.get("removeImage")==="yes";if(file&&typeof file.arrayBuffer!=="function")return json({error:"Invalid image"},400);
+ if(remove&&file?.size||!remove&&(!file?.size||file.size>524288))return json({error:"Invalid image or size"},400);
+ let mime="",data="";
+ if(!remove){const bytes=new Uint8Array(await file.arrayBuffer());mime=imageMime(bytes);if(!mime||mime!==file.type)return json({error:"Unsupported image"},400);data=bytesBase64(bytes);}
+ try{const result=await db.prepare("INSERT INTO event_master_images(master_id,mime,data,removed,actor_id,master_revision) SELECT ?,?,?,?,?,? FROM event_masters WHERE id=? AND revision=? AND merged_into IS NULL ON CONFLICT(master_id) DO UPDATE SET mime=excluded.mime,data=excluded.data,removed=excluded.removed,actor_id=excluded.actor_id,master_revision=excluded.master_revision,revision=event_master_images.revision+1 RETURNING 1 AS affected").bind(id,mime,data,Number(remove),session.id,Number(revision),id,Number(revision)).all();if(!oneAffected(result))return json({error:"Master changed"},409);}catch{return json({error:"Published or busy master; image change blocked"},409);}
+ return redirect("/admin/events?master="+id);
+}
+async function previewMasterImage(db,url){
+ const id=url.searchParams.get("id");if(!safeId(id)||!await masterLookup(db,id))return json({error:"Not found"},404);
+ const row=await masterImageRow(db,id);if(!row)return json({error:"Not found"},404);
+ const bytes=Uint8Array.from(atob(row.data),c=>c.charCodeAt(0));if(imageMime(bytes)!==row.mime)return json({error:"Not found"},404);
+ return new Response(bytes,{headers:{"Content-Type":row.mime,"Cache-Control":"private, no-store","X-Content-Type-Options":"nosniff","Content-Security-Policy":"default-src 'none'","Cross-Origin-Resource-Policy":"same-origin"}});
+}
+async function stageMasterImage(env,id){
+ const row=await masterImageRow(env.DB,id);if(!row)return null;
+ const path=masterImagePath(id,row.mime),bytes=Uint8Array.from(atob(row.data),c=>c.charCodeAt(0));
+ if(!path||imageMime(bytes)!==row.mime)throw Error("Invalid master image");
+ return {path,mode:"100644",type:"blob",sha:await gitBlob(env,row.data)};
 }
 
 function masterManagementForm(m,masters){
@@ -1744,6 +1802,7 @@ async function eventsPage(env,session,admin,url){
  let adminAccounts=null;
  if(admin&&selected){const accounts=(await db.prepare("SELECT id,member_id FROM accounts WHERE role='member' AND status='active' ORDER BY member_id").all()).results;const registry=new Map((await publishedMembers(env)).map(m=>[m.id,m.name]));adminAccounts=accounts.filter(a=>registry.has(a.member_id)).map(a=>({id:a.id,name:registry.get(a.member_id)}));}
  const allMasters=new Map((await db.prepare("SELECT * FROM event_masters WHERE merged_into IS NULL").all()).results.map(m=>[m.id,m]));
+ const hasMasterImage=admin&&selected?!!await db.prepare("SELECT 1 FROM event_master_images WHERE master_id=? AND removed=0").bind(selected.id).first():false;
  const rows=(await (admin?db.prepare("SELECT id,account_id,member_id,master_id,json_remove(payload,'$.imageData') AS payload,state,note,revision,was_public,remove_requested,commit_sha FROM participation_events ORDER BY (state='pending') DESC,updated_at DESC LIMIT 200"):db.prepare("SELECT id,account_id,member_id,master_id,json_remove(payload,'$.imageData') AS payload,state,note,revision,was_public,remove_requested,commit_sha FROM participation_events WHERE account_id=? ORDER BY updated_at DESC LIMIT 100").bind(session.id)).all()).results;
  const cards=rows.map(row=>{
  const h=hInput("id",row.id)+hInput("revision",row.revision);
@@ -1759,7 +1818,7 @@ async function eventsPage(env,session,admin,url){
  }else if(!locked){actions='<details><summary>登録内容を編集</summary>'+eventForm(row,affiliation,allMasters.get(row.master_id)||null)+'</details><form method="post" action="/events/withdraw">'+h+'<button>'+(row.was_public?"辞退・掲載取り消し申請":"登録を取り下げる")+'</button></form>';}
  return '<article>'+(admin?'<p>メンバーID：'+esc(row.member_id)+'</p>':"")+eventSummary(row,admin)+(row.remove_requested?'<p>掲載取り消し希望</p>':"")+actions+'</article>';
  }).join("");
- return page(admin?"adminEvents":"events","",200,(admin?adminBack:memberBack)+(admin?'<p>承認された公開申請のみ公式HPへ反映します。ガチ走りはNEWSも同一コミットで作成します。</p><p>'+counts.map(c=>esc(eventStates[c.state])+'：'+esc(c.total)+'件').join(' / ')+'</p>'+masterJobs+'<details><summary>新規イベントマスタ登録</summary>'+masterForm()+'</details>'+catalog+(selected?'<h2>参加メンバー追加</h2>'+eventForm(null,"",selected,adminAccounts)+bulkEventForm(selected,adminAccounts)+masterManagementForm(selected,[...allMasters.values()]):""):catalog+(selected?'<h2>既存イベントへの参加登録</h2>'+eventForm(null,affiliation,selected):"")+'<details><summary>該当イベントがない場合：新規イベント登録申請</summary>'+eventForm(null,affiliation)+'</details>')+'<h2>参加イベント一覧</h2>'+(cards||"<p>登録はありません。</p>"));
+ return page(admin?"adminEvents":"events","",200,(admin?adminBack:memberBack)+(admin?'<p>承認された公開申請のみ公式HPへ反映します。ガチ走りはNEWSも同一コミットで作成します。</p><p>'+counts.map(c=>esc(eventStates[c.state])+'：'+esc(c.total)+'件').join(' / ')+'</p>'+masterJobs+'<details><summary>新規イベントマスタ登録</summary>'+masterForm()+'</details>'+catalog+(selected?'<h2>参加メンバー追加</h2>'+eventForm(null,"",selected,adminAccounts)+bulkEventForm(selected,adminAccounts)+masterManagementForm(selected,[...allMasters.values()])+masterImageForm(selected,hasMasterImage):""):catalog+(selected?'<h2>既存イベントへの参加登録</h2>'+eventForm(null,affiliation,selected):"")+'<details><summary>該当イベントがない場合：新規イベント登録申請</summary>'+eventForm(null,affiliation)+'</details>')+'<h2>参加イベント一覧</h2>'+(cards||"<p>登録はありません。</p>"));
 }
 async function saveEvent(env,session,f,path,admin=false){
  const db=env.DB,id=f.get("id")||"",revision=f.get("revision")||"";
@@ -1847,6 +1906,7 @@ async function eventPublish(env,session,f,path){
  if(!remove){
  const {imageData,imageMime:storedMime}=e;
  const item={id,memberId:row.member_id,published:true,masterId:row.master_id,title:e.title,goal:e.goal,message:e.message,result:e.result,url:e.url,start:e.start,end:e.end,style:e.style,kind:e.kind,organizer:e.organizer||""};
+ const commonImage=await stageMasterImage(env,row.master_id);if(commonImage){item.masterImage=commonImage.path;imageEntries.push(commonImage);}
  if(imageData){
  const bytes=Uint8Array.from(atob(imageData),c=>c.charCodeAt(0)),mime=imageMime(bytes),ext={"image/png":"png","image/jpeg":"jpg","image/webp":"webp"}[mime];
  if(!ext||mime!==storedMime)throw Error("Invalid event image");
@@ -1891,14 +1951,14 @@ async function handleRequest(request,env){
  let step="request";
  try{
  if(request.method==="GET"&&path==="/health"){
- const tables=["accounts","sessions","activation_tokens","profile_requests","audit_log","login_limits","avatar_requests","member_activity","portal_notices","notice_reads","member_applications","publication_jobs","collab_publication_jobs","review_notifications","direct_messages","message_notifications","operations_tasks","administrator_authority","account_deletions","participation_events","event_notification_ids","event_masters","event_master_jobs"];
- const triggers=["audit_account_create","audit_account_status","audit_password_change","audit_profile_submit","audit_profile_status","audit_notice_create","audit_notice_status","audit_application_create","audit_application_status","audit_publication_start","audit_publication_status","audit_collab_start","audit_collab_status","collab_finish_application","notify_profile_insert","notify_profile_submit","notify_avatar_insert","notify_avatar_replace","notify_application_insert","audit_direct_message","notify_direct_message","audit_task_create","audit_task_update","admin_authority_bootstrap","admin_last_system_status","admin_last_system_level","admin_last_system_delete","account_delete_execute","account_delete_audit","account_archive_no_update","account_archive_no_delete","account_deleted_no_reinsert","account_deletion_no_update","account_deletion_no_delete","audit_event_insert","audit_event_update","notify_event_insert","notify_event_update","guard_event_account_status","guard_event_account_delete","audit_event_master_insert","guard_event_master_update","guard_event_master_delete","audit_event_master_update","guard_event_participant_insert","sync_event_master_participants","guard_event_unlinked_insert","guard_event_unlinked_update","guard_master_job_insert","guard_master_job_update","guard_master_job_delete","finish_master_job","lock_master_job_participant_insert","lock_master_job_participant_update","lock_master_job_account","lock_master_job_new_key"];
+ const tables=["accounts","sessions","activation_tokens","profile_requests","audit_log","login_limits","avatar_requests","member_activity","portal_notices","notice_reads","member_applications","publication_jobs","collab_publication_jobs","review_notifications","direct_messages","message_notifications","operations_tasks","administrator_authority","account_deletions","participation_events","event_notification_ids","event_masters","event_master_jobs","event_master_images"];
+ const triggers=["audit_account_create","audit_account_status","audit_password_change","audit_profile_submit","audit_profile_status","audit_notice_create","audit_notice_status","audit_application_create","audit_application_status","audit_publication_start","audit_publication_status","audit_collab_start","audit_collab_status","collab_finish_application","notify_profile_insert","notify_profile_submit","notify_avatar_insert","notify_avatar_replace","notify_application_insert","audit_direct_message","notify_direct_message","audit_task_create","audit_task_update","admin_authority_bootstrap","admin_last_system_status","admin_last_system_level","admin_last_system_delete","account_delete_execute","account_delete_audit","account_archive_no_update","account_archive_no_delete","account_deleted_no_reinsert","account_deletion_no_update","account_deletion_no_delete","audit_event_insert","audit_event_update","notify_event_insert","notify_event_update","guard_event_account_status","guard_event_account_delete","audit_event_master_insert","guard_event_master_update","guard_event_master_delete","audit_event_master_update","guard_event_participant_insert","sync_event_master_participants","guard_event_unlinked_insert","guard_event_unlinked_update","guard_master_job_insert","guard_master_job_update","guard_master_job_delete","finish_master_job","lock_master_job_participant_insert","lock_master_job_participant_update","lock_master_job_account","lock_master_job_new_key","guard_master_image_insert","guard_master_image_update","guard_master_image_delete","audit_master_image_insert","audit_master_image_update"];
  const found=(await db.prepare("SELECT name,type FROM sqlite_master WHERE type IN ('table','trigger','view')").all()).results;
  const schemaReady=found.some(x=>x.name==="account_deletion_candidates"&&x.type==="view")&&tables.every(t=>found.some(x=>x.name===t&&x.type==="table"))&&triggers.every(t=>found.some(x=>x.name===t&&x.type==="trigger"));
- return json({ok:schemaReady,stage:productionReady(env)?"production":"release-validation",authenticationEnabled:true,revision:"release-1.0-rc10-events4-dev4",schemaReady,passwordPepperConfigured:pepperReady(env),passwordKdfIterations:configuredIterations(env),passwordKdfConfigValid:kdfConfigValid(env),passwordKdfProductionReady:false,csrfPolicy:"stable-browser-token-v1",adminSessionMaxSeconds:ADMIN_SESSION_SECONDS,memberSessionMaxSeconds:MEMBER_SESSION_SECONDS,authIpLimitPer15Minutes:AUTH_IP_LIMIT,authEmailLimitPer15Minutes:AUTH_EMAIL_LIMIT,productionEnabled:schemaReady&&productionReady(env),memberModeEnabled:schemaReady&&memberModeEnabled(env),testModeEnabled:env.PORTAL_TEST_MODE==="true",maintenanceEnabled:env.PORTAL_MAINTENANCE==="true",reconciliationEnabled:reconciliationReady(env),publicationEnabled:publicationReady(env),discordEnabled:notificationEnabled(env),discordWebhookConfigured:discordWebhookValid(env.DISCORD_WEBHOOK_URL),directMessagesEnabled:schemaReady&&memberModeEnabled(env),activityReportEnabled:schemaReady,messageDiscordEnabled:schemaReady&&notificationEnabled(env),operationsTasksEnabled:schemaReady,memberDossierEnabled:schemaReady,adminDashboardEnabled:schemaReady,administratorManagementEnabled:schemaReady,memberEmailChangeEnabled:schemaReady&&productionReady(env),accountDeletionEnabled:schemaReady&&productionReady(env)},schemaReady?200:503);
+ return json({ok:schemaReady,stage:productionReady(env)?"production":"release-validation",authenticationEnabled:true,revision:"release-1.0-rc10-events4-dev5",schemaReady,passwordPepperConfigured:pepperReady(env),passwordKdfIterations:configuredIterations(env),passwordKdfConfigValid:kdfConfigValid(env),passwordKdfProductionReady:false,csrfPolicy:"stable-browser-token-v1",adminSessionMaxSeconds:ADMIN_SESSION_SECONDS,memberSessionMaxSeconds:MEMBER_SESSION_SECONDS,authIpLimitPer15Minutes:AUTH_IP_LIMIT,authEmailLimitPer15Minutes:AUTH_EMAIL_LIMIT,productionEnabled:schemaReady&&productionReady(env),memberModeEnabled:schemaReady&&memberModeEnabled(env),testModeEnabled:env.PORTAL_TEST_MODE==="true",maintenanceEnabled:env.PORTAL_MAINTENANCE==="true",reconciliationEnabled:reconciliationReady(env),publicationEnabled:publicationReady(env),discordEnabled:notificationEnabled(env),discordWebhookConfigured:discordWebhookValid(env.DISCORD_WEBHOOK_URL),directMessagesEnabled:schemaReady&&memberModeEnabled(env),activityReportEnabled:schemaReady,messageDiscordEnabled:schemaReady&&notificationEnabled(env),operationsTasksEnabled:schemaReady,memberDossierEnabled:schemaReady,adminDashboardEnabled:schemaReady,administratorManagementEnabled:schemaReady,memberEmailChangeEnabled:schemaReady&&productionReady(env),accountDeletionEnabled:schemaReady&&productionReady(env)},schemaReady?200:503);
  }
- if(env.PORTAL_MAINTENANCE==="true"&&!(request.method==="GET"&&["/","/admin","/admin/accounts","/admin/reviews","/admin/operations","/admin/audit","/account","/admin/events"].includes(path))&&!(request.method==="POST"&&["/login","/logout","/admin/reconcile","/admin/collab-reconcile","/admin/events/reconcile","/admin/events/master-reconcile"].includes(path)))return json({error:"Maintenance mode"},503);
- if(request.method==="GET"&&["/events","/admin/events","/events/image","/admin/events/image"].includes(path)){const session=await readSession(db,cookie(request)),admin=path.startsWith("/admin/");if(!session||session.role!==(admin?"admin":"member")||(!admin&&!memberModeEnabled(env)))return json({error:"Forbidden"},403);return path.endsWith("/image")?await eventImage(db,session,admin,url):await eventsPage(env,session,admin,url);}
+ if(env.PORTAL_MAINTENANCE==="true"&&!(request.method==="GET"&&["/","/admin","/admin/accounts","/admin/reviews","/admin/operations","/admin/audit","/account","/admin/events"].includes(path))&&!(request.method==="POST"&&["/login","/logout","/admin/reconcile","/admin/collab-reconcile","/admin/events/reconcile","/admin/events/master-reconcile","/admin/events/master-recover"].includes(path)))return json({error:"Maintenance mode"},503);
+ if(request.method==="GET"&&["/events","/admin/events","/events/image","/admin/events/image","/admin/events/master-image"].includes(path)){const session=await readSession(db,cookie(request)),admin=path.startsWith("/admin/");if(!session||session.role!==(admin?"admin":"member")||(!admin&&!memberModeEnabled(env)))return json({error:"Forbidden"},403);return path==="/admin/events/master-image"?await previewMasterImage(db,url):path.endsWith("/image")?await eventImage(db,session,admin,url):await eventsPage(env,session,admin,url);}
  if(request.method==="GET"&&path==="/account"){const session=await readSession(db,cookie(request));if(!session)return redirect("/");if(session.role!=="admin"&&(!memberModeEnabled(env)||env.PORTAL_MAINTENANCE==="true"))return json({error:"Forbidden"},403);return await accountPage(env,session);}
  if(request.method==="GET"&&["/messages","/admin/messages","/admin/activity-report","/messages/updates","/admin/messages/updates","/admin/tasks","/admin/dossier"].includes(path)){
  const session=await readSession(db,cookie(request));const admin=path.startsWith("/admin/");if(!session||session.role!==(admin?"admin":"member")||(!admin&&!memberModeEnabled(env)))return json({error:"Forbidden"},403);
@@ -1936,14 +1996,14 @@ async function handleRequest(request,env){
  if(request.method==="GET"&&path==="/admin/account-delete"){const session=await readSession(db,cookie(request));return accountDeletePage(env,session,url.searchParams.get("id"));}
  if(request.method==="GET"&&path==="/admin/administrators"){const session=await readSession(db,cookie(request));return administratorsPage(env,session);}
  if(request.method==="GET"&&(path==="/admin"||path==="/admin/accounts")){const session=await readSession(db,cookie(request));if(!session)return redirect("/");if(session.role!=="admin")return json({error:"Forbidden"},403);return path==="/admin"?await adminOverview(env,session):await adminPage(db,"",200,memberModeEnabled(env),"",productionReady(env)&&await systemAdmin(db,session)); }
- if(request.method!=="POST"||!["/setup","/login","/logout","/admin/accounts","/admin/suspend","/admin/invite","/admin/account-delete","/admin/administrators","/activate","/profile/save","/profile/withdraw","/avatars/upload","/avatars/withdraw","/schedule/save","/schedule/delete","/schedule/collab","/activity/save","/activity/delete","/activity/publish","/notices/read","/applications/submit","/applications/withdraw","/admin/notice-create","/admin/notice-toggle","/admin/application-review","/admin/collab-publish","/admin/collab-reconcile","/admin/review","/admin/reconcile","/account/password","/admin/reset-account","/admin/member-email","/admin/notification-retry","/messages/send","/messages/read","/admin/messages/send","/admin/messages/read","/messages/read-all","/admin/messages/read-all","/admin/tasks/save","/events/save","/events/withdraw","/admin/events/master-create","/admin/events/master-link","/admin/events/master-edit","/admin/events/master-merge","/admin/events/master-reconcile","/admin/events/bulk-add","/admin/events/add","/admin/events/edit","/admin/events/publish","/admin/events/return","/admin/events/remove","/admin/events/reconcile"].includes(path))return json({error:"Not found"},404);
+ if(request.method!=="POST"||!["/setup","/login","/logout","/admin/accounts","/admin/suspend","/admin/invite","/admin/account-delete","/admin/administrators","/activate","/profile/save","/profile/withdraw","/avatars/upload","/avatars/withdraw","/schedule/save","/schedule/delete","/schedule/collab","/activity/save","/activity/delete","/activity/publish","/notices/read","/applications/submit","/applications/withdraw","/admin/notice-create","/admin/notice-toggle","/admin/application-review","/admin/collab-publish","/admin/collab-reconcile","/admin/review","/admin/reconcile","/account/password","/admin/reset-account","/admin/member-email","/admin/notification-retry","/messages/send","/messages/read","/admin/messages/send","/admin/messages/read","/messages/read-all","/admin/messages/read-all","/admin/tasks/save","/events/save","/events/withdraw","/admin/events/master-create","/admin/events/master-link","/admin/events/master-edit","/admin/events/master-merge","/admin/events/master-reconcile","/admin/events/master-recover","/admin/events/master-image-save","/admin/events/bulk-add","/admin/events/add","/admin/events/edit","/admin/events/publish","/admin/events/return","/admin/events/remove","/admin/events/reconcile"].includes(path))return json({error:"Not found"},404);
  const origin=request.headers.get("Origin");
  if(origin!==url.origin||["cross-site","same-site"].includes(request.headers.get("Sec-Fetch-Site")))return json({error:"Cross-origin request rejected"},403);
 
  const ip=request.headers.get("CF-Connecting-IP")||"unknown";
  if(["/login","/activate","/setup","/account/password"].includes(path)&&!await limit(db,"auth-ip:"+ip,AUTH_IP_LIMIT))return page(path==="/setup"?"setup":"login","試行回数の上限です。15分後にお試しください。",429);
  if(!["/login","/activate","/setup","/account/password","/logout"].includes(path)&&!await limit(db,"mutation-ip:"+ip,120))return json({error:"Too many requests"},429);
- const upload=path==="/avatars/upload"||["/events/save","/admin/events/add","/admin/events/edit"].includes(path)&&(request.headers.get("Content-Type")||"").startsWith("multipart/form-data;"),contentType=request.headers.get("Content-Type")||"";
+ const upload=path==="/avatars/upload"||["/events/save","/admin/events/add","/admin/events/edit","/admin/events/master-image-save"].includes(path)&&(request.headers.get("Content-Type")||"").startsWith("multipart/form-data;"),contentType=request.headers.get("Content-Type")||"";
  if(upload?!contentType.startsWith("multipart/form-data;"):!contentType.startsWith("application/x-www-form-urlencoded"))return json({error:"Invalid request"},400);
  if(upload){const session=await readSession(db,cookie(request));if(path.startsWith("/admin/events/")?(session?.role!=="admin"||!productionReady(env)):(session?.role!=="member"||!memberModeEnabled(env)))return json({error:"Forbidden"},403);}
  const reader=request.body?.getReader();let size=0;const chunks=[];if(reader){while(true){const {done,value}=await reader.read();if(done)break;size+=value.length;if(size>(upload?540672:path==="/profile/save"?131072:32768)){await reader.cancel();return json({error:"Request too large"},413);}chunks.push(value);}}
@@ -1955,7 +2015,7 @@ async function handleRequest(request,env){
  const session=await readSession(db,cookie(request)),admin=path.startsWith("/admin/");if(!session||session.role!==(admin?"admin":"member")||(!admin&&!memberModeEnabled(env)))return json({error:"Forbidden"},403);
  step="message-mutation";return await mutateMessages(env,session,form,path);
  }
- if(path.startsWith("/events/")||path.startsWith("/admin/events/")){const session=await readSession(db,cookie(request)),admin=path.startsWith("/admin/");if(!session||session.role!==(admin?"admin":"member")||(!admin&&!memberModeEnabled(env)))return json({error:"Forbidden"},403);if(admin&&["/admin/events/master-create","/admin/events/master-link"].includes(path))return await createEventMaster(env,session,form,path.endsWith("master-link"));if(admin&&path==="/admin/events/master-reconcile")return await reconcileMasterJob(env,session,form);if(admin&&["/admin/events/master-edit","/admin/events/master-merge"].includes(path))return await mutateEventMaster(env,session,form,path);if(admin&&path==="/admin/events/bulk-add")return await bulkEventAdd(env,session,form);if(admin&&["/admin/events/add","/admin/events/edit"].includes(path))return await saveEvent(env,session,form,path,true);return admin?await eventPublish(env,session,form,path):await saveEvent(env,session,form,path);}
+ if(path.startsWith("/events/")||path.startsWith("/admin/events/")){const session=await readSession(db,cookie(request)),admin=path.startsWith("/admin/");if(!session||session.role!==(admin?"admin":"member")||(!admin&&!memberModeEnabled(env)))return json({error:"Forbidden"},403);if(admin&&["/admin/events/master-create","/admin/events/master-link"].includes(path))return await createEventMaster(env,session,form,path.endsWith("master-link"));if(admin&&path==="/admin/events/master-reconcile")return await reconcileMasterJob(env,session,form);if(admin&&path==="/admin/events/master-recover")return await recoverMasterJob(env,session,form);if(admin&&path==="/admin/events/master-image-save")return await saveMasterImage(env,session,form);if(admin&&["/admin/events/master-edit","/admin/events/master-merge"].includes(path))return await mutateEventMaster(env,session,form,path);if(admin&&path==="/admin/events/bulk-add")return await bulkEventAdd(env,session,form);if(admin&&["/admin/events/add","/admin/events/edit"].includes(path))return await saveEvent(env,session,form,path,true);return admin?await eventPublish(env,session,form,path):await saveEvent(env,session,form,path);}
  if(path==="/logout"){await revokeSession(db,cookie(request));return redirect("/",clearSessionCookie());}
  if(path==="/account/password"){const session=await readSession(db,cookie(request));if(!session||(session.role!=="admin"&&!memberModeEnabled(env)))return json({error:"Forbidden"},403);return await changePassword(env,session,form);}
  if(path.startsWith("/avatars/")){
@@ -2081,7 +2141,7 @@ async function handleRequest(request,env){
  const session=await createSession(db,account.id,account.password_hash,email);
  try{await audit(db,account.id,"login",account.id);}catch{}
  return redirect("/",sessionCookie(session.token,account.role));
- }catch(error){const diagnostic=safeGitDiagnostic(error);console.error("Portal operation failed",step,error?.name||"Error",diagnostic);return json({error:"Service unavailable",step,revision:"release-1.0-rc10-events4-dev4",...(["schedule-read","schedule-publication","review-read","review-submit"].includes(step)?diagnostic:{})},503);}
+ }catch(error){const diagnostic=safeGitDiagnostic(error);console.error("Portal operation failed",step,error?.name||"Error",diagnostic);return json({error:"Service unavailable",step,revision:"release-1.0-rc10-events4-dev5",...(["schedule-read","schedule-publication","review-read","review-submit"].includes(step)?diagnostic:{})},503);}
 }
 export default {
  async fetch(request,env,ctx){
