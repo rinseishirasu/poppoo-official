@@ -2,10 +2,15 @@
 import {readFileSync} from "node:fs";
 import assert from "node:assert/strict";
 const s=readFileSync(new URL("../index.js",import.meta.url),"utf8");
-const api=new Function(s.replace(/export default /g,"const __worker = ").replace(/export (?=(async )?function )/g,"")+";return {eventPayload,eventLocal,eventForm,eventSummary,imageMime,notificationLink,eventExternalReady,eventOrganizerText,eventExternalNotice,eventNormalize,eventMasterKey,masterFromForm,masterFields,masterForm,bulkIds,bulkEventForm,eventSimilarity,similarEventRows};")();
+const api=new Function(s.replace(/export default /g,"const __worker = ").replace(/export (?=(async )?function )/g,"")+";return {eventPayload,eventLocal,eventForm,eventSummary,imageMime,notificationLink,eventExternalReady,eventOrganizerText,eventExternalNotice,eventNormalize,eventMasterKey,masterFromForm,masterFields,masterForm,bulkIds,bulkEventForm,eventSimilarity,similarEventRows,correctedPublicData};")();
 const data={title:"Test",goal:"Goal",message:"<script>alert(1)</script>",result:"",url:"https://example.invalid/event",start:"2099-12-03T18:00",end:"2099-12-08T23:59",style:"serious",kind:"app"};
 const v=(p={})=>api.eventPayload(new URLSearchParams({...data,...p}));
 const checks=[
+ ["public correction preserves individual fields",()=>{const p=v(),id="p",m={id:"m",event_key:api.eventMasterKey(p)},old={...p,id,memberId:"member",published:true,style:"normal",image:"image.png"},c={title:"Corrected",kind:p.kind,organizer:p.organizer,start:p.start,end:p.end,url:p.url};const r=api.correctedPublicData([old],[],[{id:"member",name:"Member",published:true}],[{id,member_id:"member"}],m,c,null);return r.events[0].title==="Corrected"&&r.events[0].goal===p.goal&&r.events[0].image==="image.png"&&r.events[0].masterId==="m";}],
+ ["serious NEWS corrected without new ID",()=>{const p=v(),id="p",m={id:"m",event_key:api.eventMasterKey(p)},old={...p,id,memberId:"member",published:true,newsId:"event-p"},c={title:"Corrected",kind:p.kind,organizer:p.organizer,start:p.start,end:p.end,url:p.url};const r=api.correctedPublicData([old],[{id:"event-p",published:true,date:"2026-12-01",title:"Original"}],[{id:"member",name:"Member",published:true}],[{id,member_id:"member"}],m,c,"target");return r.news[0].id==="event-p"&&r.news[0].date==="2026-12-01"&&r.news[0].body.includes("Corrected")&&r.events[0].masterId==="target";}],
+ ["unlinked public participant blocks",()=>{const p=v(),m={id:"m",event_key:api.eventMasterKey(p)};try{api.correctedPublicData([{...p,id:"orphan",published:true}],[],[],[],m,p,null);return false}catch{return true;}}],
+ ["missing serious news blocks",()=>{const p=v(),m={id:"m",event_key:api.eventMasterKey(p)};try{api.correctedPublicData([{...p,id:"p",memberId:"member",published:true}],[],[{id:"member",name:"Member",published:true}],[{id:"p",member_id:"member"}],m,p,null);return false}catch{return true;}}],
+
  ["similar exact normalization",()=>api.eventSimilarity("ＡＢＣ","abc")===1],
  ["similar substring",()=>api.eventSimilarity("Test event","Test event A")>=.6],
  ["unrelated titles",()=>api.eventSimilarity("Alpha","Zebra")===0],
