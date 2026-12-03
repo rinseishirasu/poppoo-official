@@ -1,0 +1,20 @@
+name: Schedule update checks
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'assets/js/site.js'
+      - 'assets/js/pages.js'
+      - 'schedule.html'
+      - 'scripts/check-schedule-update.mjs'
+      - '.github/workflows/schedule-update-check.yml'
+permissions:
+  contents: read
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+      - run: node scripts/check-schedule-update.mjs
+      - run: node --check assets/js/site.js && node --check assets/js/pages.js
