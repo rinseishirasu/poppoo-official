@@ -40,9 +40,9 @@ export async function verifyPassword(password,stored,env){
 }
 // D1 meta.changes includes trigger writes. RETURNING counts only directly affected rows.
 const oneAffected=result=>result?.success===true&&Array.isArray(result.results)&&result.results.length===1&&result.results[0]?.affected===1;
-export async function createSession(db,accountId,expectedHash){
+export async function createSession(db,accountId,expectedHash,expectedEmail=null){
  const token=randomToken(),t=Math.floor(Date.now()/1000),expires=t+MEMBER_SESSION_SECONDS;
- const result=await db.prepare("INSERT INTO sessions(token_hash,account_id,expires_at) SELECT ?,id,CASE WHEN role='admin' THEN ? ELSE ? END FROM accounts WHERE id=? AND status='active' AND password_hash=? RETURNING 1 AS affected").bind(await digest(token),t+ADMIN_SESSION_SECONDS,expires,accountId,expectedHash).all();
+ const result=await db.prepare("INSERT INTO sessions(token_hash,account_id,expires_at) SELECT ?,id,CASE WHEN role='admin' THEN ? ELSE ? END FROM accounts WHERE id=? AND status='active' AND password_hash=? AND (? IS NULL OR email=?) RETURNING 1 AS affected").bind(await digest(token),t+ADMIN_SESSION_SECONDS,expires,accountId,expectedHash,expectedEmail,expectedEmail).all();
  if(!oneAffected(result))throw new Error("Account unavailable");
  return {token,expires};
 }
@@ -70,17 +70,19 @@ async function equalSecret(a,b){
  return crypto.subtle.timingSafeEqual(x,y);
 }
 const PORTAL_NAV={
- member:[["home","/","HOME","ダッシュボード"],["profile","/profile","PROFILE","プロフィール"],["avatars","/avatars","AVATAR","画像管理"],["schedule","/schedule","SCHEDULE","配信予定"],["activity","/activity","ACTIVITY","活動・記念日"],["notices","/notices","NOTICES","お知らせ"],["applications","/applications","REQUESTS","各種申請"],["account","/account","ACCOUNT","アカウント設定"]],
- admin:[["admin","/admin","ACCOUNTS","アカウント管理"],["reviews","/admin/reviews","REVIEWS","プロフィール・画像審査"],["operations","/admin/operations","OPERATIONS","運営連絡・申請管理"],["audit","/admin/audit","AUDIT","監査履歴"],["account","/account","ACCOUNT","アカウント設定"]]
+ member:[["home","/","HOME","ダッシュボード"],["profile","/profile","PROFILE","プロフィール"],["avatars","/avatars","AVATAR","画像管理"],["schedule","/schedule","SCHEDULE","配信予定"],["events","/events","EVENTS","参加イベント"],["activity","/activity","ACTIVITY","活動・記念日"],["notices","/notices","NOTICES","お知らせ"],["messages","/messages","MESSAGES","個別メッセージ"],["applications","/applications","REQUESTS","各種申請"],["account","/account","ACCOUNT","アカウント設定"]],
+ admin:[["admin","/admin","DASHBOARD","運営ダッシュボード"],["adminAccounts","/admin/accounts","ACCOUNTS","アカウント管理"],["reviews","/admin/reviews","REVIEWS","プロフィール・画像審査"],["operations","/admin/operations","OPERATIONS","運営連絡・申請管理"],["adminEvents","/admin/events","EVENTS","参加イベント管理"],["notificationLog","/admin/notifications","DISCORD","通知履歴"],["adminMessages","/admin/messages","MESSAGES","個別メッセージ"],["activityReport","/admin/activity-report","REPORT","活動状況集計"],["tasks","/admin/tasks","TASKS","運営タスク"],["dossier","/admin/dossier","MEMBERS","メンバーカルテ"],["audit","/admin/audit","AUDIT","監査履歴"],["account","/account","ACCOUNT","アカウント設定"]]
 };
-const PORTAL_TITLES={csrf:"操作画面の再読み込み",setup:"初期管理者登録",login:"ログイン",activate:"初回パスワード設定",home:"ダッシュボード",admin:"アカウント管理",profile:"プロフィール変更申請",avatars:"アバター画像管理",schedule:"配信スケジュール",activity:"活動記録・記念日",notices:"運営からのお知らせ",applications:"各種申請",operations:"運営連絡・申請管理",reviews:"プロフィール・画像審査",account:"アカウント設定",audit:"監査履歴"};
+const PORTAL_TITLES={events:"参加イベント",adminEvents:"参加イベント管理",accountDelete:"アカウント削除確認",administrators:"運営管理者管理",csrf:"操作画面の再読み込み",setup:"初期管理者登録",login:"ログイン",activate:"初回パスワード設定",home:"ダッシュボード",admin:"運営ダッシュボード",adminAccounts:"アカウント管理",profile:"プロフィール変更申請",avatars:"アバター画像管理",schedule:"配信スケジュール",activity:"活動記録・記念日",notices:"運営からのお知らせ",applications:"各種申請",operations:"運営連絡・申請管理",reviews:"プロフィール・画像審査",account:"アカウント設定",audit:"監査履歴",notificationLog:"Discord通知履歴",messages:"個別メッセージ",adminMessages:"個別メッセージ",activityReport:"活動状況集計",tasks:"運営タスク管理",dossier:"メンバーカルテ"};
 function portalRole(mode,role){
  if(mode==="account")return ["admin","member"].includes(role)?role:"";
- if(["admin","reviews","operations","audit"].includes(mode))return "admin";
- if(["home","profile","avatars","schedule","activity","notices","applications"].includes(mode))return "member";
+ if(["adminEvents","admin","accountDelete","administrators","adminAccounts","reviews","operations","audit","notificationLog","adminMessages","activityReport","tasks","dossier"].includes(mode))return "admin";
+ if(["events","home","profile","avatars","schedule","activity","notices","applications","messages"].includes(mode))return "member";
  return "";
 }
 const PORTAL_STYLE=/* css */"\
+.overview-attention{border-color:#dfad80;background:#fff8ef}.overview-attention strong{color:#9c491d}.overview-link{font-size:.75rem;color:var(--muted)}.overview-status{font-size:.85rem;color:var(--muted)}.overview-breakdown{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.overview-breakdown .portal-metric{padding:10px}.overview-breakdown .overview-link{display:none}.overview-task{border-bottom:1px solid var(--line);padding:10px 0;overflow-wrap:anywhere}.overview-task small{display:block;color:var(--muted)}.overview-shortcuts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}.overview-shortcut{text-decoration:none;color:var(--ink)}.overview-shortcut:hover{border-color:var(--blue)}.overview-shortcut small{color:var(--blue)}@media(max-width:900px){.overview-shortcuts{grid-template-columns:repeat(2,minmax(0,1fr))}}@media(max-width:600px){.overview-shortcuts,.overview-breakdown{grid-template-columns:minmax(0,1fr)}.overview-metrics .overview-link{display:none}}\
+.chat-thread{display:flex;flex-direction:column;gap:12px;padding:12px;background:var(--soft);border-radius:12px}.chat-bubble{max-width:88%;margin:0;padding:12px 16px;border-radius:16px;overflow-wrap:anywhere}.chat-bubble pre{white-space:pre-wrap;background:transparent;padding:0;margin:6px 0}.chat-own{align-self:flex-end;background:#dcecff}.chat-incoming{align-self:flex-start;background:#fff}.chat-bubble small{display:block;text-align:right}.chat-bubble button{font-size:.8rem;padding:5px 10px;min-height:32px}.task-meta{display:flex;gap:8px;flex-wrap:wrap}\
 :root{color-scheme:light;--ink:#142f56;--muted:#526b85;--blue:#176bb2;--line:#d9e6f2;--soft:#eff6fd;--paper:#fff}\
 *{box-sizing:border-box}html{scroll-padding-top:16px}body{margin:0;background:#f2f7fc;color:var(--ink);font-family:system-ui,-apple-system,'Segoe UI',sans-serif;font-size:15px;line-height:1.65}\
 a{color:var(--blue);text-underline-offset:3px}a:focus-visible,button:focus-visible,input:focus-visible,textarea:focus-visible,select:focus-visible,summary:focus-visible{outline:3px solid #176bb2;outline-offset:3px}\
@@ -108,7 +110,7 @@ function page(mode,message="",status=200,content="",role=""){
  const heading='<div class="portal-page-heading"><small>'+esc(mode.toUpperCase())+'</small><h1>'+esc(title)+'</h1></div>';
  const notice=message?'<p class="portal-status'+(status>=400?' is-error':'')+'" role="'+(status>=400?'alert':'status')+'">'+esc(message)+'</p>':"";
  const body=header+'<div class="'+(auth?'portal-auth':'portal-shell')+'">'+nav+'<main id="portal-main" tabindex="-1">'+heading+notice+form+'</main></div><footer class="portal-footer">架空事務所 ぽっぽー / POPPŌ CREATOR COMMUNITY</footer>';
- return new Response('<!doctype html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><meta name="theme-color" content="#142f56"><title>'+esc(title)+' | POPPŌ MEMBER PORTAL</title><style nonce="'+nonce+'">'+PORTAL_STYLE+'</style></head><body>'+body.replace(/(<form[^>]*>)/g,'$1<input type="hidden" name="csrf" value="'+csrf+'">')+'</body></html>',{status,headers:{"Content-Type":"text/html; charset=utf-8","Cache-Control":"no-store","X-Robots-Tag":"noindex, nofollow","X-Content-Type-Options":"nosniff","Set-Cookie":"__Host-poppoo_csrf="+csrf+"; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=900","Referrer-Policy":"same-origin","Content-Security-Policy":"default-src 'none'; img-src 'self' https://rinseishirasu.github.io; style-src 'nonce-"+nonce+"'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"}});
+ return new Response('<!doctype html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><meta name="theme-color" content="#142f56"><title>'+esc(title)+' | POPPŌ MEMBER PORTAL</title><style nonce="'+nonce+'">'+PORTAL_STYLE+'</style></head><body>'+body.replace(/(<form[^>]*>)/g,'$1<input type="hidden" name="csrf" value="'+csrf+'">')+((mode==="messages"||mode==="adminMessages")?'<script nonce="'+nonce+'">'+CHAT_SCRIPT+'</script>':"")+'</body></html>',{status,headers:{"Content-Type":"text/html; charset=utf-8","Cache-Control":"no-store","X-Robots-Tag":"noindex, nofollow","X-Content-Type-Options":"nosniff","Set-Cookie":"__Host-poppoo_csrf="+csrf+"; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=900","Referrer-Policy":"same-origin","Content-Security-Policy":"default-src 'none'; img-src 'self' https://rinseishirasu.github.io; style-src 'nonce-"+nonce+"'; "+((mode==="messages"||mode==="adminMessages")?"script-src 'nonce-"+nonce+"'; connect-src 'self'; ":"")+"form-action 'self'; frame-ancestors 'none'; base-uri 'none'"}});
 }
 const esc=value=>String(value??"").replace(/[&<>"']/g,ch=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[ch]));
 async function publishedMembers(env){
@@ -121,28 +123,66 @@ async function publishedMembers(env){
 async function memberDashboard(env,session){
  const db=env.DB;
  const base="https://rinseishirasu.github.io/poppoo-official/";
- let member=null,registryError=false,requests=null,unread=null,applications=null;
+ let member=null,registryError=false,requests=null,unread=null,applications=null,messageUnread=null;
+ try{messageUnread=await unreadMessages(db,session);}catch{}
  try{member=(await publishedMembers(env)).find(m=>m.id===session.member_id)||null;}catch{registryError=true;}
  try{requests=(await db.prepare("SELECT status,COUNT(*) AS total FROM profile_requests WHERE account_id=? GROUP BY status").bind(session.id).all()).results;}catch{}
- try{unread=(await db.prepare("SELECT COUNT(*) AS total FROM portal_notices n WHERE n.published=1 AND NOT EXISTS(SELECT 1 FROM notice_reads r WHERE r.notice_id=n.id AND r.account_id=?)").bind(session.id).first())?.total??0;}catch{}
+ try{unread=(await db.prepare(communicationEnabled(env)?"SELECT COUNT(*) AS total FROM portal_notices n LEFT JOIN notice_metadata m ON m.notice_id=n.id WHERE "+noticeVisibility+" AND NOT EXISTS(SELECT 1 FROM notice_reads r WHERE r.notice_id=n.id AND r.account_id=?)":"SELECT COUNT(*) AS total FROM portal_notices n WHERE n.published=1 AND NOT EXISTS(SELECT 1 FROM notice_reads r WHERE r.notice_id=n.id AND r.account_id=?)").bind(session.id).first())?.total??0;}catch{}
  try{applications=(await db.prepare("SELECT COUNT(*) AS total FROM member_applications WHERE account_id=? AND status='pending'").bind(session.id).first())?.total??0;}catch{}
+ if(communicationEnabled(env)&&unread!==null){try{unread+=(await db.prepare("SELECT COUNT(*) AS total FROM targeted_notices n WHERE recipient_id=? AND "+targetedVisibility+" AND NOT EXISTS(SELECT 1 FROM targeted_notice_reads r WHERE r.notice_id=n.id)").bind(session.id).first())?.total??0;}catch{unread=null;}}
  const count=state=>requests===null?"取得できません":String(requests.find(x=>x.status===state)?.total||0)+"件";
  const tags=value=>(Array.isArray(value)?value:typeof value==="string"?[value]:[]).filter(v=>typeof v==="string"&&v.trim()).map(v=>'<span class="portal-tag">'+esc(v)+'</span>').join("");
  const profile=member?'<div>'+tags(member.cohort)+tags(member.roles)+'</div><p>'+esc(member.catchphrase||"")+'</p><a class="portal-link" href="'+base+'talent.html?id='+encodeURIComponent(member.id)+'" target="_blank" rel="noopener noreferrer">公式プロフィールを見る</a>':"<p>"+(registryError?"公開プロフィールを取得できません。":"公開プロフィールが見つかりません。")+"</p>";
  const cards=[["プロフィール・アバター","プロフィール変更申請・非公開画像提出"],["配信スケジュール","本人の配信予定の登録・更新"],["活動記録・記念日","活動実績や記念日の管理"],["運営からのお知らせ","メンバー向けの連絡事項"],["各種申請","活動休止・その他の申請"],["アカウント設定","パスワード変更・アカウント設定"]] .map(([title,description],i)=>'<section class="portal-tile"><span class="portal-card-code">'+["PROFILE / AVATAR","SCHEDULE","ACTIVITY","NOTICES","REQUESTS","ACCOUNT"][i]+'</span><h3>'+esc(title)+'</h3><p>'+esc(description)+'</p>'+(i===0?'<a class="portal-link" href="/profile">プロフィールを編集・申請</a><br><a class="portal-link" href="/avatars">アバター・アイコン画像管理</a>':i===1?'<a class="portal-link" href="/schedule">配信予定を管理</a>':i===2?'<a class="portal-link" href="/activity">活動記録・記念日を管理</a>':i===3?'<a class="portal-link" href="/notices">お知らせを確認</a>':i===4?'<a class="portal-link" href="/applications">申請・履歴を確認</a>':'<a class="portal-link" href="/account">パスワードを変更</a>')+'</section>').join("");
- const metrics=[["プロフィール審査待ち",count("pending"),"/profile"],["未読のお知らせ",unread===null?"取得不可":unread+"件","/notices"],["各種申請の審査待ち",applications===null?"取得不可":applications+"件","/applications"]].map(([label,value,href])=>'<a class="portal-metric" href="'+href+'"><small>'+esc(label)+'</small><strong>'+esc(value)+'</strong></a>').join("");
+ const metrics=[["プロフィール審査待ち",count("pending"),"/profile"],["未読のお知らせ",unread===null?"取得不可":unread+"件","/notices"],["各種申請の審査待ち",applications===null?"取得不可":applications+"件","/applications"],["未読の個別メッセージ",messageUnread===null?"取得不可":messageUnread+"件","/messages"]].map(([label,value,href])=>'<a class="portal-metric" href="'+href+'"><small>'+esc(label)+'</small><strong>'+esc(value)+'</strong></a>').join("");
  const html='<div class="portal-hero"><small>MEMBER DASHBOARD</small><h2>おかえりなさい'+(member?'、'+esc(member.name)+'さん':'')+'</h2><p>あなたの配信活動を、ひとつの場所から。</p></div><p class="portal-notice">公開機能の利用は運営の案内に従ってください。</p><div class="portal-metrics">'+metrics+'</div><div class="portal-grid"><section class="portal-tile"><h2>マイプロフィール</h2>'+profile+'</section><section class="portal-tile"><h2>プロフィール申請状況</h2><p>審査待ち：'+esc(count("pending"))+'</p><p>差し戻し：'+esc(count("returned"))+'</p><p>下書き：'+esc(count("draft"))+'</p><small>承認されるまで公式サイトに反映されません。</small></section></div><section class="portal-section"><h2>メンバーメニュー</h2><div class="portal-grid">'+cards+'</div></section><p><a href="'+base+'" target="_blank" rel="noopener noreferrer">ぽっぽー公式サイト</a></p>';
- return page("home","",200,html);
+ let surveyLink="";
+ if(surveyEnabled(env)){
+  const pending=await db.prepare("SELECT COUNT(*) AS total FROM communication_surveys s WHERE s.state='open' AND (s.deadline IS NULL OR s.deadline>unixepoch()) AND (s.recipient_id IS NULL OR s.recipient_id=?) AND NOT EXISTS(SELECT 1 FROM communication_survey_answers r WHERE r.survey_id=s.id AND r.account_id=?)").bind(session.id,session.id).first();
+  surveyLink='<article><h2>アンケート</h2><p>未回答：'+esc(pending?.total??0)+'件</p><a href="/surveys">アンケートを開く</a></article>';
+ }
+ let centerLink="";
+ if(communicationCenterEnabled(env)){const events=await communicationEvents(env,session.id);centerLink='<article><h2>通知センター</h2><p>未確認：'+events.filter(e=>!e.seen).length+'件</p><a href="/communication-center">通知を確認</a></article>';}
+ return page("home","",200,html+surveyLink+centerLink+(memberSupportEnabled(env)?'<article><h2>活動支援</h2><a href="/member-support">活動支援ダッシュボードを開く</a></article>':"")+(collabBoardEnabled(env)?'<article><h2>コラボ募集</h2><a href="/collab-board">募集掲示板を開く</a></article>':""));
 }
 // Only these text fields may be requested by members. Identity, roles, publication and images are administrator-controlled.
-const PROFILE_FIELDS=[["catchphrase","キャッチフレーズ",100],["bio","自己紹介",800],["hobbies","趣味",200],["skills","特技",200],["fanName","ファンネーム",60],["oshiMark","推しマーク",60],["streamTag","配信タグ",100],["fanArtTag","ファンアートタグ",100],["message","メッセージ",400],["greeting","挨拶",200],["likes","好きなもの",200],["dislikes","苦手なもの",200],["favoriteFood","好きな食べ物",200],["favoriteWorks","好きな作品",300],["activityGoal","活動目標",400],["regularSchedule","定期配信時間",150],["illustrator","イラストレーター",100],["modeler","モデラー",100],["height","身長",40],["bloodType","血液型",40],["affiliationAgency","所属事務所",150]];
-const profileValues=m=>Object.fromEntries(PROFILE_FIELDS.map(([k])=>[k,typeof m[k]==="string"?m[k]:""]));
-const profileRevision=async m=>digest(JSON.stringify(profileValues(m))); // v24 legacy text-only requests
+const LEGACY_PROFILE_FIELDS=[["catchphrase","キャッチフレーズ",100],["bio","自己紹介",800],["hobbies","趣味",200],["skills","特技",200],["fanName","ファンネーム",60],["oshiMark","推しマーク",60],["streamTag","配信タグ",100],["fanArtTag","ファンアートタグ",100],["message","メッセージ",400],["greeting","挨拶",200],["likes","好きなもの",200],["dislikes","苦手なもの",200],["favoriteFood","好きな食べ物",200],["favoriteWorks","好きな作品",300],["activityGoal","活動目標",400],["regularSchedule","定期配信時間",150],["illustrator","イラストレーター",100],["modeler","モデラー",100],["height","身長",40],["bloodType","血液型",40],["affiliationAgency","所属事務所",150]];
+const legacyProfileValues=m=>Object.fromEntries(LEGACY_PROFILE_FIELDS.map(([k])=>[k,typeof m[k]==="string"?m[k]:""]));
+const profileRevision=async m=>digest(JSON.stringify(legacyProfileValues(m))); // v24 legacy text-only requests
 const PROFILE_LINK_LIMIT=10;
 const profileLinkBase=m=>m?.links===undefined?[]:m.links;
-const profileRevisionV2=async m=>digest(JSON.stringify({version:2,fields:profileValues(m),links:profileLinkBase(m)}));
+const profileRevisionV2=async m=>digest(JSON.stringify({version:2,fields:legacyProfileValues(m),links:profileLinkBase(m)}));
 const PROFILE_V2_LEGACY_FIELDS=new Set(["hobbies","skills","dislikes","favoriteFood","favoriteWorks","activityGoal","illustrator","modeler","message","greeting","height","bloodType"]);
-const profileEditableFields=m=>PROFILE_FIELDS.filter(([key])=>m?.profileFormat!==2||!PROFILE_V2_LEGACY_FIELDS.has(key));
+// Current official-site schema. Operator identity, visibility and media paths remain protected.
+const PROFILE_FIELDS=[
+ ["catchphrase","キャッチコピー",100,"text"],["bio","自己紹介",2000,"textarea"],["likes","趣味・好きなもの",1000,"textarea"],
+ ["affiliationAgency","所属事務所（任意）",150,"text"],["imageColor","イメージカラー（任意）",7,"color"],
+ ["birthday","誕生日（例：1月1日）",60,"text"],["debutDate","REALITYデビュー日",10,"date"],
+ ["activityStatus","活動状況",80,"text"],["tags","主な配信ジャンル（カンマ区切り）",500,"tags"],["regularSchedule","定期配信",150,"text"],
+ ["fanName","ファンネーム",60,"text"],["oshiMark","推しマーク",60,"text"],["streamTag","配信タグ",100,"text"],["fanArtTag","ファンアートタグ",100,"text"],
+ ["voiceIntroText","自己紹介ボイスの文字起こし（任意）",2000,"textarea"],["voiceGreetingText","挨拶ボイスの文字起こし（任意）",2000,"textarea"]
+];
+const profileEditableFields=m=>PROFILE_FIELDS.filter(([k])=>k!=="voiceIntroText"&&k!=="voiceGreetingText"||typeof m?.[k==="voiceIntroText"?"voiceIntro":"voiceGreeting"]==="string"&&!!m[k==="voiceIntroText"?"voiceIntro":"voiceGreeting"].trim());
+const profileValues=m=>{
+ const n=normalizedMemberProfile(m);
+ return Object.fromEntries(PROFILE_FIELDS.map(([k])=>[k,k==="tags"?(Array.isArray(n.tags)?n.tags:[]):typeof n[k]==="string"?n[k]:""]));
+};
+const profileRevisionV3=async m=>digest(JSON.stringify({version:3,fields:profileValues(m),legacy:legacyProfileValues(m),links:profileLinkBase(m),format:m.profileFormat??null,hidden:m.hiddenSections??[],voiceIntro:m.voiceIntro??null,voiceGreeting:m.voiceGreeting??null}));
+const profileFieldValue=(k,v)=>k==="tags"?(Array.isArray(v)?v.join(", "):""):typeof v==="string"?v:"";
+function profileFieldValid(k,v,max){
+ if(k==="tags")return Array.isArray(v)&&v.length<=20&&v.every(x=>typeof x==="string"&&x.length<=50&&x.trim()===x&&x.length>0&&!/[,\r\n\x00-\x1f\x7f]/.test(x))&&new Set(v).size===v.length&&v.join(", ").length<=max;
+ if(typeof v!=="string"||v.length>max)return false;
+ if(k==="imageColor")return v===""||/^#[0-9a-f]{6}$/i.test(v);
+ if(k==="debutDate")return v===""||dateValid(v);
+ return true;
+}
+function profileFieldEditor([k,label,max,type],value){
+ const v=esc(profileFieldValue(k,value)),head='<label>'+esc(label)+'（'+max+'文字以内）';
+ if(type==="textarea"||type==="tags")return head+'<textarea name="'+k+'" maxlength="'+max+'">'+v+'</textarea></label>';
+ return head+'<input name="'+k+'" type="'+(type==="date"?"date":"text")+'" maxlength="'+max+'" value="'+v+'"'+(type==="color"?' placeholder="#666666" pattern="#[0-9a-fA-F]{6}"':"")+'></label>';
+}
+const profileHistoryFields=[...PROFILE_FIELDS,...LEGACY_PROFILE_FIELDS.filter(([k])=>!PROFILE_FIELDS.some(([key])=>key===k))];
+const profilePatchText=(k,v)=>profileFieldValue(k,v)||"（空欄）";
 function validateProfileLinks(value){
  if(!Array.isArray(value)||value.length>PROFILE_LINK_LIMIT)return false;
  const seen=new Set();
@@ -169,15 +209,73 @@ function profileLinksDetail(value){
  if(!Array.isArray(value))return '<pre>リンク形式を確認してください。</pre>';
  return value.length?value.map(v=>'<pre>'+esc(v?.label||"（名称なし）")+'\n'+esc(v?.url||"（URLなし）")+'</pre>').join(""):'<p>（リンクなし）</p>';
 }
+// LOOKBOOK edits are bound to existing image paths, never to user-supplied URLs.
+const LOOKBOOK_TITLE_MAX=100,LOOKBOOK_DESCRIPTION_MAX=500,LOOKBOOK_EDIT_LIMIT=12;
+function lookbookBase(member){
+ const captions=new Map((Array.isArray(member.lookbook)?member.lookbook:[]).filter(x=>x&&typeof x.src==="string").map(x=>[x.src,x]));
+ return normalizedMemberProfile(member).avatarImages.map(src=>{
+  const row=captions.get(src);
+  return {src,title:typeof row?.title==="string"?row.title:"",description:typeof row?.description==="string"?row.description:""};
+ });
+}
+function lookbookTextValid(title,description){
+ return typeof title==="string"&&title.length<=LOOKBOOK_TITLE_MAX&&!/[\x00-\x1f\x7f]/.test(title)&&typeof description==="string"&&description.length<=LOOKBOOK_DESCRIPTION_MAX&&!/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(description);
+}
+function lookbookEditable(rows){return rows.length>0&&rows.length<=LOOKBOOK_EDIT_LIMIT&&rows.every(x=>lookbookTextValid(x.title,x.description));}
+const lookbookRevision=member=>digest(JSON.stringify({version:1,entries:lookbookBase(member)}));
+function lookbookPatchValid(member,value){
+ const base=lookbookBase(member);
+ return lookbookEditable(base)&&!!value&&typeof value==="object"&&!Array.isArray(value)&&Object.keys(value).length===2&&typeof value.base==="string"&&/^[a-f0-9]{64}$/.test(value.base)&&Array.isArray(value.entries)&&value.entries.length===base.length&&value.entries.every((x,i)=>x&&typeof x==="object"&&!Array.isArray(x)&&Object.keys(x).length===3&&x.src===base[i].src&&lookbookTextValid(x.title,x.description));
+}
+async function lookbookEditor(member,patch){
+ const base=lookbookBase(member);
+ if(!base.length)return '<h3>LOOKBOOK</h3><p>公開アバター画像がありません。画像管理から画像を提出してください。</p>';
+ if(!lookbookEditable(base))return '<h3>LOOKBOOK</h3><p>現在の登録内容は運営管理画面で編集してください。</p>';
+ const revision=await lookbookRevision(member);
+ const rows=lookbookPatchValid(member,patch)&&patch.base===revision?patch.entries:base;
+ return '<h3>LOOKBOOK（衣装情報）</h3><p>掲載済み画像の衣装名と説明を編集できます。空欄の衣装名はLOOK番号で表示されます。変更は運営承認後に公開されます。</p><input type="hidden" name="lookbook_revision" value="'+esc(revision)+'">'+rows.map((row,i)=>{
+  const url=publicAvatar(row.src);
+  return '<details open><summary>LOOK '+String(i+1).padStart(2,"0")+'</summary>'+(url?'<img class="avatar-preview" src="'+esc(url)+'" alt="掲載中のアバター画像">':'')+'<label>衣装名・表示名<input name="lookbook_title_'+i+'" maxlength="'+LOOKBOOK_TITLE_MAX+'" value="'+esc(row.title)+'"></label><label>説明文<textarea name="lookbook_description_'+i+'" maxlength="'+LOOKBOOK_DESCRIPTION_MAX+'">'+esc(row.description)+'</textarea></label></details>';
+ }).join("");
+}
+function lookbookDetail(rows){
+ if(!Array.isArray(rows))return '<p>衣装情報の形式が不正です。</p>';
+ return rows.map((x,i)=>'<p><strong>LOOK '+String(i+1).padStart(2,"0")+'</strong></p><pre>'+esc(x?.title||"（自動表示）")+'\n'+esc(x?.description||"（説明なし）")+'</pre>').join("");
+}
+async function readLookbookSubmission(member,form){
+ const looks=lookbookBase(member);
+ if(!lookbookEditable(looks))return form.get("lookbook_revision")===null?{ok:true}:{ok:false,status:409,error:"LOOKBOOK changed; reopen editor"};
+ const revision=await lookbookRevision(member);
+ if(form.get("lookbook_revision")!==revision)return {ok:false,status:409,error:"LOOKBOOK changed; reopen editor"};
+ const entries=[];
+ for(let i=0;i<looks.length;i++){
+  const title=form.get("lookbook_title_"+i),description=form.get("lookbook_description_"+i);
+  if(!lookbookTextValid(title,description))return {ok:false,status:400,error:"Invalid LOOKBOOK title or description"};
+  entries.push({src:looks[i].src,title:title.trim(),description:description.replace(/\r\n/g,"\n").trim()});
+ }
+ return JSON.stringify(entries)===JSON.stringify(looks)?{ok:true}:{ok:true,patch:{base:revision,entries}};
+}
 async function profilePatchRevisionMatches(member,patch,revision){
+ if(Object.hasOwn(patch,"lookbook"))return await profileRevisionV3(member)===revision&&lookbookPatchValid(member,patch.lookbook)&&patch.lookbook.base===await lookbookRevision(member);
+ if(await profileRevisionV3(member)===revision)return true;
+ // Only old-schema keys can be approved against an old revision.
+ if(Object.keys(patch).some(k=>k!=="links"&&!LEGACY_PROFILE_FIELDS.some(([key])=>key===k)))return false;
  if(await profileRevisionV2(member)===revision)return true;
  return !Object.hasOwn(patch,"links")&&await profileRevision(member)===revision;
 }
-function applyProfilePatch(member,patch){
+function applyProfilePatch(member,patch,legacy=false){
  const updated={...member};
+ // Match the public site's normalization before editing combined legacy text.
+ if(!legacy&&member.profileFormat!==2&&(Object.hasOwn(patch,"bio")||Object.hasOwn(patch,"likes"))){
+ const n=normalizedMemberProfile(member);updated.bio=n.bio;updated.likes=n.likes;updated.avatarImages=n.avatarImages;updated.profileFormat=2;
+ }
  for(const [k,v] of Object.entries(patch)){
  if(k==="links"){if(!validateProfileLinks(v))throw Error("Invalid links");updated.links=v;continue;}
- const field=profileEditableFields(member).find(([key])=>key===k);if(!field||typeof v!=="string"||v.length>field[2])throw Error("Invalid or legacy profile patch field");updated[k]=v;
+ if(k==="lookbook"){if(legacy||!lookbookPatchValid(member,v))throw Error("Invalid LOOKBOOK patch");updated.lookbook=v.entries.map(({src,title,description})=>({src,title,description}));continue;}
+ const field=profileEditableFields(member).find(([key])=>key===k);
+ if(!field||!profileFieldValid(k,v,field[2]))throw Error("Invalid or legacy profile patch field");
+ if(legacy){const old=LEGACY_PROFILE_FIELDS.find(([key])=>key===k);if(!old||typeof v!=="string"||v.length>old[2])throw Error("Invalid legacy profile field");}
+ updated[k]=v;
  }
  return updated;
 }
@@ -186,38 +284,44 @@ async function profilePage(env,session,message="",status=200){
  const db=env.DB;
  const member=(await publishedMembers(env)).find(m=>m.id===session.member_id);
  if(!member)return page("profile","公開プロフィールが見つかりません。",404,'<a href="/">ダッシュボードに戻る</a>');
- const base=profileValues(member),revision=await profileRevisionV2(member);
+ const base=profileValues(member),revision=await profileRevisionV3(member);
  const rows=(await db.prepare("SELECT id,base_revision,patch_json,status,review_note,updated_at FROM profile_requests WHERE account_id=? ORDER BY created_at DESC,id DESC LIMIT 30").bind(session.id).all()).results;
  const open=await db.prepare("SELECT id,base_revision,patch_json,status FROM profile_requests WHERE account_id=? AND status IN ('draft','pending') ORDER BY created_at DESC,id DESC LIMIT 1").bind(session.id).first();
  const draft=open?.status==="draft"?open:null;
- const stale=draft&&draft.base_revision!==revision;
  const patch=draft?JSON.parse(draft.patch_json):{};
- const values={...base,...Object.fromEntries(PROFILE_FIELDS.filter(([k])=>typeof patch[k]==="string").map(([k])=>[k,patch[k]]))};
- const editor=open?.status==="pending"?'<p class="portal-notice">審査中の申請があります。取り下げるまで新規申請はできません。</p>':stale?'<p class="portal-notice">公開プロフィールが変更されています。下書きを取り下げてから編集し直してください。</p>':'<form method="post" action="/profile/save"><input type="hidden" name="revision" value="'+esc(revision)+'"><input type="hidden" name="request_id" value="'+esc(draft?.id||"")+'"><input type="hidden" name="draft_version" value="'+esc(draft?await digest(draft.patch_json):"")+'">'+profileEditableFields(member).map(([k,label,max])=>'<label>'+esc(label)+'（'+max+'文字以内）<textarea name="'+k+'" maxlength="'+max+'">'+esc(values[k])+'</textarea></label>').join("")+profileLinksEditor(profileLinkBase(member),Object.hasOwn(patch,"links")?patch.links:profileLinkBase(member))+'<p>変更内容はD1に保存され、公式サイトには反映されません。</p><button name="action" value="draft">下書き保存</button><p></p><button name="action" value="pending">審査へ提出</button></form>';
+ const stale=draft&&(draft.base_revision!==revision||Object.hasOwn(patch,"lookbook")&&(!lookbookPatchValid(member,patch.lookbook)||patch.lookbook.base!==await lookbookRevision(member)));
+ const values={...base,...Object.fromEntries(profileEditableFields(member).filter(([k,,max])=>Object.hasOwn(patch,k)&&profileFieldValid(k,patch[k],max)).map(([k])=>[k,patch[k]]))};
+ const editor=open?.status==="pending"?'<p class="portal-notice">審査中の申請があります。取り下げるまで新規申請はできません。</p>':stale?'<p class="portal-notice">公開プロフィールが変更されています。下書きを取り下げてから編集し直してください。</p>':'<form method="post" action="/profile/save"><input type="hidden" name="revision" value="'+esc(revision)+'"><input type="hidden" name="request_id" value="'+esc(draft?.id||"")+'"><input type="hidden" name="draft_version" value="'+esc(draft?await digest(draft.patch_json):"")+'">'+profileEditableFields(member).map(field=>profileFieldEditor(field,values[field[0]])).join("")+profileLinksEditor(profileLinkBase(member),Object.hasOwn(patch,"links")?patch.links:profileLinkBase(member))+await lookbookEditor(member,patch.lookbook)+'<p>変更内容はD1に保存され、公式サイトには反映されません。</p><button name="action" value="draft">下書き保存</button><p></p><button name="action" value="pending">審査へ提出</button></form>';
  const history=rows.length?rows.map(row=>{
  const patch=JSON.parse(row.patch_json);
  const record=publicationRecordPatch(patch);
- const details=record?recordPatchDetail(record):PROFILE_FIELDS.filter(([k])=>typeof patch[k]==="string").map(([k,label])=>'<p><strong>'+esc(label)+'</strong></p><pre>'+esc(patch[k]||"（空欄に変更）")+'</pre>').join("")+(Object.hasOwn(patch,"links")?'<h3>公式リンク</h3>'+profileLinksDetail(patch.links):"");
- return '<article><strong>'+esc(profileStatus[row.status]||row.status)+'</strong> <small>'+esc(row.updated_at)+' UTC</small><details><summary>変更内容を見る</summary>'+details+'</details>'+(row.review_note?'<p>運営コメント：'+esc(row.review_note)+'</p>':"")+(["draft","pending","returned"].includes(row.status)?'<form method="post" action="/profile/withdraw"><input type="hidden" name="id" value="'+esc(row.id)+'"><button>この申請を取り下げる</button></form>':"")+'</article>';
+ const details=record?recordPatchDetail(record):profileHistoryFields.filter(([k])=>Object.hasOwn(patch,k)).map(([k,label])=>'<p><strong>'+esc(label)+'</strong></p><pre>'+esc(profilePatchText(k,patch[k]))+'</pre>').join("")+(Object.hasOwn(patch,"links")?'<h3>公式リンク</h3>'+profileLinksDetail(patch.links):"")+(Object.hasOwn(patch,"lookbook")?'<h3>LOOKBOOK（衣装情報）</h3>'+lookbookDetail(patch.lookbook?.entries):"");
+ return '<article><strong>'+esc(profileStatus[row.status]||row.status)+'</strong> <small>'+esc(displayJst(row.updated_at))+'</small><details><summary>変更内容を見る</summary>'+details+'</details>'+(row.review_note?'<p>運営コメント：'+esc(row.review_note)+'</p>':"")+(["draft","pending","returned"].includes(row.status)?'<form method="post" action="/profile/withdraw"><input type="hidden" name="id" value="'+esc(row.id)+'"><button>この申請を取り下げる</button></form>':"")+'</article>';
  }).join(""):"<p>申請履歴はまだありません。</p>";
- return page("profile",message,status,'<p><a href="/">ダッシュボードに戻る</a></p><div class="portal-hero"><small>PROFILE REQUEST</small><h2>'+esc(member.name)+'</h2><p>プロフィールの変更内容を運営へ申請します。</p></div><p class="portal-notice">名前・期生・役職・公開設定は運営管理です。画像は別ページから提出できます。個人情報を入力しないでください。</p><h2>プロフィール編集</h2>'+editor+'<h2>申請履歴（最新30件）</h2>'+history);
+ return page("profile",message,status,'<p><a href="/">ダッシュボードに戻る</a></p><div class="portal-hero"><small>PROFILE REQUEST</small><h2>'+esc(member.name)+'</h2><p>プロフィールの変更内容を運営へ申請します。</p></div><p class="portal-notice">活動名・期生・役職・ぽっぽー加入日・公開設定・ボイス音源は運営管理です。画像は画像管理、活動実績・その他の記念日は活動記録から申請できます。ボイスの文字起こしは音源掲載済みの場合に編集できます。個人情報を入力しないでください。</p><h2>プロフィール編集</h2>'+editor+'<h2>申請履歴（最新30件）</h2>'+history);
 }
 async function saveProfile(env,session,form){
  const db=env.DB;
  const member=(await publishedMembers(env)).find(m=>m.id===session.member_id);
  if(!member)return json({error:"Profile unavailable"},404);
- const revision=await profileRevisionV2(member),base=profileValues(member),action=form.get("action");
+ const revision=await profileRevisionV3(member),base=profileValues(member),action=form.get("action");
  if(!["draft","pending"].includes(action)||form.get("revision")!==revision)return json({error:"Profile changed; reopen editor"},409);
  const patch={};
  for(const [k,,max] of profileEditableFields(member)){
  const value=form.get(k);if(typeof value!=="string"||value.length>max)return json({error:"Invalid profile field"},400);
- const normalized=value.replace(/\r\n/g,"\n").trim();if(normalized!==base[k].replace(/\r\n/g,"\n").trim())patch[k]=normalized;
+ const normalized=k==="tags"?value.split(",").map(x=>x.trim()).filter(Boolean):value.replace(/\r\n/g,"\n").trim();
+ if(!profileFieldValid(k,normalized,max))return json({error:"Invalid profile field: "+k},400);
+ const previous=k==="tags"?base[k]:base[k].replace(/\r\n/g,"\n").trim();
+ if(JSON.stringify(normalized)!==JSON.stringify(previous))patch[k]=normalized;
  }
  if(validateProfileLinks(profileLinkBase(member))){
  if(form.get("links_edit")!=="yes")return json({error:"Link fields missing; reopen editor"},400);
  const links=readProfileLinks(form);if(links===null)return json({error:"Invalid official links; use unique HTTP(S) URLs and labels"},400);
  if(JSON.stringify(links)!==JSON.stringify(profileLinkBase(member).map(v=>({label:v.label,url:v.url}))))patch.links=links;
  }
+ const lookbook=await readLookbookSubmission(member,form);
+ if(!lookbook.ok)return json({error:lookbook.error},lookbook.status);
+ if(lookbook.patch)patch.lookbook=lookbook.patch;
  if(!Object.keys(patch).length)return profilePage(env,session,"変更された項目がありません。",400);
  const id=form.get("request_id")||"",payload=JSON.stringify(patch);
  let result;
@@ -327,8 +431,8 @@ async function avatarPage(env,session){
  return '<section class="portal-tile"><h3>'+esc(label)+'</h3>'+(row?'<p>審査待ち・非公開</p><img class="avatar-preview" src="/avatars/image?slot='+slot+'&amp;v='+encodeURIComponent(row.id)+'" alt="提出画像"><form method="post" action="/avatars/withdraw"><input type="hidden" name="slot" value="'+slot+'"><input type="hidden" name="id" value="'+esc(row.id)+'"><button>提出を取り下げる</button></form>':'<p>未提出</p>')+'<form method="post" enctype="multipart/form-data" action="/avatars/upload"><input type="hidden" name="slot" value="'+slot+'"><input type="hidden" name="previous" value="'+esc(row?.id||"")+'"><label>画像を選択（512KiB以下・縦横2048px以内）<input type="file" name="image" accept="image/png,image/jpeg,image/webp" required></label><button>'+(row?"画像を差し替える":"画像を提出する")+'</button></form></section>';
  }).join("");
  const reviewed=(await db.prepare("SELECT request_id,state,note,updated_at FROM publication_jobs WHERE account_id=? AND kind='avatar' AND state IN ('published','returned') ORDER BY updated_at DESC LIMIT 30").bind(session.id).all()).results;
- const history=reviewed.map(j=>'<article><strong>'+(j.state==="published"?"公開済み":"差し戻し")+'</strong><p><small>'+esc(j.updated_at)+' UTC</small></p><pre>'+esc(j.note||"")+'</pre></article>').join("")||"<p>審査履歴はありません。</p>";
- return page("avatars","",200,'<p><a href="/">ダッシュボードに戻る</a></p><div class="portal-hero"><small>AVATAR REQUEST</small><h2>'+esc(member.name)+'</h2><p>アイコンとアバターの提出・確認</p></div><p class="portal-notice">提出画像はD1に非公開保存されます。運営が内容を確認し承認した画像のみ公開されます。本人が権利を持つ画像のみ提出してください。位置情報などのメタデータを除去し、静止画に書き出してから提出してください。</p><h2>現在の公開画像</h2><div class="portal-grid">'+published+'</div><h2>新しい画像の提出</h2><div class="portal-grid">'+cards+'</div><h2>画像の審査履歴</h2>'+history);
+ const history=reviewed.map(j=>'<article><strong>'+(j.state==="published"?"公開済み":"差し戻し")+'</strong><p><small>'+esc(displayJst(j.updated_at))+'</small></p><pre>'+esc(j.note||"")+'</pre></article>').join("")||"<p>審査履歴はありません。</p>";
+ return page("avatars","",200,'<p><a href="/">ダッシュボードに戻る</a></p><div class="portal-hero"><small>AVATAR REQUEST</small><h2>'+esc(member.name)+'</h2><p>アイコンとアバターの提出・確認</p></div><p class="portal-notice">提出画像はD1に非公開保存されます。運営が内容を確認し承認した画像のみ公開されます。本人が権利を持つ画像のみ提出してください。位置情報などのメタデータを除去し、静止画に書き出してから提出してください。</p><h2>現在の公開画像</h2><p><a href="/profile">LOOKBOOKの衣装名・説明文を編集する</a></p><div class="portal-grid">'+published+'</div><h2>新しい画像の提出</h2><div class="portal-grid">'+cards+'</div><h2>画像の審査履歴</h2>'+history);
 }
 async function uploadAvatar(env,session,form){
  const db=env.DB;
@@ -351,14 +455,568 @@ async function privateAvatar(db,session,slot,version){
  if(imageMime(data)!==row.mime)return json({error:"Invalid image"},415);
  return new Response(data,{headers:{"Content-Type":row.mime,"Cache-Control":"private, no-store","X-Content-Type-Options":"nosniff","Content-Security-Policy":"default-src 'none'; sandbox","Cross-Origin-Resource-Policy":"same-origin","Referrer-Policy":"no-referrer","X-Robots-Tag":"noindex, nofollow"}});
 }
-async function adminPage(db,message="",status=200,testEnabled=false,issued=""){
- const rows=(await db.prepare("SELECT id,email,member_id,role,status FROM accounts ORDER BY role,email").all()).results;
+// Optional Discord transport; durable enqueue is committed with the submission.
+const notificationLabels={event:"参加イベント（ガチ走り）",message:"個別メッセージ",profile:"プロフィール変更",activity:"活動実績掲載",anniversary:"記念日掲載",icon:"アイコン画像",avatar:"アバター画像",collab:"コラボ配信",pause:"活動休止",resume:"活動再開",leave:"退所",other:"その他の申請"};
+const discordWebhookValid=v=>typeof v==="string"&&/^https:\/\/discord\.com\/api\/webhooks\/[0-9]{15,25}\/[A-Za-z0-9_-]{20,200}$/.test(v);
+const communicationCenterEnabled=env=>communicationEnabled(env)&&env.PORTAL_COMMUNICATION_CENTER_ENABLED==="true";
+const centerLabels={global:"運営からのお知らせ",target:"個別連絡",survey:"アンケート",reminder:"未回答アンケート",join:"コラボ参加申請",decision:"コラボ参加結果",cancel:"コラボ募集中止",support_reply:"運営からの相談返信",support_state:"相談案件の状態変更",support_deadline:"活動目標の期限接近",support_resource:"活動支援資料の公開"};
+async function communicationEvents(env,id){
+ const db=env.DB,events=[];
+ const add=(rows,kind,category,path)=>{for(const row of rows.results)events.push({key:kind+":"+row.event_id,kind,category,path,title:row.title,created:row.created,seen:!!row.seen});};
+ const global=await db.prepare("SELECT n.id||':'||COALESCE(m.revision,0) AS event_id,n.title,n.created_at AS created,r.read_at AS seen FROM portal_notices n LEFT JOIN notice_metadata m ON m.notice_id=n.id LEFT JOIN notice_reads r ON r.notice_id=n.id AND r.account_id=? WHERE "+noticeVisibility+" ORDER BY n.created_at DESC LIMIT 100").bind(id).all();
+ add(global,"global","notices","/notices");
+ const target=await db.prepare("SELECT n.id||':'||n.revision AS event_id,n.title,n.created_at AS created,r.read_at AS seen FROM targeted_notices n LEFT JOIN targeted_notice_reads r ON r.notice_id=n.id WHERE n.recipient_id=? AND "+targetedVisibility+" ORDER BY n.created_at DESC LIMIT 100").bind(id).all();
+ add(target,"target","target","/notices");
+ if(surveyEnabled(env)){
+ const rows=await db.prepare("SELECT s.id AS event_id,s.title,s.created_at AS created,r.updated_at AS seen FROM communication_surveys s LEFT JOIN communication_survey_answers r ON r.survey_id=s.id AND r.account_id=? WHERE (s.recipient_id IS NULL OR s.recipient_id=?) AND s.state='open' AND (s.deadline IS NULL OR s.deadline>unixepoch()) ORDER BY s.created_at DESC LIMIT 100").bind(id,id).all();
+ add(rows,"survey","surveys","/surveys");
+ const reminders=await db.prepare("SELECT s.id AS event_id,s.title,s.created_at AS created,NULL AS seen FROM communication_surveys s WHERE (s.recipient_id IS NULL OR s.recipient_id=?) AND s.state='open' AND s.deadline>unixepoch() AND s.deadline<=unixepoch()+86400 AND NOT EXISTS(SELECT 1 FROM communication_survey_answers r WHERE r.survey_id=s.id AND r.account_id=?) ORDER BY s.deadline LIMIT 100").bind(id,id).all();
+ add(reminders,"reminder","reminder","/surveys");
+ }
+ if(collabBoardEnabled(env)){
+ const joins=await db.prepare("SELECT p.id||':'||e.account_id||':'||e.notification_version AS event_id,p.title,e.created_at AS created,NULL AS seen FROM communication_collab_posts p JOIN communication_collab_entries e ON e.post_id=p.id JOIN accounts a ON a.id=e.account_id WHERE p.owner_id=? AND p.state='open' AND p.deadline>unixepoch() AND e.state='pending' AND a.status='active' ORDER BY e.created_at DESC LIMIT 100").bind(id).all();
+ add(joins,"join","collab","/collab-board");
+ const decisions=await db.prepare("SELECT p.id||':'||e.notification_version AS event_id,p.title,e.created_at AS created,NULL AS seen FROM communication_collab_posts p JOIN communication_collab_entries e ON e.post_id=p.id WHERE e.account_id=? AND e.state IN ('accepted','declined') AND p.state<>'cancelled' ORDER BY e.created_at DESC LIMIT 100").bind(id).all();
+ add(decisions,"decision","decision","/collab-board");
+ const cancelled=await db.prepare("SELECT p.id AS event_id,p.title,p.created_at AS created,NULL AS seen FROM communication_collab_posts p JOIN communication_collab_entries e ON e.post_id=p.id WHERE e.account_id=? AND p.state='cancelled' AND e.state IN ('pending','accepted') ORDER BY p.created_at DESC LIMIT 100").bind(id).all();
+ add(cancelled,"cancel","cancel","/collab-board");
+ }
+ if(memberSupportEnabled(env)){
+ const replies=await db.prepare("SELECT m.id AS event_id,r.title,m.created_at AS created,NULL AS seen FROM member_support_request_messages m JOIN member_support_requests r ON r.id=m.request_id JOIN accounts a ON a.id=m.sender_id WHERE r.account_id=? AND a.role='admin' AND m.created_at>=datetime('now','-30 days') ORDER BY m.created_at DESC,m.id DESC LIMIT 30").bind(id).all();
+ add(replies,"support_reply","support_reply","/member-support/requests");
+ const states=await db.prepare("SELECT id||':'||revision AS event_id,title,updated_at AS created,NULL AS seen FROM member_support_requests WHERE account_id=? AND state IN ('waiting_member','resolved') AND updated_at>=datetime('now','-30 days') ORDER BY updated_at DESC LIMIT 30").bind(id).all();
+ add(states,"support_state","support_state","/member-support/requests");
+ const deadlines=await db.prepare("SELECT id||':'||deadline AS event_id,title,updated_at AS created,NULL AS seen FROM member_support_goals WHERE account_id=? AND state='active' AND current_value<target_value AND deadline>=? AND deadline<=date(?,'+3 days') ORDER BY deadline LIMIT 30").bind(id,jstDate(),jstDate()).all();
+ add(deadlines,"support_deadline","support_deadline","/member-support/goals");
+ const resources=await db.prepare("SELECT id||':'||revision AS event_id,title,updated_at AS created,NULL AS seen FROM member_support_resources WHERE state='published' AND updated_at>=datetime('now','-7 days') ORDER BY updated_at DESC LIMIT 30").all();
+ add(resources,"support_resource","support_resource","/member-support/resources");
+ }
+ const seen=new Set((await db.prepare("SELECT event_key FROM member_communication_seen WHERE account_id=?").bind(id).all()).results.map(r=>r.event_key));
+ return events.map(e=>({...e,seen:e.seen||seen.has(e.key)})).sort((a,b)=>String(b.created).localeCompare(String(a.created))||a.key.localeCompare(b.key));
+}
+async function communicationCenterPage(env,session){
+ const events=await communicationEvents(env,session.id);
+ const items=events.map(e=>'<article><strong>'+esc(centerLabels[e.kind])+'</strong> <span class="portal-tag">'+(e.seen?"確認済み":"未確認")+'</span><p>'+esc(e.title)+'</p><p><a href="'+e.path+'">内容を確認</a></p>'+(!e.seen?'<form method="post" action="/communication-center/read">'+hInput("key",e.key)+'<button>確認済みにする</button></form>':"")+'</article>').join("");
+ return page("notices","",200,memberBack+'<h2>通知センター</h2><p>未確認：'+events.filter(e=>!e.seen).length+'件</p><p><a href="/account/discord">個人Discord通知設定（有効時）</a></p>'+ (items||"<p>通知はありません。</p>"));
+}
+async function markCommunicationSeen(env,session,form){
+ const key=form.get("key");
+ if(typeof key!=="string"||key.length>200||!(await communicationEvents(env,session.id)).some(e=>e.key===key))return json({error:"Notification unavailable"},409);
+ await env.DB.prepare("INSERT OR IGNORE INTO member_communication_seen(account_id,event_key) SELECT ?,? WHERE EXISTS(SELECT 1 FROM accounts WHERE id=? AND role='member' AND status='active')").bind(session.id,key,session.id).run();
+ return redirect("/communication-center");
+}
+const sharedCommunicationEnabled=env=>communicationEnabled(env)&&env.PORTAL_COMMUNICATION_SHARED_DISCORD_ENABLED==="true"&&notificationEnabled(env);
+async function sharedCommunicationEvents(env){
+ const db=env.DB,items=[];
+ const add=(rows,kind,path)=>{for(const r of rows.results)items.push({key:kind+":"+r.event_id,kind,path});};
+ add(await db.prepare("SELECT n.id||':'||m.revision AS event_id FROM portal_notices n JOIN notice_metadata m ON m.notice_id=n.id WHERE "+noticeVisibility+" ORDER BY n.created_at DESC LIMIT 100").all(),"global","/notices");
+ if(surveyEnabled(env))add(await db.prepare("SELECT id AS event_id FROM communication_surveys WHERE recipient_id IS NULL AND state='open' AND (deadline IS NULL OR deadline>unixepoch()) ORDER BY created_at DESC LIMIT 100").all(),"survey","/surveys");
+ if(collabBoardEnabled(env))add(await db.prepare("SELECT p.id AS event_id FROM communication_collab_posts p JOIN accounts a ON a.id=p.owner_id WHERE p.state='open' AND p.deadline>unixepoch() AND a.role='member' AND a.status='active' ORDER BY p.created_at DESC LIMIT 100").all(),"board","/collab-board");
+ return items;
+}
+async function deliverSharedCommunication(env){
+ if(!sharedCommunicationEnabled(env))return;
+ const db=env.DB,labels={global:"全体向けのお知らせ",survey:"全員対象のアンケート",board:"コラボ募集"};
+ await db.prepare("UPDATE communication_shared_deliveries SET state='uncertain',updated_at=CURRENT_TIMESTAMP WHERE state='sending' AND claimed_at<?").bind(now()-120).run();
+ let budget=3;
+ for(const e of await sharedCommunicationEvents(env)){
+ if(budget<=0)break;
+ const claim=await db.prepare("INSERT INTO communication_shared_deliveries(event_key,state,claimed_at) VALUES(?,'sending',?) ON CONFLICT(event_key) DO NOTHING RETURNING 1 AS affected").bind(e.key,now()).all();
+ if(!oneAffected(claim))continue;
+ budget--;
+ let state="uncertain";
+ try{
+ if(!(await sharedCommunicationEvents(env)).some(x=>x.key===e.key))state="failed";
+ else{
+ const res=await fetch(env.DISCORD_WEBHOOK_URL+"?wait=true",{method:"POST",redirect:"manual",headers:{"Content-Type":"application/json"},body:JSON.stringify({username:"POPPŌ MEMBER PORTAL",content:labels[e.kind]+"があります。メンバーポータルでご確認ください。",allowed_mentions:{parse:[]}}),signal:AbortSignal.timeout(8000)});
+ state=res.ok?"sent":res.status>=400&&res.status<500?"failed":"uncertain";
+ }
+ }catch{}
+ await db.prepare("UPDATE communication_shared_deliveries SET state=?,updated_at=CURRENT_TIMESTAMP WHERE event_key=? AND state='sending'").bind(state,e.key).run();
+ }
+}
+async function deliverMemberCommunication(env){
+ if(!communicationCenterEnabled(env)||!personalDiscordReady(env)||!productionReady(env))return;
+ const db=env.DB;
+ await db.prepare("UPDATE member_communication_deliveries SET state='uncertain',updated_at=CURRENT_TIMESTAMP WHERE state='sending' AND claimed_at<?").bind(now()-120).run();
+ const accounts=(await db.prepare("SELECT p.account_id FROM member_discord_preferences p JOIN accounts a ON a.id=p.account_id WHERE p.enabled=1 AND a.role='member' AND a.status='active' ORDER BY COALESCE((SELECT MAX(d.claimed_at) FROM member_communication_deliveries d WHERE d.account_id=p.account_id),0),p.account_id").all()).results;
+ let budget=5;
+ for(const a of accounts){
+ if(budget<=0)break;
+ const row=await db.prepare("SELECT p.* FROM member_discord_preferences p JOIN accounts a ON a.id=p.account_id WHERE p.account_id=? AND p.enabled=1 AND a.role='member' AND a.status='active'").bind(a.account_id).first();
+ if(!row)continue;
+ const events=(await communicationEvents(env,a.account_id)).filter(e=>!e.seen&&row[e.category]);
+ const delivered=new Set();
+ for(let i=0;i<events.length;i+=80){
+ const keys=events.slice(i,i+80).map(e=>e.key);
+ const receipts=await db.prepare("SELECT event_key FROM member_communication_deliveries WHERE account_id=? AND event_key IN ("+keys.map(()=>"?").join(",")+")").bind(a.account_id,...keys).all();
+ for(const r of receipts.results)delivered.add(r.event_key);
+ }
+ for(const e of events){
+ if(budget<=0)break;
+ if(delivered.has(e.key))continue;
+ const claim=await db.prepare("INSERT INTO member_communication_deliveries(account_id,event_key,preference_revision,state,claimed_at) SELECT ?,?,?,'sending',? WHERE EXISTS(SELECT 1 FROM member_discord_preferences p JOIN accounts a ON a.id=p.account_id WHERE p.account_id=? AND p.enabled=1 AND p.revision=? AND p.generation=? AND a.role='member' AND a.status='active') ON CONFLICT(account_id,event_key) DO NOTHING RETURNING 1 AS affected").bind(a.account_id,e.key,row.revision,now(),a.account_id,row.revision,row.generation).all();
+ if(!oneAffected(claim))continue;
+ budget--;
+ let state="uncertain";
+ try{
+ const current=await db.prepare("SELECT p.* FROM member_discord_preferences p JOIN accounts a ON a.id=p.account_id WHERE p.account_id=? AND p.revision=? AND p.generation=? AND p.enabled=1 AND a.role='member' AND a.status='active'").bind(a.account_id,row.revision,row.generation).first();
+ const eligible=current&&current[e.category]&&(await communicationEvents(env,a.account_id)).some(x=>x.key===e.key&&!x.seen);
+ if(!eligible)state="failed";
+ else{
+ const webhook=await decryptMemberWebhook(env,a.account_id,current);
+ const res=await fetch(webhook+"?wait=true",{method:"POST",redirect:"manual",headers:{"Content-Type":"application/json"},body:JSON.stringify({username:"POPPŌ MEMBER PORTAL",content:centerLabels[e.kind]+"があります。メンバーポータルでご確認ください。",allowed_mentions:{parse:[]}}),signal:AbortSignal.timeout(8000)});
+ state=res.ok?"sent":res.status>=400&&res.status<500?"failed":"uncertain";
+ }
+ }catch{}
+ await db.prepare("UPDATE member_communication_deliveries SET state=?,updated_at=CURRENT_TIMESTAMP WHERE account_id=? AND event_key=? AND state='sending' AND preference_revision=?").bind(state,a.account_id,e.key,row.revision).run();
+ break;
+ }
+ }
+}
+const personalDiscordConfigured=env=>communicationEnabled(env)&&env.PORTAL_MEMBER_DISCORD_ENABLED==="true";
+const personalDiscordKeyReady=env=>typeof env.MEMBER_DISCORD_ENCRYPTION_KEY==="string"&&/^[a-f0-9]{64}$/i.test(env.MEMBER_DISCORD_ENCRYPTION_KEY);
+const personalDiscordReady=env=>personalDiscordConfigured(env)&&personalDiscordKeyReady(env)&&memberModeEnabled(env);
+const discordBytes=v=>Uint8Array.from(v.match(/../g)||[],x=>parseInt(x,16));
+const discordHex=v=>Array.from(new Uint8Array(v),x=>x.toString(16).padStart(2,"0")).join("");
+async function personalDiscordKey(env){return crypto.subtle.importKey("raw",discordBytes(env.MEMBER_DISCORD_ENCRYPTION_KEY),"AES-GCM",false,["encrypt","decrypt"]);}
+async function encryptMemberWebhook(env,id,url){
+ const iv=crypto.getRandomValues(new Uint8Array(12));
+ const cipher=await crypto.subtle.encrypt({name:"AES-GCM",iv,additionalData:encoder.encode("member-discord-v1:"+id)},await personalDiscordKey(env),encoder.encode(url));
+ return {cipher:discordHex(cipher),iv:discordHex(iv)};
+}
+async function decryptMemberWebhook(env,id,row){
+ const clear=await crypto.subtle.decrypt({name:"AES-GCM",iv:discordBytes(row.webhook_iv),additionalData:encoder.encode("member-discord-v1:"+id)},await personalDiscordKey(env),discordBytes(row.webhook_ciphertext));
+ const url=new TextDecoder().decode(clear);if(!discordWebhookValid(url))throw Error("Invalid stored webhook");return url;
+}
+async function memberDiscordPage(env,session,message="",status=200){
+ const row=await env.DB.prepare("SELECT notices,surveys,collab,target,reminder,decision,cancel,enabled,revision"+(memberSupportEnabled(env)?",support_reply,support_state,support_deadline,support_resource":"")+" FROM member_discord_preferences WHERE account_id=?").bind(session.id).first();
+ const check=(name,label,value)=>'<label><input type="checkbox" name="'+name+'" value="1"'+(value?" checked":"")+'>'+label+'</label>';
+ const fields=check("enabled","Discord通知を利用する",row?.enabled??0)+check("notices","運営からのお知らせ",row?.notices??1)+check("target","個別連絡",row?.target??1)+check("surveys","新着アンケート",row?.surveys??1)+check("reminder","未回答アンケート",row?.reminder??1)+check("collab","コラボ参加申請",row?.collab??1)+check("decision","コラボ参加結果",row?.decision??1)+check("cancel","コラボ募集中止",row?.cancel??1)+(memberSupportEnabled(env)?'<h3>活動支援通知（任意）</h3>'+check("support_reply","運営からの返信",row?.support_reply??0)+check("support_state","相談案件の状態変更",row?.support_state??0)+check("support_deadline","活動目標の期限接近",row?.support_deadline??0)+check("support_resource","活動支援資料の公開",row?.support_resource??0):"");
+ const save='<form method="post" action="/account/discord/save">'+hInput("revision",row?.revision??0)+'<label>Discord Webhook URL<input type="password" name="webhook" autocomplete="off" maxlength="300" '+(!row?"required":"")+'></label><p>'+ (row?"登録済みです。URLを変更しない場合は空欄にしてください。":"ご自身が管理する非公開チャンネルのWebhookを登録してください。")+'</p>'+fields+check("confirm","自分が管理する送信先であることを確認しました",false)+'<button>設定を保存</button></form>';
+ const history=communicationCenterEnabled(env)?(await env.DB.prepare("SELECT event_key,state,updated_at FROM member_communication_deliveries WHERE account_id=? ORDER BY updated_at DESC,event_key LIMIT 30").bind(session.id).all()).results:[];
+ const states={sending:"送信中",sent:"送信済み",failed:"送信失敗・取り消し",uncertain:"結果不明"};
+ const historyHtml=communicationCenterEnabled(env)?'<h2>個人通知履歴（最新30件）</h2>'+history.map(h=>'<p>'+esc(centerLabels[h.event_key.split(":")[0]]||"通知")+' / '+esc(states[h.state]||h.state)+' / '+esc(displayJst(h.updated_at))+'</p>').join(""):"";
+ const remove=row?'<form method="post" action="/account/discord/delete">'+hInput("revision",row.revision)+check("confirm","登録解除を確認しました",false)+'<button>登録解除</button></form>':"";
+ const test=row&&row.enabled&&productionReady(env)?'<form method="post" action="/account/discord/test">'+hInput("revision",row.revision)+'<button>テスト通知を送信</button></form>':"";
+ return page("account",message,status,memberBack+'<h2>個人Discord通知設定</h2><p>Webhookは秘密情報です。通知には個別連絡や回答の本文を含めません。共有チャンネルへの登録は避けてください。</p>'+(personalDiscordReady(env)?save+test:"<p>現在、通知設定の登録・送信は利用できません。</p>")+remove+historyHtml,"member");
+}
+async function mutateMemberDiscord(env,session,form,path){
+ const db=env.DB,id=session.id,revision=Number(form.get("revision"));
+ if(!personalDiscordConfigured(env)||!memberModeEnabled(env)||!Number.isSafeInteger(revision)||revision<0)return json({error:"Unavailable"},403);
+ const active="EXISTS(SELECT 1 FROM accounts WHERE id=? AND role='member' AND status='active')";
+ if(path==="/account/discord/delete"){
+  if(form.get("confirm")!=="1"||revision<1)return json({error:"Confirmation required"},400);
+  const result=await db.prepare("DELETE FROM member_discord_preferences WHERE account_id=? AND revision=? AND "+active+" RETURNING 1 AS affected").bind(id,revision,id).all();
+  return oneAffected(result)?redirect("/account/discord"):json({error:"Settings changed"},409);
+ }
+ if(!personalDiscordReady(env))return json({error:"Unavailable"},503);
+ if(path==="/account/discord/test"){
+  if(!productionReady(env))return json({error:"Test delivery unavailable"},403);
+  if(!await limit(db,"personal-discord-test:"+id,3))return json({error:"Too many attempts"},429);
+  const row=await db.prepare("SELECT p.* FROM member_discord_preferences p JOIN accounts a ON a.id=p.account_id WHERE p.account_id=? AND p.revision=? AND p.enabled=1 AND a.role='member' AND a.status='active'").bind(id,revision).first();
+  if(!row)return json({error:"Settings unavailable"},409);
+  let ok=false;try{const webhook=await decryptMemberWebhook(env,id,row);
+   const res=await fetch(webhook+"?wait=true",{method:"POST",redirect:"manual",headers:{"Content-Type":"application/json"},body:JSON.stringify({username:"POPPŌ MEMBER PORTAL",content:"ぽっぽー個人通知の接続テストです。",allowed_mentions:{parse:[]}}),signal:AbortSignal.timeout(8000)});ok=res.ok;
+  }catch{}
+  return await memberDiscordPage(env,session,ok?"テスト通知を送信しました。":"テスト通知を確認できませんでした。WebhookとDiscordをご確認ください。",ok?200:502);
+ }
+ if(path!=="/account/discord/save")return json({error:"Not found"},404);
+ const webhook=form.get("webhook"),flags=["notices","surveys","collab","target","reminder","decision","cancel","enabled",...(memberSupportEnabled(env)?["support_reply","support_state","support_deadline","support_resource"]:[])];
+ if(typeof webhook!=="string"||webhook.length>300||form.get("confirm")!=="1"||flags.some(k=>![null,"1"].includes(form.get(k)))||(webhook&&!discordWebhookValid(webhook))||(!webhook&&!revision))return json({error:"Invalid settings"},400);
+ const values=flags.map(k=>form.get(k)==="1"?1:0),columns=flags.join(","),assignments=flags.map(k=>k+"=?").join(","),placeholders=flags.map(()=>"?").join(",");
+ let result;
+ if(webhook){
+  const enc=await encryptMemberWebhook(env,id,webhook);
+  if(!revision)result=await db.prepare("INSERT INTO member_discord_preferences(account_id,webhook_ciphertext,webhook_iv,"+columns+",generation) SELECT ?,?,?,"+placeholders+",? WHERE "+active+" ON CONFLICT(account_id) DO NOTHING RETURNING 1 AS affected").bind(id,enc.cipher,enc.iv,...values,crypto.randomUUID(),id).all();
+  else result=await db.prepare("UPDATE member_discord_preferences SET webhook_ciphertext=?,webhook_iv=?,"+assignments+",revision=revision+1,updated_at=CURRENT_TIMESTAMP WHERE account_id=? AND revision=? AND "+active+" RETURNING 1 AS affected").bind(enc.cipher,enc.iv,...values,id,revision,id).all();
+ }else result=await db.prepare("UPDATE member_discord_preferences SET "+assignments+",revision=revision+1,updated_at=CURRENT_TIMESTAMP WHERE account_id=? AND revision=? AND "+active+" RETURNING 1 AS affected").bind(...values,id,revision,id).all();
+ if(!oneAffected(result))return json({error:"Settings changed"},409);
+ return redirect("/account/discord");
+}
+const notificationEnabled=env=>env.PORTAL_DISCORD_ENABLED==="true"&&discordWebhookValid(env.DISCORD_WEBHOOK_URL)&&productionReady(env);
+const notificationLink=k=>"https://poppoo-member-portal.rinsei-shirasu.workers.dev/admin/"+(k==="event"?"events":k==="message"?"messages":["profile","activity","anniversary","icon","avatar"].includes(k)?"reviews":"operations");
+function notificationPayload(row){
+ return {username:"ぽっぽー運営システム",allowed_mentions:{parse:[]},embeds:[{title:row.kind==="message"?"新着個別メッセージが届きました":"新しい審査依頼が届きました",color:5793266,fields:[{name:row.kind==="message"?"通知区分":"申請区分",value:notificationLabels[row.kind]||"申請"},{name:"公開メンバーID",value:/^[A-Za-z0-9_-]{1,100}$/.test(row.member_id)?row.member_id:"確認してください"},{name:row.kind==="message"?"受信日時":"申請日時",value:displayJst(row.created_at)}],description:"[運営管理画面で確認する]("+notificationLink(row.kind)+")",footer:{text:"POPPŌ MEMBER PORTAL / "+row.id}}]};
+}
+async function deliverNotifications(env,onlyId="",queue=""){
+ if(!notificationEnabled(env))return;
+ await Promise.all((queue?[queue]:["review","message"]).map(k=>deliverNotificationQueue(env,onlyId,k)));
+}
+async function deliverNotificationQueue(env,onlyId,queue){
+ const table=queue==="message"?"message_notifications":"review_notifications",kind=queue==="message"?"'message' AS kind":"kind";
+ const db=env.DB;
+ await db.prepare("UPDATE "+table+" SET state='uncertain',last_result='delivery-unknown',updated_at=CURRENT_TIMESTAMP WHERE state='sending' AND claimed_at<?").bind(now()-120).run();
+ const rows=(await db.prepare("SELECT id FROM "+table+" WHERE state='pending' AND (?='' OR id=?) ORDER BY created_at,id LIMIT 3").bind(onlyId,onlyId).all()).results;
+ for(const item of rows){
+ const claim=crypto.randomUUID();
+ const row=await db.prepare("UPDATE "+table+" SET state='sending',claim_id=?,claimed_at=?,attempts=attempts+1,updated_at=CURRENT_TIMESTAMP WHERE id=? AND state='pending' RETURNING id,"+kind+",member_id,created_at").bind(claim,now(),item.id).first();
+ if(!row)continue;
+ if(queue==="review"&&row.kind==="other"){const linked=await db.prepare("SELECT id FROM event_notification_ids WHERE id=?").bind(row.id).first();if(linked)row.kind="event";}
+ let state="uncertain",result="transport";
+ try{
+ const res=await fetch(env.DISCORD_WEBHOOK_URL+"?wait=true",{method:"POST",redirect:"manual",headers:{"Content-Type":"application/json"},body:JSON.stringify(notificationPayload(row)),signal:AbortSignal.timeout(8000)});
+ if(res.ok){state="sent";result="ok";}
+ else if(res.status>=400&&res.status<500){state="failed";result="http-"+res.status;}
+ else{state="uncertain";result="http-"+res.status;}
+ }catch{}
+ await db.prepare("UPDATE "+table+" SET state=?,last_result=?,updated_at=CURRENT_TIMESTAMP WHERE id=? AND state='sending' AND claim_id=?").bind(state,result,item.id,claim).run();
+ }
+}
+async function notificationDashboard(db){
+ try{
+ const counts=await Promise.all([
+ db.prepare("SELECT COUNT(*) AS n FROM profile_requests WHERE status='pending'").first(),
+ db.prepare("SELECT COUNT(*) AS n FROM avatar_requests").first(),
+ db.prepare("SELECT COUNT(*) AS n FROM member_applications WHERE status='pending' AND kind='other' AND (instr(body,'[POPPŌ コラボ配信申請 v1]'||char(10))=1 OR instr(body,'[POPPŌ コラボ配信申請 v2]'||char(10))=1)").first(),
+ db.prepare("SELECT COUNT(*) AS n FROM member_applications WHERE status='pending'").first()
+ ]);
+ const [p,a,c,t]=counts.map(x=>Number(x?.n||0)),labels=["プロフィール・活動記録","画像審査","コラボ配信","その他の申請"];
+ return '<h2>未審査・未処理件数</h2><div class="portal-metrics">'+[p,a,c,Math.max(0,t-c)].map((n,i)=>'<a class="portal-tile" href="/admin/'+(i<2?"reviews":"operations")+'"><small>'+labels[i]+'</small><h3>'+n+' 件</h3></a>').join("")+'</div><p><a href="/admin/notifications">Discord通知履歴・再送</a></p>';
+ }catch{return '<p>未審査件数を取得できません。</p><p><a href="/admin/notifications">Discord通知履歴</a></p>';}
+}
+async function notificationPage(env){
+ const rows=(await env.DB.prepare("SELECT id,CASE WHEN EXISTS(SELECT 1 FROM event_notification_ids e WHERE e.id=review_notifications.id) THEN 'event' ELSE kind END AS kind,member_id,state,attempts,last_result,created_at,updated_at,claimed_at FROM review_notifications UNION ALL SELECT id,'message' AS kind,member_id,state,attempts,last_result,created_at,updated_at,claimed_at FROM message_notifications ORDER BY created_at DESC,id DESC LIMIT 100").all()).results;
+ const labels={pending:"送信待ち",sending:"送信中",sent:"送信済み",failed:"送信失敗",uncertain:"送信結果不明"};
+ const active=notificationEnabled(env);
+ return page("notificationLog","",200,adminBack+'<p class="portal-notice">'+(active?"Discord通知：有効":"Discord通知：停止中または未設定")+'</p><p>申請本文・メッセージ本文・画像・メールアドレスは通知しません。送信結果不明の場合は、Discordを確認してから再送してください。</p>'+rows.map(r=>'<article><strong>'+esc(notificationLabels[r.kind]||r.kind)+' / '+esc(labels[r.state]||r.state)+'</strong><p>'+esc(r.member_id)+' / 試行 '+esc(r.attempts)+' 回</p><small>'+esc(displayJst(r.created_at))+' / '+esc(r.last_result)+'</small>'+(active&&(["pending","failed","uncertain"].includes(r.state)||r.state==="sending"&&r.claimed_at<now()-120)?'<form method="post" action="/admin/notification-retry">'+hInput("id",r.id)+hInput("queue",r.kind==="message"?"message":"review")+'<label><input type="checkbox" name="confirm" value="yes" required>Discordの受信状況を確認しました</label><button>送信・再送</button></form>':"")+'</article>').join("")+(rows.length?"":"<p>通知履歴はありません。</p>"));
+}
+async function retryNotification(env,session,form){
+ const id=form.get("id"),queue=form.get("queue")||"review";if(!["review","message"].includes(queue)||!notificationEnabled(env)||!(safeId(id)||queue==="review"&&/^[a-f0-9-]{36}-[1-9][0-9]{0,8}$/.test(id)&&safeId(id.slice(0,36)))||form.get("confirm")!=="yes")return json({error:"Retry unavailable"},403);
+ const result=await env.DB.prepare("UPDATE "+(queue==="message"?"message_notifications":"review_notifications")+" SET state='pending',last_result='',claim_id=NULL,claimed_at=NULL,updated_at=CURRENT_TIMESTAMP WHERE id=? AND (state IN ('pending','failed','uncertain') OR (state='sending' AND claimed_at<?)) AND EXISTS(SELECT 1 FROM accounts WHERE id=? AND role='admin' AND status='active') RETURNING 1 AS affected").bind(id,now()-120,session.id).all();
+ if(!oneAffected(result))return json({error:"Notification unavailable"},409);
+ try{await deliverNotifications(env,id,queue)}catch{}
+ return redirect("/admin/notifications");
+}
+
+// Private D1 inbox; administrator read status is shared across operations.
+const messagePath=(role,id="")=>role==="admin"?"/admin/messages"+(id?"?member="+encodeURIComponent(id):""):"/messages";
+const messageRecipientRole=role=>role==="admin"?"member":"admin";
+const messageBody=form=>{const body=getText(form,"body",2000,true);return body!==null&&!/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(body)?body:null;};
+async function unreadMessages(db,session){
+ const q=session.role==="admin"?"SELECT COUNT(*) AS n FROM direct_messages WHERE sender_role='member' AND read_at IS NULL":"SELECT COUNT(*) AS n FROM direct_messages WHERE member_account_id=? AND sender_role='admin' AND read_at IS NULL";
+ const stmt=db.prepare(q);return Number((await (session.role==="admin"?stmt:stmt.bind(session.id)).first())?.n||0);
+}
+async function messageVersion(db,id){
+ const r=await db.prepare("SELECT COALESCE(MAX(seq),0) AS seq,COALESCE(SUM(CASE WHEN read_at IS NULL THEN 1 ELSE 0 END),0) AS unread FROM direct_messages WHERE member_account_id=?").bind(id).first();
+ return String(r?.seq||0)+":"+String(r?.unread||0);
+}
+async function messageUpdates(env,session,url){
+ const id=session.role==="admin"?url.searchParams.get("member"):session.id;
+ if(!safeId(id))return json({error:"Not found"},404);
+ if(!await env.DB.prepare("SELECT id FROM accounts WHERE id=? AND role='member'").bind(id).first())return json({error:"Not found"},404);
+ return json({version:await messageVersion(env.DB,id)});
+}
+const CHAT_SCRIPT="(()=>{const chat=document.querySelector('[data-chat-refresh]');if(!chat)return;const idle=()=>!document.hidden&&!document.querySelector('textarea[name=body]')?.value&&!['TEXTAREA','INPUT','BUTTON','SELECT'].includes(document.activeElement?.tagName);let busy=false;setInterval(async()=>{if(busy||!idle())return;busy=true;try{const r=await fetch(chat.dataset.chatRefresh,{credentials:'same-origin',cache:'no-store'});if(r.ok){const d=await r.json();if(d.version!==chat.dataset.version&&idle())location.reload();}}catch{}finally{busy=false;}},30000);})();";
+// Resolve display names from the official public registry, never from submitted text.
+function chatMemberName(members,memberId){
+ const matches=members.filter(m=>m.id===memberId);
+ return matches.length===1&&typeof matches[0].name==="string"&&matches[0].name.trim()?matches[0].name.trim():memberId||"活動名不明";
+}
+async function messagesPage(env,session,url){
+ const db=env.DB,admin=session.role==="admin",mode=admin?"adminMessages":"messages";
+ const id=admin?(url.searchParams.get("member")||""):session.id;
+ let registry=[];try{registry=await publishedMembers();}catch{}
+ let header="";
+ if(admin){
+ const list=(await db.prepare("SELECT a.id,a.member_id,a.status,(SELECT COUNT(*) FROM direct_messages m WHERE m.member_account_id=a.id AND m.sender_role='member' AND m.read_at IS NULL) AS unread FROM accounts a WHERE a.role='member' ORDER BY unread DESC,a.member_id LIMIT 500").all()).results;
+ header='<p>運営共通の受信箱です。既読は運営全体で共有します。</p><h2>メンバー選択</h2>'+list.map(r=>'<p><a href="'+messagePath("admin",r.id)+'">'+esc(chatMemberName(registry,r.member_id))+(chatMemberName(registry,r.member_id)!==r.member_id?'（'+esc(r.member_id)+'）':"")+' / '+esc(({active:"有効",invited:"初回設定待ち",suspended:"停止中"})[r.status]||r.status)+' / 未読 '+esc(r.unread)+' 件</a></p>').join("");
+ if(!id)return page(mode,"",200,header+(list.length?"":"<p>メンバーはまだ登録されていません。</p>"));
+ if(!safeId(id))return json({error:"Not found"},404);
+ }
+ const target=await db.prepare("SELECT id,member_id,status FROM accounts WHERE id=? AND role='member'").bind(id).first();
+ if(!target||(!admin&&target.status!=="active"))return json({error:"Not found"},404);
+ const cursor=url.searchParams.get("before");
+ if(cursor!==null&&(!/^[1-9]\d{0,14}$/.test(cursor)||!Number.isSafeInteger(Number(cursor))))return json({error:"Invalid cursor"},400);
+ const version=cursor===null?await messageVersion(db,id):"";
+ const rows=(await db.prepare("SELECT seq,id,sender_role,body,created_at,read_at FROM direct_messages WHERE member_account_id=? AND (? IS NULL OR seq<?) ORDER BY seq DESC LIMIT 51").bind(id,cursor===null?null:Number(cursor),cursor===null?null:Number(cursor)).all()).results;
+ const shown=rows.slice(0,50),base=messagePath(session.role,id),activityName=chatMemberName(registry,target.member_id);
+ const history=shown.slice().reverse().map(r=>'<article class="chat-bubble '+(r.sender_role===session.role?"chat-own":"chat-incoming")+'"><strong>'+esc(r.sender_role==="admin"?"ぽっぽー運営":activityName)+'</strong><pre>'+esc(r.body)+'</pre><small>'+esc(displayJst(r.created_at))+' / '+(r.read_at?"既読":"未読")+'</small>'+(r.sender_role===messageRecipientRole(session.role)&&!r.read_at?'<form method="post" action="'+(admin?"/admin/messages/read":"/messages/read")+'">'+hInput("member",id)+hInput("id",r.id)+'<button>既読にする</button></form>':"")+'</article>').join("");
+ const compose=target.status==="active"?'<form method="post" action="'+(admin?"/admin/messages/send":"/messages/send")+'">'+hInput("member",id)+hInput("id",crypto.randomUUID())+textField("body","メッセージ（2000文字以内）",2000)+'<p>パスワード・招待コードなどの機密情報は入力しないでください。</p><button>送信する</button></form>':"<p>停止中・初回設定待ちのアカウントへの送信はできません。</p>";
+ return page(mode,"",200,header+'<h2>'+esc(admin?activityName:"ぽっぽー運営")+'とのメッセージ</h2><p class="portal-notice">運営スタッフと対象メンバーのみ閲覧できます。添付・削除は未対応です。メンバーからの新着は運営Discordへ本文なしで通知します。</p>'+(cursor?'<p><a href="'+base+'">最新のメッセージへ</a></p>':"")+(rows.length>50?'<p><a href="'+base+(admin?"&amp;":"?")+'before='+shown[shown.length-1].seq+'">以前のメッセージを表示</a></p>':"")+'<div class="chat-thread"'+(!cursor?' data-chat-refresh="'+esc(admin?"/admin/messages/updates?member="+encodeURIComponent(id):"/messages/updates")+'" data-version="'+esc(version)+'"':"")+'>'+(history||"<p>メッセージはまだありません。</p>")+'</div>'+(shown.length?'<form method="post" action="'+(admin?"/admin/messages/read-all":"/messages/read-all")+'">'+hInput("member",id)+hInput("through",shown[0].seq)+'<button>ここまでの受信メッセージを一括既読</button></form>':"")+'<p><a href="'+base+'">最新に更新</a>（最新画面は入力中を除き30秒ごとに確認）</p>'+compose);
+}
+async function mutateMessages(env,session,form,path){
+ const db=env.DB,admin=session.role==="admin",member=admin?form.get("member"):session.id,id=form.get("id");
+ if(!safeId(member)||(!path.endsWith("/read-all")&&!safeId(id)))return json({error:"Invalid message"},400);
+ if(!admin&&form.get("member")!==member)return json({error:"Forbidden"},403);
+ if(path.endsWith("/read-all")){
+ const through=form.get("through");if(typeof through!=="string"||!/^[1-9]\d{0,14}$/.test(through)||!Number.isSafeInteger(Number(through)))return json({error:"Invalid message range"},400);
+ await db.prepare("UPDATE direct_messages SET read_at=CURRENT_TIMESTAMP WHERE member_account_id=? AND seq<=? AND sender_role=? AND read_at IS NULL AND EXISTS(SELECT 1 FROM accounts WHERE id=? AND role=? AND status='active')").bind(member,Number(through),messageRecipientRole(session.role),session.id,session.role).run();
+ }else if(path.endsWith("/read")){
+ const result=await db.prepare("UPDATE direct_messages SET read_at=CURRENT_TIMESTAMP WHERE id=? AND member_account_id=? AND sender_role=? AND read_at IS NULL AND EXISTS(SELECT 1 FROM accounts WHERE id=? AND role=? AND status='active') RETURNING 1 AS affected").bind(id,member,messageRecipientRole(session.role),session.id,session.role).all();
+ if(!oneAffected(result))return json({error:"Message unavailable or already read"},409);
+ }else{
+ const body=messageBody(form);if(body===null)return json({error:"Invalid message body"},400);
+ const result=await db.prepare("INSERT INTO direct_messages(id,member_account_id,sender_id,sender_role,body) SELECT ?,?,?,?,? WHERE EXISTS(SELECT 1 FROM accounts WHERE id=? AND role=? AND status='active') AND EXISTS(SELECT 1 FROM accounts WHERE id=? AND role='member' AND status='active') AND (SELECT COUNT(*) FROM direct_messages WHERE sender_id=? AND created_at>=datetime('now','-1 minute'))<20 ON CONFLICT(id) DO NOTHING RETURNING 1 AS affected").bind(id,member,session.id,session.role,body,session.id,session.role,member,session.id).all();
+ if(!oneAffected(result))return json({error:"Message not sent: already submitted, inactive account or rate limit"},409);
+ }
+ return redirect(messagePath(session.role,member));
+}
+function activityMonth(value){
+ const m=value||jstDate().slice(0,7);
+ if(!/^\d{4}-(0[1-9]|1[0-2])$/.test(m)||Number(m.slice(0,4))<2000||Number(m.slice(0,4))>2099)return null;
+ const y=Number(m.slice(0,4)),n=Number(m.slice(5));
+ return {month:m,start:m+"-01",end:(n===12?String(y+1)+"-01":m.slice(0,5)+String(n+1).padStart(2,"0"))+"-01"};
+}
+async function activityReport(env,url){
+ const range=activityMonth(url.searchParams.get("month"));if(!range)return json({error:"Invalid month"},400);
+ const rows=(await env.DB.prepare("SELECT a.member_id,a.status,(SELECT MAX(l.created_at) FROM audit_log l WHERE l.actor_id=a.id AND l.action='login') AS last_login,(SELECT COUNT(*) FROM member_activity r WHERE r.account_id=a.id AND r.kind='activity' AND r.event_date>=? AND r.event_date<?) AS activities,(SELECT COUNT(*) FROM profile_requests p WHERE p.account_id=a.id AND p.status='pending') AS profile_pending,(SELECT COUNT(*) FROM avatar_requests v WHERE v.account_id=a.id) AS image_pending,(SELECT COUNT(*) FROM member_applications p WHERE p.account_id=a.id AND p.status='pending') AS app_pending FROM accounts a WHERE a.role='member' ORDER BY a.member_id").bind(range.start,range.end).all()).results;
+ let members=null,schedules=null;
+ try{members=await publishedMembers();}catch{}
+ try{const res=await fetch("https://rinseishirasu.github.io/poppoo-official/data/schedule.json",{headers:{"Accept":"application/json"},cache:"no-store"});if(!res.ok)throw Error();const data=await res.json();if(!Array.isArray(data))throw Error();schedules=data.filter(x=>x?.published===true&&typeof x.date==="string"&&x.date>=range.start&&x.date<range.end);}catch{}
+ const map=new Map(rows.map(r=>[r.member_id,r]));
+ if(members)for(const m of members)if(!map.has(m.id))map.set(m.id,{member_id:m.id,status:"unregistered"});
+ const count=id=>{
+ if(!members||!schedules)return "取得不可";
+ const m=members.find(x=>x.id===id);if(!m)return "対象外";
+ return String(schedules.filter(x=>scheduleRelated(x,m,members.filter(y=>y.name===m.name).length===1)).length);
+ };
+ const cards=[["登録済みアカウント",rows.length],["有効",rows.filter(r=>r.status==="active").length],["初回設定待ち",rows.filter(r=>r.status==="invited").length],["利用停止",rows.filter(r=>r.status==="suspended").length],["公開メンバー",members?members.length:"取得不可"],["月内の公開配信予定",schedules?schedules.length:"取得不可"]].map(([l,v])=>'<div class="portal-metric"><small>'+esc(l)+'</small><strong>'+esc(v)+'</strong></div>').join("");
+ const detail=[...map.values()].map(r=>'<article><h3>'+esc(members?.find(m=>m.id===r.member_id)?.name||r.member_id)+'</h3><p>メンバーID：'+esc(r.member_id)+' / '+esc(({active:"有効",invited:"初回設定待ち",suspended:"利用停止",unregistered:"未発行"})[r.status]||r.status)+'</p><p>活動状況（公式HP）：'+esc(members?members.find(m=>m.id===r.member_id)?.activityStatus||"未設定・対象外":"取得不可")+'</p><p>月内の公開配信予定：'+esc(count(r.member_id))+' / 活動記録：'+esc(r.activities??"対象外")+'</p><p>現在の審査待ち：プロフィール '+esc(r.profile_pending??"対象外")+' / 画像 '+esc(r.image_pending??"対象外")+' / その他 '+esc(r.app_pending??"対象外")+'</p><small>最終ログイン成功：'+esc(r.last_login?displayJst(r.last_login):"記録なし")+'</small></article>').join("");
+ return page("activityReport","",200,adminBack+'<p>ポータル・公式HP内の登録情報を集計します。REALITYの実配信回数・視聴者数・収益は取得しません。</p><form method="get" action="/admin/activity-report"><label>集計月<input type="month" name="month" value="'+esc(range.month)+'" required></label><button>表示</button></form><div class="portal-metrics">'+cards+'</div>'+(!members||!schedules?'<p class="portal-notice">公式HPの一部情報を取得できません。取得できた項目のみ表示します。</p>':"")+'<h2>メンバー別集計</h2><p>配信予定は参加者ごとに集計するため、コラボは複数メンバーに計上されます。活動記録は登録件数のみ、申請は現在の件数です。</p>'+(detail||"<p>集計対象がありません。</p>"));
+}
+
+const taskStatuses={open:"未着手",doing:"対応中",done:"完了",cancelled:"取消"};
+const taskPriorities={high:"高",normal:"通常",low:"低"};
+const accountLabels={active:"有効",invited:"初回設定待ち",suspended:"利用停止"};
+const taskOption=(v,label,selected)=>'<option value="'+esc(v)+'"'+(v===selected?" selected":"")+'>'+esc(label)+'</option>';
+function taskValues(form){
+ const title=getText(form,"title",150,true),body=getText(form,"body",2000),priority=form.get("priority"),status=form.get("status"),due=form.get("due_date"),assignee=form.get("assignee")||"",member=form.get("member")||"";
+ if(title===null||body===null||!Object.hasOwn(taskPriorities,priority)||!Object.hasOwn(taskStatuses,status)||typeof due!=="string"||(due!==""&&!dateValid(due))||(assignee&&!safeId(assignee))||(member&&!safeId(member)))return null;
+ return {title,body,priority,status,due,assignee:assignee||null,member:member||null};
+}
+function taskForm(row,admins,members){
+ const adminOptions=taskOption("","未割当",row.assignee_id||"")+admins.map(a=>taskOption(a.id,a.email+(a.status!=="active"?"（停止中）":""),row.assignee_id)).join("");
+ const memberOptions=taskOption("","指定なし",row.member_account_id||"")+members.map(a=>taskOption(a.id,a.member_id,row.member_account_id)).join("");
+ return '<form method="post" action="/admin/tasks/save">'+hInput("id",row.id||"")+hInput("version",row.version||0)+inputField("title","タスク名",150,row.title||"")+textField("body","運営内部メモ",2000,row.body||"")+'<label>優先度<select name="priority">'+Object.entries(taskPriorities).map(([k,v])=>taskOption(k,v,row.priority||"normal")).join("")+'</select></label><label>進捗<select name="status">'+Object.entries(taskStatuses).map(([k,v])=>taskOption(k,v,row.status||"open")).join("")+'</select></label><label>期限（JST）<input type="date" name="due_date" value="'+esc(row.due_date||"")+'"></label><label>担当者<select name="assignee">'+adminOptions+'</select></label><label>関連メンバー<select name="member">'+memberOptions+'</select></label><button>'+(row.id?"変更を保存":"タスクを登録")+'</button></form>';
+}
+async function tasksPage(env,url){
+ const filter=url.searchParams.get("member")||"",status=url.searchParams.get("status")||"active";
+ if((filter&&!safeId(filter))||!["active","all","open","doing","done","cancelled"].includes(status))return json({error:"Invalid filter"},400);
+ const db=env.DB,[a,m,r]=await Promise.all([db.prepare("SELECT id,email,status FROM accounts WHERE role='admin' ORDER BY email").all(),db.prepare("SELECT id,member_id,status FROM accounts WHERE role='member' ORDER BY member_id").all(),db.prepare("SELECT t.*,a.email AS assignee_email,m.member_id FROM operations_tasks t LEFT JOIN accounts a ON a.id=t.assignee_id LEFT JOIN accounts m ON m.id=t.member_account_id WHERE (?='' OR t.member_account_id=?) AND (?='all' OR (?='active' AND t.status IN ('open','doing')) OR t.status=?) ORDER BY CASE t.status WHEN 'doing' THEN 0 WHEN 'open' THEN 1 ELSE 2 END,CASE t.priority WHEN 'high' THEN 0 WHEN 'normal' THEN 1 ELSE 2 END,CASE WHEN t.due_date='' THEN 1 ELSE 0 END,t.due_date,t.updated_at DESC LIMIT 101").bind(filter,filter,status,status,status).all()]);
+ const rows=r.results.slice(0,100);
+ const list=rows.map(t=>'<article><h3>'+esc(t.title)+'</h3><div class="task-meta"><span class="portal-tag">'+esc(taskStatuses[t.status])+'</span><span class="portal-tag">優先度 '+esc(taskPriorities[t.priority])+'</span>'+((t.status==="open"||t.status==="doing")&&t.due_date&&t.due_date<jstDate()?'<span class="portal-tag">期限超過</span>':"")+'</div><p>担当：'+esc(t.assignee_email||"未割当")+' / 期限：'+esc(t.due_date||"未設定")+' / 関連：'+esc(t.member_id||"なし")+'</p><pre>'+esc(t.body)+'</pre><small>更新：'+esc(displayJst(t.updated_at))+'</small><details><summary>編集</summary>'+taskForm(t,a.results,m.results)+'</details></article>').join("");
+ const filters=[["active","未完了"],["all","すべて"],...Object.entries(taskStatuses)].map(([k,v])=>'<a href="/admin/tasks?status='+k+(filter?'&amp;member='+encodeURIComponent(filter):"")+'">'+esc(v)+'</a>').join("　");
+ const memberFilters='<a href="/admin/tasks?status='+status+'">全員</a>　'+m.results.map(x=>'<a href="/admin/tasks?status='+status+'&amp;member='+encodeURIComponent(x.id)+'">'+esc(x.member_id)+'</a>').join("　");
+ return page("tasks","",200,adminBack+'<p>運営専用。タスクとメモはメンバー・公式HP・Discordに公開されません。</p><details><summary>新規タスクを作成</summary>'+taskForm({member_account_id:filter},a.results,m.results)+'</details><h2>絞り込み</h2><p>進捗：'+filters+'</p><p>関連メンバー：'+memberFilters+'</p><p>表示中：'+esc(status)+" / "+esc(m.results.find(x=>x.id===filter)?.member_id||"全員")+'</p><h2>タスク一覧</h2>'+(r.results.length>100?'<p>先頭100件を表示しています。条件を絞ってください。</p>':"")+(list||"<p>該当タスクはありません。</p>"));
+}
+async function saveTask(env,session,form){
+ const v=taskValues(form),id=form.get("id")||"",version=form.get("version");
+ if(!v||(id&&!safeId(id))||typeof version!=="string"||!/^\d{1,9}$/.test(version)||(id?Number(version)<1:Number(version)!==0))return json({error:"Invalid task"},400);
+ const db=env.DB,gate="EXISTS(SELECT 1 FROM accounts WHERE id=? AND role='admin' AND status='active') AND (? IS NULL OR EXISTS(SELECT 1 FROM accounts WHERE id=? AND role='admin' AND status='active')) AND (? IS NULL OR EXISTS(SELECT 1 FROM accounts WHERE id=? AND role='member'))";
+ const fields=[v.title,v.body,v.priority,v.status,v.due,v.member,v.assignee,session.id],checks=[session.id,v.assignee,v.assignee,v.member,v.member];
+ const r=id?await db.prepare("UPDATE operations_tasks SET title=?,body=?,priority=?,status=?,due_date=?,member_account_id=?,assignee_id=?,actor_id=?,version=version+1,updated_at=CURRENT_TIMESTAMP WHERE id=? AND version=? AND "+gate+" RETURNING 1 AS affected").bind(...fields,id,Number(version),...checks).all():await db.prepare("INSERT INTO operations_tasks(id,title,body,priority,status,due_date,member_account_id,assignee_id,actor_id) SELECT ?,?,?,?,?,?,?,?,? WHERE "+gate+" RETURNING 1 AS affected").bind(crypto.randomUUID(),...fields,...checks).all();
+ if(!oneAffected(r))return json({error:"Task changed or invalid assignee/member; reopen tasks"},409);
+ return redirect("/admin/tasks");
+}
+async function memberDossier(env,url){
+ const db=env.DB,id=url.searchParams.get("member")||"";
+ let publicMembers=null;try{publicMembers=await publishedMembers();}catch{}
+ if(!id){
+ const accounts=(await db.prepare("SELECT id,member_id,status FROM accounts WHERE role='member' ORDER BY member_id").all()).results;
+ const list=accounts.map(a=>'<article><strong>'+esc(publicMembers?.find(m=>m.id===a.member_id)?.name||a.member_id)+'</strong><p>'+esc(a.member_id)+' / '+esc(accountLabels[a.status])+'</p><a href="/admin/dossier?member='+encodeURIComponent(a.id)+'">カルテを表示</a></article>').join("");
+ const unregistered=(publicMembers||[]).filter(m=>!accounts.some(a=>a.member_id===m.id)).map(m=>'<p>'+esc(m.name)+' / '+esc(m.id)+' / 未発行　<a href="https://rinseishirasu.github.io/poppoo-official/talent.html?id='+encodeURIComponent(m.id)+'">公開プロフィール</a></p>').join("");
+ return page("dossier","",200,adminBack+'<p>運営専用のメンバー情報・申請・連絡・関連タスクの集約画面です。</p>'+(!publicMembers?'<p>公式HP情報は取得できません。</p>':"")+'<h2>登録済みメンバー</h2>'+(list||"<p>登録なし</p>")+'<h2>アカウント未発行の公開メンバー</h2>'+(unregistered||"<p>該当なし・または取得不可</p>"));
+ }
+ if(!safeId(id))return json({error:"Not found"},404);
+ const account=await db.prepare("SELECT id,member_id,status,created_at FROM accounts WHERE id=? AND role='member'").bind(id).first();
+ if(!account)return json({error:"Not found"},404);
+ const queries=[
+ "SELECT id,status,updated_at FROM profile_requests WHERE account_id=? ORDER BY updated_at DESC LIMIT 20",
+ "SELECT id,slot,created_at FROM avatar_requests WHERE account_id=? ORDER BY created_at DESC LIMIT 20",
+ "SELECT id,kind,body,status,updated_at FROM member_applications WHERE account_id=? ORDER BY updated_at DESC LIMIT 20",
+ "SELECT sender_role,created_at,read_at FROM direct_messages WHERE member_account_id=? ORDER BY seq DESC LIMIT 20",
+ "SELECT id,title,status,priority,due_date FROM operations_tasks WHERE member_account_id=? ORDER BY updated_at DESC LIMIT 20",
+ "SELECT kind,COUNT(*) AS n FROM member_activity WHERE account_id=? GROUP BY kind"
+ ];
+ const [profiles,images,apps,messages,tasks,activities]=await Promise.all(queries.map(q=>db.prepare(q).bind(id).all().then(r=>r.results)));
+ const last=await db.prepare("SELECT MAX(created_at) AS last_login FROM audit_log WHERE actor_id=? AND action='login'").bind(id).first();
+ const m=publicMembers?.find(m=>m.id===account.member_id);
+ const line=(label,value)=>'<p><strong>'+esc(label)+'：</strong>'+esc(value)+'</p>';
+ const history=(title,items)=>'<h2>'+esc(title)+'</h2>'+(items.length?items.join(""):"<p>記録なし</p>");
+ const publicList=Array.isArray(m?.achievements)&&!(Array.isArray(m.hiddenSections)&&m.hiddenSections.includes("achievements"))?m.achievements.slice(0,20).map(r=>'<p>'+esc(r?.date||"")+' '+esc(r?.title||"")+'</p>').join(""):"";
+ const body='<p><a href="/admin/dossier">メンバー一覧へ</a></p><h2>'+esc(m?.name||account.member_id)+'</h2>'+line("メンバーID",account.member_id)+line("アカウント",accountLabels[account.status])+line("活動状況",publicMembers?(m?.activityStatus||"未設定・対象外"):"取得不可")+line("期生",Array.isArray(m?.cohort)?m.cohort.join("、"):m?.cohort||"未設定")+line("最終ログイン",last?.last_login?displayJst(last.last_login):"記録なし")+'<p><a href="https://rinseishirasu.github.io/poppoo-official/talent.html?id='+encodeURIComponent(account.member_id)+'">公式プロフィール</a>　<a href="/admin/messages?member='+encodeURIComponent(id)+'">個別メッセージを開く</a>　<a href="/admin/tasks?member='+encodeURIComponent(id)+'">関連タスクを開く</a></p><h2>活動記録</h2>'+line("本人登録の活動記録件数",activities.find(x=>x.kind==="activity")?.n||0)+line("本人登録の記念日件数",activities.find(x=>x.kind==="anniversary")?.n||0)+'<p>非公開の活動メモ本文はカルテに表示しません。</p><h3>公式HP掲載の活動実績（最大20件）</h3>'+(publicList||"<p>掲載情報なし・または取得不可</p>")+history("プロフィール申請（最新20件）",profiles.map(r=>line(profileStatus[r.status]||r.status,displayJst(r.updated_at))))+history("画像審査待ち",images.map(r=>line(r.slot,displayJst(r.created_at))))+history("各種申請（最新20件）",apps.map(r=>line(applicationLabel(r),String(applicationStatuses[r.status]||r.status)+" / "+displayJst(r.updated_at))))+'<p><a href="/admin/reviews">審査画面</a>　<a href="/admin/operations">申請管理</a></p>'+history("個別メッセージ履歴（最新20件・本文は会話画面）",messages.map(r=>line(r.sender_role==="admin"?"ぽっぽー運営":chatMemberName(publicMembers||[],account.member_id),displayJst(r.created_at)+" / "+(r.read_at?"既読":"未読"))))+history("関連タスク（最新20件）",tasks.map(r=>line(r.title,taskStatuses[r.status]+" / "+(r.due_date||"期限なし"))));
+ return page("dossier","",200,body);
+}
+
+// Read-only operational overview. Missing data is never reported as zero.
+async function overviewCount(db,query,args=[]){
+ try{const r=await db.prepare(query).bind(...args).first();return Number.isSafeInteger(r?.n)&&r.n>=0?r.n:null;}catch{return null;}
+}
+async function adminOverview(env,session){
+ const db=env.DB,today=jstDate();
+ const count=(q,...args)=>overviewCount(db,q,args);
+ const [profile,image,applications,collab,unread,open,overdue,dueToday,assigned,failedReview,failedMessage,active,invited,suspended]=await Promise.all([
+ count("SELECT COUNT(*) AS n FROM profile_requests WHERE status='pending'"),
+ count("SELECT COUNT(*) AS n FROM avatar_requests"),
+ count("SELECT COUNT(*) AS n FROM member_applications WHERE status='pending'"),
+ count("SELECT COUNT(*) AS n FROM member_applications WHERE status='pending' AND kind='other' AND (instr(body,'[POPPŌ コラボ配信申請 v1]'||char(10))=1 OR instr(body,'[POPPŌ コラボ配信申請 v2]'||char(10))=1)"),
+ count("SELECT COUNT(*) AS n FROM direct_messages WHERE sender_role='member' AND read_at IS NULL"),
+ count("SELECT COUNT(*) AS n FROM operations_tasks WHERE status IN ('open','doing')"),
+ count("SELECT COUNT(*) AS n FROM operations_tasks WHERE status IN ('open','doing') AND due_date<>'' AND due_date<?",today),
+ count("SELECT COUNT(*) AS n FROM operations_tasks WHERE status IN ('open','doing') AND due_date=?",today),
+ count("SELECT COUNT(*) AS n FROM operations_tasks WHERE status IN ('open','doing') AND assignee_id=?",session.id),
+ count("SELECT COUNT(*) AS n FROM review_notifications WHERE state IN ('failed','uncertain') OR (state='sending' AND claimed_at<?)",now()-120),
+ count("SELECT COUNT(*) AS n FROM message_notifications WHERE state IN ('failed','uncertain') OR (state='sending' AND claimed_at<?)",now()-120),
+ count("SELECT COUNT(*) AS n FROM accounts WHERE role='member' AND status='active'"),
+ count("SELECT COUNT(*) AS n FROM accounts WHERE role='member' AND status='invited'"),
+ count("SELECT COUNT(*) AS n FROM accounts WHERE role='member' AND status='suspended' AND NOT EXISTS(SELECT 1 FROM account_deletions d WHERE d.account_id=accounts.id)")
+ ]);
+ const sum=(...v)=>v.some(x=>x===null)?null:v.reduce((a,b)=>a+b,0);
+ const pending=sum(profile,image,applications),failed=sum(failedReview,failedMessage);
+ const metric=(label,value,href,attention=false,unit="件")=>'<a class="portal-metric'+(attention&&value>0?' overview-attention':'')+'" href="'+href+'"><small>'+esc(label)+'</small><strong>'+esc(value===null?"取得不可":value+unit)+'</strong><span class="overview-link">詳細を確認 →</span></a>';
+ let urgent=null;
+ try{urgent=(await db.prepare("SELECT title,priority,due_date,status,member_account_id FROM operations_tasks WHERE status IN ('open','doing') AND due_date<>'' AND due_date<=? ORDER BY due_date,CASE priority WHEN 'high' THEN 0 WHEN 'normal' THEN 1 ELSE 2 END,id LIMIT 8").bind(today).all()).results;}catch{}
+ const urgentHtml=urgent===null?"<p>期限のあるタスクを取得できません。</p>":urgent.length?urgent.map(r=>'<div class="overview-task"><strong>'+esc(r.title)+'</strong><small>'+esc(r.due_date)+' / '+esc(taskStatuses[r.status])+' / 優先度 '+esc(taskPriorities[r.priority])+'</small><span class="portal-tag">'+(r.due_date<today?"期限超過":"本日期限")+'</span></div>').join(""):"<p>本日期限・期限超過の未完了タスクはありません。</p>";
+ const links=[["プロフィール・画像審査","申請の確認・公開反映","/admin/reviews"],["運営連絡・申請管理","お知らせ・活動休止・コラボ申請","/admin/operations"],["個別メッセージ","運営共通の受信箱","/admin/messages"],["運営タスク管理","担当者・期限・進捗管理","/admin/tasks"],["メンバーカルテ","メンバーごとの情報・連絡履歴","/admin/dossier"],["活動状況集計","月別・メンバー別の活動状況","/admin/activity-report"],["アカウント管理","アカウント発行・再設定・停止","/admin/accounts"],["Discord通知履歴","通知確認・再送","/admin/notifications"],["監査履歴","操作履歴を確認","/admin/audit"]];
+ if(await systemAdmin(db,session))links.push(["運営管理者管理","管理者の招待・権限・停止","/admin/administrators"]);
+ const shortcuts=links.map(([title,desc,href])=>'<a class="portal-tile overview-shortcut" href="'+href+'"><strong>'+esc(title)+'</strong><p>'+esc(desc)+'</p><small>開く →</small></a>').join("");
+ const maintenance=env.PORTAL_MAINTENANCE==="true";
+ return page("admin","",200,'<div class="portal-hero"><small>OPERATIONS DASHBOARD / '+esc(today)+' JST</small><h2>ぽっぽー運営ダッシュボード</h2><p>審査・連絡・運営タスクを、ひとつの場所から。</p></div>'+(maintenance?'<p class="portal-notice">メンテナンス中です。一部の操作・画面は利用できません。</p>':"")+'<p class="overview-status">ポータル：'+(productionReady(env)?"正式運用":"正式運用停止中")+' / Discord通知設定：'+(notificationEnabled(env)?"有効":"停止中・未設定")+' / 公開連携設定：'+(publicationReady(env)?"有効":"停止中・未設定")+'</p><h2>対応が必要な項目</h2><div class="portal-metrics overview-metrics">'+metric("未審査・未処理",pending,"/admin/reviews",true)+metric("未読メッセージ",unread,"/admin/messages",true)+metric("未完了タスク",open,"/admin/tasks")+metric("期限超過",overdue,"/admin/tasks?status=active",true)+metric("本日期限",dueToday,"/admin/tasks?status=active",true)+metric("自分の担当タスク",assigned,"/admin/tasks")+metric("Discord要確認",failed,"/admin/notifications",true)+'</div><div class="portal-grid"><section class="portal-tile"><h2>審査内訳</h2><div class="overview-breakdown">'+metric("プロフィール・活動記録",profile,"/admin/reviews")+metric("画像審査",image,"/admin/reviews")+metric("コラボ配信申請",collab,"/admin/operations")+metric("その他の申請",applications===null||collab===null?null:Math.max(0,applications-collab),"/admin/operations")+'</div><p><a href="/admin/operations">各種申請管理へ</a></p></section><section class="portal-tile"><h2>期限が迫るタスク</h2>'+urgentHtml+'<p><a href="/admin/tasks?status=active">未完了タスク一覧へ</a></p></section></div><h2>メンバーアカウント状況</h2><div class="portal-metrics">'+metric("有効",active,"/admin/accounts",false,"名")+metric("初回設定待ち",invited,"/admin/accounts",false,"名")+metric("利用停止",suspended,"/admin/accounts",false,"名")+'</div><h2>運営メニュー</h2><div class="overview-shortcuts">'+shortcuts+'</div><p class="overview-status">表示時点の集計です。取得不可は0件を意味しません。設定の有効表示は外部サービスへの接続成功を保証するものではありません。</p>');
+}
+
+// The original admin role is retained for existing operational routes.
+// Administrator management requires a separate live system-authority check.
+const ADMIN_GUARD="EXISTS(SELECT 1 FROM administrator_authority p JOIN accounts a ON a.id=p.account_id WHERE p.account_id=? AND p.level='system' AND a.role='admin' AND a.status='active')";
+const adminLevelLabel=level=>level==="system"?"システム管理者":level==="operations"?"運営管理者":"権限未設定";
+const adminLevelValid=level=>["system","operations"].includes(level);
+async function systemAdmin(db,session){
+ return session?.role==="admin"&&!!await db.prepare("SELECT 1 AS allowed WHERE "+ADMIN_GUARD).bind(session.id).first();
+}
+const adminMutationAudit=(db,operation,actor,action,target)=>db.prepare("INSERT INTO audit_log(id,actor_id,action,target_id) SELECT ?,?,?,? WHERE changes()=1").bind(operation,actor,action,target);
+const auditGuard="EXISTS(SELECT 1 FROM audit_log WHERE id=? AND actor_id=? AND target_id=?)";
+const adminTargetGuard="role='admin' AND EXISTS(SELECT 1 FROM administrator_authority WHERE account_id=accounts.id)";
+const adminNotPublishing="NOT EXISTS(SELECT 1 FROM publication_jobs WHERE actor_id=accounts.id AND state='processing') AND NOT EXISTS(SELECT 1 FROM collab_publication_jobs WHERE actor_id=accounts.id AND state='processing')";
+async function administratorsPage(env,session,issued="",message="",status=200){
+ const db=env.DB;
+ if(!await systemAdmin(db,session))return json({error:"Forbidden"},403);
+ const rows=(await db.prepare("SELECT a.id,a.email,a.status,p.level,p.display_name FROM accounts a LEFT JOIN administrator_authority p ON p.account_id=a.id WHERE a.role='admin' AND NOT EXISTS(SELECT 1 FROM account_deletions d WHERE d.account_id=a.id) ORDER BY p.level DESC,a.email").all()).results;
+ const password='<label>現在の自分のパスワード<input name="current" type="password" autocomplete="current-password" maxlength="1024" required></label>';
+ const levels=selected=>'<label>管理権限<select name="level"><option value="operations"'+(selected==="operations"?" selected":"")+'>運営管理者</option><option value="system"'+(selected==="system"?" selected":"")+'>システム管理者</option></select></label>';
+ const form=(a,action,label,extra="")=>'<form method="post" action="/admin/administrators">'+hInput("id",a.id)+hInput("action",action)+extra+password+'<label><input type="checkbox" name="confirm" value="yes" required>対象と操作内容を確認しました</label><button>'+esc(label)+'</button></form>';
+ const list=rows.map(a=>'<article><h3>'+esc(a.display_name||"権限未設定")+'</h3><p>'+esc(a.email)+' / '+esc(adminLevelLabel(a.level))+' / '+esc(accountLabels[a.status]||a.status)+'</p>'+(a.id===session.id?'<p>自分のアカウントは変更できません。</p>':!a.level?'<p>権限設定が不足しています。システム担当者に確認してください。</p>':!productionReady(env)?'<p>管理者操作は停止中です。</p>':'<details><summary>管理操作</summary>'+form(a,"invite",a.status==="invited"?"招待コード再発行":"利用再開・パスワード再設定")+(a.status!=="suspended"?form(a,"suspend","利用停止・全セッション失効"):"")+(a.status==="active"?form(a,"level","権限を変更",levels(a.level)):"")+accountDeleteLink(a,true)+'</details>')+'</article>').join("");
+ const create=productionReady(env)?'<form method="post" action="/admin/administrators">'+hInput("action","issue")+'<label>運営スタッフ名<input name="display_name" maxlength="80" required></label><label>メールアドレス<input name="email" type="email" maxlength="254" required></label>'+levels("operations")+password+'<label><input type="checkbox" name="confirm" value="yes" required>管理権限を付与する本人であることを確認しました</label><button>管理者を招待</button></form>':"<p>管理者の発行は停止中です。</p>";
+ return page("administrators",message,status,adminBack+'<p class="portal-notice">システム管理者専用。管理者はメンバーとは別のメールアドレスで登録します。</p>'+(issued?'<article><h2>招待コード（24時間有効）</h2><p>本人にだけ安全な経路で共有してください。再表示されません。</p><label>招待コード<input readonly value="'+esc(issued)+'"></label><p><a href="/activate">初回設定ページ</a></p></article>':"")+'<h2>管理者の招待</h2>'+create+'<h2>登録済み管理者</h2>'+(list||"<p>管理者情報がありません。</p>"),"admin");
+}
+async function mutateAdministrators(env,session,form){
+ const db=env.DB;
+ if(!productionReady(env)||!await systemAdmin(db,session))return json({error:"Forbidden"},403);
+ const action=form.get("action"),id=form.get("id"),level=form.get("level"),current=form.get("current");
+ if(!["issue","invite","suspend","level"].includes(action)||form.get("confirm")!=="yes"||typeof current!=="string"||encoder.encode(current).length>1024)return json({error:"Invalid administrator operation"},400);
+ if(action!=="issue"&&(!safeId(id)||id===session.id))return json({error:"Self-management is prohibited"},403);
+ if(!await limit(db,"admin-management:"+session.id,5))return json({error:"Too many attempts"},429);
+ const actor=await db.prepare("SELECT password_hash FROM accounts WHERE id=? AND role='admin' AND status='active' AND "+ADMIN_GUARD).bind(session.id,session.id).first();
+ if(!actor||!await verifyPassword(current,actor.password_hash,env))return json({error:"Current password incorrect"},403);
+ const actorGuard=ADMIN_GUARD+" AND EXISTS(SELECT 1 FROM accounts WHERE id=? AND password_hash=?)",actorArgs=[session.id,session.id,actor.password_hash];
+ const operation=crypto.randomUUID();
+ if(action==="issue"){
+  const name=getText(form,"display_name",80,true),email=String(form.get("email")||"").trim().toLowerCase();
+  if(!name||/[\x00-\x1f\x7f]/.test(name)||!validEmail(email)||!adminLevelValid(level))return json({error:"Invalid administrator fields"},400);
+  const target=crypto.randomUUID(),token=randomToken(),hash=await digest(token);
+  const results=await db.batch([
+   db.prepare("INSERT INTO accounts(id,email,role,status) SELECT ?,?,'admin','invited' WHERE "+actorGuard+" ON CONFLICT DO NOTHING RETURNING 1 AS affected").bind(target,email,...actorArgs),
+   db.prepare("INSERT INTO administrator_authority(account_id,level,display_name) SELECT ?,?,? WHERE changes()=1 AND EXISTS(SELECT 1 FROM accounts WHERE id=? AND role='admin' AND status='invited') RETURNING 1 AS affected").bind(target,level,name,target),
+   adminMutationAudit(db,operation,session.id,"administrator.issue",target),
+   db.prepare("INSERT INTO activation_tokens(token_hash,account_id,expires_at) SELECT ?,?,? WHERE "+auditGuard+" RETURNING 1 AS affected").bind(hash,target,now()+86400,operation,session.id,target)
+  ]);
+  if(!oneAffected(results[0])||!oneAffected(results[1])||!oneAffected(results[3]))return json({error:"Administrator issuance unavailable or duplicate email"},409);
+  return administratorsPage(env,session,token,"管理者を招待しました。");
+ }
+ const guard=adminTargetGuard+" AND id<>? AND "+actorGuard, args=[id,session.id,...actorArgs];
+ if(action==="level"){
+  if(!adminLevelValid(level))return json({error:"Invalid authority"},400);
+  const results=await db.batch([
+   db.prepare("UPDATE administrator_authority SET level=? WHERE account_id=? AND level<>? AND EXISTS(SELECT 1 FROM accounts WHERE id=administrator_authority.account_id AND status='active' AND "+guard+") RETURNING 1 AS affected").bind(level,id,level,session.id,...actorArgs),
+   adminMutationAudit(db,operation,session.id,"administrator.level."+level,id),
+   db.prepare("DELETE FROM sessions WHERE account_id=? AND "+auditGuard).bind(id,operation,session.id,id)
+  ]);
+  if(!oneAffected(results[0]))return json({error:"Authority unchanged or unavailable"},409);
+  return redirect("/admin/administrators");
+ }
+ if(action==="suspend"){
+  const results=await db.batch([
+   db.prepare("UPDATE accounts SET status='suspended',updated_at=CURRENT_TIMESTAMP WHERE id=? AND status<>'suspended' AND "+adminNotPublishing+" AND "+guard+" RETURNING 1 AS affected").bind(...args),
+   adminMutationAudit(db,operation,session.id,"administrator.suspend",id),
+   db.prepare("DELETE FROM sessions WHERE account_id=? AND "+auditGuard).bind(id,operation,session.id,id),
+   db.prepare("DELETE FROM activation_tokens WHERE account_id=? AND "+auditGuard).bind(id,operation,session.id,id)
+  ]);
+  if(!oneAffected(results[0]))return json({error:"Administrator unavailable or publication in progress"},409);
+  return redirect("/admin/administrators");
+ }
+ const token=randomToken(),hash=await digest(token);
+ const results=await db.batch([
+  db.prepare("UPDATE accounts SET status='invited',password_hash=NULL,updated_at=CURRENT_TIMESTAMP WHERE id=? AND "+adminNotPublishing+" AND "+guard+" RETURNING 1 AS affected").bind(...args),
+  adminMutationAudit(db,operation,session.id,"administrator.reinvite",id),
+  db.prepare("DELETE FROM sessions WHERE account_id=? AND "+auditGuard).bind(id,operation,session.id,id),
+  db.prepare("DELETE FROM activation_tokens WHERE account_id=? AND "+auditGuard).bind(id,operation,session.id,id),
+  db.prepare("INSERT INTO activation_tokens(token_hash,account_id,expires_at) SELECT ?,?,? WHERE "+auditGuard+" RETURNING 1 AS affected").bind(hash,id,now()+86400,operation,session.id,id)
+ ]);
+ if(!oneAffected(results[0])||!oneAffected(results[4]))return json({error:"Administrator unavailable or publication in progress"},409);
+ return administratorsPage(env,session,token,"再設定用コードを発行しました。");
+}
+
+// Member login email is operator-managed; never change account identity or credentials.
+function memberEmailEditor(a,enabled){
+ if(!enabled||a.role!=="member")return "";
+ return '<details><summary>メールアドレス変更</summary><form method="post" action="/admin/member-email">'+hInput("id",a.id)+hInput("expected_email",a.email)+'<p>現在のアドレス：'+esc(a.email)+'</p><label>新しいメールアドレス<input name="new_email" type="email" maxlength="254" required autocomplete="off"></label><label>新しいメールアドレス（確認）<input name="confirm_email" type="email" maxlength="254" required autocomplete="off"></label><label>運営管理者の現在のパスワード<input name="current" type="password" maxlength="1024" autocomplete="current-password" required></label><p>現在のパスワード・プロフィールは維持します。ログイン中の端末と未使用の招待コードは無効になります。初回設定待ちの場合は招待コードを再発行してください。</p><label><input type="checkbox" name="confirm" value="yes" required>本人確認を行い、新しいメールアドレスを確認しました</label><button>メールアドレスを変更</button></form></details>';
+}
+const normalizeEmail=value=>typeof value==="string"?value.trim().toLowerCase():"";
+async function changeMemberEmail(env,session,form){
+ const db=env.DB;
+ if(session?.role!=="admin"||!productionReady(env))return json({error:"Forbidden"},403);
+ const id=form.get("id"),previous=normalizeEmail(form.get("expected_email")),email=normalizeEmail(form.get("new_email")),confirmation=normalizeEmail(form.get("confirm_email")),current=form.get("current");
+ if(!safeId(id)||!validEmail(previous)||!validEmail(email)||email!==confirmation||/[\x00-\x1f\x7f]/.test(email)||form.get("confirm")!=="yes"||typeof current!=="string"||encoder.encode(current).length>1024)return json({error:"Invalid email change fields"},400);
+ if(previous===email)return json({error:"Email unchanged"},409);
+ if(!await limit(db,"member-email:"+session.id,5))return json({error:"Too many attempts"},429);
+ const actor=await db.prepare("SELECT password_hash FROM accounts WHERE id=? AND role='admin' AND status='active'").bind(session.id).first();
+ if(!actor||!await verifyPassword(current,actor.password_hash,env))return json({error:"Current password incorrect"},403);
+ const operation=crypto.randomUUID();
+ const results=await db.batch([
+  db.prepare("UPDATE accounts SET email=?,updated_at=CURRENT_TIMESTAMP WHERE id=? AND role='member' AND email=? AND NOT EXISTS(SELECT 1 FROM accounts other WHERE other.email=? AND other.id<>accounts.id) AND EXISTS(SELECT 1 FROM accounts actor WHERE actor.id=? AND actor.role='admin' AND actor.status='active' AND actor.password_hash=?) RETURNING 1 AS affected").bind(email,id,previous,email,session.id,actor.password_hash),
+  adminMutationAudit(db,operation,session.id,"member.email.change",id),
+  db.prepare("DELETE FROM sessions WHERE account_id=? AND "+auditGuard).bind(id,operation,session.id,id),
+  db.prepare("DELETE FROM activation_tokens WHERE account_id=? AND "+auditGuard).bind(id,operation,session.id,id)
+ ]);
+ if(!oneAffected(results[0]))return json({error:"Email already registered, member unavailable, or account changed; reopen account list"},409);
+ return adminPage(db,"メールアドレスを変更しました。本人へ新しいログイン情報を案内してください。初回設定待ちの場合は招待コードを再発行してください。",200,memberModeEnabled(env));
+}
+
+// A deletion is one D1 statement. The migration's trigger verifies the live
+// authority and eligibility, then purges only unreferenced accounts or archives them.
+function accountDeleteLink(a,enabled){
+ return enabled&&a.status==="suspended"&&!a.archived?'<p><a href="/admin/account-delete?id='+encodeURIComponent(a.id)+'">アカウント削除の確認 →</a></p>':"";
+}
+async function accountDeletePage(env,session,id){
+ const db=env.DB;
+ if(!productionReady(env)||!await systemAdmin(db,session))return json({error:"Forbidden"},403);
+ if(!safeId(id)||id===session.id)return json({error:"Invalid account"},400);
+ const a=await db.prepare("SELECT id,email,role,member_id,mode FROM account_deletion_candidates WHERE id=?").bind(id).first();
+ if(!a)return page("accountDelete","利用停止済みで削除可能なアカウントが見つかりません。",409,adminBack,"admin");
+ const mode=a.mode==="purge"?"完全削除（関連履歴なし）":"履歴保持削除（ログイン情報のみ削除）";
+ const back=a.role==="admin"?"/admin/administrators":"/admin/accounts";
+ return page("accountDelete","",200,'<p><a href="'+back+'">一覧へ戻る</a></p><article><h2>アカウント削除の確認</h2><p>対象：'+esc(a.email)+' / '+esc(a.role==="admin"?"管理者":a.member_id)+'</p><p>処理方式：'+esc(mode)+'</p><p>削除後は元に戻せません。メールアドレスは再利用できます。公式HPは変更しません。履歴保持削除の場合、メンバーIDは履歴との紐づけのため保持され、同一IDの再発行はできません。</p><form method="post" action="/admin/account-delete">'+hInput("id",a.id)+hInput("expected_email",a.email)+hInput("expected_role",a.role)+hInput("expected_mode",a.mode)+'<label>現在の自分のパスワード<input name="current" type="password" autocomplete="current-password" maxlength="1024" required></label><label><input type="checkbox" name="confirm" value="yes" required>対象・削除方式を確認し、削除に同意します</label><button>アカウントを削除する</button></form></article>',"admin");
+}
+async function deleteStoppedAccount(env,session,form){
+ const db=env.DB;
+ if(!productionReady(env)||!await systemAdmin(db,session))return json({error:"Forbidden"},403);
+ const id=form.get("id"),email=form.get("expected_email"),role=form.get("expected_role"),mode=form.get("expected_mode"),current=form.get("current");
+ if(!safeId(id)||id===session.id||!validEmail(email)||!["member","admin"].includes(role)||!["purge","archive"].includes(mode)||form.get("confirm")!=="yes"||typeof current!=="string"||encoder.encode(current).length>1024)return json({error:"Invalid deletion confirmation"},400);
+ if(!await limit(db,"account-deletion:"+session.id,5))return json({error:"Too many attempts"},429);
+ const actor=await db.prepare("SELECT password_hash FROM accounts WHERE id=? AND role='admin' AND status='active' AND "+ADMIN_GUARD).bind(session.id,session.id).first();
+ if(!actor||!await verifyPassword(current,actor.password_hash,env))return json({error:"Current password incorrect"},403);
+ const result=await db.prepare("INSERT INTO account_deletions(account_id,mode,actor_id) SELECT id,mode,? FROM account_deletion_candidates WHERE id=? AND email=? AND role=? AND mode=? AND id<>? AND "+ADMIN_GUARD+" AND EXISTS(SELECT 1 FROM accounts WHERE id=? AND password_hash=?) RETURNING 1 AS affected").bind(session.id,id,email,role,mode,session.id,session.id,session.id,actor.password_hash).all();
+ if(!oneAffected(result))return page("accountDelete","状態または削除方式が変更されました。対象一覧から確認し直してください。",409,adminBack,"admin");
+ return redirect(role==="admin"?"/admin/administrators":"/admin/accounts");
+}
+
+async function adminPage(db,message="",status=200,testEnabled=false,issued="",canDelete=false){
+ const rows=(await db.prepare("SELECT a.id,a.email,a.member_id,a.role,a.status,CASE WHEN d.account_id IS NULL THEN 0 ELSE 1 END AS archived FROM accounts a LEFT JOIN account_deletions d ON d.account_id=a.id ORDER BY a.role,a.email").all()).results;
  let members=[],warning="";try{members=await publishedMembers();}catch{warning="<p>公開メンバー情報を取得できません。アカウント発行は停止中です。</p>";}
  const eligible=members.filter(m=>!rows.some(a=>a.member_id===m.id));
  const labels={active:"有効",invited:"初回設定待ち",suspended:"利用停止"};
- const list=rows.map(a=>'<article><strong>'+esc(members.find(m=>m.id===a.member_id)?.name||a.member_id||"運営管理者")+'</strong><p>'+esc(a.email)+'<br>'+esc(a.role==="admin"?"管理者":labels[a.status]||a.status)+'</p>'+(testEnabled&&a.role==="member"&&a.status==="invited"?'<form method="post" action="/admin/invite"><input type="hidden" name="id" value="'+esc(a.id)+'"><button>招待コードを発行・再発行</button></form>':"")+(testEnabled&&a.role==="member"&&a.status!=="invited"?'<form method="post" action="/admin/reset-account"><input type="hidden" name="id" value="'+esc(a.id)+'"><label><input type="checkbox" name="confirm" value="yes" required>本人確認済み・旧パスワードと全セッションを無効にする</label><button>'+(a.status==="suspended"?"利用再開・再招待":"パスワード再設定・再招待")+'</button></form>':"")+(a.role==="member"&&a.status!=="suspended"?'<form method="post" action="/admin/suspend"><input type="hidden" name="id" value="'+esc(a.id)+'"><label><span>利用停止を実行する場合のみ押してください</span><button>利用停止・セッション失効</button></label></form>':"")+'</article>').join("");
- const form=!testEnabled?"<p>アカウント発行は検証モードでのみ利用できます。</p>":eligible.length?'<form method="post" action="/admin/accounts"><label>公開メンバー<select name="member_id" required><option value="">選択してください</option>'+eligible.map(m=>'<option value="'+esc(m.id)+'">'+esc(m.name)+'</option>').join("")+'</select></label><label>メールアドレス<input name="email" type="email" required maxlength="254"></label><button>アカウントを仮発行</button></form>':"<p>発行可能な公開メンバーはいません。</p>";
- return page("admin",message,status,'<p><a class="portal-link" href="/admin/operations">運営連絡・申請管理</a>　<a class="portal-link" href="/admin/reviews">プロフィール・画像審査</a>　<a class="portal-link" href="/account">アカウント設定</a>　<a class="portal-link" href="/admin/audit">監査履歴</a></p>'+"<p>運営専用。"+(testEnabled?"招待機能が利用できます。":"招待機能は停止中です。")+"</p>"+(issued?'<article><h2>招待コード（24時間有効）</h2><label>一度だけ表示します<input readonly value="'+esc(issued)+'"></label><p><a href="/activate">初回設定ページ</a></p></article>':"")+"<h2>アカウント仮発行</h2>"+warning+form+"<h2>登録済みアカウント</h2>"+list);
+ const list=rows.filter(a=>!a.archived).map(a=>'<article><strong>'+esc(members.find(m=>m.id===a.member_id)?.name||a.member_id||"運営管理者")+'</strong><p>'+esc(a.email)+'<br>'+esc(a.role==="admin"?"管理者":labels[a.status]||a.status)+'</p>'+memberEmailEditor(a,testEnabled)+accountDeleteLink(a,canDelete&&testEnabled&&a.role==="member")+(testEnabled&&a.role==="member"&&a.status==="invited"?'<form method="post" action="/admin/invite"><input type="hidden" name="id" value="'+esc(a.id)+'"><button>招待コードを発行・再発行</button></form>':"")+(testEnabled&&a.role==="member"&&a.status!=="invited"?'<form method="post" action="/admin/reset-account"><input type="hidden" name="id" value="'+esc(a.id)+'"><label><input type="checkbox" name="confirm" value="yes" required>本人確認済み・旧パスワードと全セッションを無効にする</label><button>'+(a.status==="suspended"?"利用再開・再招待":"パスワード再設定・再招待")+'</button></form>':"")+(a.role==="member"&&a.status!=="suspended"?'<form method="post" action="/admin/suspend"><input type="hidden" name="id" value="'+esc(a.id)+'"><label><span>利用停止を実行する場合のみ押してください</span><button>利用停止・セッション失効</button></label></form>':"")+'</article>').join("");
+ const form=!testEnabled?"<p>アカウント発行は現在停止しています。</p>":eligible.length?'<form method="post" action="/admin/accounts"><label>公開メンバー<select name="member_id" required><option value="">選択してください</option>'+eligible.map(m=>'<option value="'+esc(m.id)+'">'+esc(m.name)+'</option>').join("")+'</select></label><label>メールアドレス<input name="email" type="email" required maxlength="254"></label><button>アカウントを仮発行</button></form>':"<p>発行可能な公開メンバーはいません。</p>";
+ return page("adminAccounts",message,status,adminBack+"<p>運営専用。"+(testEnabled?"招待機能が利用できます。":"招待機能は停止中です。")+"</p>"+(issued?'<article><h2>招待コード（24時間有効）</h2><label>一度だけ表示します<input readonly value="'+esc(issued)+'"></label><p><a href="/activate">初回設定ページ</a></p></article>':"")+"<h2>アカウント仮発行</h2>"+warning+form+"<h2>登録済みアカウント</h2>"+list+(canDelete?'<h2>削除済み（履歴保持）</h2>'+(rows.filter(a=>a.archived).map(a=>'<p>'+esc(a.role==="admin"?"運営管理者":members.find(m=>m.id===a.member_id)?.name||a.member_id)+' / '+esc(a.id)+'</p>').join("")||"<p>該当なし</p>"):""));
 }
 function activationPage(message="",status=200){return page("activate",message,status,'<p>運営から受け取った招待コードを入力してください。</p><form method="post" action="/activate"><label>招待コード<input name="token" required maxlength="64" autocomplete="off" spellcheck="false"></label><label>新しいパスワード（20文字以上）<input name="password" type="password" required minlength="20" maxlength="1024" autocomplete="new-password"></label><label>パスワード確認<input name="confirm" type="password" required minlength="20" maxlength="1024" autocomplete="new-password"></label><button>初回設定を完了</button></form><p><a href="/">ログインに戻る</a></p>');}
 // Publication writes are disabled unless explicitly enabled for a controlled release test.
@@ -366,16 +1024,25 @@ function activationPage(message="",status=200){return page("activate",message,st
 const productionReady=env=>env.PORTAL_PRODUCTION_ENABLED==="true"&&env.PORTAL_TEST_MODE!=="true"&&env.PORTAL_MAINTENANCE!=="true"&&env.PORTAL_RECOVERY_ENABLED!=="true"&&pepperReady(env)&&kdfConfigValid(env);
 const memberModeEnabled=env=>productionReady(env)||(env.PORTAL_TEST_MODE==="true"&&env.PORTAL_PRODUCTION_ENABLED!=="true"&&env.PORTAL_MAINTENANCE!=="true"&&env.PORTAL_RECOVERY_ENABLED!=="true");
 const publicationReady=env=>productionReady(env)&&env.PORTAL_PUBLICATION_ENABLED==="true"&&typeof env.GITHUB_PUBLISH_TOKEN==="string"&&env.GITHUB_PUBLISH_TOKEN.length>0;
-const githubDataUrl=kind=>"https://api.github.com/repos/rinseishirasu/poppoo-official/contents/data/"+({schedule:"schedule.json",talents:"talents.json",news:"news.json"}[kind]);
-const githubHeaders=env=>({"Authorization":"Bearer "+env.GITHUB_PUBLISH_TOKEN,"Accept":"application/vnd.github+json","X-GitHub-Api-Version":"2022-11-28","User-Agent":"poppoo-member-portal"});
+const githubDataUrl=kind=>"https://api.github.com/repos/rinseishirasu/poppoo-official/contents/data/"+({schedule:"schedule.json",talents:"talents.json",news:"news.json",events:"events.json"}[kind]);
+const githubBaseHeaders=()=>({"Accept":"application/vnd.github+json","X-GitHub-Api-Version":"2022-11-28","User-Agent":"poppoo-member-portal"});
+const githubTokenFormat=env=>typeof env.GITHUB_PUBLISH_TOKEN==="string"&&/^[A-Za-z0-9_-]+$/.test(env.GITHUB_PUBLISH_TOKEN);
+const githubHeaders=env=>{
+ if(!githubTokenFormat(env))throw new GitHubFailure("authorization","token-format");
+ return {...githubBaseHeaders(),"Authorization":"Bearer "+env.GITHUB_PUBLISH_TOKEN};
+};
 // Safe diagnostics: never expose response bodies, URLs, headers, tokens or raw exception messages.
 class GitHubFailure extends Error {
  constructor(operation,reason,status){super("GitHub operation failed");this.operation=operation;this.reason=reason;this.status=status;}
 }
 async function gitFetchJson(operation,url,options){
  let res;
- try{res=await fetch(url,options)}catch{throw new GitHubFailure(operation,"transport")}
- if(!res.ok)throw new GitHubFailure(operation,"http",res.status);
+ try{res=await fetch(url,options)}catch(error){
+ const msg=typeof error?.message==="string"?error.message:"";
+ const reason=/cache field|unsupported cache mode|cache option/i.test(msg)?"cache-option":/header|ByteString|ISO-8859|invalid character/i.test(msg)?"header-format":/redirect/i.test(msg)?"redirect":/timeout|timed out/i.test(msg)?"timeout":"transport";
+ throw new GitHubFailure(operation,reason);
+ }
+ if(!res.ok)throw new GitHubFailure(operation,res.status>=300&&res.status<400?"redirect":"http",res.status);
  try{return await res.json()}catch{throw new GitHubFailure(operation,"invalid-json")}
 }
 function safeGitDiagnostic(error){
@@ -383,9 +1050,9 @@ function safeGitDiagnostic(error){
  return {githubOperation:error.operation,githubReason:error.reason,...(Number.isInteger(error.status)&&error.status>=100&&error.status<=599?{githubStatus:error.status}:{})};
 }
 async function githubDataset(env,kind,ref="main"){
- if(!["schedule","talents","news"].includes(kind)||!publicationReady(env))throw Error("Publication disabled");
+ if(!["schedule","talents","news","events"].includes(kind)||!publicationReady(env))throw Error("Publication disabled");
  const operation="dataset-"+kind;
- const f=await gitFetchJson(operation,githubDataUrl(kind)+"?ref="+encodeURIComponent(ref),{headers:githubHeaders(env),redirect:"error",cache:"no-store"});
+ const f=await gitFetchJson(operation,githubDataUrl(kind)+"?ref="+encodeURIComponent(ref),{headers:githubHeaders(env),redirect:"manual",cache:"no-store"});
  if(!f||f.encoding!=="base64"||typeof f.content!=="string"||f.content.length>1500000||!/^[a-f0-9]{40}$/.test(f.sha||""))throw new GitHubFailure(operation,"invalid-response");
  let data;try{data=JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(f.content.replace(/\s/g,"")),ch=>ch.charCodeAt(0))))}catch{throw new GitHubFailure(operation,"invalid-dataset")}
  if(!Array.isArray(data)||data.some(x=>!x||typeof x!=="object"||Array.isArray(x)))throw new GitHubFailure(operation,"invalid-dataset");
@@ -411,6 +1078,18 @@ async function buildScheduleCommit(env,head,data){
  const commit=await gitCall(env,"/git/commits","POST",{message:"Update member schedule via portal",tree:tree.sha,parents:[head.sha]});
  if(!shaValid(commit.sha))throw Error("Invalid schedule commit");
  return commit.sha;
+}
+// D1 CURRENT_TIMESTAMP is UTC. Convert only at presentation, not in storage or expiry checks.
+function displayJst(value){
+ if(typeof value!=="string")return "日時不明";
+ const m=value.match(/^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}:\d{2})(\.\d{1,3})?(Z)?$/);
+ if(!m)return "日時不明";
+ const normalized=m[1]+"T"+m[2]+(m[3]||"")+"Z";
+ const d=new Date(normalized);
+ if(!Number.isFinite(d.getTime())||d.toISOString().slice(0,19)!==m[1]+"T"+m[2])return "日時不明";
+ const local=new Date(d.getTime()+9*3600000);
+ if(!Number.isFinite(local.getTime()))return "日時不明";
+ return local.toISOString().slice(0,19).replace("T"," ")+" JST";
 }
 const jstDate=()=>new Date(Date.now()+9*3600000).toISOString().slice(0,10);
 function validScheduleDate(s){
@@ -526,7 +1205,7 @@ const applicationKinds={pause:"活動休止",resume:"活動再開",leave:"退所
 const applicationStatuses={pending:"審査待ち",accepted:"受付済み",returned:"差し戻し",withdrawn:"取り下げ"};
 const dateValid=s=>{if(!/^\d{4}-\d{2}-\d{2}$/.test(s))return false;const d=new Date(s+"T00:00:00Z");return Number.isFinite(d.getTime())&&d.toISOString().slice(0,10)===s;};
 const memberBack='<p><a href="/">ダッシュボードに戻る</a></p>';
-const adminBack='<p><a href="/admin">アカウント管理に戻る</a></p>';
+const adminBack='<p><a href="/admin">運営ダッシュボードに戻る</a></p>';
 const hInput=(name,value)=>'<input type="hidden" name="'+esc(name)+'" value="'+esc(value)+'">';
 const textField=(name,label,max,value="")=>'<label>'+esc(label)+'<textarea name="'+esc(name)+'" maxlength="'+max+'">'+esc(value)+'</textarea></label>';
 const inputField=(name,label,max,value="")=>'<label>'+esc(label)+'<input name="'+esc(name)+'" maxlength="'+max+'" value="'+esc(value)+'" required></label>';
@@ -613,22 +1292,403 @@ async function mutateActivity(db,session,form,path){
  if(!oneAffected(result))return json({error:"Record unavailable or limit reached"},409);
  return redirect("/activity");
 }
-async function noticesPage(db,session){
- const rows=(await db.prepare("SELECT n.id,n.title,n.body,n.created_at,r.read_at FROM portal_notices n LEFT JOIN notice_reads r ON r.notice_id=n.id AND r.account_id=? WHERE n.published=1 ORDER BY n.created_at DESC,n.id DESC LIMIT 100").bind(session.id).all()).results;
- const list=rows.map(n=>'<article><strong>'+esc(n.title)+'</strong> <span class="portal-tag">'+(n.read_at?"既読":"未読")+'</span><p><small>'+esc(n.created_at)+' UTC</small></p><pre>'+esc(n.body)+'</pre>'+(n.read_at?"":'<form method="post" action="/notices/read">'+hInput("id",n.id)+'<button>既読にする</button></form>')+'</article>').join("");
- return page("notices","",200,memberBack+'<p>運営からメンバーへの非公開のお知らせです。</p>'+(list||"<p>現在、お知らせはありません。</p>"));
+const memberSupportEnabled=env=>env.PORTAL_MEMBER_SUPPORT_ENABLED==="true";
+const goalCategories={stream:"配信",event:"イベント",creative:"制作",learning:"学習",other:"その他"};
+const goalStates={active:"進行中",completed:"達成済み",archived:"保管済み"};
+function goalFields(g={}){
+ const field=(name,label,value,max)=>'<label>'+label+'<input name="'+name+'" maxlength="'+max+'" required value="'+esc(value||"")+'"></label>';
+ const number=(name,label,value,min)=>'<label>'+label+'<input type="number" name="'+name+'" min="'+min+'" max="1000000000" required value="'+esc(value)+'"></label>';
+ return field("title","目標名",g.title,150)+'<label>カテゴリ<select name="category">'+Object.entries(goalCategories).map(([k,v])=>'<option value="'+k+'"'+(k===(g.category||"stream")?" selected":"")+'>'+v+'</option>').join("")+'</select></label><label>詳細・メモ<textarea name="description" maxlength="2000">'+esc(g.description||"")+'</textarea></label>'+field("unit","単位",g.unit,30)+number("target_value","目標値",g.target_value??1,1)+number("current_value","現在値",g.current_value??0,0)+'<label>期限（任意）<input type="date" name="deadline" value="'+esc(g.deadline||"")+'"></label>';
+}
+async function memberGoalsPage(env,session){
+ const rows=(await env.DB.prepare("SELECT * FROM member_support_goals WHERE account_id=? ORDER BY (state='active') DESC,updated_at DESC,id LIMIT 100").bind(session.id).all()).results;
+ const eventOptions=(await env.DB.prepare("SELECT id,json_extract(payload,'$.title') AS title,state FROM participation_events WHERE account_id=? ORDER BY updated_at DESC,id LIMIT 100").bind(session.id).all()).results;
+ const links=new Map((await env.DB.prepare("SELECT l.goal_id,l.event_id,e.state,json_extract(e.payload,'$.title') AS title FROM member_support_event_links l JOIN member_support_goals g ON g.id=l.goal_id JOIN participation_events e ON e.id=l.event_id AND e.account_id=g.account_id WHERE g.account_id=?").bind(session.id).all()).results.map(x=>[x.goal_id,x]));
+ const cards=rows.map(g=>{
+ const h=hInput("id",g.id)+hInput("revision",g.revision);
+ const linked=links.get(g.id);
+ const options=eventOptions.filter(e=>e.state!=="cancelled"||e.id===linked?.event_id);
+ const linkForm=g.category==="event"&&g.state==="active"?'<form method="post" action="/member-support/goals/event">'+h+'<label>参加イベント<select name="event_id"><option value="">紐付けなし</option>'+options.map(e=>'<option value="'+esc(e.id)+'"'+(e.id===linked?.event_id?" selected":"")+(e.state==="cancelled"?" disabled":"")+'>'+esc(e.title||"イベント")+'</option>').join("")+'</select></label><button>紐付けを保存</button></form>':"";
+ const linkInfo=linked?'<p>参加イベント：'+esc(linked.title||"イベント")+(linked.state==="cancelled"?"（取り下げ済み）":"")+'</p>':"";
+ const progress=Math.floor(g.current_value/g.target_value*100);
+ const edit=g.state==="active"?'<details><summary>目標・進捗を編集</summary><form method="post" action="/member-support/goals/save">'+h+goalFields(g)+'<button>保存</button></form></details>':"";
+ const action=(state,label)=>'<form method="post" action="/member-support/goals/state">'+h+hInput("state",state)+'<button>'+label+'</button></form>';
+ return '<article><strong>'+esc(g.title)+'</strong><p>'+esc(goalCategories[g.category])+' / '+esc(goalStates[g.state])+' / 期限：'+esc(g.deadline||"なし")+'</p><pre>'+esc(g.description)+'</pre><p>'+esc(g.current_value)+' / '+esc(g.target_value)+' '+esc(g.unit)+' ('+progress+'%)</p><progress max="100" value="'+Math.min(progress,100)+'"></progress>'+linkInfo+linkForm+edit+(g.state==="active"&&g.current_value>=g.target_value?action("completed","達成済みにする"):"")+(g.state!=="archived"?action("archived","保管する"):action("active","進行中に戻す"))+(g.state==="completed"?action("active","進行中に戻す"):"")+'</article>';
+ }).join("");
+ return page("activity","",200,memberBack+'<p><a href="/member-support">活動支援へ戻る</a></p><h2>活動目標</h2><p>本人だけが閲覧・編集できます。公式HPには公開されません。</p><details><summary>新しい活動目標を登録</summary><form method="post" action="/member-support/goals/save">'+goalFields()+'<button>登録</button></form></details>'+ (cards||"<p>目標はありません。</p>"));
+}
+async function mutateGoalEvent(env,session,form){
+ const db=env.DB,id=form.get("id"),eventId=form.get("event_id"),revision=Number(form.get("revision")),owner=session.id;
+ if(!safeId(id)||typeof eventId!=="string"||(eventId&&!safeId(eventId))||!Number.isSafeInteger(revision)||revision<1)return json({error:"Invalid event link"},400);
+ const guard="id=? AND account_id=? AND revision=? AND category='event' AND state='active' AND EXISTS(SELECT 1 FROM accounts WHERE id=? AND role='member' AND status='active')";
+ const eventGuard=eventId?" AND EXISTS(SELECT 1 FROM participation_events WHERE id=? AND account_id=? AND state<>'cancelled')":"";
+ const params=[id,owner,revision,owner,...(eventId?[eventId,owner]:[])];
+ const gate=await db.prepare("SELECT id FROM member_support_goals WHERE "+guard+eventGuard).bind(...params).first();
+ if(!gate)return json({error:"Goal or event unavailable"},409);
+ // A unique operation marker is used in the atomic batch to prevent a stale revision from changing a link.
+ const marker=crypto.randomUUID();
+ const statements=[db.prepare("UPDATE member_support_goals SET revision=revision+1,updated_at=? WHERE "+guard+eventGuard+" RETURNING 1 AS affected").bind(marker,...params)];
+ const batchGuard="EXISTS(SELECT 1 FROM member_support_goals WHERE id=? AND account_id=? AND revision=? AND updated_at=?)";
+ if(eventId)statements.push(db.prepare("INSERT INTO member_support_event_links(goal_id,event_id) SELECT ?,? WHERE "+batchGuard+" ON CONFLICT(goal_id) DO UPDATE SET event_id=excluded.event_id,linked_at=CURRENT_TIMESTAMP").bind(id,eventId,id,owner,revision+1,marker));
+ else statements.push(db.prepare("DELETE FROM member_support_event_links WHERE goal_id=? AND "+batchGuard).bind(id,id,owner,revision+1,marker));
+ // Keep the timestamp valid without a second goal update, using the guard's next revision.
+ statements.push(db.prepare("UPDATE member_support_goals SET updated_at=CURRENT_TIMESTAMP,revision=revision+1 WHERE id=? AND account_id=? AND revision=? AND updated_at=?").bind(id,owner,revision+1,marker));
+ const result=await db.batch(statements);
+ return oneAffected(result[0])?redirect("/member-support/goals"):json({error:"Goal changed"},409);
+}
+async function mutateMemberGoal(env,session,form,path){
+ const db=env.DB,id=form.get("id")||"",revision=Number(form.get("revision")||0),owner=session.id;
+ if(id&&(!safeId(id)||!Number.isSafeInteger(revision)||revision<1))return json({error:"Invalid goal"},400);
+ const active="EXISTS(SELECT 1 FROM accounts WHERE id=? AND role='member' AND status='active')";
+ let result;
+ if(path==="/member-support/goals/state"){
+ const state=form.get("state");
+ if(!id||!["active","completed","archived"].includes(state))return json({error:"Invalid state"},400);
+ result=await db.prepare("UPDATE member_support_goals SET state=?,revision=revision+1,updated_at=CURRENT_TIMESTAMP WHERE id=? AND account_id=? AND revision=? AND state<>? AND (?<>'completed' OR (state='active' AND current_value>=target_value)) AND "+active+" RETURNING 1 AS affected").bind(state,id,owner,revision,state,state,owner).all();
+ }else{
+ const title=getText(form,"title",150,true),description=getText(form,"description",2000),unit=getText(form,"unit",30,true),category=form.get("category"),deadline=form.get("deadline")||null;
+ const rawTarget=form.get("target_value"),rawCurrent=form.get("current_value"),target=Number(rawTarget),current=Number(rawCurrent);
+ if(!title||description===null||!unit||!Object.hasOwn(goalCategories,category)||typeof rawTarget!=="string"||typeof rawCurrent!=="string"||!/^\d+$/.test(rawTarget)||!/^\d+$/.test(rawCurrent)||!Number.isSafeInteger(target)||target<1||target>1000000000||!Number.isSafeInteger(current)||current<0||current>1000000000||(deadline&&!dateValid(deadline)))return json({error:"Invalid goal"},400);
+ if(id)result=await db.prepare("UPDATE member_support_goals SET title=?,description=?,category=?,unit=?,target_value=?,current_value=?,deadline=?,revision=revision+1,updated_at=CURRENT_TIMESTAMP WHERE id=? AND account_id=? AND revision=? AND state='active' AND "+active+" RETURNING 1 AS affected").bind(title,description,category,unit,target,current,deadline,id,owner,revision,owner).all();
+ else result=await db.prepare("INSERT INTO member_support_goals(id,account_id,title,description,category,unit,target_value,current_value,deadline) SELECT ?,?,?,?,?,?,?,?,? WHERE "+active+" AND (SELECT COUNT(*) FROM member_support_goals WHERE account_id=?)<100 RETURNING 1 AS affected").bind(crypto.randomUUID(),owner,title,description,category,unit,target,current,deadline,owner,owner).all();
+ }
+ if(!oneAffected(result))return json({error:"Goal unavailable or changed"},409);
+ return redirect("/member-support/goals");
+}
+const supportCategories={stream:"配信活動",event:"イベント",creative:"制作",direction:"活動方針",feedback:"要望",other:"その他"};
+const supportStates={open:"受付中",in_progress:"対応中",waiting_member:"メンバー回答待ち",resolved:"解決済み",closed:"終了"};
+const supportOpen=s=>["open","in_progress","waiting_member"].includes(s);
+const supportPriorities={low:"低",normal:"通常",high:"高"};
+async function supportCenterPage(env,session,url){
+ const db=env.DB,base="/admin/member-support/requests",member=url.searchParams.get("member")||"",state=url.searchParams.get("state")||"active",assignee=url.searchParams.get("assignee")||"all";
+ if((member&&!safeId(member))||!["active","all",...Object.keys(supportStates)].includes(state)||!["all","mine","unassigned"].includes(assignee))return json({error:"Invalid filter"},400);
+ const counts=(await db.prepare("SELECT state,COUNT(*) AS n FROM member_support_requests WHERE (?='' OR account_id=?) GROUP BY state").bind(member,member).all()).results;
+ const rows=(await db.prepare("SELECT r.id,r.account_id,r.title,r.state,r.updated_at,m.member_id,COALESCE(x.priority,'normal') AS priority,x.assignee_id,a.email AS assignee_email,a.status AS assignee_status FROM member_support_requests r JOIN accounts m ON m.id=r.account_id LEFT JOIN member_support_assignments x ON x.request_id=r.id LEFT JOIN accounts a ON a.id=x.assignee_id WHERE (?='' OR r.account_id=?) AND (?='all' OR (?='active' AND r.state IN ('open','in_progress','waiting_member')) OR r.state=?) AND (?='all' OR (?='mine' AND x.assignee_id=?) OR (?='unassigned' AND (x.assignee_id IS NULL OR a.status<>'active'))) ORDER BY (r.state IN ('resolved','closed')),CASE x.priority WHEN 'high' THEN 0 WHEN 'low' THEN 2 ELSE 1 END,r.updated_at DESC,r.id LIMIT 100").bind(member,member,state,state,state,assignee,assignee,session.id,assignee).all()).results;
+ const link=(st,who)=>base+"?state="+encodeURIComponent(st)+"&amp;assignee="+encodeURIComponent(who)+(member?"&amp;member="+encodeURIComponent(member):"");
+ const metrics=Object.entries(supportStates).map(([k,v])=>'<a class="portal-metric" href="'+link(k,assignee)+'"><small>'+esc(v)+'</small><strong>'+esc(counts.find(x=>x.state===k)?.n||0)+'件</strong></a>').join("");
+ const filters=[["active","対応中の案件"],["all","全状態"]].concat(Object.entries(supportStates)).map(([k,v])=>'<a href="'+link(k,assignee)+'">'+esc(v)+'</a>').join("　");
+ const owners=[["all","全担当者"],["mine","自分の担当"],["unassigned","未割当・無効な担当者"]].map(([k,v])=>'<a href="'+link(state,k)+'">'+esc(v)+'</a>').join("　");
+ const cards=rows.map(r=>'<article><a href="'+base+'?id='+encodeURIComponent(r.id)+'"><strong>'+esc(r.title)+'</strong></a><p>'+esc(supportStates[r.state])+' / 優先度 '+esc(supportPriorities[r.priority])+' / 担当 '+esc(r.assignee_email?(r.assignee_email+(r.assignee_status!=="active"?"（無効）":"")):"未割当")+'</p><p>'+esc(r.member_id)+' / '+esc(displayJst(r.updated_at))+'</p><a href="/admin/dossier?member='+encodeURIComponent(r.account_id)+'">メンバーカルテ</a>　<a href="'+base+'?member='+encodeURIComponent(r.account_id)+'&amp;state=all">支援履歴</a></article>').join("");
+ return page("operations","",200,adminBack+'<div class="portal-hero"><small>MEMBER SUPPORT CENTER</small><h2>メンバー活動支援管理</h2></div><p>運営専用。本人限定の活動目標や活動メモ本文は表示しません。</p><div class="portal-metrics">'+metrics+'</div><p>'+filters+'</p><p>'+owners+'</p>'+(member?'<p><a href="'+base+'">全メンバーへ戻る</a></p>':"")+'<p><a href="/admin/member-support/resources">活動支援資料管理</a>　<a href="/admin/dossier">メンバーカルテ</a></p><h2>案件一覧（最大100件）</h2>'+(cards||"<p>該当案件なし</p>"));
+}
+async function supportAssignmentPanel(db,row){
+ const assignment=await db.prepare("SELECT x.*,a.email,a.status FROM member_support_assignments x LEFT JOIN accounts a ON a.id=x.assignee_id WHERE x.request_id=?").bind(row.id).first();
+ const admins=(await db.prepare("SELECT id,email FROM accounts WHERE role='admin' AND status='active' ORDER BY email").all()).results;
+ const info='<p>優先度：'+esc(supportPriorities[assignment?.priority||"normal"])+' / 担当：'+esc(assignment?.email?(assignment.email+(assignment.status!=="active"?"（無効）":"")):"未割当")+'</p>';
+ if(!supportOpen(row.state))return info;
+ return info+'<form method="post" action="/admin/member-support/assign">'+hInput("id",row.id)+hInput("revision",assignment?.revision||0)+hInput("request_revision",row.revision)+'<label>担当者<select name="assignee_id"><option value="">未割当</option>'+admins.map(a=>'<option value="'+esc(a.id)+'"'+(a.id===assignment?.assignee_id?" selected":"")+'>'+esc(a.email)+'</option>').join("")+'</select></label><label>優先度<select name="priority">'+Object.entries(supportPriorities).map(([k,v])=>'<option value="'+k+'"'+(k===(assignment?.priority||"normal")?" selected":"")+'>'+v+'</option>').join("")+'</select></label><button>担当・優先度を保存</button></form>';
+}
+async function mutateSupportAssignment(env,session,form){
+ const db=env.DB,id=form.get("id"),assignee=form.get("assignee_id"),priority=form.get("priority"),revision=Number(form.get("revision")),requestRevision=Number(form.get("request_revision")),actor=session.id;
+ if(!safeId(id)||typeof assignee!=="string"||(assignee&&!safeId(assignee))||!Object.hasOwn(supportPriorities,priority)||!Number.isSafeInteger(revision)||revision<0||!Number.isSafeInteger(requestRevision)||requestRevision<1)return json({error:"Invalid assignment"},400);
+ const guard="EXISTS(SELECT 1 FROM accounts WHERE id=? AND role='admin' AND status='active') AND (?='' OR EXISTS(SELECT 1 FROM accounts WHERE id=? AND role='admin' AND status='active')) AND EXISTS(SELECT 1 FROM member_support_requests WHERE id=? AND revision=? AND state IN ('open','in_progress','waiting_member'))";
+ const params=[actor,assignee,assignee,id,requestRevision];
+ const result=revision===0?await db.prepare("INSERT INTO member_support_assignments(request_id,assignee_id,priority,updated_by) SELECT ?,?,?,? WHERE "+guard+" ON CONFLICT(request_id) DO NOTHING RETURNING 1 AS affected").bind(id,assignee||null,priority,actor,...params).all():await db.prepare("UPDATE member_support_assignments SET assignee_id=?,priority=?,updated_by=?,revision=revision+1,updated_at=CURRENT_TIMESTAMP WHERE request_id=? AND revision=? AND "+guard+" RETURNING 1 AS affected").bind(assignee||null,priority,actor,id,revision,...params).all();
+ return oneAffected(result)?redirect("/admin/member-support/requests?id="+id):json({error:"Assignment changed or unavailable"},409);
+}
+async function supportRequestsPage(env,session,url,admin){
+ const db=env.DB,base=admin?"/admin/member-support/requests":"/member-support/requests",id=url.searchParams.get("id")||"";
+ if(id&&!safeId(id))return json({error:"Invalid request"},400);
+ const back=admin?adminBack:memberBack;
+ if(admin&&!id)return await supportCenterPage(env,session,url);
+ if(id){
+ const row=await db.prepare("SELECT r.*,a.member_id FROM member_support_requests r JOIN accounts a ON a.id=r.account_id WHERE r.id=?"+(admin?"":" AND r.account_id=?")).bind(...(admin?[id]:[id,session.id])).first();
+ if(!row)return json({error:"Not found"},404);
+ const messages=(await db.prepare("SELECT m.body,m.created_at,a.role FROM member_support_request_messages m JOIN accounts a ON a.id=m.sender_id WHERE m.request_id=? ORDER BY m.created_at DESC,m.id DESC LIMIT 200").bind(id).all()).results.reverse();
+ const h=hInput("id",id)+hInput("revision",row.revision);
+ const thread=messages.map(m=>'<article><strong>'+ (m.role==="admin"?"運営":"メンバー")+'</strong><small> '+esc(displayJst(m.created_at))+'</small><pre>'+esc(m.body)+'</pre></article>').join("");
+ const reply=supportOpen(row.state)?'<form method="post" action="'+base+'/reply">'+h+textField("body","返信",4000)+'<button>送信</button></form>':"";
+ const transitions=admin?({open:["in_progress","waiting_member","resolved","closed"],in_progress:["waiting_member","resolved","closed"],waiting_member:["in_progress","resolved","closed"],resolved:["in_progress","closed"],closed:[]}[row.state]||[]):(row.state==="resolved"?["open","closed"]:supportOpen(row.state)?["closed"]:[]);
+ const actions=transitions.map(state=>'<form method="post" action="'+base+'/state">'+h+hInput("state",state)+'<button>'+esc(supportStates[state])+'に変更</button></form>').join("");
+ return page(admin?"operations":"activity","",200,back+'<p><a href="'+base+'">相談一覧へ戻る</a></p><h2>'+esc(row.title)+'</h2><p>'+esc(supportCategories[row.category])+' / '+esc(supportStates[row.state])+(admin?' / '+esc(row.member_id||""):"")+'</p>'+(admin?await supportAssignmentPanel(db,row):'')+'<p>相談内容は本人と運営のみ閲覧できます。</p><h3>対応履歴（最新200件）</h3>'+thread+reply+actions);
+ }
+ const rows=(await db.prepare("SELECT r.*,a.member_id FROM member_support_requests r JOIN accounts a ON a.id=r.account_id "+(admin?"":"WHERE r.account_id=? ")+"ORDER BY (r.state IN ('resolved','closed')),r.updated_at DESC,r.id LIMIT 100").bind(...(admin?[]:[session.id])).all()).results;
+ const cards=rows.map(r=>'<article><a href="'+base+'?id='+encodeURIComponent(r.id)+'"><strong>'+esc(r.title)+'</strong></a><p>'+esc(supportCategories[r.category])+' / '+esc(supportStates[r.state])+(admin?' / '+esc(r.member_id||""):"")+'</p><small>'+esc(displayJst(r.updated_at))+'</small></article>').join("");
+ const create=admin?"":'<details><summary>新しい相談を登録</summary><form method="post" action="'+base+'/create">'+inputField("title","件名",150)+'<label>カテゴリ<select name="category">'+Object.entries(supportCategories).map(([k,v])=>'<option value="'+k+'">'+esc(v)+'</option>').join("")+'</select></label>'+textField("body","相談内容",4000)+'<button>相談を送信</button></form></details>';
+ return page(admin?"operations":"activity","",200,back+'<h2>活動支援・相談窓口</h2><p>本人と運営の間だけで共有されます。公式HPには公開されません。</p>'+create+(cards||"<p>相談はありません。</p>"));
+}
+async function mutateSupportRequest(env,session,form,path,admin){
+ const db=env.DB,base=admin?"/admin/member-support/requests":"/member-support/requests",owner=session.id;
+ const role=admin?"admin":"member",active="EXISTS(SELECT 1 FROM accounts WHERE id=? AND role=? AND status='active')";
+ if(path.endsWith("/create")){
+ if(admin)return json({error:"Forbidden"},403);
+ const title=getText(form,"title",150,true),body=getText(form,"body",4000,true),category=form.get("category");
+ if(!title||!body||!Object.hasOwn(supportCategories,category))return json({error:"Invalid request"},400);
+ const id=crypto.randomUUID(),message=crypto.randomUUID();
+ const result=await db.batch([db.prepare("INSERT INTO member_support_requests(id,account_id,category,title) SELECT ?,?,?,? WHERE "+active+" AND (SELECT COUNT(*) FROM member_support_requests WHERE account_id=?)<100 RETURNING 1 AS affected").bind(id,owner,category,title,owner,role,owner),db.prepare("INSERT INTO member_support_request_messages(id,request_id,sender_id,body) SELECT ?,?,?,? WHERE EXISTS(SELECT 1 FROM member_support_requests WHERE id=? AND account_id=?)").bind(message,id,owner,body,id,owner)]);
+ return oneAffected(result[0])?redirect(base+"?id="+id):json({error:"Request limit or account unavailable"},409);
+ }
+ const id=form.get("id"),revision=Number(form.get("revision"));
+ if(!safeId(id)||!Number.isSafeInteger(revision)||revision<1)return json({error:"Invalid request"},400);
+ const row=await db.prepare("SELECT * FROM member_support_requests WHERE id=?"+(admin?"":" AND account_id=?")).bind(...(admin?[id]:[id,owner])).first();
+ if(!row||row.revision!==revision)return json({error:"Request unavailable or changed"},409);
+ const guard="id=? AND revision=? AND "+active+(admin?"":" AND account_id=?"),args=[id,revision,owner,role,...(admin?[]:[owner])];
+ if(path.endsWith("/state")){
+ const state=form.get("state"),allowed=admin?({open:["in_progress","waiting_member","resolved","closed"],in_progress:["waiting_member","resolved","closed"],waiting_member:["in_progress","resolved","closed"],resolved:["in_progress","closed"],closed:[]}[row.state]||[]):(row.state==="resolved"?["open","closed"]:supportOpen(row.state)?["closed"]:[]);
+ if(!allowed.includes(state))return json({error:"Invalid state transition"},409);
+ const result=await db.prepare("UPDATE member_support_requests SET state=?,revision=revision+1,updated_at=CURRENT_TIMESTAMP WHERE "+guard+" RETURNING 1 AS affected").bind(state,...args).all();
+ return oneAffected(result)?redirect(base+"?id="+id):json({error:"Request changed"},409);
+ }
+ const body=getText(form,"body",4000,true);
+ if(!body)return json({error:"Invalid reply"},400);
+ if(!supportOpen(row.state))return json({error:"Request closed"},409);
+ const next=admin?(row.state==="open"?"in_progress":row.state):(row.state==="waiting_member"?"in_progress":row.state);
+ const marker=crypto.randomUUID();
+ const result=await db.batch([db.prepare("UPDATE member_support_requests SET state=?,revision=revision+1,updated_at=? WHERE "+guard+" AND (SELECT COUNT(*) FROM member_support_request_messages WHERE request_id=?)<500 RETURNING 1 AS affected").bind(next,marker,...args,id),db.prepare("INSERT INTO member_support_request_messages(id,request_id,sender_id,body) SELECT ?,?,?,? WHERE EXISTS(SELECT 1 FROM member_support_requests WHERE id=? AND revision=? AND updated_at=?)").bind(crypto.randomUUID(),id,owner,body,id,revision+1,marker),db.prepare("UPDATE member_support_requests SET revision=revision+1,updated_at=CURRENT_TIMESTAMP WHERE id=? AND revision=? AND updated_at=?").bind(id,revision+1,marker)]);
+ return oneAffected(result[0])?redirect(base+"?id="+id):json({error:"Request changed or message limit"},409);
+}
+const resourceCategories={guide:"ガイド",template:"テンプレート",asset:"素材",event:"イベント",other:"その他"};
+const resourceStates={draft:"下書き",published:"公開中",archived:"保管済み"};
+function supportResourceUrl(value){
+ if(typeof value!=="string"||value.length>1000||/[\\\s\u0000-\u001f\u007f]/.test(value))return null;
+ try{const u=new URL(value);if(u.protocol!=="https:"||u.username||u.password||u.port||!u.hostname.includes(".")||u.hostname.endsWith(".local")||u.hostname.endsWith(".localhost")||/^\d+\.\d+\.\d+\.\d+$/.test(u.hostname)||u.hostname.startsWith("["))return null;return u.href.length<=1000?u.href:null;}catch{return null;}
+}
+function supportResourceFields(r={}){
+ return inputField("title","資料名",150,r.title||"")+'<label>カテゴリ<select name="category">'+Object.entries(resourceCategories).map(([k,v])=>'<option value="'+k+'"'+(k===(r.category||"guide")?" selected":"")+'>'+esc(v)+'</option>').join("")+'</select></label>'+textField("description","説明",2000,r.description||"")+inputField("url","資料URL（HTTPS）",1000,r.url||"");
+}
+async function supportResourcesPage(env,url,admin){
+ const db=env.DB,base=admin?"/admin/member-support/resources":"/member-support/resources",category=url.searchParams.get("category")||"all";
+ if(category!=="all"&&!Object.hasOwn(resourceCategories,category))return json({error:"Invalid category"},400);
+ const rows=(await db.prepare("SELECT * FROM member_support_resources WHERE (?='all' OR category=?)"+(admin?"":" AND state='published'")+" ORDER BY updated_at DESC,id LIMIT 200").bind(category,category).all()).results;
+ const filters=[["all","すべて"],...Object.entries(resourceCategories)].map(([k,v])=>'<a href="'+base+'?category='+k+'">'+esc(v)+'</a>').join("　");
+ const cards=rows.map(r=>{
+ const safe=supportResourceUrl(r.url),h=hInput("id",r.id)+hInput("revision",r.revision);
+ const actions=admin?'<details><summary>編集</summary><form method="post" action="'+base+'/save">'+h+supportResourceFields(r)+'<button>保存</button></form></details>'+Object.entries(resourceStates).filter(([k])=>k!==r.state).map(([k,v])=>'<form method="post" action="'+base+'/state">'+h+hInput("state",k)+'<button>'+esc(v)+'に変更</button></form>').join(""):"";
+ return '<article><h3>'+esc(r.title)+'</h3><p>'+esc(resourceCategories[r.category])+(admin?" / "+esc(resourceStates[r.state]):"")+'</p><pre>'+esc(r.description)+'</pre>'+(safe?'<a href="'+esc(safe)+'" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">資料を開く（外部リンク）</a>':"<p>無効な資料URL</p>")+actions+'</article>';
+ }).join("");
+ return page(admin?"operations":"activity","",200,(admin?adminBack:memberBack)+'<h2>活動支援ライブラリ</h2><p>外部資料のアクセス権限はリンク先で管理されます。</p><nav>'+filters+'</nav>'+(admin?'<details><summary>資料を新規登録</summary><form method="post" action="'+base+'/save">'+supportResourceFields()+'<button>下書き登録</button></form></details>':"")+(cards||"<p>資料はありません。</p>"));
+}
+async function mutateSupportResource(env,session,form,path){
+ const db=env.DB,actor=session.id,id=form.get("id")||"",revision=Number(form.get("revision")||0),base="/admin/member-support/resources";
+ const guard="EXISTS(SELECT 1 FROM accounts WHERE id=? AND role='admin' AND status='active')";
+ if(id&&(!safeId(id)||!Number.isSafeInteger(revision)||revision<1))return json({error:"Invalid resource"},400);
+ let result;
+ if(path.endsWith("/state")){
+ const state=form.get("state");if(!id||!Object.hasOwn(resourceStates,state))return json({error:"Invalid state"},400);
+ if(state==="published"){const r=await db.prepare("SELECT url FROM member_support_resources WHERE id=? AND revision=?").bind(id,revision).first();if(!r||!supportResourceUrl(r.url))return json({error:"Resource unavailable"},409);}
+ result=await db.prepare("UPDATE member_support_resources SET state=?,updated_by=?,revision=revision+1,updated_at=CURRENT_TIMESTAMP WHERE id=? AND revision=? AND state<>? AND "+guard+" RETURNING 1 AS affected").bind(state,actor,id,revision,state,actor).all();
+ }else{
+ const title=getText(form,"title",150,true),description=getText(form,"description",2000),category=form.get("category"),url=supportResourceUrl(form.get("url"));
+ if(!title||description===null||!Object.hasOwn(resourceCategories,category)||!url)return json({error:"Invalid resource"},400);
+ if(id)result=await db.prepare("UPDATE member_support_resources SET title=?,description=?,category=?,url=?,state='draft',updated_by=?,revision=revision+1,updated_at=CURRENT_TIMESTAMP WHERE id=? AND revision=? AND "+guard+" RETURNING 1 AS affected").bind(title,description,category,url,actor,id,revision,actor).all();
+ else result=await db.prepare("INSERT INTO member_support_resources(id,title,description,category,url,created_by,updated_by) SELECT ?,?,?,?,?,?,? WHERE "+guard+" AND (SELECT COUNT(*) FROM member_support_resources)<500 RETURNING 1 AS affected").bind(crypto.randomUUID(),title,description,category,url,actor,actor,actor).all();
+ }
+ return oneAffected(result)?redirect(base):json({error:"Resource changed or limit reached"},409);
+}
+async function memberSupportPage(env,session){
+ const db=env.DB,id=session.id;
+ const activity=await db.prepare("SELECT kind,COUNT(*) AS total FROM member_activity WHERE account_id=? GROUP BY kind").bind(id).all();
+ const events=await db.prepare("SELECT state,COUNT(*) AS total FROM participation_events WHERE account_id=? GROUP BY state").bind(id).all();
+ const recent=(await db.prepare("SELECT event_date,title FROM member_activity WHERE account_id=? AND kind='activity' ORDER BY event_date DESC,id LIMIT 5").bind(id).all()).results;
+ const sum=(rows,key,value)=>Number(rows.results.find(x=>x[key]===value)?.total||0);
+ const tiles=[["活動記録",sum(activity,"kind","activity"),"/activity"],["記念日",sum(activity,"kind","anniversary"),"/activity"],["参加イベント登録",events.results.reduce((n,x)=>n+Number(x.total),0),"/events"],["公開審査待ち",sum(events,"state","pending"),"/events"],["未読の個別メッセージ",await unreadMessages(db,session),"/messages"]];
+ const metrics=tiles.map(([label,n,path])=>'<a class="portal-metric" href="'+path+'"><small>'+esc(label)+'</small><strong>'+esc(n)+'件</strong></a>').join("");
+ const list=recent.map(r=>'<article><small>'+esc(r.event_date)+'</small><p>'+esc(r.title)+'</p></article>').join("");
+ return page("activity","",200,memberBack+'<div class="portal-hero"><small>MEMBER SUPPORT</small><h2>活動支援ダッシュボード</h2><p>配信活動を振り返り、次の活動につなげましょう。</p></div><p class="portal-notice">本人専用の画面です。ここから公式HPへ自動公開されません。</p><div class="portal-metrics">'+metrics+'</div><h2>最近の活動記録</h2>'+(list||"<p>活動記録はありません。</p>")+'<h2>活動支援メニュー</h2><div class="portal-grid"><a class="portal-tile" href="/schedule">配信予定を管理</a><a class="portal-tile" href="/events">参加イベントを管理</a><a class="portal-tile" href="/activity">活動記録・記念日</a><a class="portal-tile" href="/messages">運営への個別連絡</a></div><p><a href="/member-support/goals">活動目標・進捗管理</a></p><p><a href="/member-support/requests">運営への相談・支援依頼</a></p><p><a href="/member-support/resources">活動支援ライブラリ</a></p>');
+}
+const communicationEnabled=env=>env.PORTAL_COMMUNICATION_ENABLED==="true";
+const surveyEnabled=env=>communicationEnabled(env)&&env.PORTAL_SURVEYS_ENABLED==="true";
+const collabBoardEnabled=env=>communicationEnabled(env)&&env.PORTAL_COLLAB_BOARD_ENABLED==="true";
+const boardStates={open:"募集中",closed:"募集終了",cancelled:"中止"};
+const entryStates={pending:"申請中",accepted:"参加承認",declined:"不承認",withdrawn:"取り消し"};
+function boardAction(path,id,label,extra={}){
+ return '<form method="post" action="'+path+'">'+hInput("id",id)+Object.entries(extra).map(([k,v])=>hInput(k,v)).join("")+'<button>'+esc(label)+'</button></form>';
+}
+async function collabBoardPage(env,session,admin){
+ const db=env.DB;
+ const posts=(await db.prepare("SELECT p.*,a.member_id AS owner_name,a.status AS owner_status,(SELECT COUNT(*) FROM communication_collab_entries e WHERE e.post_id=p.id AND e.state='accepted') AS accepted FROM communication_collab_posts p JOIN accounts a ON a.id=p.owner_id WHERE "+(admin?"1=1":"(a.status='active' AND p.state='open' AND p.deadline>unixepoch() OR p.owner_id=? OR EXISTS(SELECT 1 FROM communication_collab_entries e WHERE e.post_id=p.id AND e.account_id=?))")+" ORDER BY p.created_at DESC,p.id DESC LIMIT 100") .bind(...(admin?[]:[session.id,session.id])).all()).results;
+ const form=admin?"":'<h2>新しいコラボ募集</h2><form method="post" action="/collab-board/create">'+inputField("title","募集タイトル",150)+textField("body","募集内容・希望日時など",2000)+'<label>募集人数（募集者を除く）<input type="number" name="capacity" min="1" max="30" required></label><label>募集期限（日本時間）<input type="datetime-local" name="deadline" required></label><button>募集を開始</button></form>';
+ let list="";
+ for(const p of posts){
+  const owner=p.owner_id===session.id,live=p.state==="open"&&p.deadline>now()&&p.owner_status==="active";
+  const entries=(await db.prepare("SELECT e.*,a.member_id,a.status AS account_status FROM communication_collab_entries e JOIN accounts a ON a.id=e.account_id WHERE e.post_id=?"+(admin||owner?"":" AND e.account_id=?")+" ORDER BY e.created_at,e.account_id").bind(...(admin||owner?[p.id]:[p.id,session.id])).all()).results;
+  const mine=entries.find(e=>e.account_id===session.id);
+  let actions="";
+  if(admin||owner){
+   if(owner&&!admin&&live&&!entries.some(e=>["pending","accepted"].includes(e.state)))actions+='<details><summary>募集内容を編集</summary><form method="post" action="/collab-board/edit">'+hInput("id",p.id)+hInput("revision",p.revision)+inputField("title","募集タイトル",150,p.title)+textField("body","募集内容",2000,p.body)+'<label>募集人数<input type="number" name="capacity" min="1" max="30" required value="'+esc(p.capacity)+'"></label><label>募集期限（日本時間）<input type="datetime-local" name="deadline" required value="'+esc(noticeDateInput(p.deadline))+'"></label><button>変更を保存</button></form></details>';
+   if(p.state==="open")actions+=boardAction(admin?"/admin/collab-board/state":"/collab-board/state",p.id,admin?"募集を停止":"募集を終了",{state:admin?"cancelled":"closed"});
+   if(owner&&p.state!=="cancelled")actions+=boardAction("/collab-board/state",p.id,"募集を中止",{state:"cancelled"});
+   actions+='<details><summary>参加申請一覧</summary>'+entries.map(e=>'<article><strong>'+esc(e.member_id)+'</strong><p>'+esc(entryStates[e.state])+'</p>'+(owner&&!admin&&live&&e.state==="pending"&&e.account_status==="active"?boardAction("/collab-board/review",p.id,"参加を承認",{account:e.account_id,decision:"accepted"})+boardAction("/collab-board/review",p.id,"不承認",{account:e.account_id,decision:"declined"}):"")+'</article>').join("")+'</details>';
+  }else{
+   if(mine)actions+='<p>あなたの申請：'+esc(entryStates[mine.state])+'</p>';
+   if(!mine&&live&&p.accepted<p.capacity)actions+=boardAction("/collab-board/join",p.id,"参加を申請");
+   if(mine&&["pending","accepted"].includes(mine.state)&&p.state!=="cancelled")actions+=boardAction("/collab-board/withdraw",p.id,"参加を取り消す");
+  }
+  list+='<article><strong>'+esc(p.title)+'</strong><p>募集者：'+esc(p.owner_name)+' / '+esc(live?boardStates[p.state]:p.state==="open"?"期限終了・受付停止":boardStates[p.state])+'</p><pre>'+esc(p.body)+'</pre><p>承認済み '+esc(p.accepted)+' / '+esc(p.capacity)+'名　期限：'+esc(noticeDateInput(p.deadline).replace("T"," "))+' JST</p>'+actions+'</article>';
+ }
+ return page(admin?"operations":"notices","",200,(admin?adminBack:memberBack)+'<h2>コラボ募集掲示板</h2><p>メンバー間の募集です。公式HPや配信予定には自動公開されません。</p>'+form+(list||"<p>募集はありません。</p>"));
+}
+async function mutateCollabBoard(env,session,form,path){
+ const db=env.DB;
+ if(!collabBoardEnabled(env))return json({error:"Collab board disabled"},403);
+ const active="EXISTS(SELECT 1 FROM accounts WHERE id=? AND role='member' AND status='active')";
+ const adminActive="EXISTS(SELECT 1 FROM accounts WHERE id=? AND role='admin' AND status='active')";
+ let result;
+ if(path==="/collab-board/create"){
+  const title=getText(form,"title",150,true),body=getText(form,"body",2000,true),capacity=Number(form.get("capacity")),deadline=noticeDate(form.get("deadline")||"");
+  if(!title||!body||!Number.isInteger(capacity)||capacity<1||capacity>30||!Number.isFinite(deadline)||deadline<=now())return json({error:"Invalid recruitment"},400);
+  result=await db.prepare("INSERT INTO communication_collab_posts(id,owner_id,title,body,capacity,deadline) SELECT ?,?,?,?,?,? WHERE "+active+" AND (SELECT COUNT(*) FROM communication_collab_posts WHERE owner_id=? AND state='open' AND deadline>unixepoch())<10 RETURNING 1 AS affected").bind(crypto.randomUUID(),session.id,title,body,capacity,deadline,session.id,session.id).all();
+ }else{
+  const id=form.get("id");if(!safeId(id))return json({error:"Invalid recruitment"},400);
+  if(path==="/collab-board/edit"){
+   const title=getText(form,"title",150,true),body=getText(form,"body",2000,true),capacity=Number(form.get("capacity")),deadline=noticeDate(form.get("deadline")||""),revision=Number(form.get("revision"));
+   if(!title||!body||!Number.isInteger(capacity)||capacity<1||capacity>30||!Number.isFinite(deadline)||deadline<=now()||!Number.isSafeInteger(revision)||revision<1)return json({error:"Invalid recruitment"},400);
+   result=await db.prepare("UPDATE communication_collab_posts SET title=?,body=?,capacity=?,deadline=?,revision=revision+1 WHERE id=? AND owner_id=? AND revision=? AND state='open' AND deadline>unixepoch() AND NOT EXISTS(SELECT 1 FROM communication_collab_entries WHERE post_id=communication_collab_posts.id AND state IN ('pending','accepted')) AND "+active+" RETURNING 1 AS affected").bind(title,body,capacity,deadline,id,session.id,revision,session.id).all();
+  }else if(path==="/collab-board/join"){
+   result=await db.prepare("INSERT INTO communication_collab_entries(post_id,account_id) SELECT p.id,? FROM communication_collab_posts p JOIN accounts o ON o.id=p.owner_id WHERE p.id=? AND p.owner_id<>? AND p.state='open' AND p.deadline>unixepoch() AND o.role='member' AND o.status='active' AND "+active+" AND (SELECT COUNT(*) FROM communication_collab_entries e WHERE e.post_id=p.id AND e.state='accepted')<p.capacity ON CONFLICT(post_id,account_id) DO NOTHING RETURNING 1 AS affected").bind(session.id,id,session.id,session.id).all();
+  }else if(path==="/collab-board/withdraw"){
+   result=await db.prepare("UPDATE communication_collab_entries SET state='withdrawn' WHERE post_id=? AND account_id=? AND state IN ('pending','accepted') AND "+active+" AND EXISTS(SELECT 1 FROM communication_collab_posts p WHERE p.id=post_id AND p.state<>'cancelled') RETURNING 1 AS affected").bind(id,session.id,session.id).all();
+  }else if(path==="/collab-board/review"){
+   const account=form.get("account"),decision=form.get("decision");
+   if(!safeId(account)||!["accepted","declined"].includes(decision))return json({error:"Invalid review"},400);
+   result=await db.prepare("UPDATE communication_collab_entries SET state=? WHERE post_id=? AND account_id=? AND state='pending' AND "+active+" AND EXISTS(SELECT 1 FROM accounts WHERE id=? AND role='member' AND status='active') AND EXISTS(SELECT 1 FROM communication_collab_posts p WHERE p.id=post_id AND p.owner_id=? AND p.state='open' AND p.deadline>unixepoch() AND (?='declined' OR (SELECT COUNT(*) FROM communication_collab_entries e WHERE e.post_id=p.id AND e.state='accepted')<p.capacity)) RETURNING 1 AS affected").bind(decision,id,account,session.id,account,session.id,decision).all();
+  }else if(path==="/collab-board/state"||path==="/admin/collab-board/state"){
+   const admin=path.startsWith("/admin/"),state=form.get("state");
+   if(!(admin?state==="cancelled":["closed","cancelled"].includes(state)))return json({error:"Invalid state"},400);
+   const guard=admin?adminActive:"owner_id=? AND "+active;
+   result=await db.prepare("UPDATE communication_collab_posts SET state=? WHERE id=? AND state<>'cancelled' AND (?='cancelled' OR state='open') AND "+guard+" RETURNING 1 AS affected").bind(state,id,state,...(admin?[session.id]:[session.id,session.id])).all();
+   if(oneAffected(result))await audit(db,session.id,admin?"collab.board.moderate":"collab.board.state",id);
+  }else return json({error:"Not found"},404);
+ }
+ if(!oneAffected(result))return json({error:"Recruitment unavailable, full or already processed"},409);
+ return redirect(path.startsWith("/admin/")?"/admin/collab-board":"/collab-board");
+}
+const surveyKinds={single:"単一選択",multiple:"複数選択",text:"自由記述"};
+const surveyVisible="(s.recipient_id IS NULL OR s.recipient_id=?) AND s.state IN ('open','closed')";
+function surveySummary(s,answers){
+ const options=JSON.parse(s.options_json),counts=options.map(o=>({label:o,count:0}));
+ for(const a of answers){if(s.kind!=="text"){const values=JSON.parse(a.answer_json);for(const i of values)if(counts[i])counts[i].count++;}}
+ return '<p>回答数：'+answers.length+'件</p>'+counts.map(x=>'<p>'+esc(x.label)+'：'+x.count+'件</p>').join("");
+}
+function surveyCsvCell(value){
+ const raw=String(value??""),safe=/^[\s]*[=+\-@\t\r\n]/.test(raw)?"'"+raw:raw;
+ return '"'+safe.replace(/"/g,'""')+'"';
+}
+async function surveyCsv(db,id){
+ if(!safeId(id))return json({error:"Invalid survey"},400);
+ const s=await db.prepare("SELECT * FROM communication_surveys WHERE id=?").bind(id).first();
+ if(!s)return json({error:"Not found"},404);
+ const answers=(await db.prepare("SELECT r.answer_json,a.member_id FROM communication_survey_answers r JOIN accounts a ON a.id=r.account_id WHERE r.survey_id=? ORDER BY a.member_id").bind(id).all()).results;
+ const options=JSON.parse(s.options_json);
+ const rows=[s.anonymous?["回答"]:["メンバーID","回答"],...answers.map(r=>{const v=JSON.parse(r.answer_json),answer=s.kind==="text"?v:v.map(i=>options[i]).join("、");return s.anonymous?[answer]:[r.member_id,answer];})];
+ if(s.anonymous)rows.splice(1,rows.length-1,...rows.slice(1).sort((a,b)=>String(a[0]).localeCompare(String(b[0]))));
+ return new Response("\uFEFF"+rows.map(row=>row.map(surveyCsvCell).join(",")).join("\r\n"),{headers:{"Content-Type":"text/csv; charset=utf-8","Content-Disposition":'attachment; filename="survey-'+id+'.csv"',"Cache-Control":"no-store","X-Content-Type-Options":"nosniff"}});
+}
+async function surveyPage(env,session,admin){
+ const db=env.DB;
+ if(admin){
+  const [members,surveys]=await Promise.all([db.prepare("SELECT id,member_id FROM accounts WHERE role='member' AND status='active' ORDER BY member_id").all(),db.prepare("SELECT s.* FROM communication_surveys s ORDER BY created_at DESC,id DESC LIMIT 100").all()]);
+  const form='<form method="post" action="/admin/surveys/create">'+inputField("title","件名",150)+textField("question","質問",2000)+'<label>回答形式<select name="kind">'+Object.entries(surveyKinds).map(([k,v])=>'<option value="'+k+'">'+v+'</option>').join("")+'</select></label>'+textField("options","選択肢（1行に1項目、自由記述では空欄）",2000)+'<label>配信対象<select name="recipient"><option value="">全員</option>'+members.results.map(m=>'<option value="'+esc(m.id)+'">'+esc(m.member_id)+'</option>').join("")+'</select></label><label>回答期限（日本時間）<input type="datetime-local" name="deadline"></label><label>運営画面で回答者を非表示<input type="checkbox" name="anonymous" value="1"></label><label>回答変更を許可<input type="checkbox" name="allow_change" value="1"></label><label>終了後に選択肢の集計を共有<input type="checkbox" name="share_results" value="1"></label><p>回答者非表示でも、重複回答防止のためDBにはアカウントIDを保存します。</p><button>下書きを作成</button></form>';
+  let list="";
+  for(const v of surveys.results){
+   const answers=(await db.prepare("SELECT r.answer_json,a.member_id FROM communication_survey_answers r JOIN accounts a ON a.id=r.account_id WHERE r.survey_id=? ORDER BY r.updated_at").bind(v.id).all()).results;
+   const eligible=members.results.filter(m=>!v.recipient_id||v.recipient_id===m.id),eligibleIds=new Set(eligible.map(m=>m.member_id)),activeAnswers=answers.filter(r=>eligibleIds.has(r.member_id)).length;
+   const displayAnswers=v.anonymous?[...answers].sort((a,b)=>a.answer_json.localeCompare(b.answer_json)):answers;
+   const details=displayAnswers.map(r=>'<p>'+(!v.anonymous?esc(r.member_id)+'：':'')+esc(v.kind==="text"?JSON.parse(r.answer_json):JSON.parse(r.answer_json).map(i=>JSON.parse(v.options_json)[i]).join("、"))+'</p>').join("");
+   const action=v.state==="draft"?"open":v.state==="open"?"closed":"";
+   list+='<article><strong>'+esc(v.title)+'</strong><p>'+esc(v.state)+' / '+esc(surveyKinds[v.kind])+'</p><pre>'+esc(v.question)+'</pre>'+surveySummary(v,answers)+'<p>有効メンバーの回答率：'+activeAnswers+' / '+eligible.length+'（'+(eligible.length?Math.round(activeAnswers*100/eligible.length):0)+'%）</p><p><a href="/admin/surveys/csv?id='+encodeURIComponent(v.id)+'">CSV出力</a></p>'+(v.state==='draft'?'<form method="post" action="/admin/surveys/edit">'+hInput('id',v.id)+inputField('title','件名',150,v.title)+textField('question','質問',2000,v.question)+'<button>下書きの件名・質問を保存</button></form><form method="post" action="/admin/surveys/delete">'+hInput('id',v.id)+'<label>削除確認<input type="checkbox" name="confirm" value="yes" required></label><button>下書きを削除</button></form>':'')+'<details><summary>回答内容</summary>'+details+'</details>'+(action?'<form method="post" action="/admin/surveys/state">'+hInput("id",v.id)+hInput("state",action)+'<button>'+(action==="open"?"公開する":"受付を終了する")+'</button></form>':'')+'</article>';
+  }
+  return page("operations","",200,adminBack+'<h2>アンケート管理</h2>'+form+list);
+ }
+ const rows=(await db.prepare("SELECT s.*,r.answer_json FROM communication_surveys s LEFT JOIN communication_survey_answers r ON r.survey_id=s.id AND r.account_id=? WHERE "+surveyVisible+" ORDER BY s.created_at DESC,s.id DESC LIMIT 100").bind(session.id,session.id).all()).results;
+ let list="";
+ for(const v of rows){
+  const closed=v.state==="closed"||(v.deadline!=null&&v.deadline<=now()),saved=v.answer_json?JSON.parse(v.answer_json):null,options=JSON.parse(v.options_json);
+  let result="";
+  if(closed&&v.share_results&&v.kind!=="text"&&!v.recipient_id&&!v.anonymous){const answers=(await db.prepare("SELECT answer_json FROM communication_survey_answers WHERE survey_id=?").bind(v.id).all()).results;if(answers.length>=3)result=surveySummary(v,answers);}
+  const fields=v.kind==="text"?textField("answer","回答",2000,saved||""):options.map((o,i)=>'<label><input type="'+(v.kind==="single"?"radio":"checkbox")+'" name="answer" value="'+i+'"'+(Array.isArray(saved)&&saved.includes(i)?" checked":"")+'>'+esc(o)+'</label>').join("");
+  list+='<article><strong>'+esc(v.title)+'</strong><pre>'+esc(v.question)+'</pre><p>'+ (closed?"受付終了":saved!==null?"回答済み":"回答受付中")+'</p>'+(v.deadline?'<p>期限：'+esc(noticeDateInput(v.deadline).replace("T"," "))+' JST</p>':'')+(v.anonymous?'<p>運営画面では回答者を非表示（DBには識別子を保存）</p>':'')+(!closed&&(saved===null||v.allow_change)?'<form method="post" action="/surveys/answer">'+hInput("id",v.id)+fields+'<button>回答を保存</button></form>':'')+result+'</article>';
+ }
+ return page("notices","",200,memberBack+'<h2>アンケート</h2>'+(list||"<p>アンケートはありません。</p>"));
+}
+async function mutateSurvey(env,session,form,path){
+ const db=env.DB;
+ if(!surveyEnabled(env))return json({error:"Survey disabled"},403);
+ if(path==="/admin/surveys/create"){
+  const title=getText(form,"title",150,true),question=getText(form,"question",2000,true),kind=form.get("kind"),raw=getText(form,"options",2000),recipient=form.get("recipient")||null,deadline=noticeDate(form.get("deadline")||"");
+  const flags=["anonymous","allow_change","share_results"];
+  if(!title||!question||!Object.hasOwn(surveyKinds,kind)||raw===null||Number.isNaN(deadline)||(deadline!==null&&deadline<=now())||(recipient!==null&&!safeId(recipient))||flags.some(k=>![null,"1"].includes(form.get(k))))return json({error:"Invalid survey"},400);
+  const options=kind==="text"?[]:raw.split(/\r?\n/).map(x=>x.trim()).filter(Boolean);
+  if(kind!=="text"&&(options.length<2||options.length>20||new Set(options).size!==options.length||options.some(x=>x.length>150)))return json({error:"Invalid options"},400);
+  const id=crypto.randomUUID(),result=await db.prepare("INSERT INTO communication_surveys(id,author_id,title,question,kind,options_json,recipient_id,anonymous,allow_change,share_results,deadline) SELECT ?,?,?,?,?,?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM accounts WHERE id=? AND role='admin' AND status='active') AND (? IS NULL OR EXISTS(SELECT 1 FROM accounts WHERE id=? AND role='member' AND status='active')) RETURNING 1 AS affected").bind(id,session.id,title,question,kind,JSON.stringify(options),recipient,...flags.map(k=>form.get(k)==="1"?1:0),deadline,session.id,recipient,recipient).all();
+  if(!oneAffected(result))return json({error:"Survey unavailable"},409);
+  return redirect("/admin/surveys");
+ }
+ const id=form.get("id");if(!safeId(id))return json({error:"Invalid survey"},400);
+ if(path==="/admin/surveys/edit"||path==="/admin/surveys/delete"){
+  const guard=" WHERE id=? AND state='draft' AND NOT EXISTS(SELECT 1 FROM communication_survey_answers WHERE survey_id=communication_surveys.id) AND EXISTS(SELECT 1 FROM accounts WHERE id=? AND role='admin' AND status='active')";
+  let result;
+  if(path.endsWith("/edit")){
+   const title=getText(form,"title",150,true),question=getText(form,"question",2000,true);
+   if(!title||!question)return json({error:"Invalid survey"},400);
+   result=await db.prepare("UPDATE communication_surveys SET title=?,question=?"+guard+" RETURNING 1 AS affected").bind(title,question,id,session.id).all();
+  }else{
+   if(form.get("confirm")!=="yes")return json({error:"Confirmation required"},400);
+   result=await db.prepare("DELETE FROM communication_surveys"+guard+" RETURNING 1 AS affected").bind(id,session.id).all();
+  }
+  if(!oneAffected(result))return json({error:"Draft unavailable"},409);
+  await audit(db,session.id,path.endsWith("/edit")?"survey.edit":"survey.delete",id);
+  return redirect("/admin/surveys");
+ }
+ if(path==="/admin/surveys/state"){
+  const state=form.get("state"),expected=state==="open"?"draft":state==="closed"?"open":null;
+  if(!expected)return json({error:"Invalid state"},400);
+  const result=await db.prepare("UPDATE communication_surveys SET state=? WHERE id=? AND state=? AND (?='closed' OR deadline IS NULL OR deadline>unixepoch()) AND EXISTS(SELECT 1 FROM accounts WHERE id=? AND role='admin' AND status='active') RETURNING 1 AS affected").bind(state,id,expected,state,session.id).all();
+  if(!oneAffected(result))return json({error:"Survey unavailable"},409);
+  return redirect("/admin/surveys");
+ }
+ const v=await db.prepare("SELECT s.* FROM communication_surveys s WHERE s.id=? AND "+surveyVisible+" AND s.state='open' AND (s.deadline IS NULL OR s.deadline>unixepoch())").bind(id,session.id).first();
+ if(!v)return json({error:"Survey unavailable"},409);
+ const raw=form.getAll("answer");let answer;
+ if(v.kind==="text"){if(raw.length!==1||typeof raw[0]!=="string"||!raw[0].trim()||raw[0].trim().length>2000)return json({error:"Invalid answer"},400);answer=raw[0].trim();}
+ else{const count=JSON.parse(v.options_json).length;if(!raw.length||(v.kind==="single"&&raw.length!==1)||new Set(raw).size!==raw.length||raw.some(x=>typeof x!=="string"||!/^\d+$/.test(x)||Number(x)>=count||String(Number(x))!==x))return json({error:"Invalid answer"},400);answer=raw.map(Number).sort((a,b)=>a-b);}
+ const result=await db.prepare("INSERT INTO communication_survey_answers(survey_id,account_id,answer_json) SELECT s.id,?,? FROM communication_surveys s WHERE s.id=? AND s.state='open' AND (s.deadline IS NULL OR s.deadline>unixepoch()) AND (s.recipient_id IS NULL OR s.recipient_id=?) AND EXISTS(SELECT 1 FROM accounts WHERE id=? AND role='member' AND status='active') ON CONFLICT(survey_id,account_id) DO UPDATE SET answer_json=excluded.answer_json,updated_at=CURRENT_TIMESTAMP WHERE EXISTS(SELECT 1 FROM communication_surveys WHERE id=excluded.survey_id AND allow_change=1) RETURNING 1 AS affected").bind(session.id,JSON.stringify(answer),id,session.id,session.id).all();
+ if(!oneAffected(result))return json({error:"Answer unavailable or already submitted"},409);
+ return redirect("/surveys");
+}
+const noticePriorityLabels={normal:"通常",important:"重要",urgent:"緊急"};
+const noticeVisibility="COALESCE(m.window_published,n.published)=1 AND (m.starts_at IS NULL OR m.starts_at<=unixepoch()) AND (m.ends_at IS NULL OR m.ends_at>unixepoch())";
+function noticeDate(value){
+ if(value==="")return null;
+ if(typeof value!=="string"||!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(value))return NaN;
+ const t=Date.parse(value+":00+09:00");
+ return Number.isFinite(t)&&new Date(t+32400000).toISOString().slice(0,16)===value?Math.floor(t/1000):NaN;
+}
+function noticeDateInput(value){return value==null?"":new Date(value*1000+32400000).toISOString().slice(0,16);}
+function noticeFields(row={}){
+ return '<label>重要度<select name="priority">'+Object.entries(noticePriorityLabels).map(([k,v])=>'<option value="'+k+'"'+((row.priority||"normal")===k?' selected':'')+'>'+v+'</option>').join("")+'</select></label><label>固定表示<input type="checkbox" name="pinned" value="1"'+(row.pinned?' checked':'')+'></label><label>掲載開始（日本時間）<input type="datetime-local" name="starts_at" value="'+esc(noticeDateInput(row.starts_at))+'"></label><label>掲載終了（日本時間）<input type="datetime-local" name="ends_at" value="'+esc(noticeDateInput(row.ends_at))+'"></label>';
+}
+const targetedVisibility="published=1 AND (starts_at IS NULL OR starts_at<=unixepoch()) AND (ends_at IS NULL OR ends_at>unixepoch())";
+async function targetedMemberRows(db,session){
+ return (await db.prepare("SELECT n.*,r.read_at FROM targeted_notices n LEFT JOIN targeted_notice_reads r ON r.notice_id=n.id WHERE n.recipient_id=? AND "+targetedVisibility+" ORDER BY n.pinned DESC,n.created_at DESC LIMIT 100").bind(session.id).all()).results;
+}
+function noticeDeleteForm(kind,row){
+ return row.published?'':'<form method="post" action="/admin/notice-delete">'+hInput("kind",kind)+hInput("id",row.id)+hInput("revision",row.revision)+'<label>削除を確認する<input type="checkbox" name="confirm" value="yes" required></label><button>非掲載のお知らせを削除</button></form>';
+}
+async function targetedAdminPanel(db){
+ const [members,notices]=await Promise.all([db.prepare("SELECT id,member_id FROM accounts WHERE role='member' AND status='active' ORDER BY member_id").all(),db.prepare("SELECT n.*,a.member_id,(SELECT read_at FROM targeted_notice_reads WHERE notice_id=n.id) AS read_at FROM targeted_notices n JOIN accounts a ON a.id=n.recipient_id ORDER BY n.created_at DESC LIMIT 100").all()]);
+ const options=members.results.map(a=>'<option value="'+esc(a.id)+'">'+esc(a.member_id)+'</option>').join("");
+ const editor=(n)=>inputField("title","件名",150,n.title||"")+textField("body","本文",2000,n.body||"")+noticeFields(n)+'<label>掲載する<input type="checkbox" name="published" value="1"'+(n.published?' checked':'')+'></label>';
+ return '<h2>個別連絡（指定メンバーのみ）</h2><form method="post" action="/admin/notice-target-save"><label>宛先<select name="recipient" required><option value="">選択してください</option>'+options+'</select></label>'+editor({})+'<button>個別連絡を作成</button></form>'+notices.results.map(n=>'<article><strong>'+esc(n.member_id)+'</strong><p>'+ (n.read_at?'既読：'+esc(displayJst(n.read_at)):'未読')+'</p><form method="post" action="/admin/notice-target-save">'+hInput("id",n.id)+hInput("revision",n.revision)+editor(n)+'<button>変更を保存</button></form>'+noticeDeleteForm('targeted',n)+'</article>').join("");
+}
+async function noticesPage(db,session,enabled=false){
+ const rows=(await db.prepare(enabled?"SELECT n.id,n.title,n.body,n.created_at,r.read_at,m.priority,m.pinned FROM portal_notices n LEFT JOIN notice_metadata m ON m.notice_id=n.id LEFT JOIN notice_reads r ON r.notice_id=n.id AND r.account_id=? WHERE "+noticeVisibility+" ORDER BY COALESCE(m.pinned,0) DESC,CASE m.priority WHEN 'urgent' THEN 2 WHEN 'important' THEN 1 ELSE 0 END DESC,n.created_at DESC,n.id DESC LIMIT 100":"SELECT n.id,n.title,n.body,n.created_at,r.read_at FROM portal_notices n LEFT JOIN notice_reads r ON r.notice_id=n.id AND r.account_id=? WHERE n.published=1 ORDER BY n.created_at DESC,n.id DESC LIMIT 100").bind(session.id).all()).results;
+ const list=rows.map(n=>'<article><strong>'+esc(n.title)+'</strong> '+(enabled?'<span class="portal-tag">'+(n.pinned?'固定 / ':'')+esc(noticePriorityLabels[n.priority]||'通常')+'</span>':'')+' <span class="portal-tag">'+(n.read_at?"既読":"未読")+'</span><p><small>'+esc(displayJst(n.created_at))+'</small></p><pre>'+esc(n.body)+'</pre>'+(n.read_at?"":'<form method="post" action="/notices/read">'+hInput("id",n.id)+'<button>既読にする</button></form>')+'</article>').join("");
+ const targeted=enabled?(await targetedMemberRows(db,session)).map(n=>'<article><strong>'+esc(n.title)+'</strong> <span class="portal-tag">個別 / '+(n.pinned?'固定 / ':'')+esc(noticePriorityLabels[n.priority])+' / '+(n.read_at?'既読':'未読')+'</span><pre>'+esc(n.body)+'</pre>'+(n.read_at?'':'<form method="post" action="/notices/target-read">'+hInput("id",n.id)+'<button>既読にする</button></form>')+'</article>').join(""):"";
+ return page("notices","",200,memberBack+(enabled?'<p><a href="/surveys">アンケートを開く（有効時）</a></p>':"")+(enabled?'<h2>あなたへの個別連絡</h2>'+(targeted||'<p>個別連絡はありません。</p>')+'<h2>全体連絡</h2>':'')+'<p>運営からメンバーへの非公開のお知らせです。</p>'+(list||"<p>現在、お知らせはありません。</p>"));
 }
 async function applicationsPage(db,session){
  const rows=(await db.prepare("SELECT a.id,a.kind,a.body,a.status,a.review_note,a.created_at,j.state AS job_state FROM member_applications a LEFT JOIN collab_publication_jobs j ON j.request_id=a.id WHERE a.account_id=? ORDER BY a.created_at DESC,a.id DESC LIMIT 100").bind(session.id).all()).results;
- const list=rows.map(a=>'<article><strong>'+esc(applicationLabel(a))+'</strong> <span class="portal-tag">'+esc(collabStatus(a))+'</span><p><small>'+esc(a.created_at)+' UTC</small></p><pre>'+esc(applicationBody(a))+'</pre>'+(a.review_note?'<p>運営コメント：'+esc(a.review_note)+'</p>':"")+(a.status==="pending"&&a.job_state!=="processing"?'<form method="post" action="/applications/withdraw">'+hInput("id",a.id)+'<button>申請を取り下げる</button></form>':"")+'</article>').join("");
+ const list=rows.map(a=>'<article><strong>'+esc(applicationLabel(a))+'</strong> <span class="portal-tag">'+esc(collabStatus(a))+'</span><p><small>'+esc(displayJst(a.created_at))+'</small></p><pre>'+esc(applicationBody(a))+'</pre>'+(a.review_note?'<p>運営コメント：'+esc(a.review_note)+'</p>':"")+(a.status==="pending"&&a.job_state!=="processing"?'<form method="post" action="/applications/withdraw">'+hInput("id",a.id)+'<button>申請を取り下げる</button></form>':"")+'</article>').join("");
  return page("applications","",200,memberBack+'<p class="portal-notice">申請は運営への連絡です。受付だけでアカウントや公開設定が変更されることはありません。コラボ配信の申請は配信予定ページから行えます。</p><h2>新規申請</h2><form method="post" action="/applications/submit"><label>申請種別<select name="kind">'+Object.entries(applicationKinds).map(([k,v])=>'<option value="'+k+'">'+esc(v)+'</option>').join("")+'</select></label>'+textField("body","申請内容（必要な事項のみ）",1000)+'<button>申請する</button></form><h2>申請履歴</h2>'+(list||"<p>申請履歴はありません。</p>"));
 }
 async function operationsPage(env){
  const db=env.DB;
- const [n,a]=await Promise.all([db.prepare("SELECT id,title,body,published,created_at FROM portal_notices ORDER BY created_at DESC,id DESC LIMIT 100").all(),db.prepare("SELECT a.id,a.kind,a.body,a.status,a.review_note,a.created_at,m.member_id,j.state AS job_state,j.commit_sha FROM member_applications a JOIN accounts m ON m.id=a.account_id LEFT JOIN collab_publication_jobs j ON j.request_id=a.id ORDER BY (a.status='pending') DESC,a.created_at DESC,a.id DESC LIMIT 100").all()]);
- const notices=n.results.map(row=>'<article><strong>'+esc(row.title)+'</strong><p>'+(row.published?"掲載中":"非掲載")+'</p><pre>'+esc(row.body)+'</pre><form method="post" action="/admin/notice-toggle">'+hInput("id",row.id)+hInput("expected",row.published)+'<button>'+(row.published?"掲載を停止":"再掲載")+'</button></form></article>').join("");
+ const [n,a]=await Promise.all([db.prepare(communicationEnabled(env)?"SELECT n.id,n.title,n.body,n.created_at,COALESCE(m.window_published,n.published) AS published,m.priority,m.pinned,m.starts_at,m.ends_at,COALESCE(m.revision,0) AS revision,(SELECT COUNT(*) FROM accounts WHERE role=\'member\' AND status=\'active\') AS recipient_count,(SELECT COUNT(*) FROM notice_reads r JOIN accounts a ON a.id=r.account_id WHERE r.notice_id=n.id AND a.role=\'member\' AND a.status=\'active\') AS read_count FROM portal_notices n LEFT JOIN notice_metadata m ON m.notice_id=n.id ORDER BY n.created_at DESC,n.id DESC LIMIT 100":"SELECT id,title,body,published,created_at FROM portal_notices ORDER BY created_at DESC,id DESC LIMIT 100").all(),db.prepare("SELECT a.id,a.kind,a.body,a.status,a.review_note,a.created_at,m.member_id,j.state AS job_state,j.commit_sha FROM member_applications a JOIN accounts m ON m.id=a.account_id LEFT JOIN collab_publication_jobs j ON j.request_id=a.id ORDER BY (a.status='pending') DESC,a.created_at DESC,a.id DESC LIMIT 100").all()]);
+ const readDetails=communicationEnabled(env)?(await db.prepare("SELECT n.id AS notice_id,a.member_id,r.read_at FROM (SELECT id FROM portal_notices ORDER BY created_at DESC,id DESC LIMIT 100) n CROSS JOIN accounts a LEFT JOIN notice_reads r ON r.notice_id=n.id AND r.account_id=a.id WHERE a.role='member' AND a.status='active' ORDER BY a.member_id").all()).results:[];
+ const notices=n.results.map(row=>'<article><strong>'+esc(row.title)+'</strong><p>'+(row.published?"掲載中":"非掲載")+'</p><pre>'+esc(row.body)+'</pre>'+(communicationEnabled(env)?'<form method="post" action="/admin/notice-metadata">'+hInput('id',row.id)+hInput('revision',row.revision)+inputField('title','件名',150,row.title)+textField('body','本文',2000,row.body)+noticeFields(row)+'<label>掲載する<input type="checkbox" name="published" value="1"'+(row.published?' checked':'')+'></label><button>内容・掲載設定を保存</button></form><p>既読 '+esc(row.read_count)+' / '+esc(row.recipient_count)+'（現在の有効メンバー）</p><details><summary>メンバー別既読状況</summary>'+readDetails.filter(x=>x.notice_id===row.id).map(x=>'<p>'+esc(x.member_id)+'：'+(x.read_at?'既読 '+esc(displayJst(x.read_at)):'未読')+'</p>').join("")+'</details>'+noticeDeleteForm('global',row):'')+(communicationEnabled(env)?'':'<form method="post" action="/admin/notice-toggle">'+hInput("id",row.id)+hInput("expected",row.published)+'<button>'+(row.published?"掲載を停止":"再掲載")+'</button></form>')+'</article>').join("");
  const requests=a.results.map(row=>'<article><strong>'+esc(row.member_id)+' / '+esc(applicationLabel(row))+'</strong><p>'+esc(collabStatus(row))+'</p><pre>'+esc(applicationBody(row))+'</pre>'+(row.review_note?'<p>運営コメント：'+esc(row.review_note)+'</p>':"")+collabReviewActions(env,row)+'</article>').join("");
- return page("operations","",200,adminBack+'<h2>メンバー向けお知らせ</h2><form method="post" action="/admin/notice-create">'+inputField("title","件名",150)+textField("body","本文",2000)+'<button>メンバー向けに掲載</button></form><h2>お知らせ一覧</h2>'+(notices||"<p>ありません。</p>")+'<h2>メンバーからの申請</h2>'+(requests||"<p>ありません。</p>"));
+ return page("operations","",200,adminBack+(memberSupportEnabled(env)?'<p><a href="/admin/member-support/requests">活動支援・相談管理</a></p><p><a href="/admin/member-support/resources">活動支援資料管理</a></p>':"")+(collabBoardEnabled(env)?'<p><a href="/admin/collab-board">コラボ募集管理</a></p>':"")+(surveyEnabled(env)?'<p><a href="/admin/surveys">アンケート管理</a></p>':"")+(communicationEnabled(env)?await targetedAdminPanel(db):"")+'<h2>メンバー向けお知らせ</h2><form method="post" action="/admin/notice-create">'+inputField("title","件名",150)+textField("body","本文",2000)+(communicationEnabled(env)?noticeFields()+'<label>直ちに掲載する<input type="checkbox" name="published" value="1"></label>':'')+'<button>'+(communicationEnabled(env)?'お知らせを登録':'メンバー向けに掲載')+'</button></form><h2>お知らせ一覧</h2>'+(notices||"<p>ありません。</p>")+'<h2>メンバーからの申請</h2>'+(requests||"<p>ありません。</p>"));
 }
 
 function collabStatus(row){
@@ -697,12 +1757,54 @@ async function reconcileCollab(env,form){
  await finishCollab(env.DB,job);return redirect("/admin/operations");
 }
 
-async function mutateOperations(db,session,form,path){
+async function mutateOperations(db,session,form,path,enabled=false){
+ if(path==="/admin/notice-delete"){
+  if(!enabled)return json({error:"Communication disabled"},403);
+  const id=form.get("id"),kind=form.get("kind"),revision=Number(form.get("revision"));
+  if(!safeId(id)||!["global","targeted"].includes(kind)||!Number.isSafeInteger(revision)||revision<0||form.get("confirm")!=="yes")return json({error:"Invalid deletion"},400);
+  const where=kind==="global"?"EXISTS(SELECT 1 FROM portal_notices n LEFT JOIN notice_metadata m ON m.notice_id=n.id WHERE n.id=? AND COALESCE(m.revision,0)=? AND n.published=0 AND COALESCE(m.window_published,0)=0)":"EXISTS(SELECT 1 FROM targeted_notices WHERE id=? AND revision=? AND published=0)";
+  const result=await db.prepare("INSERT INTO notice_deletion_requests(id,notice_id,kind,actor_id,revision) SELECT ?,?,?,?,? WHERE "+where+" AND EXISTS(SELECT 1 FROM accounts WHERE id=? AND role='admin' AND status='active') RETURNING 1 AS affected").bind(crypto.randomUUID(),id,kind,session.id,revision,id,revision,session.id).all();
+  if(!oneAffected(result))return json({error:"Notice unavailable or published"},409);
+  return redirect("/admin/operations");
+ }
+
+ if(path==="/admin/notice-target-save"){
+  if(!enabled)return json({error:"Communication disabled"},403);
+  const id=form.get("id"),recipient=form.get("recipient"),title=getText(form,"title",150,true),body=getText(form,"body",2000,true),priority=form.get("priority"),pinned=form.get("pinned"),published=form.get("published"),start=noticeDate(form.get("starts_at")||""),end=noticeDate(form.get("ends_at")||"");
+  if(!title||!body||!Object.hasOwn(noticePriorityLabels,priority)||![null,"1"].includes(pinned)||![null,"1"].includes(published)||Number.isNaN(start)||Number.isNaN(end)||(start!==null&&end!==null&&start>=end))return json({error:"Invalid targeted notice"},400);
+  let result;
+  const values=[title,body,priority,pinned==="1"?1:0,published==="1"?1:0,start,end];
+  if(id){
+   const revision=Number(form.get("revision"));
+   if(!safeId(id)||!Number.isSafeInteger(revision)||revision<1)return json({error:"Invalid revision"},400);
+   result=await db.prepare("UPDATE targeted_notices SET title=?,body=?,priority=?,pinned=?,published=?,starts_at=?,ends_at=?,editor_id=?,revision=revision+1 WHERE id=? AND revision=? AND EXISTS(SELECT 1 FROM accounts WHERE id=? AND role='admin' AND status='active') RETURNING 1 AS affected").bind(...values,session.id,id,revision,session.id).all();
+  }else{
+   if(!safeId(recipient))return json({error:"Invalid recipient"},400);
+   result=await db.prepare("INSERT INTO targeted_notices(id,author_id,recipient_id,title,body,priority,pinned,published,starts_at,ends_at) SELECT ?,?,?, ?,?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM accounts WHERE id=? AND role='admin' AND status='active') AND EXISTS(SELECT 1 FROM accounts WHERE id=? AND role='member' AND status='active') RETURNING 1 AS affected").bind(crypto.randomUUID(),session.id,recipient,...values,session.id,recipient).all();
+  }
+  if(!oneAffected(result))return json({error:"Notice unavailable or changed"},409);
+  return redirect("/admin/operations");
+ }
+
+ if(path==="/admin/notice-metadata"||(enabled&&path==="/admin/notice-create")){
+  if(!enabled)return json({error:"Communication disabled"},403);
+  const create=path==="/admin/notice-create",id=create?crypto.randomUUID():form.get("id"),revision=create?0:Number(form.get("revision")),title=getText(form,"title",150,true),body=getText(form,"body",2000,true),priority=form.get("priority"),pinned=form.get("pinned"),published=form.get("published"),start=noticeDate(form.get("starts_at")||""),end=noticeDate(form.get("ends_at")||"");
+  if(!safeId(id)||!Number.isSafeInteger(revision)||revision<0||!title||!body||!Object.hasOwn(noticePriorityLabels,priority)||![null,"1"].includes(pinned)||![null,"1"].includes(published)||Number.isNaN(start)||Number.isNaN(end)||(start!==null&&end!==null&&start>=end))return json({error:"Invalid notice"},400);
+  const guard="EXISTS(SELECT 1 FROM accounts WHERE id=? AND role='admin' AND status='active')";
+  const live=published==="1"?1:0;
+  const write=create?db.prepare("INSERT INTO portal_notices(id,author_id,title,body,published) SELECT ?,?,?,?,? WHERE "+guard+" RETURNING 1 AS affected").bind(id,session.id,title,body,0,session.id):db.prepare("UPDATE portal_notices SET title=?,body=?,published=? WHERE id=? AND COALESCE((SELECT revision FROM notice_metadata WHERE notice_id=?),0)=? AND "+guard+" RETURNING 1 AS affected").bind(title,body,0,id,id,revision,session.id);
+  const meta=db.prepare("INSERT INTO notice_metadata(notice_id,priority,pinned,starts_at,ends_at,editor_id,revision,window_published) SELECT id,?,?,?,?,?,?,? FROM portal_notices WHERE id=? AND COALESCE((SELECT revision FROM notice_metadata WHERE notice_id=?),0)=? AND "+guard+" ON CONFLICT(notice_id) DO UPDATE SET priority=excluded.priority,pinned=excluded.pinned,starts_at=excluded.starts_at,ends_at=excluded.ends_at,editor_id=excluded.editor_id,revision=excluded.revision,window_published=excluded.window_published,updated_at=CURRENT_TIMESTAMP RETURNING 1 AS affected").bind(priority,pinned==="1"?1:0,start,end,session.id,revision+1,live,id,id,revision,session.id);
+  const results=await db.batch([write,meta]);
+  if(!results.every(oneAffected))return json({error:"Notice unavailable or changed"},409);
+  return redirect("/admin/operations");
+ }
+
  const id=form.get("id")||"";let result;
  if(path==="/admin/notice-create"){
  const title=getText(form,"title",150,true),body=getText(form,"body",2000,true);if(title===null||body===null)return json({error:"Invalid notice"},400);
  result=await db.prepare("INSERT INTO portal_notices(id,author_id,title,body) SELECT ?,?,?,? WHERE EXISTS(SELECT 1 FROM accounts WHERE id=? AND role='admin' AND status='active') RETURNING 1 AS affected").bind(crypto.randomUUID(),session.id,title,body,session.id).all();
  }else if(path==="/admin/notice-toggle"){
+ if(enabled)return json({error:"Use notice editor"},403);
  const expected=form.get("expected");if(!safeId(id)||!["0","1"].includes(expected))return json({error:"Invalid notice"},400);
  result=await db.prepare("UPDATE portal_notices SET published=1-published WHERE id=? AND published=? AND EXISTS(SELECT 1 FROM accounts WHERE id=? AND role='admin' AND status='active') RETURNING 1 AS affected").bind(id,Number(expected),session.id).all();
  }else{
@@ -720,7 +1822,7 @@ const reconciliationReady=env=>env.PORTAL_MAINTENANCE==="true"&&env.PORTAL_RECOV
 async function gitCall(env,path,method="GET",body){
  if(!publicationReady(env)&&!(reconciliationReady(env)&&method==="GET"&&/^\/compare\/[a-f0-9]{40}\.\.\.main$/.test(path)))throw Error("Publication disabled");
  const operation=path==="/git/ref/heads/main"?"head-ref":path.startsWith("/git/commits/")?"head-commit":path==="/git/commits"?"create-commit":path==="/git/blobs"?"create-blob":path==="/git/trees"?"create-tree":path==="/git/refs/heads/main"?"update-ref":path.startsWith("/compare/")?"compare":"git-request";
- return gitFetchJson(operation,gitRoot+path,{method,redirect:"error",headers:{...githubHeaders(env),"Content-Type":"application/json"},...(body?{body:JSON.stringify(body)}:{})});
+ return gitFetchJson(operation,gitRoot+path,{method,redirect:"manual",headers:{...githubHeaders(env),"Content-Type":"application/json"},...(body?{body:JSON.stringify(body)}:{})});
 }
 async function gitHead(env){
  const ref=await gitCall(env,"/git/ref/heads/main");if(!shaValid(ref?.object?.sha))throw new GitHubFailure("head-ref","invalid-response");
@@ -785,6 +1887,8 @@ function sharePageHtml(kind,item){
  const member=kind==="talents",name=String(member?item.name:item.title||"").trim();
  if(!name)return null;
  const title=name+" | 架空事務所 ぽっぽー",description=member?item.catchphrase:newsExcerpt(item,180),defaultDesc=member?"架空事務所 ぽっぽーの参加メンバー、"+name+"のプロフィールです。":"架空事務所 ぽっぽーからのお知らせです。",desc=(typeof description==="string"&&description.trim()?description:defaultDesc).replace(/\s+/g," ").trim().slice(0,180);
+ const hidden=Array.isArray(item.hiddenSections)&&item.hiddenSections.includes("gallery");
+ const avatars=member?normalizedMemberProfile(item).avatarImages:[];
  const candidates=member?[item.iconImage]:[item.thumbnailImage];
  const imagePath=candidates.find(x=>typeof x==="string"&&/^assets\/(?:image|images)\/[A-Za-z0-9_./-]+\.(png|jpe?g|webp|gif)$/i.test(x)&&!x.split("/").includes(".."))||"assets/image/poppoo-icon.png";
  const url=SHARE_BASE+path,image=SHARE_BASE+imagePath;
@@ -818,15 +1922,45 @@ async function finishPublication(db,job){
  const result=await db.batch([db.prepare("UPDATE publication_jobs SET state='published',updated_at=CURRENT_TIMESTAMP WHERE request_id=? AND account_id=? AND kind=? AND state='processing' AND commit_sha=? AND EXISTS(SELECT 1 FROM "+source+") RETURNING 1 AS affected").bind(job.request_id,job.account_id,job.kind,job.commit_sha),stmt]);
  if(!oneAffected(result[0])||!oneAffected(result[1]))throw Error("Job or source changed");
 }
+// Administrator-only fixed-destination, read-only probes. Never disclose credentials or response data.
+async function githubConnectionDiagnostic(env){
+ const url=githubDataUrl("talents")+"?ref=main";
+ const probe=async(operation,headers,cache)=>{
+  try{await gitFetchJson(operation,url,{method:"GET",headers,redirect:"manual",...(cache?{cache:"no-store"}:{})});return {ok:true};}
+  catch(error){return {ok:false,...safeGitDiagnostic(error)};}
+ };
+ const configured=typeof env.GITHUB_PUBLISH_TOKEN==="string"&&env.GITHUB_PUBLISH_TOKEN.length>0;
+ const format=githubTokenFormat(env);
+ const anonymous=await probe("anonymous-read",githubBaseHeaders(),false);
+ const authenticated=format?await probe("authenticated-read",githubHeaders(env),false):{ok:false,githubReason:configured?"token-format":"token-missing"};
+ const noStore=authenticated.ok?await probe("authenticated-no-store",githubHeaders(env),true):{ok:false,githubReason:"skipped"};
+ return json({revision:"all-updates-rc1-hardening1",tokenConfigured:configured,tokenFormatValid:format,anonymous,authenticated,noStore});
+}
+async function reviewRegistry(env){
+ const configured=publicationReady(env);
+ if(configured){
+  try{return {...await githubDataset(env,"talents"),available:true,enabled:true,warning:""};}
+  catch(error){
+   const d=safeGitDiagnostic(error);
+   const code=[d.githubOperation,d.githubReason,d.githubStatus].filter(Boolean).join(" / ")||"取得エラー";
+   try{return {data:await publishedMembers(),sha:"",available:true,enabled:false,warning:"GitHub連携の最新情報を取得できません（"+code+"）。公式HPの表示情報を参考として使用しています。承認・公開は停止しています。"};}
+   catch{return {data:[],sha:"",available:false,enabled:false,warning:"GitHub連携と公式HPの情報を取得できません（"+code+"）。申請内容のみ表示します。承認・公開は停止しています。"};}
+  }
+ }
+ try{return {data:await publishedMembers(),sha:"",available:true,enabled:false,warning:""};}
+ catch{return {data:[],sha:"",available:false,enabled:false,warning:"公式HPの情報を取得できません。申請内容のみ表示します。"};}
+}
 async function reviewPage(env){
- const db=env.DB,enabled=publicationReady(env);
+ const db=env.DB;
  const [profiles,avatars,jobs,members]=await Promise.all([
  db.prepare("SELECT p.id,p.account_id,p.base_revision,p.patch_json,p.updated_at,a.member_id,a.status AS account_status FROM profile_requests p JOIN accounts a ON a.id=p.account_id WHERE p.status='pending' ORDER BY p.created_at LIMIT 100").all(),
  db.prepare("SELECT p.id,p.slot,p.account_id,p.created_at,a.member_id,a.status AS account_status FROM avatar_requests p JOIN accounts a ON a.id=p.account_id ORDER BY p.created_at LIMIT 100").all(),
  db.prepare("SELECT request_id,kind,account_id,state,commit_sha,note,updated_at FROM publication_jobs ORDER BY (state='processing') DESC,updated_at DESC LIMIT 100").all(),
- enabled?githubDataset(env,"talents"):publishedMembers().then(data=>({data,sha:""}))
+ reviewRegistry(env)
  ]);
+ const enabled=members.enabled;
  const member=id=>members.data.find(m=>m.id===id&&m.published===true);
+ const registryNotice=members.warning?'<p class="portal-status is-error" role="alert">'+esc(members.warning)+'</p><p><a href="/admin/github-diagnostic">GitHub接続診断（読み取り専用）</a></p>':"";
  const form=(row,kind)=>{
  if(env.PORTAL_MAINTENANCE==="true")return '<p>保守モード中は承認・差し戻しを停止しています。</p>';
  const busy=jobs.results.some(j=>j.request_id===row.id&&j.state==="processing");
@@ -836,12 +1970,12 @@ async function reviewPage(env){
  const p=profiles.results.map(row=>{
  const m=member(row.member_id),patch=JSON.parse(row.patch_json);
  const record=publicationRecordPatch(patch);
- const changes=record?recordPatchDetail(record):PROFILE_FIELDS.filter(([k])=>Object.hasOwn(patch,k)).map(([k,label])=>'<p><strong>'+esc(label)+'</strong></p><small>現在</small><pre>'+esc(m?.[k]||"（空欄）")+'</pre><small>申請内容</small><pre>'+esc(patch[k]||"（空欄）")+'</pre>').join("")+(Object.hasOwn(patch,"links")?'<h3>公式リンク</h3><small>現在</small>'+profileLinksDetail(profileLinkBase(m))+'<small>申請内容</small>'+profileLinksDetail(patch.links):"");
+ const changes=record?recordPatchDetail(record):profileHistoryFields.filter(([k])=>Object.hasOwn(patch,k)).map(([k,label])=>'<p><strong>'+esc(label)+'</strong></p><small>現在</small><pre>'+esc(m?profilePatchText(k,Object.hasOwn(profileValues(m),k)?profileValues(m)[k]:m[k]):"（現在の情報を取得できません）")+'</pre><small>申請内容</small><pre>'+esc(profilePatchText(k,patch[k]))+'</pre>').join("")+(Object.hasOwn(patch,"links")?'<h3>公式リンク</h3><small>現在</small>'+(m?profileLinksDetail(profileLinkBase(m)):'<p>現在の情報を取得できません。</p>')+'<small>申請内容</small>'+profileLinksDetail(patch.links):"")+(Object.hasOwn(patch,"lookbook")?'<h3>LOOKBOOK（衣装情報）</h3><small>現在</small>'+(m?lookbookDetail(lookbookBase(m)):'<p>現在の情報を取得できません。</p>')+'<small>申請内容</small>'+lookbookDetail(patch.lookbook?.entries):"");
  return '<article><h3>'+esc(m?.name||row.member_id)+'</h3><details open><summary>変更差分</summary>'+changes+'</details>'+form(row,"profile")+'</article>';
  }).join("");
  const a=avatars.results.map(row=>'<article><h3>'+esc(member(row.member_id)?.name||row.member_id)+' / '+esc(AVATAR_SLOTS.find(([k])=>k===row.slot)?.[1]||row.slot)+'</h3><img class="avatar-preview" src="/admin/review-image?id='+encodeURIComponent(row.id)+'" alt="審査対象画像">'+form(row,"avatar")+'</article>').join("");
- const history=jobs.results.map(j=>'<article><strong>'+esc(j.kind)+' / '+esc(j.state)+'</strong><p>'+esc(j.request_id)+'</p><small>'+esc(j.updated_at)+' UTC</small>'+(j.commit_sha?'<p>Git commit: '+esc(j.commit_sha)+'</p>':"")+(j.note?'<pre>'+esc(j.note)+'</pre>':"")+(j.state==="processing"&&j.commit_sha&&(enabled||reconciliationReady(env))?'<form method="post" action="/admin/reconcile">'+hInput("id",j.request_id)+'<button>GitHubの反映結果を確認</button></form>':"")+'</article>').join("");
- return page("reviews","",200,adminBack+'<p class="portal-notice">'+(enabled?"承認すると公開GitHubへ反映します。":env.PORTAL_MAINTENANCE==="true"?"保守モード：新規公開・差し戻しは停止中です。照合のみ実施できます。":"公開処理は停止中です。差し戻しのみ可能です。")+'</p><h2>プロフィール変更申請</h2>'+(p||"<p>審査待ちはありません。</p>")+'<h2>画像提出</h2>'+(a||"<p>審査待ちはありません。</p>")+'<h2>公開・審査履歴（最新100件）</h2>'+(history||"<p>履歴はありません。</p>"));
+ const history=jobs.results.map(j=>'<article><strong>'+esc(j.kind)+' / '+esc(j.state)+'</strong><p>'+esc(j.request_id)+'</p><small>'+esc(displayJst(j.updated_at))+'</small>'+(j.commit_sha?'<p>Git commit: '+esc(j.commit_sha)+'</p>':"")+(j.note?'<pre>'+esc(j.note)+'</pre>':"")+(j.state==="processing"&&j.commit_sha&&(enabled||reconciliationReady(env))?'<form method="post" action="/admin/reconcile">'+hInput("id",j.request_id)+'<button>GitHubの反映結果を確認</button></form>':"")+'</article>').join("");
+ return page("reviews","",200,adminBack+registryNotice+'<p class="portal-notice">'+(enabled?"承認すると公開GitHubへ反映します。":env.PORTAL_MAINTENANCE==="true"?"保守モード：新規公開・差し戻しは停止中です。照合のみ実施できます。":"公開処理は停止中です。差し戻しのみ可能です。")+'</p><h2>プロフィール変更申請</h2>'+(p||"<p>審査待ちはありません。</p>")+'<h2>画像提出</h2>'+(a||"<p>審査待ちはありません。</p>")+'<h2>公開・審査履歴（最新100件）</h2>'+(history||"<p>履歴はありません。</p>"));
 }
 async function adminReviewImage(db,id){
  if(!safeId(id))return json({error:"Not found"},404);
@@ -858,7 +1992,7 @@ async function reviewSubmission(env,session,form){
  const row=await db.prepare(select).bind(id).first();if(!row)return json({error:"Submission unavailable"},404);
  // Lock acquisition and source existence are a single SQLite statement.
  const source=kind==="profile"?"profile_requests p WHERE p.id=? AND p.account_id=? AND p.status='pending'":"avatar_requests p WHERE p.id=? AND p.account_id=?";
- if(decision==="approve"&&(!publicationReady(env)||form.get("confirm")!=="yes"||row.account_status!=="active"))return json({error:"Publication disabled or confirmation required"},403);
+ if(decision==="approve"&&(!publicationReady(env)||!shaValid(form.get("revision"))||form.get("confirm")!=="yes"||row.account_status!=="active"))return json({error:"Publication disabled or confirmation required"},403);
  const lock=await db.prepare("INSERT INTO publication_jobs(request_id,kind,account_id,actor_id,state,note) SELECT ?,?,?,?,'processing',? WHERE EXISTS(SELECT 1 FROM "+source+") AND EXISTS(SELECT 1 FROM accounts WHERE id=? AND status='active' AND role='admin') ON CONFLICT(request_id) DO UPDATE SET state='processing',actor_id=excluded.actor_id,note=excluded.note,commit_sha=NULL,updated_at=CURRENT_TIMESTAMP WHERE publication_jobs.state='failed' RETURNING 1 AS affected").bind(id,kind,row.account_id,session.id,note,id,row.account_id,session.id).all();
  if(!oneAffected(lock))return json({error:"Review already in progress"},409);
  if(decision==="return"){
@@ -883,7 +2017,7 @@ async function reviewSubmission(env,session,form){
  updated[key]=[...rows,record.kind==="activity"?{date:record.date,title:record.title,description:record.description}:{date:record.date,title:record.title}];
  }else{
  if(!await profilePatchRevisionMatches(member,patch,row.base_revision))throw Error("Profile base changed");
- updated=applyProfilePatch(member,patch);
+ updated=applyProfilePatch(member,patch,await profileRevisionV3(member)!==row.base_revision);
  }
  }else{
  const bytes=new Uint8Array(row.image_data),mime=imageMime(bytes),ext={"image/png":"png","image/jpeg":"jpg","image/webp":"webp"}[mime];
@@ -932,7 +2066,7 @@ async function accountPage(env,session,message="",status=200){
  const a=await env.DB.prepare("SELECT email,password_hash FROM accounts WHERE id=? AND status='active'").bind(session.id).first();
  if(!a)return redirect("/");
  const legacy=String(a.password_hash).startsWith("pbkdf2-sha256$")||String(a.password_hash).startsWith("pbkdf2-sha256-hmac-v1$100000$")&&configuredIterations(env)===STRONG_ITERATIONS;
- return page("account",message,status,(session.role==="admin"?adminBack:memberBack)+'<p>登録メールアドレス：'+esc(a.email)+'</p>'+(legacy?'<p class="portal-notice">旧方式のパスワードです。新方式へ変更してください。</p>':"")+(!pepperReady(env)?'<p>新方式の設定が完了していません。</p>':'<form method="post" action="/account/password"><label>現在のパスワード<input type="password" name="current" autocomplete="current-password" required maxlength="1024"></label><label>新しいパスワード（20文字以上、長いランダムな文字列を推奨）<input type="password" name="password" autocomplete="new-password" required minlength="20" maxlength="1024"></label><label>再入力<input type="password" name="confirm" autocomplete="new-password" required minlength="20" maxlength="1024"></label><button>変更して全端末からログアウト</button></form>'),session.role);
+ return page("account",message,status,(session.role==="admin"?adminBack:memberBack)+'<p>登録メールアドレス：'+esc(a.email)+'</p>'+(session.role==='member'&&personalDiscordConfigured(env)?'<p><a href="/account/discord">個人Discord通知設定</a></p>':'')+(legacy?'<p class="portal-notice">旧方式のパスワードです。新方式へ変更してください。</p>':"")+(!pepperReady(env)?'<p>新方式の設定が完了していません。</p>':'<form method="post" action="/account/password"><label>現在のパスワード<input type="password" name="current" autocomplete="current-password" required maxlength="1024"></label><label>新しいパスワード（20文字以上、長いランダムな文字列を推奨）<input type="password" name="password" autocomplete="new-password" required minlength="20" maxlength="1024"></label><label>再入力<input type="password" name="confirm" autocomplete="new-password" required minlength="20" maxlength="1024"></label><button>変更して全端末からログアウト</button></form>'),session.role);
 }
 async function changePassword(env,session,form){
  const db=env.DB,old=form.get("current"),password=form.get("password");
@@ -961,7 +2095,7 @@ async function resetMemberAccount(env,session,form){
 }
 async function auditPage(db){
  const rows=(await db.prepare("SELECT actor_id,action,target_id,created_at FROM audit_log ORDER BY created_at DESC,id DESC LIMIT 200").all()).results;
- const list=rows.map(a=>'<article><strong>'+esc(a.action)+'</strong><p>実行者：'+esc(a.actor_id||"システム・実行者未記録")+' / 対象：'+esc(a.target_id||"")+'</p><small>'+esc(a.created_at)+' UTC</small></article>').join("");
+ const list=rows.map(a=>'<article><strong>'+esc(a.action)+'</strong><p>実行者：'+esc(a.actor_id||"システム・実行者未記録")+' / 対象：'+esc(a.target_id||"")+'</p><small>'+esc(displayJst(a.created_at))+'</small></article>').join("");
  return page("audit","",200,adminBack+'<p>重要操作の記録（最新200件）。パスワードや招待コードは記録しません。</p>'+(list||"<p>記録はありません。</p>"));
 }
 async function audit(db,actor,action,target){
@@ -993,31 +2127,622 @@ async function preserveCsrf(request,response){
  const headers=new Headers(response.headers);headers.set("Set-Cookie",csrfCookieHeader(existing));
  return new Response(html.replaceAll(from,to),{status:response.status,headers});
 }
+
+const eventStyles={serious:"ガチ走り",normal:"通常参加",casual:"ゆる参加"};
+const eventKinds={app:"アプリ内イベント",agency:"外部所属事務所イベント",other:"その他"};
+const eventStates={private:"運営のみ",pending:"承認待ち",returned:"差し戻し",published:"掲載済み",publishing:"公開処理中・要確認",cancelled:"辞退・掲載終了"};
+const eventTime=s=>{if(typeof s!=="string"||!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(s))return null;const d=new Date(s+"+09:00");return Number.isFinite(+d)&&new Date(+d+32400000).toISOString().slice(0,16)===s?d.toISOString():null;};
+const eventLocal=s=>new Date(Date.parse(s)+32400000).toISOString().slice(0,16);
+const eventOrganizerValid=v=>typeof v==="string"&&v.trim().length>0&&v.length<=150&&!/[\x00-\x1f\x7f]/.test(v);
+const eventExternalReady=e=>e.kind!=="agency"||(eventOrganizerValid(e.organizer)&&e.externalPermission===true);
+const eventOrganizerText=e=>e.organizer?"\n主催："+e.organizer+(e.kind==="agency"?"（外部事務所主催）":""):"";
+const eventExternalNotice=e=>e.kind==="agency"?"\n\n本イベントは外部事務所の主催です。架空事務所 ぽっぽーはメンバーの参加情報をご案内しています。":"";
+
+function eventPayload(f){
+ const title=getText(f,"title",150,true),goal=getText(f,"goal",200),message=getText(f,"message",1000),result=getText(f,"result",300),url=getText(f,"url",500);
+ const start=eventTime(f.get("start")),end=eventTime(f.get("end")),style=f.get("style"),kind=f.get("kind");
+ if([title,goal,message,result,url,start,end].includes(null)||start>=end||!Object.hasOwn(eventStyles,style)||!Object.hasOwn(eventKinds,kind)||result&&Date.parse(end)>Date.now())return null;
+ if(url){try{const u=new URL(url);if(u.protocol!=="https:"||u.username||u.password)return null;}catch{return null;}}
+ const rawOrganizer=f.get("organizer"),organizer=rawOrganizer===null?"":getText(f,"organizer",150);
+ if(organizer===null||(organizer&&!eventOrganizerValid(organizer))||(kind==="agency"&&!eventOrganizerValid(organizer)))return null;
+ const externalPermission=kind==="agency"&&f.get("externalPermission")==="yes";
+ return {title,goal,message,result,url,start,end,style,kind,organizer,externalPermission};
+}
+
+const eventNormalize=v=>String(v||"").normalize("NFKC").trim().toLowerCase().replace(/\s+/gu,"");
+const eventMasterKey=e=>JSON.stringify([eventNormalize(e.title),e.kind,eventNormalize(e.organizer||(e.kind==="app"?"REALITY":"")),e.start,e.end]);
+const eventCommon=e=>({title:e.title,kind:e.kind,organizer:e.organizer||"",start:e.start,end:e.end,url:e.url||""});
+const masterFields=m=>({title:m.title,kind:m.kind,organizer:m.organizer,start:m.starts_at,end:m.ends_at,url:m.url});
+const masterForm=(e={})=>'<form method="post" action="/admin/events/master-create">'+inputField("title","イベント名",150,e.title||"")+'<label>イベント種別<select name="kind">'+Object.entries(eventKinds).map(([k,v])=>'<option value="'+k+'">'+esc(v)+'</option>').join("")+'</select></label>'+'<label>主催者・事務所名（外部事務所は必須）<input name="organizer" maxlength="150" value="'+esc(e.organizer||"")+'"></label>'+'<label>開始日時（JST）<input type="datetime-local" name="start" required></label><label>終了日時（JST）<input type="datetime-local" name="end" required></label><label>イベント公式URL（HTTPS・任意）<input name="url" maxlength="500"></label><label><input type="checkbox" name="confirm" value="yes" required> 共通情報を全メンバーに提示できることを確認した</label><label><input type="checkbox" name="distinctConfirm" value="yes"> 類似候補を確認し、別イベントであると判断した（該当時のみ）</label><button>イベントマスタを登録</button></form>';
+function masterFromForm(f){
+ const p=eventPayload({get:k=>({goal:"",message:"",result:"",style:"normal"}[k]??f.get(k))});return p?eventCommon(p):null;
+}
+const masterLookup=(db,id)=>db.prepare("SELECT * FROM event_masters WHERE id=? AND merged_into IS NULL").bind(id).first();
+// Retain merged names as aliases; catalog contains only active master rows.
+const eventKeyLookup=(db,key)=>db.prepare("SELECT target.* FROM event_masters source JOIN event_masters target ON target.id=COALESCE(source.merged_into,source.id) WHERE source.event_key=? AND target.merged_into IS NULL").bind(key).first();
+const eventSimilarity=(a,b)=>{const x=eventNormalize(a),y=eventNormalize(b);if(!x||!y)return 0;if(x===y)return 1;if(x.includes(y)||y.includes(x))return Math.min(x.length,y.length)/Math.max(x.length,y.length);const grams=v=>new Set(Array.from(v).slice(0,-1).map((c,i)=>c+Array.from(v)[i+1]));const p=grams(x),q=grams(y);return p.size+q.size?2*[...p].filter(g=>q.has(g)).length/(p.size+q.size):0;};
+function similarEventRows(rows,e){return rows.filter(m=>m.kind===e.kind&&eventNormalize(m.organizer||(m.kind==="app"?"REALITY":""))===eventNormalize(e.organizer||(e.kind==="app"?"REALITY":""))&&Date.parse(m.starts_at)<Date.parse(e.end)&&Date.parse(m.ends_at)>Date.parse(e.start)).map(m=>({m,score:eventSimilarity(m.title,e.title)})).filter(x=>x.score>=.6).sort((a,b)=>b.score-a.score).slice(0,5).map(x=>x.m);}
+async function similarEventCandidates(db,e){const rows=(await db.prepare("SELECT * FROM event_masters WHERE merged_into IS NULL AND kind=? AND starts_at<? AND ends_at>? ORDER BY starts_at DESC LIMIT 200").bind(e.kind,e.end,e.start).all()).results;return similarEventRows(rows,e);}
+function eventCandidatePage(admin,rows){const path=admin?"/admin/events":"/events";return page(admin?"adminEvents":"events","",409,(admin?adminBack:memberBack)+'<h2>類似するイベントが登録されています</h2><p>二重登録を防ぐため、登録内容は保存していません。該当するイベントを選択してください。別イベントの場合は運営へ確認してください。</p>'+rows.map(m=>'<p><a href="'+path+'?master='+encodeURIComponent(m.id)+'">'+esc(m.title)+' / '+esc(m.organizer)+' / '+esc(eventLocal(m.starts_at))+'</a></p>').join("")+'<p><a href="'+path+'">イベント管理に戻る</a></p>');}
+async function eventCatalog(db,url,admin){
+ const q=String(url.searchParams.get("q")||"").trim().slice(0,150),normalized=eventNormalize(q);
+ const rows=(await db.prepare("SELECT * FROM event_masters WHERE merged_into IS NULL AND (?='' OR instr(json_extract(event_key,'$[0]'),?)>0 OR instr(json_extract(event_key,'$[2]'),?)>0) ORDER BY (ends_at<=?) ASC,starts_at DESC LIMIT 100").bind(normalized,normalized,normalized,new Date().toISOString()).all()).results;
+ const path=admin?"/admin/events":"/events";
+ return '<h2>登録済みイベントから探す</h2><form method="get" action="'+path+'"><label>イベント名・主催者名<input name="q" maxlength="150" value="'+esc(q)+'"></label><button>検索</button></form>'+rows.map(m=>'<article><h3>'+esc(m.title)+'</h3><p>'+esc(eventKinds[m.kind])+' / '+esc(m.organizer)+'</p><p>'+esc(eventLocal(m.starts_at))+' ～ '+esc(eventLocal(m.ends_at))+' JST</p><a href="'+path+'?master='+encodeURIComponent(m.id)+'">'+(admin?"参加メンバーを追加":"このイベントに参加する")+'</a></article>').join("")+(rows.length?"":"<p>該当するイベントはありません。</p>");
+}
+async function createEventMaster(env,session,f,link){
+ const db=env.DB;if(!productionReady(env)||f.get("confirm")!=="yes")return json({error:"Master registration unavailable"},403);
+ let e,row=null;
+ if(link){const id=f.get("id"),revision=f.get("revision");if(!safeId(id)||!/^\d+$/.test(revision||""))return json({error:"Invalid event"},400);
+ row=await db.prepare("SELECT * FROM participation_events WHERE id=? AND revision=? AND master_id IS NULL AND state IN ('pending','published','returned') AND remove_requested=0").bind(id,Number(revision)).first();
+ if(!row)return json({error:"Event changed or unavailable"},409);
+ const p=JSON.parse(row.payload);if(!eventExternalReady(p))return json({error:"External permission required"},400);e=eventCommon(p);
+ }else e=masterFromForm(f);
+ if(!e)return json({error:"Invalid common event fields"},400);
+ const key=eventMasterKey(e),id=crypto.randomUUID(),actor=session.id;
+ const existingMaster=await eventKeyLookup(db,key);
+ if(!row&&existingMaster)return eventCandidatePage(true,[existingMaster]);
+ if(!row){const similar=await similarEventCandidates(db,e);if(similar.length&&f.get("distinctConfirm")!=="yes")return eventCandidatePage(true,similar);}
+ // Admin confirmation makes only the shared metadata available in the catalog.
+ const args=[id,key,e.title,e.kind,e.organizer,e.start,e.end,e.url,actor];
+ const insert=db.prepare("INSERT INTO event_masters(id,event_key,title,kind,organizer,starts_at,ends_at,url,actor_id) SELECT ?,?,?,?,?,?,?,?,id FROM accounts WHERE id=? AND role='admin' AND status='active'"+(row?" AND EXISTS(SELECT 1 FROM participation_events WHERE id=? AND revision=? AND master_id IS NULL AND state IN ('pending','published','returned') AND remove_requested=0)":"")+" ON CONFLICT(event_key) DO NOTHING").bind(...args,...(row?[row.id,row.revision]:[]));
+ if(row){
+ if(existingMaster&&existingMaster.event_key!==key)return eventCandidatePage(true,[existingMaster]);
+ const attach=db.prepare("UPDATE participation_events SET master_id=(SELECT id FROM event_masters WHERE event_key=? AND merged_into IS NULL),payload=json_set(payload,'$.eventKey',?),revision=revision+1,actor_id=?,updated_at=CURRENT_TIMESTAMP WHERE id=? AND revision=? AND master_id IS NULL AND state IN ('pending','published','returned') AND remove_requested=0 AND EXISTS(SELECT 1 FROM accounts WHERE id=? AND role='admin' AND status='active') AND EXISTS(SELECT 1 FROM event_masters WHERE event_key=? AND merged_into IS NULL) RETURNING 1 AS affected").bind(key,key,actor,row.id,row.revision,actor,key);
+ try{const results=await db.batch([insert,attach]);if(!oneAffected(results[1]))return json({error:"Event changed or duplicate participant; review before retry"},409);}catch{return json({error:"Duplicate participant or master registration conflict"},409);}
+ }else{const created=await insert.run();if(created.meta?.changes!==1)return json({error:"Event master already exists or administrator inactive"},409);}
+ return redirect("/admin/events");
+}
+
+
+const bulkIds=f=>{const ids=f.getAll("accountIds");return ids.length>=1&&ids.length<=30&&ids.every(safeId)&&new Set(ids).size===ids.length?ids:null;};
+function bulkEventForm(master,accounts){
+ return '<details><summary>参加メンバーを一括追加（最大30名）</summary><form method="post" action="/admin/events/bulk-add">'+hInput("masterId",master.id)+hInput("masterRevision",master.revision)+accounts.map(a=>'<label><input type="checkbox" name="accountIds" value="'+esc(a.id)+'"> '+esc(a.name)+'</label>').join("")+'<label>参加スタイル<select name="style">'+Object.entries(eventStyles).map(([k,v])=>'<option value="'+k+'">'+esc(v)+'</option>').join("")+'</select></label><label>公開設定<select name="visibility"><option value="private">運営のみ</option><option value="public">公式HP掲載を申請</option></select></label><label><input type="checkbox" name="adminConfirm" value="yes" required> 選択した全員の参加意思と掲載許諾を確認した</label><label><input type="checkbox" name="externalPermission" value="yes"> 外部事務所イベントの公開許諾を全員分確認した</label><button>一括登録</button></form><p>個別の目標・画像・結果は登録後に編集してください。1件でも競合した場合は全件中止します。</p></details>';
+}
+async function bulkEventAdd(env,session,f){
+ if(!productionReady(env)||f.get("adminConfirm")!=="yes")return json({error:"Bulk registration unavailable"},403);
+ const db=env.DB,ids=bulkIds(f),masterId=f.get("masterId"),revision=f.get("masterRevision"),visibility=f.get("visibility"),style=f.get("style");
+ if(!ids||!safeId(masterId)||!/^\d+$/.test(revision||"")||!Object.hasOwn(eventStyles,style)||!["private","public"].includes(visibility))return json({error:"Invalid batch"},400);
+ const master=await masterLookup(db,masterId);if(!master||master.revision!==Number(revision))return json({error:"Master changed"},409);
+ const e={...masterFields(master),style,goal:"",message:"",result:"",externalPermission:master.kind==="agency"&&f.get("externalPermission")==="yes",eventKey:master.event_key};
+ if(visibility==="public"&&!eventExternalReady(e))return json({error:"External permission required"},400);
+ const registry=new Set((await publishedMembers(env)).map(m=>m.id));
+ const selected=(await db.prepare("SELECT id,member_id FROM accounts WHERE role='member' AND status='active' AND id IN (SELECT value FROM json_each(?))").bind(JSON.stringify(ids)).all()).results;
+ if(selected.length!==ids.length||selected.some(a=>!registry.has(a.member_id))||new Set(selected.map(a=>a.member_id)).size!==ids.length)return json({error:"Member unavailable"},409);
+ const existing=(await db.prepare("SELECT member_id,json_remove(payload,'$.imageData') AS payload FROM participation_events WHERE state<>'cancelled' AND member_id IN (SELECT value FROM json_each(?))").bind(JSON.stringify(selected.map(a=>a.member_id))).all()).results;
+ if(existing.some(r=>eventMasterKey(JSON.parse(r.payload))===e.eventKey))return json({error:"Existing participant; batch cancelled"},409);
+ const batch=selected.map(a=>({id:crypto.randomUUID(),accountId:a.id,memberId:a.member_id}));
+ // A single SQL statement plus aborting guards prevents partial batches, even if accounts change.
+ const q=db.prepare("INSERT INTO participation_events(id,account_id,member_id,payload,state,actor_id,master_id) SELECT json_extract(x.value,'$.id'),json_extract(x.value,'$.accountId'),json_extract(x.value,'$.memberId'),?,?,?,? FROM json_each(?) x WHERE EXISTS(SELECT 1 FROM accounts WHERE id=? AND role='admin' AND status='active') AND EXISTS(SELECT 1 FROM event_masters WHERE id=? AND revision=? AND merged_into IS NULL) RETURNING id").bind(JSON.stringify(e),visibility==="public"?"pending":"private",session.id,masterId,JSON.stringify(batch),session.id,masterId,Number(revision));
+ try{const result=await q.all();if(!result.success||result.results.length!==batch.length)return json({error:"Batch stopped"},409);}catch{return json({error:"Duplicate or invalid participant; entire batch cancelled"},409);}
+ return redirect("/admin/events?master="+masterId);
+}
+
+
+const masterRecoveryDecision=(j,comparison,head,parent)=>{if(j.state==="prepared"&&!j.commit_sha)return "cancel-prepared";if(j.state!=="ready"||!shaValid(j.commit_sha)||!shaValid(head)||!shaValid(parent))return "stop";if(comparison.behind_by===0&&["ahead","identical"].includes(comparison.status)&&comparison.merge_base_commit?.sha===j.commit_sha)return "finish";if(head===parent&&comparison.status==="behind"&&comparison.merge_base_commit?.sha===parent)return "retry";if(comparison.status==="diverged"&&comparison.behind_by>0&&comparison.ahead_by>0)return "cancel-diverged";return "stop";};
+
+async function recoveryGitRead(env,path){
+ if(!reconciliationReady(env)||!/^\/(?:git\/ref\/heads\/main|git\/commits\/[a-f0-9]{40}|compare\/[a-f0-9]{40}\.\.\.[a-f0-9]{40})$/.test(path))throw Error("Recovery read unavailable");
+ return gitFetchJson("event-recovery-read",gitRoot+path,{method:"GET",redirect:"manual",headers:githubHeaders(env)});
+}
+async function recoveryGitHead(env){
+ const ref=await recoveryGitRead(env,"/git/ref/heads/main");
+ if(!shaValid(ref?.object?.sha))throw Error("Invalid recovery head");
+ const c=await recoveryGitRead(env,"/git/commits/"+ref.object.sha);
+ if(c.sha!==ref.object.sha||!shaValid(c.tree?.sha))throw Error("Invalid recovery commit");
+ return {sha:c.sha,tree:c.tree.sha};
+}
+async function fenceMasterCandidate(env,id,head){
+ if(!reconciliationReady(env)||!safeId(id)||!shaValid(head.sha)||!shaValid(head.tree))throw Error("Recovery fence unavailable");
+ const latest=await recoveryGitHead(env);
+ if(latest.sha!==head.sha||latest.tree!==head.tree)throw Error("Recovery head changed");
+ const post=(path,method,body)=>gitFetchJson("event-recovery-fence",gitRoot+path,{method,redirect:"manual",headers:{...githubHeaders(env),"Content-Type":"application/json"},body:JSON.stringify(body)});
+ const fence=await post("/git/commits","POST",{message:"Fence interrupted event master job "+id,tree:head.tree,parents:[head.sha]});
+ if(!shaValid(fence.sha))throw Error("Invalid recovery fence");
+ const verified=await recoveryGitRead(env,"/git/commits/"+fence.sha);
+ if(verified.sha!==fence.sha||verified.tree?.sha!==head.tree||verified.parents?.length!==1||verified.parents[0].sha!==head.sha)throw Error("Fence tree or parent mismatch");
+ try{await post("/git/refs/heads/main","PATCH",{sha:fence.sha,force:false});}catch{/* A lost response requires comparison of the actual head. */}
+ return await recoveryGitHead(env);
+}
+
+async function recoverMasterJob(env,session,f){
+ const db=env.DB,id=f.get("jobId");
+ if(!reconciliationReady(env)||f.get("confirm")!=="yes"||!safeId(id))return json({error:"Recovery mode and explicit confirmation required"},403);
+ const j=await db.prepare("SELECT * FROM event_master_jobs WHERE id=? AND state IN ('prepared','ready') AND created_at<=datetime('now','-15 minutes')").bind(id).first();
+ if(!j)return json({error:"Job unavailable or not stale"},409);
+ let decision="stop";
+ if(j.state==="prepared"&&!j.commit_sha)decision="cancel-prepared";
+ else if(shaValid(j.commit_sha)){
+ let head=await recoveryGitHead(env);const candidate=await recoveryGitRead(env,"/git/commits/"+j.commit_sha);
+ if(candidate.sha!==j.commit_sha||candidate.parents?.length!==1||!shaValid(candidate.parents[0].sha))return json({error:"Cannot verify candidate"},409);
+ const parent=candidate.parents[0].sha;let comparison=await recoveryGitRead(env,"/compare/"+j.commit_sha+"..."+head.sha);
+ decision=masterRecoveryDecision(j,comparison,head.sha,parent);
+ if(decision==="retry"){
+ // A same-tree sibling commit fences off the original candidate without changing public files.
+ // Only explicit maintenance/recovery mode, after the stale-job interval, may do this.
+ head=await fenceMasterCandidate(env,id,head);comparison=await recoveryGitRead(env,"/compare/"+j.commit_sha+"..."+head.sha);
+ decision=masterRecoveryDecision(j,comparison,head.sha,parent);
+ }
+ if(decision==="cancel-diverged"){
+ const ancestry=await recoveryGitRead(env,"/compare/"+parent+"..."+head.sha);
+ if(ancestry.behind_by!==0||!["ahead","identical"].includes(ancestry.status)||ancestry.merge_base_commit?.sha!==parent)decision="stop";
+ }
+ if(decision==="finish"){await finishMasterJob(db,id,j.commit_sha);return redirect("/admin/events");}
+ if(decision==="retry")return json({error:"Recovery fence unconfirmed; keep locked"},409);
+ if(decision==="cancel-diverged"&&(await recoveryGitHead(env)).sha!==head.sha)return json({error:"Head changed during recovery"},409);
+ }
+ if(!["cancel-prepared","cancel-diverged"].includes(decision))return json({error:"Cannot prove safe cancellation; keep locked"},409);
+ const changed=await db.prepare("UPDATE event_master_jobs SET state='cancelled' WHERE id=? AND state=? AND commit_sha IS ? AND EXISTS(SELECT 1 FROM accounts WHERE id=? AND role='admin' AND status='active') RETURNING 1 AS affected").bind(id,j.state,j.commit_sha,session.id).all();
+ return oneAffected(changed)?redirect("/admin/events"):json({error:"Job changed"},409);
+}
+
+const masterJobCommon=j=>JSON.parse(j.proposal);
+const masterJobStatus=j=>'<article><p>共通情報公開ジョブ：'+esc(j.id)+' / '+esc(j.state)+'</p>'+(j.commit_sha?'<p>Git commit：'+esc(j.commit_sha)+'</p><form method="post" action="/admin/events/master-reconcile">'+hInput("jobId",j.id)+'<button>公開結果を照合して確定</button></form>':"")+'<form method="post" action="/admin/events/master-recover">'+hInput("jobId",j.id)+'<label><input type="checkbox" name="confirm" value="yes" required> 復旧モードで中断ジョブを照合し、安全に取り消せる場合のみ解除する</label><button>中断ジョブの復旧</button></form></article>';
+function correctedPublicData(events,news,talents,participants,master,common,targetId,imageOnly=false){
+ const ids=new Set(participants.map(r=>r.id));
+ const sourceKey=master.event_key;
+ const orphans=events.filter(x=>x.published===true&&!ids.has(x.id)&&(x.masterId===master.id||eventMasterKey(x)===sourceKey));
+ if(orphans.length)throw Error("Unlinked public participants");
+ const replacements=new Map(),newsReplacements=new Map();
+ for(const r of participants){
+ const old=events.filter(x=>x.id===r.id);
+ if(old.length!==1||old[0].published!==true||old[0].memberId!==r.member_id||eventMasterKey(old[0])!==sourceKey)throw Error("Public participation mismatch");
+ const e={...old[0],...(imageOnly?{}:common),masterId:targetId||master.id};
+ if(events.some(x=>x.published===true&&!ids.has(x.id)&&x.memberId===r.member_id&&eventMasterKey(x)===eventMasterKey(common)))throw Error("Overlapping public participant");
+ if(e.result&&Date.parse(e.end)>Date.now())throw Error("Result date conflict");
+ const member=talents.find(x=>x.id===r.member_id&&x.published===true);
+ if(!member)throw Error("Member not public");
+ replacements.set(r.id,e);
+ if(imageOnly)continue;
+ const nId="event-"+r.id,resultId="event-result-"+r.id;
+ const prior=news.filter(n=>n.id===nId),result=news.filter(n=>n.id===resultId);
+ if(prior.length>1||result.length>1)throw Error("Duplicate linked news");
+ if(e.style==="serious"){
+ if(prior.length!==1||prior[0].published!==true||e.newsId!==nId)throw Error("Missing participation news");
+ const period=eventLocal(e.start).replace("T"," ")+" ～ "+eventLocal(e.end).replace("T"," ")+" JST";
+ const body="架空事務所 ぽっぽーのメンバーである"+member.name+"が「"+e.title+"」に参加します。\n\n開催期間："+period+eventOrganizerText(e)+(e.goal?"\n目標："+e.goal:"")+(e.message?"\n\n本人からのメッセージ\n"+e.message:"")+eventExternalNotice(e)+"\n\n皆さまの温かい応援をよろしくお願いいたします。";
+ newsReplacements.set(nId,{...prior[0],summary:e.title,body});
+ if(e.result){
+ if(result.length!==1||result[0].published!==true||e.resultNewsId!==resultId)throw Error("Missing result news");
+ newsReplacements.set(resultId,{...result[0],summary:e.title+" / "+e.result,body:member.name+"が参加した「"+e.title+"」の結果をお知らせします。"+eventOrganizerText(e)+"\n\n結果："+e.result+eventExternalNotice(e)+"\n\n応援いただいた皆さま、ありがとうございました。"});
+ }else if(result.length||e.resultNewsId)throw Error("Unexpected result news");
+ }else if(prior.length||result.length||e.newsId||e.resultNewsId)throw Error("Unexpected linked news");
+ }
+ return {events:events.map(x=>replacements.get(x.id)||x),news:news.map(x=>newsReplacements.get(x.id)||x)};
+}
+async function finishMasterJob(db,id,sha){
+ const result=await db.prepare("UPDATE event_master_jobs SET state='applying' WHERE id=? AND state='ready' AND commit_sha=? RETURNING 1 AS affected").bind(id,sha).all();
+ if(!oneAffected(result))throw Error("Master job not confirmed");
+}
+async function reconcileMasterJob(env,session,f){
+ const id=f.get("jobId"),db=env.DB;
+ if(!safeId(id)||(!publicationReady(env)&&!reconciliationReady(env)))return json({error:"Reconciliation unavailable"},403);
+ const j=await db.prepare("SELECT * FROM event_master_jobs WHERE id=? AND state='ready'").bind(id).first();
+ if(!j||!shaValid(j.commit_sha))return json({error:"No reconcilable job"},409);
+ const c=await gitCall(env,"/compare/"+j.commit_sha+"...main");
+ if(c.behind_by!==0||!["ahead","identical"].includes(c.status)||c.merge_base_commit?.sha!==j.commit_sha)return json({error:"Commit unconfirmed; keep locked"},409);
+ await finishMasterJob(db,id,j.commit_sha);return redirect("/admin/events");
+}
+async function publishMasterCorrection(env,session,f,master,path,imageChange=null){
+ const db=env.DB,merge=path.endsWith("master-merge"),targetId=merge?f.get("targetId"):null;
+ if(!publicationReady(env)||f.get(imageChange?"confirm":"publicConfirm")!=="yes")return json({error:"Public correction requires explicit confirmation and publication enabled"},403);
+ const target=merge&&safeId(targetId)&&targetId!==master.id?await masterLookup(db,targetId):null;
+ if(merge&&!target)return json({error:"Invalid merge target"},400);
+ const e=merge?masterFields(target):imageChange?masterFields(master):masterFromForm(f);
+ if(!e)return json({error:"Invalid common event fields"},400);
+ const common=eventCommon(e),key=eventMasterKey(common),jobId=crypto.randomUUID();
+ const otherRows=(await db.prepare("SELECT a.member_id,json_remove(b.payload,'$.imageData') AS payload FROM participation_events a JOIN participation_events b ON a.member_id=b.member_id AND a.id<>b.id WHERE a.master_id=? AND b.state<>'cancelled' AND (b.master_id IS NULL OR b.master_id<>?)").bind(master.id,master.id).all()).results;
+ if(otherRows.some(r=>eventMasterKey(JSON.parse(r.payload))===key))return json({error:"Overlapping participant; review legacy registrations"},409);
+ // The insert trigger validates and locks the source and target before any external write.
+ try{await db.prepare("INSERT INTO event_master_jobs(id,master_id,master_revision,target_id,target_revision,proposal,event_key,actor_id) VALUES(?,?,?,?,?,?,?,?)").bind(jobId,master.id,master.revision,target?.id||null,target?.revision||null,JSON.stringify(imageChange?{...common,imageChange}:common),key,session.id).run();}catch{return json({error:"Master busy, overlapping participants, or unsupported publication history"},409);}
+ let attempted=false;
+ try{
+ const rows=(await db.prepare("SELECT id,member_id FROM participation_events WHERE master_id=? AND state='published' AND was_public=1").bind(master.id).all()).results;
+ if(!rows.length)throw Error("No published participant");
+ const head=await gitHead(env),[events,news,talents]=await Promise.all(["events","news","talents"].map(k=>githubDataset(env,k,head.sha)));
+ const updated=correctedPublicData(events.data,news.data,talents.data,rows,master,common,target?.id,!!imageChange);
+ const commonImage=await stageMasterImage(env,target?.id||master.id,imageChange);
+ const changedIds=new Set(rows.map(r=>r.id));
+ for(const item of updated.events)if(changedIds.has(item.id)){delete item.masterImage;if(commonImage)item.masterImage=commonImage.path;}
+ const imageEntries=masterImageTreeChanges(events.data,updated.events,changedIds,master.id,commonImage);
+ const blobs=await Promise.all([updated.events,updated.news].map(v=>gitBlob(env,encodeGitHubJson(v))));
+ const tree=await gitCall(env,"/git/trees","POST",{base_tree:head.tree,tree:[...["events","news"].map((k,i)=>({path:"data/"+k+".json",mode:"100644",type:"blob",sha:blobs[i]})),...imageEntries]});
+ if(!shaValid(tree.sha))throw Error("Invalid tree");
+ const commit=await gitCall(env,"/git/commits","POST",{message:"Correct approved shared event and linked news",tree:tree.sha,parents:[head.sha]});
+ if(!shaValid(commit.sha))throw Error("Invalid commit");
+ const saved=await db.prepare("UPDATE event_master_jobs SET state='ready',commit_sha=? WHERE id=? AND state='prepared' RETURNING 1 AS affected").bind(commit.sha,jobId).all();
+ if(!oneAffected(saved)||(await gitHead(env)).sha!==head.sha)throw Error("Publication changed");
+ attempted=true;
+ const result=await gitCall(env,"/git/refs/heads/main","PATCH",{sha:commit.sha,force:false});
+ if(result.object?.sha!==commit.sha)throw Error("Unconfirmed ref");
+ await finishMasterJob(db,jobId,commit.sha);return redirect("/admin/events");
+ }catch{
+ if(!attempted)await db.prepare("UPDATE event_master_jobs SET state='cancelled' WHERE id=? AND state IN ('prepared','ready')").bind(jobId).run();
+ return json({error:attempted?"Master publication unconfirmed; reconcile before retry":"Master correction stopped before branch update"},409);
+ }
+}
+
+
+const masterImagePath=(id,mime)=>{const ext={"image/png":"png","image/jpeg":"jpg","image/webp":"webp"}[mime];return safeId(id)&&ext?"assets/images/event-masters/"+id+"."+ext:"";};
+const masterImageRow=(db,id)=>db.prepare("SELECT mime,data FROM event_master_images WHERE master_id=? AND removed=0").bind(id).first();
+const masterImageRevision=(db,id)=>db.prepare("SELECT revision,removed FROM event_master_images WHERE master_id=?").bind(id).first();
+function masterImageTreeChanges(before,after,changedIds,masterId,next){
+ const entries=next?[next]:[],remaining=new Set(after.flatMap(x=>[x.masterImage,x.image]).filter(Boolean));
+ const paths=new Set(before.filter(x=>changedIds.has(x.id)).map(x=>x.masterImage).filter(p=>["image/png","image/jpeg","image/webp"].some(m=>p===masterImagePath(masterId,m))));
+ for(const path of paths)if(!remaining.has(path))entries.push({path,mode:"100644",type:"blob",sha:null});
+ return entries;
+}
+function masterImageForm(master,imageInfo){const hasImage=imageInfo&&imageInfo.removed===0;return '<details><summary>共通イベント告知画像</summary>'+(hasImage?'<p><img width="320" alt="共通告知画像" src="/admin/events/master-image?id='+esc(master.id)+'"></p>':"<p>共通画像は未登録です。</p>")+'<form method="post" enctype="multipart/form-data" action="/admin/events/master-image-save">'+hInput("masterId",master.id)+hInput("masterRevision",master.revision)+hInput("imageRevision",imageInfo?.revision||0)+'<label>共通告知画像（PNG・JPEG・WebP、512KiB以下）<input type="file" name="image" accept="image/png,image/jpeg,image/webp"></label><label><input type="checkbox" name="removeImage" value="yes"> 共通画像を削除する</label><label><input type="checkbox" name="confirm" value="yes" required> 主催者等の掲載許諾を確認した</label><button>画像を保存</button></form><p>公開前は承認時に掲載します。公開後は公開ジョブで参加情報と画像を同時更新します。現在の公開画像は置換・削除されますが、過去のGit履歴には残ります。</p></details>';}
+async function saveMasterImage(env,session,f){
+ const db=env.DB,id=f.get("masterId"),revision=f.get("masterRevision"),imageRevision=f.get("imageRevision");
+ if(!productionReady(env)||f.get("confirm")!=="yes"||!safeId(id)||!/^\d+$/.test(revision||"")||!/^\d+$/.test(imageRevision||""))return json({error:"Master image unavailable"},403);
+ const master=await masterLookup(db,id),info=await masterImageRevision(db,id);
+ if(!master||master.revision!==Number(revision)||(info?.revision||0)!==Number(imageRevision))return json({error:"Master image changed"},409);
+ const file=f.get("image"),remove=f.get("removeImage")==="yes";if(file&&typeof file.arrayBuffer!=="function")return json({error:"Invalid image"},400);
+ if(remove&&file?.size||!remove&&(!file?.size||file.size>524288))return json({error:"Invalid image or size"},400);
+ let mime="",data="";
+ if(!remove){const bytes=new Uint8Array(await file.arrayBuffer());mime=imageMime(bytes);if(!mime||mime!==file.type)return json({error:"Unsupported image"},400);data=bytesBase64(bytes);}
+ const published=await db.prepare("SELECT 1 FROM participation_events WHERE master_id=? AND was_public=1 LIMIT 1").bind(id).first();
+ if(published)return await publishMasterCorrection(env,session,f,master,"/admin/events/master-image-save",{mime,data,removed:Number(remove),revision:Number(imageRevision)});
+ try{const result=await db.prepare("INSERT INTO event_master_images(master_id,mime,data,removed,actor_id,master_revision) SELECT ?,?,?,?,?,? FROM event_masters WHERE id=? AND revision=? AND merged_into IS NULL AND COALESCE((SELECT revision FROM event_master_images WHERE master_id=?),0)=? ON CONFLICT(master_id) DO UPDATE SET mime=excluded.mime,data=excluded.data,removed=excluded.removed,actor_id=excluded.actor_id,master_revision=excluded.master_revision,revision=event_master_images.revision+1 RETURNING 1 AS affected").bind(id,mime,data,Number(remove),session.id,Number(revision),id,Number(revision),id,Number(imageRevision)).all();if(!oneAffected(result))return json({error:"Master changed"},409);}catch{return json({error:"Published or busy master; image change blocked"},409);}
+ return redirect("/admin/events?master="+id);
+}
+async function previewMasterImage(db,url){
+ const id=url.searchParams.get("id");if(!safeId(id)||!await masterLookup(db,id))return json({error:"Not found"},404);
+ const row=await masterImageRow(db,id);if(!row)return json({error:"Not found"},404);
+ const bytes=Uint8Array.from(atob(row.data),c=>c.charCodeAt(0));if(imageMime(bytes)!==row.mime)return json({error:"Not found"},404);
+ return new Response(bytes,{headers:{"Content-Type":row.mime,"Cache-Control":"private, no-store","X-Content-Type-Options":"nosniff","Content-Security-Policy":"default-src 'none'","Cross-Origin-Resource-Policy":"same-origin"}});
+}
+async function stageMasterImage(env,id,change=null){
+ const row=change||await masterImageRow(env.DB,id);if(!row||row.removed===1)return null;
+ const path=masterImagePath(id,row.mime),bytes=Uint8Array.from(atob(row.data),c=>c.charCodeAt(0));
+ if(!path||imageMime(bytes)!==row.mime)throw Error("Invalid master image");
+ return {path,mode:"100644",type:"blob",sha:await gitBlob(env,row.data)};
+}
+
+function masterManagementForm(m,masters){
+ const f=masterFields(m),field=(k,label,v,max)=>'<label>'+esc(label)+'<input name="'+k+'" maxlength="'+max+'" value="'+esc(v)+'"></label>';
+ const hidden=hInput("masterId",m.id)+hInput("masterRevision",m.revision),confirm='<label><input type="checkbox" name="confirm" value="yes" required> 共通情報の変更内容を確認した</label><label><input type="checkbox" name="publicConfirm" value="yes"> 公開済みの場合、全員の参加意思・掲載許諾・関連NEWSの変更を確認した</label>';
+ return '<details><summary>イベントマスタの編集・統合</summary><p>未公開の参加情報は一括更新、公開済みの参加情報は関連NEWSと同時に更新します。公開処理中・辞退履歴・公開済みの再審査中は停止します。公開済みの変更は全員の掲載許諾を運営が再確認してください。</p><form method="post" action="/admin/events/master-edit">'+hidden+inputField("title","イベント名",150,f.title)+'<label>種別<select name="kind">'+Object.entries(eventKinds).map(([k,v])=>'<option value="'+k+'"'+(f.kind===k?" selected":"")+'>'+esc(v)+'</option>').join("")+'</select></label>'+field("organizer","主催者",f.organizer,150)+'<label>開始日時（JST）<input type="datetime-local" name="start" value="'+esc(eventLocal(f.start))+'" required></label><label>終了日時（JST）<input type="datetime-local" name="end" value="'+esc(eventLocal(f.end))+'" required></label>'+field("url","公式URL",f.url,500)+confirm+'<button>共通情報を変更</button></form><form method="post" action="/admin/events/master-merge">'+hidden+'<label>統合先<select name="targetId" required><option value="">選択してください</option>'+masters.filter(x=>x.id!==m.id).map(x=>'<option value="'+esc(x.id)+'">'+esc(x.title+" / "+x.organizer+" / "+eventLocal(x.starts_at))+'</option>').join("")+'</select></label>'+confirm+'<button>イベントを統合</button></form></details>';
+}
+async function mutateEventMaster(env,session,f,path){
+ const db=env.DB,id=f.get("masterId"),rev=f.get("masterRevision");
+ if(!productionReady(env)||f.get("confirm")!=="yes"||!safeId(id)||!/^\d+$/.test(rev||""))return json({error:"Master mutation unavailable"},403);
+ const master=await masterLookup(db,id);if(!master||master.revision!==Number(rev))return json({error:"Master changed"},409);
+ const published=await db.prepare("SELECT 1 FROM participation_events WHERE master_id=? AND was_public=1 LIMIT 1").bind(id).first();
+ if(published)return await publishMasterCorrection(env,session,f,master,path);
+ const guard=" WHERE id=? AND revision=? AND merged_into IS NULL AND NOT EXISTS(SELECT 1 FROM participation_events WHERE master_id=event_masters.id AND (state NOT IN ('private','pending','returned') OR was_public<>0 OR commit_sha IS NOT NULL OR remove_requested<>0)) AND EXISTS(SELECT 1 FROM accounts WHERE id=? AND role='admin' AND status='active') RETURNING 1 AS affected";
+ let q;
+ if(path.endsWith("master-edit")){const e=masterFromForm(f);if(!e)return json({error:"Invalid master fields"},400);q=db.prepare("UPDATE event_masters SET title=?,kind=?,organizer=?,starts_at=?,ends_at=?,url=?,event_key=?,actor_id=?,revision=revision+1"+guard).bind(e.title,e.kind,e.organizer,e.start,e.end,e.url,eventMasterKey(e),session.id,id,Number(rev),session.id);}
+ else{const target=f.get("targetId");if(!safeId(target)||target===id||!await masterLookup(db,target))return json({error:"Invalid merge target"},400);q=db.prepare("UPDATE event_masters SET merged_into=?,actor_id=?,revision=revision+1"+guard).bind(target,session.id,id,Number(rev),session.id);}
+ try{if(!oneAffected(await q.all()))return json({error:"Master has publication history, changed, or unavailable"},409);}catch{return json({error:"Master conflict or overlapping participant; no changes applied"},409);}
+ return redirect("/admin/events");
+}
+
+function eventForm(row,affiliation="",master=null,adminAccounts=null){
+ const e={...(row?JSON.parse(row.payload):{}),...(master?masterFields(master):{})},opts=(name,map)=>'<label>'+esc(name==="style"?"参加スタイル":"イベント種別")+'<select name="'+name+'">'+Object.entries(map).map(([k,v])=>'<option value="'+k+'"'+(e[name]===k?' selected':'')+'>'+esc(v)+'</option>').join("")+'</select></label>';
+ const field=(name,label,max)=>'<label>'+esc(label)+'<input name="'+name+'" maxlength="'+max+'" value="'+esc(e[name]||"")+'"></label>';
+ const common=master?'<p><strong>'+esc(master.title)+'</strong> / '+esc(eventKinds[master.kind])+' / '+esc(master.organizer)+'</p><p>'+esc(eventLocal(master.starts_at))+' ～ '+esc(eventLocal(master.ends_at))+' JST</p>'+hInput("masterId",master.id)+hInput("masterRevision",master.revision||1):inputField("title","イベント名",150,e.title||"")+opts("kind",eventKinds)+field("organizer","イベント主催者・事務所名（外部事務所イベントは必須）",150);
+ const accountSelect=adminAccounts?(row?hInput("accountId",row.account_id):'<label>参加メンバー<select name="accountId" required><option value="">選択してください</option>'+adminAccounts.map(a=>'<option value="'+esc(a.id)+'">'+esc(a.name)+'</option>').join("")+'</select></label>')+'<label><input type="checkbox" name="adminConfirm" value="yes" required> 本人の参加意思と掲載許諾を確認した</label>':"";
+ return '<form method="post" action="'+(adminAccounts?(row?"/admin/events/edit":"/admin/events/add"):"/events/save")+'" enctype="multipart/form-data">'+(row?hInput("id",row.id)+hInput("revision",row.revision):"")+accountSelect+common+(affiliation?'<p>プロフィールの所属事務所：'+esc(affiliation)+'（主催者と一致する場合のみ入力してください）</p>':"")+'<p>外部所属事務所のイベントも登録できます。主催者名は正式名称を入力してください。</p><label><input type="checkbox" name="externalPermission" value="yes"'+(e.externalPermission===true?" checked":"")+'> 外部事務所イベントの公開情報・告知画像は、所属先・主催者の規定に従い掲載可能であることを確認しました（公式HPへの掲載申請時は必須）</label>'+opts("style",eventStyles)+(master?"":["start","end"].map(k=>'<label>'+(k==="start"?"開始日時":"終了日時")+'（日本時間）<input type="datetime-local" name="'+k+'" value="'+(e[k]?esc(eventLocal(e[k])):"")+'" required></label>').join(""))+field("goal","目標",200)+(master?"":field("url","イベント詳細URL（HTTPS）",500))+textField("message","意気込み",1000,e.message||"")+field("result","結果（終了後のみ）",300)+'<label>告知画像（任意、PNG・JPEG・WebP、512KiB以下）<input type="file" name="image" accept="image/png,image/jpeg,image/webp"></label>'+(e.imageMime?'<label><input type="checkbox" name="removeImage" value="yes">登録画像を削除する</label>':"")+'<p>掲載許諾を得た画像のみ登録してください。画像は承認まで非公開です。</p>'+'<label>公開設定<select name="visibility"><option value="public"'+(row?.state!=="private"?' selected':'')+'>公式HP掲載を申請</option><option value="private"'+(row?.state==="private"?' selected':'')+'>運営のみ</option></select></label><p>公開申請には運営承認が必要です。公開済みイベントの編集は、承認まで以前の内容が表示されます。</p><button>登録・保存</button></form>';
+}
+function eventSummary(row,admin){
+ const e=JSON.parse(row.payload);
+ return '<h3>'+esc(e.title)+'</h3><p>'+esc(eventStyles[e.style])+' / '+esc(eventKinds[e.kind])+' / '+esc(eventStates[row.state])+'</p>'+(e.organizer?'<p>主催：'+esc(e.organizer)+'</p>':"")+(e.kind==="agency"?'<p>外部事務所イベント掲載確認：'+(e.externalPermission===true?"確認済み":"未確認")+'</p>':"")+'<p>'+esc(eventLocal(e.start))+' ～ '+esc(eventLocal(e.end))+' JST</p><p>目標：'+esc(e.goal)+'</p><p>'+esc(e.message)+'</p>'+(e.url?'<p>URL：'+esc(e.url)+'</p>':"")+(e.result?'<p>結果：'+esc(e.result)+'</p>':"")+(row.note?'<p>運営コメント：'+esc(row.note)+'</p>':"")+(e.imageMime?'<p><img alt="登録された告知画像" width="320" src="'+(admin?'/admin':'')+'/events/image?id='+esc(row.id)+'&amp;revision='+esc(row.revision)+'"></p>':"");
+}
+async function eventImage(db,session,admin,url){
+ const id=url.searchParams.get("id"),revision=url.searchParams.get("revision");
+ if(!safeId(id)||!/^\d+$/.test(revision||""))return json({error:"Not found"},404);
+ const stmt=db.prepare("SELECT payload FROM participation_events WHERE id=? AND revision=?"+(admin?"":" AND account_id=?"));
+ const row=await (admin?stmt.bind(id,Number(revision)):stmt.bind(id,Number(revision),session.id)).first();
+ if(!row)return json({error:"Not found"},404);
+ const e=JSON.parse(row.payload);
+ if(!e.imageData||!["image/png","image/jpeg","image/webp"].includes(e.imageMime))return json({error:"Not found"},404);
+ const bytes=Uint8Array.from(atob(e.imageData),c=>c.charCodeAt(0));
+ if(imageMime(bytes)!==e.imageMime)return json({error:"Not found"},404);
+ return new Response(bytes,{headers:{"Content-Type":e.imageMime,"Cache-Control":"private, no-store","X-Content-Type-Options":"nosniff","Content-Security-Policy":"default-src 'none'","Cross-Origin-Resource-Policy":"same-origin"}});
+}
+async function eventsPage(env,session,admin,url){
+ const db=env.DB;
+ let affiliation="";
+ if(!admin){try{const member=(await publishedMembers(env)).find(m=>m.id===session.member_id);if(typeof member?.affiliationAgency==="string")affiliation=member.affiliationAgency;}catch{}}
+ const counts=admin?(await db.prepare("SELECT state,COUNT(*) AS total FROM participation_events GROUP BY state").all()).results:[];
+ const masterJobs=admin?(await db.prepare("SELECT id,state,commit_sha FROM event_master_jobs WHERE state IN ('prepared','ready','applying') ORDER BY created_at DESC LIMIT 100").all()).results.map(masterJobStatus).join(""):"";
+ const catalog=await eventCatalog(db,url,admin),selectedId=url.searchParams.get("master"),selected=safeId(selectedId)?await masterLookup(db,selectedId):null;
+ let adminAccounts=null;
+ if(admin&&selected){const accounts=(await db.prepare("SELECT id,member_id FROM accounts WHERE role='member' AND status='active' ORDER BY member_id").all()).results;const registry=new Map((await publishedMembers(env)).map(m=>[m.id,m.name]));adminAccounts=accounts.filter(a=>registry.has(a.member_id)).map(a=>({id:a.id,name:registry.get(a.member_id)}));}
+ const allMasters=new Map((await db.prepare("SELECT * FROM event_masters WHERE merged_into IS NULL").all()).results.map(m=>[m.id,m]));
+ const hasMasterImage=admin&&selected?await masterImageRevision(db,selected.id):null;
+ const rows=(await (admin?db.prepare("SELECT id,account_id,member_id,master_id,json_remove(payload,'$.imageData') AS payload,state,note,revision,was_public,remove_requested,commit_sha FROM participation_events ORDER BY (state='pending') DESC,updated_at DESC LIMIT 200"):db.prepare("SELECT id,account_id,member_id,master_id,json_remove(payload,'$.imageData') AS payload,state,note,revision,was_public,remove_requested,commit_sha FROM participation_events WHERE account_id=? ORDER BY updated_at DESC LIMIT 100").bind(session.id)).all()).results;
+ const cards=rows.map(row=>{
+ const h=hInput("id",row.id)+hInput("revision",row.revision);
+ const locked=["publishing","cancelled"].includes(row.state);
+ let actions="";
+ if(admin){
+ if(!row.master_id&&["pending","published","returned"].includes(row.state)&&!row.remove_requested)actions='<form method="post" action="/admin/events/master-link">'+h+'<label><input type="checkbox" name="confirm" value="yes" required> 共通イベント情報を全メンバーに提示できることを確認した</label><button>イベントマスタへ登録・紐付け</button></form>';
+ if(row.state==="pending"&&(row.master_id||row.remove_requested))actions+='<form method="post" action="/admin/events/publish">'+h+textField("note","運営コメント（任意）",500)+'<label><input type="checkbox" name="confirm" value="yes" required> 公開内容・主催者名・所属先の掲載規定・掲載許諾を確認した</label><button>承認・公開</button></form>';
+ if(row.state==="pending")actions+='<form method="post" action="/admin/events/return">'+h+textField("note","差し戻し理由",500)+'<button>差し戻す</button></form>';
+ if(row.state==="publishing"&&row.commit_sha)actions='<form method="post" action="/admin/events/reconcile">'+h+'<button>公開結果を照合</button></form>';
+ if(!locked&&row.master_id)actions+='<details><summary>参加情報を運営が編集</summary>'+eventForm(row,"",allMasters.get(row.master_id),[])+'</details>';
+ if(!locked&&row.was_public)actions+='<form method="post" action="/admin/events/remove">'+h+'<label><input type="checkbox" name="confirm" value="yes" required> 公開イベント・関連NEWSを取り下げる</label><button>掲載取り消し</button></form>';
+ }else if(!locked){const exactMaster=allMasters.get(row.master_id)||[...allMasters.values()].find(m=>m.event_key===eventMasterKey(JSON.parse(row.payload)))||null;actions='<details><summary>登録内容を編集</summary>'+(!row.master_id&&exactMaster?'<p>既存の共通イベントに紐付けて保存できます。</p>':"")+eventForm(row,affiliation,exactMaster)+'</details><form method="post" action="/events/withdraw">'+h+'<button>'+(row.was_public?"辞退・掲載取り消し申請":"登録を取り下げる")+'</button></form>';}
+ return '<article>'+(admin?'<p>メンバーID：'+esc(row.member_id)+'</p>':"")+eventSummary(row,admin)+(row.remove_requested?'<p>掲載取り消し希望</p>':"")+actions+'</article>';
+ }).join("");
+ return page(admin?"adminEvents":"events","",200,(admin?adminBack:memberBack)+(admin?'<p>承認された公開申請のみ公式HPへ反映します。ガチ走りはNEWSも同一コミットで作成します。</p><p>'+counts.map(c=>esc(eventStates[c.state])+'：'+esc(c.total)+'件').join(' / ')+'</p>'+masterJobs+'<details><summary>新規イベントマスタ登録</summary>'+masterForm()+'</details>'+catalog+(selected?'<h2>参加メンバー追加</h2>'+eventForm(null,"",selected,adminAccounts)+bulkEventForm(selected,adminAccounts)+masterManagementForm(selected,[...allMasters.values()])+masterImageForm(selected,hasMasterImage):""):catalog+(selected?'<h2>既存イベントへの参加登録</h2>'+eventForm(null,affiliation,selected):"")+'<details><summary>該当イベントがない場合：新規イベント登録申請</summary>'+eventForm(null,affiliation)+'</details>')+'<h2>参加イベント一覧</h2>'+(cards||"<p>登録はありません。</p>"));
+}
+async function saveEvent(env,session,f,path,admin=false){
+ const db=env.DB,id=f.get("id")||"",revision=f.get("revision")||"";
+ const accountId=admin?f.get("accountId"):session.id;
+ if(admin&&(!productionReady(env)||!["/admin/events/add","/admin/events/edit"].includes(path)||(path.endsWith("/edit")?!id:!!id)||!safeId(accountId)||f.get("adminConfirm")!=="yes"))return json({error:"Admin participant registration unavailable"},403);
+ if(id&&(!safeId(id)||!/^\d+$/.test(revision)))return json({error:"Invalid event"},400);
+ let q;
+ if(path==="/events/withdraw"){
+ if(!id)return json({error:"Invalid event"},400);
+ q=db.prepare("UPDATE participation_events SET state=CASE WHEN was_public=1 THEN 'pending' ELSE 'cancelled' END,remove_requested=was_public,revision=revision+1,actor_id=?,updated_at=CURRENT_TIMESTAMP WHERE id=? AND account_id=? AND revision=? AND state NOT IN ('publishing','cancelled') AND EXISTS(SELECT 1 FROM accounts WHERE id=? AND role='member' AND status='active') RETURNING 1 AS affected").bind(session.id,id,session.id,Number(revision),session.id);
+ }else{
+ const old=id?await db.prepare("SELECT * FROM participation_events WHERE id=? AND account_id=? AND revision=?").bind(id,accountId,Number(revision)).first():null;
+ if(id&&!old)return json({error:"Event changed"},409);
+ const requested=f.get("masterId")||"",masterId=old?.master_id||requested;
+ if(requested&&(!safeId(requested)||old?.master_id&&old.master_id!==requested)||admin&&!masterId)return json({error:"Invalid event master"},400);
+ const master=masterId?await masterLookup(db,masterId):null;if(masterId&&(!master||String(master.revision)!==f.get("masterRevision")))return json({error:"Event master unavailable or changed"},409);
+ const common=master?{...masterFields(master),start:eventLocal(master.starts_at),end:eventLocal(master.ends_at)}:{};
+ const e=eventPayload({get:k=>Object.hasOwn(common,k)?common[k]:f.get(k)}),visibility=f.get("visibility");if(!e||!["public","private"].includes(visibility))return json({error:"Invalid event fields"},400);
+ if(old&&!old.master_id&&master&&eventMasterKey(JSON.parse(old.payload))!==eventMasterKey(e))return json({error:"Existing participation cannot switch to another event"},409);
+ e.eventKey=eventMasterKey(e);
+ if(!master&&!old){const match=await eventKeyLookup(db,e.eventKey);if(match)return eventCandidatePage(admin,[match]);const similar=await similarEventCandidates(db,e);if(similar.length)return eventCandidatePage(admin,similar);}
+ if(!master&&visibility==="public"&&!old?.was_public){
+ const existing=await db.prepare("SELECT id FROM participation_events WHERE master_id IS NULL AND state='pending' AND was_public=0 AND json_extract(payload,'$.eventKey')=? AND id<>? LIMIT 1").bind(e.eventKey,id).first();
+ if(existing)return page("events","",409,memberBack+'<p>同じイベントの登録申請が審査中です。運営の確認後、登録済みイベントから参加登録してください。</p><p><a href="/events">戻る</a></p>');
+ }
+ const account=await db.prepare("SELECT id,member_id FROM accounts WHERE id=? AND role='member' AND status='active'").bind(accountId).first();
+ if(!account)return json({error:"Member inactive"},403);
+ if(admin&&!(await publishedMembers(env)).some(m=>m.id===account.member_id))return json({error:"Member not public"},409);
+ const prior=(await db.prepare("SELECT id,json_remove(payload,'$.imageData') AS payload FROM participation_events WHERE member_id=? AND state<>'cancelled'").bind(account.member_id).all()).results;
+ if(prior.some(r=>r.id!==id&&eventMasterKey(JSON.parse(r.payload))===e.eventKey))return json({error:"Already registered for this event"},409);
+ if(visibility==="public"&&!eventExternalReady(e))return json({error:"External agency event publication permission required"},400);
+ const state=visibility==="public"?"pending":"private";
+ const file=f.get("image"),removeImage=f.get("removeImage")==="yes";
+ if(file&&typeof file.arrayBuffer!=="function")return json({error:"Invalid image"},400);
+ if(file?.size){
+ if(removeImage||file.size>524288)return json({error:"Invalid image or size"},400);
+ const bytes=new Uint8Array(await file.arrayBuffer()),mime=imageMime(bytes);
+ if(!mime||mime!==file.type)return json({error:"Unsupported image structure, metadata or dimensions"},400);
+ e.imageData=bytesBase64(bytes);e.imageMime=mime;
+ }else if(id&&!removeImage){
+ const previous=JSON.parse(old.payload);
+ if(previous.imageMime&&previous.imageData){e.imageMime=previous.imageMime;e.imageData=previous.imageData;}
+ }
+ if(id)q=db.prepare("UPDATE participation_events SET payload=?,master_id=?,state=CASE WHEN was_public=1 THEN 'pending' ELSE ? END,remove_requested=CASE WHEN was_public=1 AND ?='private' THEN 1 ELSE 0 END,revision=revision+1,note='',actor_id=?,updated_at=CURRENT_TIMESTAMP WHERE id=? AND account_id=? AND revision=? AND state NOT IN ('publishing','cancelled') AND EXISTS(SELECT 1 FROM accounts WHERE id=? AND role='member' AND status='active') AND EXISTS(SELECT 1 FROM accounts WHERE id=? AND role=? AND status='active') AND (? IS NULL OR EXISTS(SELECT 1 FROM event_masters WHERE id=? AND revision=? AND merged_into IS NULL)) RETURNING 1 AS affected").bind(JSON.stringify(e),masterId||null,state,state,session.id,id,accountId,Number(revision),accountId,session.id,admin?"admin":"member",masterId||null,masterId||null,master?.revision||0);
+ else q=db.prepare("INSERT INTO participation_events(id,account_id,member_id,payload,state,actor_id,master_id) SELECT ?,id,member_id,?,?,?,? FROM accounts WHERE id=? AND role='member' AND status='active' AND (SELECT COUNT(*) FROM participation_events WHERE account_id=? AND state<>'cancelled')<100 AND EXISTS(SELECT 1 FROM accounts WHERE id=? AND role=? AND status='active') AND (? IS NULL OR EXISTS(SELECT 1 FROM event_masters WHERE id=? AND revision=? AND merged_into IS NULL)) RETURNING 1 AS affected").bind(crypto.randomUUID(),JSON.stringify(e),state,session.id,masterId||null,accountId,accountId,session.id,admin?"admin":"member",masterId||null,masterId||null,master?.revision||0);
+ }
+ try{if(!oneAffected(await q.all()))return json({error:"Event changed or unavailable"},409);}catch{return json({error:"Duplicate event or conflicting registration"},409);}
+ return redirect(admin?"/admin/events":"/events");
+}
+async function eventPublish(env,session,f,path){
+ const db=env.DB,id=f.get("id"),revision=f.get("revision"),note=path==="/admin/events/remove"?"":getText(f,"note",500);
+ if(!safeId(id)||!/^\d+$/.test(revision))return json({error:"Invalid event"},400);
+ if(path==="/admin/events/return"){
+ if(!note)return json({error:"Review reason required"},400);
+ const changed=await db.prepare("UPDATE participation_events SET state='returned',note=?,revision=revision+1,actor_id=?,updated_at=CURRENT_TIMESTAMP WHERE id=? AND revision=? AND state='pending' AND EXISTS(SELECT 1 FROM accounts WHERE id=? AND role='admin' AND status='active') RETURNING 1 AS affected").bind(note,session.id,id,Number(revision),session.id).all();
+ return oneAffected(changed)?redirect("/admin/events"):json({error:"Event changed"},409);
+ }
+ if(path==="/admin/events/reconcile"){
+ const row=await db.prepare("SELECT * FROM participation_events WHERE id=? AND revision=? AND state='publishing'").bind(id,Number(revision)).first();
+ if(!row||!shaValid(row.commit_sha)||(!publicationReady(env)&&!reconciliationReady(env)))return json({error:"No reconcilable publication"},409);
+ const c=await gitCall(env,"/compare/"+row.commit_sha+"...main");
+ if(c.behind_by!==0||!["ahead","identical"].includes(c.status)||c.merge_base_commit?.sha!==row.commit_sha)return json({error:"Commit unconfirmed; keep locked"},409);
+ await finishEvent(db,row);return redirect("/admin/events");
+ }
+ if(!publicationReady(env)||f.get("confirm")!=="yes"||note===null)return json({error:"Publication unavailable"},403);
+ const row=await db.prepare("SELECT * FROM participation_events WHERE id=? AND revision=? AND state NOT IN ('publishing','cancelled')").bind(id,Number(revision)).first();
+ if(!row||!(path==="/admin/events/remove"?row.was_public:row.state==="pending"))return json({error:"Event unavailable"},409);
+ const remove=path==="/admin/events/remove"||row.remove_requested===1;
+ if(!remove&&!row.master_id)return json({error:"Register or link the common event master before publication"},409);
+ const lock=await db.prepare("UPDATE participation_events SET state='publishing',previous_state=state,remove_requested=?,note=?,actor_id=?,commit_sha=NULL,revision=revision+1,updated_at=CURRENT_TIMESTAMP WHERE id=? AND revision=? AND state=? AND EXISTS(SELECT 1 FROM accounts WHERE id=? AND role='admin' AND status='active') RETURNING 1 AS affected").bind(Number(remove),note,session.id,id,Number(revision),row.state,session.id).all();
+ if(!oneAffected(lock))return json({error:"Event changed"},409);
+ let attempted=false;
+ try{
+ const head=await gitHead(env),[events,news,talents]=await Promise.all(["events","news","talents"].map(k=>githubDataset(env,k,head.sha)));
+ const e=JSON.parse(row.payload),member=talents.data.find(t=>t.id===row.member_id&&t.published===true);
+ if(!remove){const master=await masterLookup(db,row.master_id);if(!master||eventMasterKey(e)!==master.event_key)throw Error("Event master mismatch");Object.assign(e,masterFields(master));}
+ if(!remove&&!member)throw Error("Member not public");
+ if(!remove&&!eventExternalReady(e))throw Error("External agency event needs updated permission and organizer");
+ const active=await db.prepare("SELECT id FROM accounts WHERE id=? AND role='member' AND status='active' AND member_id=?").bind(row.account_id,row.member_id).first();
+ if(!remove&&!active)throw Error("Member inactive");
+ const newsId="event-"+id,resultId="event-result-"+id,oldNews=news.data.find(n=>n.id===newsId),oldResult=news.data.find(n=>n.id===resultId),oldEvent=events.data.find(x=>x.id===id),nextEvents=events.data.filter(x=>x.id!==id),nextNews=news.data.filter(n=>n.id!==newsId&&n.id!==resultId),imageEntries=[];
+ const oldPath=oldEvent?.image;
+ const allowedPath=p=>typeof p==="string"&&["png","jpg","webp"].some(ext=>p==="assets/images/events/"+id+"."+ext);
+ let imagePath="";
+ if(!remove){
+ const {imageData,imageMime:storedMime}=e;
+ const item={id,memberId:row.member_id,published:true,masterId:row.master_id,title:e.title,goal:e.goal,message:e.message,result:e.result,url:e.url,start:e.start,end:e.end,style:e.style,kind:e.kind,organizer:e.organizer||""};
+ const commonImage=await stageMasterImage(env,row.master_id);if(commonImage){item.masterImage=commonImage.path;imageEntries.push(commonImage);}
+ if(imageData){
+ const bytes=Uint8Array.from(atob(imageData),c=>c.charCodeAt(0)),mime=imageMime(bytes),ext={"image/png":"png","image/jpeg":"jpg","image/webp":"webp"}[mime];
+ if(!ext||mime!==storedMime)throw Error("Invalid event image");
+ imagePath="assets/images/events/"+id+"."+ext;item.image=imagePath;
+ imageEntries.push({path:imagePath,mode:"100644",type:"blob",sha:await gitBlob(env,imageData)});
+ }
+ if(e.style==="serious"){
+ item.newsId=newsId;const period=eventLocal(e.start).replace("T"," ")+" ～ "+eventLocal(e.end).replace("T"," ")+" JST";
+ const body="架空事務所 ぽっぽーのメンバーである"+member.name+"が「"+e.title+"」に参加します。\n\n開催期間："+period+eventOrganizerText(e)+(e.goal?"\n目標："+e.goal:"")+(e.message?"\n\n本人からのメッセージ\n"+e.message:"")+eventExternalNotice(e)+"\n\n皆さまの温かい応援をよろしくお願いいたします。";
+ nextNews.push({id:newsId,published:true,date:oldNews?.date||jstDate(),category:"イベント参加",memberIds:[row.member_id],title:member.name+" イベント参加のお知らせ",summary:e.title,body});
+ }
+ if(e.style==="serious"&&e.result&&Date.parse(e.end)<=Date.now()){
+ item.resultNewsId=resultId;
+ nextNews.push({id:resultId,published:true,date:oldResult?.date||jstDate(),category:"イベント結果",memberIds:[row.member_id],title:member.name+" イベント結果のお知らせ",summary:e.title+" / "+e.result,body:member.name+"が参加した「"+e.title+"」の結果をお知らせします。"+eventOrganizerText(e)+"\n\n結果："+e.result+eventExternalNotice(e)+"\n\n応援いただいた皆さま、ありがとうございました。"});
+ }
+ nextEvents.push(item);}
+ if(allowedPath(oldPath)&&oldPath!==imagePath)imageEntries.push({path:oldPath,mode:"100644",type:"blob",sha:null});
+ const blobs=await Promise.all([nextEvents,nextNews].map(v=>gitBlob(env,encodeGitHubJson(v))));
+ const tree=await gitCall(env,"/git/trees","POST",{base_tree:head.tree,tree:[...["events","news"].map((k,i)=>({path:"data/"+k+".json",mode:"100644",type:"blob",sha:blobs[i]})),...imageEntries]});
+ if(!shaValid(tree.sha))throw Error("Invalid tree");
+ const commit=await gitCall(env,"/git/commits","POST",{message:"Publish approved participation event",tree:tree.sha,parents:[head.sha]});
+ if(!shaValid(commit.sha))throw Error("Invalid commit");
+ const saved=await db.prepare("UPDATE participation_events SET commit_sha=? WHERE id=? AND revision=? AND state='publishing' AND commit_sha IS NULL RETURNING 1 AS affected").bind(commit.sha,id,Number(revision)+1).all();
+ if(!oneAffected(saved)||(await gitHead(env)).sha!==head.sha)throw Error("Publication changed");
+ const actor=await db.prepare("SELECT id FROM accounts WHERE id=? AND role='admin' AND status='active'").bind(session.id).first();
+ if(!actor||(!remove&&!await db.prepare("SELECT id FROM accounts WHERE id=? AND role='member' AND status='active' AND member_id=?").bind(row.account_id,row.member_id).first()))throw Error("Account inactive");
+ attempted=true;const result=await gitCall(env,"/git/refs/heads/main","PATCH",{sha:commit.sha,force:false});
+ if(result.object?.sha!==commit.sha)throw Error("Unconfirmed ref");
+ await finishEvent(db,{id,revision:Number(revision)+1,commit_sha:commit.sha,remove_requested:Number(remove)});return redirect("/admin/events");
+ }catch{
+ if(!attempted)await db.prepare("UPDATE participation_events SET state=previous_state,commit_sha=NULL,revision=revision+1,updated_at=CURRENT_TIMESTAMP WHERE id=? AND state='publishing' AND revision=?").bind(id,Number(revision)+1).run();
+ return json({error:attempted?"Publication unconfirmed; reconcile before retry":"Publication stopped before branch update"},409);
+ }
+}
+async function finishEvent(db,row){
+ const done=await db.prepare("UPDATE participation_events SET state=?,was_public=?,remove_requested=0,revision=revision+1,updated_at=CURRENT_TIMESTAMP WHERE id=? AND revision=? AND state='publishing' AND commit_sha=? RETURNING 1 AS affected").bind(row.remove_requested?"cancelled":"published",row.remove_requested?0:1,row.id,row.revision,row.commit_sha).all();
+ if(!oneAffected(done))throw Error("Event state unconfirmed");
+}
+
+
+const CMS_EVENT_ORIGIN="https://rinseishirasu.github.io";
+const cmsEventsEnabled=env=>productionReady(env)&&env.PORTAL_CMS_EVENTS_ENABLED==="true";
+const cmsChallenge=v=>typeof v==="string"&&/^[a-f0-9]{64}$/.test(v);
+const CMS_EVENT_ACTIONS=Object.freeze({"master-create":"/admin/events/master-create","master-link":"/admin/events/master-link","master-edit":"/admin/events/master-edit","master-merge":"/admin/events/master-merge","master-image-save":"/admin/events/master-image-save","bulk-add":"/admin/events/bulk-add","add":"/admin/events/add","edit":"/admin/events/edit","publish":"/admin/events/publish","return":"/admin/events/return","remove":"/admin/events/remove"});
+function cmsEventCors(response){
+ const h=new Headers(response.headers);h.set("Access-Control-Allow-Origin",CMS_EVENT_ORIGIN);h.set("Access-Control-Allow-Methods","GET, POST, OPTIONS");h.set("Access-Control-Allow-Headers","Authorization, Content-Type");h.set("Vary","Origin");h.set("Cache-Control","no-store");return new Response(response.body,{status:response.status,headers:h});
+}
+async function cmsConnectPage(request,env,url){
+ const challenge=url.searchParams.get("challenge");
+ if(!cmsEventsEnabled(env)||!cmsChallenge(challenge))return json({error:"CMS event management unavailable"},403);
+ const session=await readSession(env.DB,cookie(request));
+ if(session?.role==="admin")return page("adminEvents","",200,'<h2>公式HP Adminとの接続</h2><p>公式HP Adminのイベント管理に限り、最大10分間の操作権限を付与します。GitHubへのログイン権限やポータルの全機能を共有するものではありません。</p><form method="post" action="/admin/events/connect">'+hInput("challenge",challenge)+'<label><input type="checkbox" name="confirm" value="yes" required> 公式HPのイベント管理画面へ接続する</label><button>接続を許可</button></form>');
+ if(session)return json({error:"Administrator account required; sign out of the member portal first"},403);
+ const p=page("login","公式HP Adminとの接続にはポータル管理者認証が必要です。"),html=await p.text();
+ return new Response(html.replace('action="/login"','action="/login?cms='+challenge+'"').replace('</main>','<p><a href="/admin/events/connect?challenge='+challenge+'">既存のポータルログインを確認する</a></p></main>'),{status:p.status,headers:p.headers});
+}
+async function grantCmsEventSession(env,session,request,f){
+ const challenge=f.get("challenge"),db=env.DB;
+ if(!cmsEventsEnabled(env)||session?.role!=="admin"||!cmsChallenge(challenge)||f.get("confirm")!=="yes")return json({error:"CMS connection unavailable"},403);
+ const parent=await digest(cookie(request)),token=randomToken(),hash=await digest(token),expires=now()+600;
+ const inserted=await db.prepare("INSERT INTO cms_event_sessions(token_hash,parent_hash,expires_at) SELECT ?,s.token_hash,MIN(?,s.expires_at) FROM sessions s JOIN accounts a ON a.id=s.account_id WHERE s.token_hash=? AND s.expires_at>? AND s.created_at>datetime('now','-1 hour') AND a.id=? AND a.role='admin' AND a.status='active' ON CONFLICT(parent_hash) DO UPDATE SET token_hash=excluded.token_hash,expires_at=excluded.expires_at RETURNING 1 AS affected").bind(hash,expires,parent,now(),session.id).all();
+ if(!oneAffected(inserted))return json({error:"Session expired"},403);
+ try{await audit(db,session.id,"event.cms.connect",session.id);}catch{}
+ const nonce=randomToken(),payload=JSON.stringify({type:"POPPOO_EVENT_AUTH",challenge,token,expires}).replace(/</g,"\\u003c");
+ return new Response('<!doctype html><html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>イベント管理への接続</title><p>接続を許可しました。公式HP Adminへ戻ってください。</p><script nonce="'+nonce+'">if(window.opener){window.opener.postMessage('+payload+',"'+CMS_EVENT_ORIGIN+'");window.close();}</script></html>',{headers:{"Content-Type":"text/html; charset=utf-8","Cache-Control":"no-store","Referrer-Policy":"no-referrer","Content-Security-Policy":"default-src 'none'; script-src 'nonce-"+nonce+"'; frame-ancestors 'none'; base-uri 'none'","X-Content-Type-Options":"nosniff","X-Robots-Tag":"noindex,nofollow"}});
+}
+async function cmsEventSession(db,request){
+ const token=(request.headers.get("Authorization")||"").match(/^Bearer ([a-f0-9]{64})$/)?.[1];
+ if(!token)return null;const hash=await digest(token),t=now();
+ const row=await db.prepare("SELECT a.id,a.member_id,a.role,c.token_hash AS cms_hash FROM cms_event_sessions c JOIN sessions s ON s.token_hash=c.parent_hash JOIN accounts a ON a.id=s.account_id WHERE c.token_hash=? AND c.expires_at>? AND s.expires_at>? AND s.created_at>datetime('now','-1 hour') AND a.role='admin' AND a.status='active'").bind(hash,t,t).first();
+ return row||null;
+}
+async function cmsEventList(env,url){
+ const db=env.DB,q=eventNormalize(String(url.searchParams.get("q")||"").slice(0,150)),id=url.searchParams.get("master"),selected=safeId(id)?id:"";
+ const masters=(await db.prepare("SELECT m.id,m.title,m.kind,m.organizer,m.starts_at,m.ends_at,m.url,m.revision,COALESCE(i.revision,0) AS image_revision,CASE WHEN i.removed=0 THEN 1 ELSE 0 END AS has_image FROM event_masters m LEFT JOIN event_master_images i ON i.master_id=m.id WHERE m.merged_into IS NULL AND (m.id=? OR ?='' OR instr(json_extract(m.event_key,'$[0]'),?)>0 OR instr(json_extract(m.event_key,'$[2]'),?)>0) ORDER BY (m.id=?) DESC,m.starts_at DESC LIMIT 100").bind(selected,q,q,q,selected).all()).results;
+ const rows=(await db.prepare("SELECT id,account_id,member_id,master_id,revision,state,was_public,remove_requested,note,json_remove(payload,'$.imageData') AS payload FROM participation_events WHERE "+(selected?"master_id=?":"master_id IS NULL")+" ORDER BY (state='pending') DESC,updated_at DESC LIMIT 200").bind(...(selected?[selected]:[])).all()).results;
+ const registry=new Map((await publishedMembers(env)).map(m=>[m.id,m.name])),accounts=(await db.prepare("SELECT id,member_id FROM accounts WHERE role='member' AND status='active' ORDER BY member_id").all()).results;
+ const members=accounts.filter(a=>registry.has(a.member_id)).map(a=>({id:a.id,member_id:a.member_id,name:registry.get(a.member_id)}));
+ return json({masters,members,participants:rows.map(r=>{const p=JSON.parse(r.payload);return {id:r.id,account_id:r.account_id,member_id:r.member_id,memberName:registry.get(r.member_id)||r.member_id,master_id:r.master_id,revision:r.revision,state:r.state,was_public:r.was_public,remove_requested:r.remove_requested,note:r.note,title:p.title,kind:p.kind,organizer:p.organizer,start:p.start,end:p.end,url:p.url,style:p.style,goal:p.goal,message:p.message,result:p.result,externalPermission:p.externalPermission===true,hasImage:!!p.imageMime};}),publicationEnabled:publicationReady(env)});
+}
+async function cmsEventAPI(request,env,url){
+ if(request.headers.get("Origin")!==CMS_EVENT_ORIGIN)return json({error:"Origin rejected"},403);
+ const wrap=cmsEventCors;
+ if(request.method==="OPTIONS")return wrap(new Response(null,{status:204}));
+ try{
+ if(!cmsEventsEnabled(env))return wrap(json({error:"CMS event management disabled"},503));
+ const session=await cmsEventSession(env.DB,request);if(!session)return wrap(json({error:"CMS session expired"},401));
+ if(!await limit(env.DB,"cms-event:"+session.id,120))return wrap(json({error:"Too many requests"},429));
+ if(request.method==="GET"&&url.pathname==="/cms/events")return wrap(await cmsEventList(env,url));
+ if(request.method!=="POST")return wrap(json({error:"Not found"},404));
+ const op=url.pathname.slice("/cms/events/".length);
+ if(op==="disconnect"){await env.DB.prepare("DELETE FROM cms_event_sessions WHERE token_hash=?").bind(session.cms_hash).run();return wrap(json({ok:true}));}
+ if(!Object.hasOwn(CMS_EVENT_ACTIONS,op))return wrap(json({error:"Operation unavailable"},404));
+ const type=request.headers.get("Content-Type")||"",multipart=type.startsWith("multipart/form-data;");
+ if(!multipart&&!type.startsWith("application/x-www-form-urlencoded"))return wrap(json({error:"Invalid content type"},400));
+ const reader=request.body?.getReader(),chunks=[];let size=0;
+ if(reader)while(true){const {done,value}=await reader.read();if(done)break;size+=value.length;if(size>(multipart?540672:32768)){await reader.cancel();return wrap(json({error:"Request too large"},413));}chunks.push(value);}
+ const bytes=new Uint8Array(size);let offset=0;for(const c of chunks){bytes.set(c,offset);offset+=c.length;}
+ const f=multipart?await new Request(request.url,{method:"POST",headers:{"Content-Type":type},body:bytes}).formData():new URLSearchParams(new TextDecoder().decode(bytes));
+ const path=CMS_EVENT_ACTIONS[op];let response;
+ if(op==="master-create"||op==="master-link")response=await createEventMaster(env,session,f,op==="master-link");
+ else if(op==="master-edit"||op==="master-merge")response=await mutateEventMaster(env,session,f,path);
+ else if(op==="master-image-save")response=await saveMasterImage(env,session,f);
+ else if(op==="bulk-add")response=await bulkEventAdd(env,session,f);
+ else if(op==="add"||op==="edit")response=await saveEvent(env,session,f,path,true);
+ else response=await eventPublish(env,session,f,path);
+ if(response.status===303)return wrap(json({ok:true}));
+ if((response.headers.get("Content-Type")||"").startsWith("application/json"))return wrap(response);
+ return wrap(json({error:"Registration stopped; check existing events and review details in ADMIN CENTER."},response.status>=400?response.status:409));
+ }catch{return wrap(json({error:"Event operation unavailable"},503));}
+}
+
 async function handleRequest(request,env){
  const url=new URL(request.url),path=url.pathname,db=env.DB;
  let step="request";
  try{
+ if(path==="/cms/events"||path.startsWith("/cms/events/"))return await cmsEventAPI(request,env,url);
+ if(request.method==="GET"&&path==="/admin/events/connect")return await cmsConnectPage(request,env,url);
  if(request.method==="GET"&&path==="/health"){
- const tables=["accounts","sessions","activation_tokens","profile_requests","audit_log","login_limits","avatar_requests","member_activity","portal_notices","notice_reads","member_applications","publication_jobs","collab_publication_jobs"];
- const triggers=["audit_account_create","audit_account_status","audit_password_change","audit_profile_submit","audit_profile_status","audit_notice_create","audit_notice_status","audit_application_create","audit_application_status","audit_publication_start","audit_publication_status","audit_collab_start","audit_collab_status","collab_finish_application"];
- const found=(await db.prepare("SELECT name,type FROM sqlite_master WHERE type IN ('table','trigger')").all()).results;
- const schemaReady=tables.every(t=>found.some(x=>x.name===t&&x.type==="table"))&&triggers.every(t=>found.some(x=>x.name===t&&x.type==="trigger"));
- return json({ok:schemaReady,stage:productionReady(env)?"production":"release-validation",authenticationEnabled:true,revision:"release-1.0-rc1",schemaReady,passwordPepperConfigured:pepperReady(env),passwordKdfIterations:configuredIterations(env),passwordKdfConfigValid:kdfConfigValid(env),passwordKdfProductionReady:false,csrfPolicy:"stable-browser-token-v1",adminSessionMaxSeconds:ADMIN_SESSION_SECONDS,memberSessionMaxSeconds:MEMBER_SESSION_SECONDS,authIpLimitPer15Minutes:AUTH_IP_LIMIT,authEmailLimitPer15Minutes:AUTH_EMAIL_LIMIT,productionEnabled:schemaReady&&productionReady(env),memberModeEnabled:schemaReady&&memberModeEnabled(env),testModeEnabled:env.PORTAL_TEST_MODE==="true",maintenanceEnabled:env.PORTAL_MAINTENANCE==="true",reconciliationEnabled:reconciliationReady(env),publicationEnabled:publicationReady(env)},schemaReady?200:503);
+ const tables=["accounts","sessions","activation_tokens","profile_requests","audit_log","login_limits","avatar_requests","member_activity","portal_notices","notice_reads","member_applications","publication_jobs","collab_publication_jobs","review_notifications","direct_messages","message_notifications","operations_tasks","administrator_authority","account_deletions","participation_events","event_notification_ids","event_masters","event_master_jobs","event_master_images","cms_event_sessions"];
+ const triggers=["audit_account_create","audit_account_status","audit_password_change","audit_profile_submit","audit_profile_status","audit_notice_create","audit_notice_status","audit_application_create","audit_application_status","audit_publication_start","audit_publication_status","audit_collab_start","audit_collab_status","collab_finish_application","notify_profile_insert","notify_profile_submit","notify_avatar_insert","notify_avatar_replace","notify_application_insert","audit_direct_message","notify_direct_message","audit_task_create","audit_task_update","admin_authority_bootstrap","admin_last_system_status","admin_last_system_level","admin_last_system_delete","account_delete_execute","account_delete_audit","account_archive_no_update","account_archive_no_delete","account_deleted_no_reinsert","account_deletion_no_update","account_deletion_no_delete","audit_event_insert","audit_event_update","notify_event_insert","notify_event_update","guard_event_account_status","guard_event_account_delete","audit_event_master_insert","guard_event_master_update","guard_event_master_delete","audit_event_master_update","guard_event_participant_insert","sync_event_master_participants","guard_event_unlinked_insert","guard_event_unlinked_update","guard_master_job_insert","guard_master_job_update","guard_master_job_delete","finish_master_job","lock_master_job_participant_insert","lock_master_job_participant_update","lock_master_job_account","lock_master_job_new_key","guard_master_image_insert","guard_master_image_update","guard_master_image_delete","audit_master_image_insert","audit_master_image_update"];
+ const found=(await db.prepare("SELECT name,type FROM sqlite_master WHERE type IN ('table','trigger','view')").all()).results;
+ const schemaReady=(!memberSupportEnabled(env)||(["member_support_goals","member_support_event_links","member_support_requests","member_support_request_messages","member_support_resources","member_support_assignments"].every(t=>found.some(x=>x.name===t&&x.type==="table"))&&["member_support_goal_insert_guard","member_support_goal_update_guard","member_support_event_link_insert_guard","member_support_event_link_update_guard","member_support_event_link_category_guard","member_support_request_insert_guard","member_support_request_update_guard","member_support_message_insert_guard","member_support_message_no_update","member_support_resource_insert_guard","member_support_resource_update_guard","member_support_resource_audit_insert","member_support_resource_audit_update","member_support_assignment_insert_guard","member_support_assignment_update_guard","member_support_assignment_audit_insert","member_support_assignment_audit_update"].every(t=>found.some(x=>x.name===t&&x.type==="trigger"))))&&(!(communicationEnabled(env)&&env.PORTAL_COMMUNICATION_SHARED_DISCORD_ENABLED==="true")||found.some(x=>x.name==="communication_shared_deliveries"&&x.type==="table"))&&(!communicationCenterEnabled(env)||(["member_communication_deliveries","member_communication_seen"].every(t=>found.some(x=>x.name===t&&x.type==="table"))&&found.some(x=>x.name==="collab_entry_notification_version"&&x.type==="trigger")))&&(!personalDiscordConfigured(env)||(found.some(x=>x.name==="member_discord_preferences"&&x.type==="table")&&["communication_disable_discord_on_inactive","communication_erase_discord_on_delete"].every(t=>found.some(x=>x.name===t&&x.type==="trigger"))))&&(!collabBoardEnabled(env)||(["communication_collab_posts","communication_collab_entries"].every(t=>found.some(x=>x.name===t&&x.type==="table"))&&["collab_board_entry_guard","collab_board_capacity_guard","collab_board_edit_guard"].every(t=>found.some(x=>x.name===t&&x.type==="trigger"))))&&(!surveyEnabled(env)||(["communication_surveys","communication_survey_answers"].every(t=>found.some(x=>x.name===t&&x.type==="table"))&&["survey_answer_insert_guard","survey_answer_update_guard","survey_create_audit"].every(t=>found.some(x=>x.name===t&&x.type==="trigger"))))&&(!communicationEnabled(env)||(["notice_metadata","targeted_notices","targeted_notice_reads","notice_deletion_requests"].every(t=>found.some(x=>x.name===t&&x.type==="table"))&&["audit_notice_metadata_insert","audit_notice_metadata_update","audit_targeted_notice_update","guard_scheduled_notice_legacy_publish","guard_notice_deletion","execute_notice_deletion","reset_global_notice_reads","reset_targeted_notice_reads"].every(t=>found.some(x=>x.name===t&&x.type==="trigger"))))&&found.some(x=>x.name==="account_deletion_candidates"&&x.type==="view")&&tables.every(t=>found.some(x=>x.name===t&&x.type==="table"))&&triggers.every(t=>found.some(x=>x.name===t&&x.type==="trigger"));
+ return json({ok:schemaReady,stage:productionReady(env)?"production":"release-validation",authenticationEnabled:true,revision:"all-updates-rc1-hardening1",schemaReady,passwordPepperConfigured:pepperReady(env),passwordKdfIterations:configuredIterations(env),passwordKdfConfigValid:kdfConfigValid(env),passwordKdfProductionReady:false,csrfPolicy:"stable-browser-token-v1",adminSessionMaxSeconds:ADMIN_SESSION_SECONDS,memberSessionMaxSeconds:MEMBER_SESSION_SECONDS,authIpLimitPer15Minutes:AUTH_IP_LIMIT,authEmailLimitPer15Minutes:AUTH_EMAIL_LIMIT,productionEnabled:schemaReady&&productionReady(env),memberModeEnabled:schemaReady&&memberModeEnabled(env),testModeEnabled:env.PORTAL_TEST_MODE==="true",maintenanceEnabled:env.PORTAL_MAINTENANCE==="true",reconciliationEnabled:reconciliationReady(env),publicationEnabled:publicationReady(env),discordEnabled:notificationEnabled(env),discordWebhookConfigured:discordWebhookValid(env.DISCORD_WEBHOOK_URL),directMessagesEnabled:schemaReady&&memberModeEnabled(env),activityReportEnabled:schemaReady,messageDiscordEnabled:schemaReady&&notificationEnabled(env),operationsTasksEnabled:schemaReady,memberDossierEnabled:schemaReady,adminDashboardEnabled:schemaReady,administratorManagementEnabled:schemaReady,memberEmailChangeEnabled:schemaReady&&productionReady(env),accountDeletionEnabled:schemaReady&&productionReady(env),communicationEnabled:schemaReady&&communicationEnabled(env),surveyEnabled:schemaReady&&surveyEnabled(env),collabBoardEnabled:schemaReady&&collabBoardEnabled(env),memberSupportEnabled:schemaReady&&memberSupportEnabled(env),communicationSharedDiscordEnabled:schemaReady&&sharedCommunicationEnabled(env),communicationCenterEnabled:schemaReady&&communicationCenterEnabled(env),memberDiscordConfigured:personalDiscordConfigured(env),memberDiscordKeyReady:personalDiscordKeyReady(env),memberDiscordSettingsEnabled:schemaReady&&personalDiscordReady(env),cmsEventsEnabled:schemaReady&&cmsEventsEnabled(env)},schemaReady?200:503);
  }
- if(env.PORTAL_MAINTENANCE==="true"&&!(request.method==="GET"&&["/","/admin","/admin/reviews","/admin/operations","/admin/audit","/account"].includes(path))&&!(request.method==="POST"&&["/login","/logout","/admin/reconcile","/admin/collab-reconcile"].includes(path)))return json({error:"Maintenance mode"},503);
+ if(env.PORTAL_MAINTENANCE==="true"&&!(request.method==="GET"&&["/","/admin","/admin/accounts","/admin/reviews","/admin/operations","/admin/audit","/account","/admin/events"].includes(path))&&!(request.method==="POST"&&["/login","/logout","/admin/reconcile","/admin/collab-reconcile","/admin/events/reconcile","/admin/events/master-reconcile","/admin/events/master-recover"].includes(path)))return json({error:"Maintenance mode"},503);
+ if(request.method==="GET"&&["/events","/admin/events","/events/image","/admin/events/image","/admin/events/master-image"].includes(path)){const session=await readSession(db,cookie(request)),admin=path.startsWith("/admin/");if(!session||session.role!==(admin?"admin":"member")||(!admin&&!memberModeEnabled(env)))return json({error:"Forbidden"},403);return path==="/admin/events/master-image"?await previewMasterImage(db,url):path.endsWith("/image")?await eventImage(db,session,admin,url):await eventsPage(env,session,admin,url);}
+ if(request.method==="GET"&&["/member-support/resources","/admin/member-support/resources"].includes(path)){
+ const session=await readSession(db,cookie(request)),admin=path.startsWith("/admin/");
+ if(!memberSupportEnabled(env)||session?.role!==(admin?"admin":"member")||(!admin&&!memberModeEnabled(env)))return json({error:"Forbidden"},403);
+ return await supportResourcesPage(env,url,admin);
+ }
+ if(request.method==="GET"&&["/member-support/requests","/admin/member-support/requests"].includes(path)){
+ const session=await readSession(db,cookie(request)),admin=path.startsWith("/admin/");
+ if(!memberSupportEnabled(env)||session?.role!==(admin?"admin":"member")||(!admin&&!memberModeEnabled(env)))return json({error:"Forbidden"},403);
+ return await supportRequestsPage(env,session,url,admin);
+ }
+ if(request.method==="GET"&&["/member-support","/member-support/goals"].includes(path)){
+ const session=await readSession(db,cookie(request));
+ if(!memberSupportEnabled(env)||session?.role!=="member"||!memberModeEnabled(env))return json({error:"Forbidden"},403);
+ return path.endsWith("/goals")?await memberGoalsPage(env,session):await memberSupportPage(env,session);
+ }
+ if(request.method==="GET"&&path==="/communication-center"){
+ const session=await readSession(db,cookie(request));
+ if(!communicationCenterEnabled(env)||session?.role!=="member"||!memberModeEnabled(env))return json({error:"Forbidden"},403);
+ return await communicationCenterPage(env,session);
+ }
+ if(request.method==="GET"&&path==="/account/discord"){
+ const session=await readSession(db,cookie(request));
+ if(!personalDiscordConfigured(env)||!session||session.role!=="member"||!memberModeEnabled(env))return json({error:"Forbidden"},403);
+ return await memberDiscordPage(env,session);
+ }
  if(request.method==="GET"&&path==="/account"){const session=await readSession(db,cookie(request));if(!session)return redirect("/");if(session.role!=="admin"&&(!memberModeEnabled(env)||env.PORTAL_MAINTENANCE==="true"))return json({error:"Forbidden"},403);return await accountPage(env,session);}
+ if(request.method==="GET"&&["/messages","/admin/messages","/admin/activity-report","/messages/updates","/admin/messages/updates","/admin/tasks","/admin/dossier"].includes(path)){
+ const session=await readSession(db,cookie(request));const admin=path.startsWith("/admin/");if(!session||session.role!==(admin?"admin":"member")||(!admin&&!memberModeEnabled(env)))return json({error:"Forbidden"},403);
+ return path==="/admin/activity-report"?await activityReport(env,url):path==="/admin/tasks"?await tasksPage(env,url):path==="/admin/dossier"?await memberDossier(env,url):path.endsWith("/updates")?await messageUpdates(env,session,url):await messagesPage(env,session,url);
+ }
+ if(request.method==="GET"&&path==="/admin/notifications"){const session=await readSession(db,cookie(request));if(session?.role!=="admin")return json({error:"Forbidden"},403);return await notificationPage(env);}
  if(request.method==="GET"&&path==="/admin/audit"){const session=await readSession(db,cookie(request));if(session?.role!=="admin")return json({error:"Forbidden"},403);return await auditPage(db);}
  if(request.method==="GET"&&path==="/setup"){
   if(!env.BOOTSTRAP_SECRET||await db.prepare("SELECT id FROM accounts WHERE role='admin' LIMIT 1").first())return json({error:"Setup unavailable"},404);
   return page("setup");
  }
  if(request.method==="GET"&&path==="/"){const session=await readSession(db,cookie(request));return session?.role==="admin"?redirect("/admin"):session&&session.role==="member"&&memberModeEnabled(env)&&env.PORTAL_MAINTENANCE!=="true"?await memberDashboard(env,session):page("login");}
+ if(request.method==="GET"&&["/collab-board","/admin/collab-board"].includes(path)){
+ const session=await readSession(db,cookie(request)),admin=path.startsWith("/admin/");
+ if(!collabBoardEnabled(env)||!session||session.role!==(admin?"admin":"member")||(!admin&&!memberModeEnabled(env)))return json({error:"Forbidden"},403);
+ return await collabBoardPage(env,session,admin);
+ }
+ if(request.method==="GET"&&["/surveys","/admin/surveys","/admin/surveys/csv"].includes(path)){
+ const session=await readSession(db,cookie(request)),admin=path.startsWith("/admin/");
+ if(!surveyEnabled(env)||!session||session.role!==(admin?"admin":"member")||(!admin&&!memberModeEnabled(env)))return json({error:"Forbidden"},403);
+ return path==="/admin/surveys/csv"?await surveyCsv(db,new URL(request.url).searchParams.get("id")):await surveyPage(env,session,admin);
+ }
  if(request.method==="GET"&&["/activity","/notices","/applications"].includes(path)){
  const session=await readSession(db,cookie(request));if(!session)return redirect("/");if(session.role!=="member"||!memberModeEnabled(env))return json({error:"Forbidden"},403);
- return path==="/activity"?await activityPage(env,session):path==="/notices"?await noticesPage(db,session):await applicationsPage(db,session);
+ return path==="/activity"?await activityPage(env,session):path==="/notices"?await noticesPage(db,session,communicationEnabled(env)):await applicationsPage(db,session);
+ }
+ if(request.method==="GET"&&path==="/admin/github-diagnostic"){
+ step="github-diagnostic";
+ const session=await readSession(db,cookie(request));if(session?.role!=="admin")return json({error:"Forbidden"},403);
+ return await githubConnectionDiagnostic(env);
  }
  if(request.method==="GET"&&["/admin/reviews","/admin/review-image"].includes(path)){
  const session=await readSession(db,cookie(request));if(session?.role!=="admin")return json({error:"Forbidden"},403);
+ step=path==="/admin/reviews"?"review-read":"review-image";
  return path==="/admin/reviews"?await reviewPage(env):await adminReviewImage(db,url.searchParams.get("id"));
  }
  if(request.method==="GET"&&path==="/admin/operations"){const session=await readSession(db,cookie(request));if(session?.role!=="admin")return json({error:"Forbidden"},403);return await operationsPage(env);}
@@ -1028,23 +2753,56 @@ async function handleRequest(request,env){
  return path==="/avatars"?await avatarPage(env,session):await privateAvatar(db,session,url.searchParams.get("slot"),url.searchParams.get("v"));
  }
  if(request.method==="GET"&&path==="/activate"){if(!memberModeEnabled(env))return json({error:"Activation disabled"},404);return activationPage();}
- if(request.method==="GET"&&path==="/admin"){const session=await readSession(db,cookie(request));if(!session)return redirect("/");if(session.role!=="admin")return json({error:"Forbidden"},403);return await adminPage(db,"",200,memberModeEnabled(env)); }
- if(request.method!=="POST"||!["/setup","/login","/logout","/admin/accounts","/admin/suspend","/admin/invite","/activate","/profile/save","/profile/withdraw","/avatars/upload","/avatars/withdraw","/schedule/save","/schedule/delete","/schedule/collab","/activity/save","/activity/delete","/activity/publish","/notices/read","/applications/submit","/applications/withdraw","/admin/notice-create","/admin/notice-toggle","/admin/application-review","/admin/collab-publish","/admin/collab-reconcile","/admin/review","/admin/reconcile","/account/password","/admin/reset-account"].includes(path))return json({error:"Not found"},404);
+ if(request.method==="GET"&&path==="/admin/account-delete"){const session=await readSession(db,cookie(request));return accountDeletePage(env,session,url.searchParams.get("id"));}
+ if(request.method==="GET"&&path==="/admin/administrators"){const session=await readSession(db,cookie(request));return administratorsPage(env,session);}
+ if(request.method==="GET"&&(path==="/admin"||path==="/admin/accounts")){const session=await readSession(db,cookie(request));if(!session)return redirect("/");if(session.role!=="admin")return json({error:"Forbidden"},403);return path==="/admin"?await adminOverview(env,session):await adminPage(db,"",200,memberModeEnabled(env),"",productionReady(env)&&await systemAdmin(db,session)); }
+ if(request.method!=="POST"||!["/setup","/login","/logout","/admin/accounts","/admin/suspend","/admin/invite","/admin/account-delete","/admin/administrators","/activate","/profile/save","/profile/withdraw","/avatars/upload","/avatars/withdraw","/schedule/save","/schedule/delete","/schedule/collab","/activity/save","/activity/delete","/activity/publish","/notices/read","/notices/target-read","/collab-board/create","/collab-board/edit","/collab-board/join","/collab-board/withdraw","/collab-board/review","/collab-board/state","/admin/collab-board/state","/surveys/answer","/admin/surveys/create","/admin/surveys/state","/admin/surveys/edit","/admin/surveys/delete","/applications/submit","/applications/withdraw","/admin/notice-create","/admin/notice-toggle","/admin/notice-metadata","/admin/notice-target-save","/admin/notice-delete","/admin/application-review","/admin/collab-publish","/admin/collab-reconcile","/admin/review","/admin/reconcile","/account/password","/account/discord/save","/account/discord/delete","/account/discord/test","/communication-center/read","/member-support/goals/save","/member-support/goals/state","/member-support/goals/event","/member-support/requests/create","/member-support/requests/reply","/member-support/requests/state","/admin/member-support/requests/reply","/admin/member-support/requests/state","/admin/member-support/resources/save","/admin/member-support/resources/state","/admin/member-support/assign","/admin/reset-account","/admin/member-email","/admin/notification-retry","/messages/send","/messages/read","/admin/messages/send","/admin/messages/read","/messages/read-all","/admin/messages/read-all","/admin/tasks/save","/events/save","/events/withdraw","/admin/events/master-create","/admin/events/master-link","/admin/events/master-edit","/admin/events/master-merge","/admin/events/master-reconcile","/admin/events/master-recover","/admin/events/master-image-save","/admin/events/connect","/admin/events/bulk-add","/admin/events/add","/admin/events/edit","/admin/events/publish","/admin/events/return","/admin/events/remove","/admin/events/reconcile"].includes(path))return json({error:"Not found"},404);
  const origin=request.headers.get("Origin");
  if(origin!==url.origin||["cross-site","same-site"].includes(request.headers.get("Sec-Fetch-Site")))return json({error:"Cross-origin request rejected"},403);
 
  const ip=request.headers.get("CF-Connecting-IP")||"unknown";
  if(["/login","/activate","/setup","/account/password"].includes(path)&&!await limit(db,"auth-ip:"+ip,AUTH_IP_LIMIT))return page(path==="/setup"?"setup":"login","試行回数の上限です。15分後にお試しください。",429);
  if(!["/login","/activate","/setup","/account/password","/logout"].includes(path)&&!await limit(db,"mutation-ip:"+ip,120))return json({error:"Too many requests"},429);
- const upload=path==="/avatars/upload",contentType=request.headers.get("Content-Type")||"";
+ const upload=path==="/avatars/upload"||["/events/save","/admin/events/add","/admin/events/edit","/admin/events/master-image-save"].includes(path)&&(request.headers.get("Content-Type")||"").startsWith("multipart/form-data;"),contentType=request.headers.get("Content-Type")||"";
  if(upload?!contentType.startsWith("multipart/form-data;"):!contentType.startsWith("application/x-www-form-urlencoded"))return json({error:"Invalid request"},400);
- if(upload){const session=await readSession(db,cookie(request));if(session?.role!=="member"||!memberModeEnabled(env))return json({error:"Forbidden"},403);}
- const reader=request.body?.getReader();let size=0;const chunks=[];if(reader){while(true){const {done,value}=await reader.read();if(done)break;size+=value.length;if(size>(upload?540672:path==="/profile/save"?65536:32768)){await reader.cancel();return json({error:"Request too large"},413);}chunks.push(value);}}
+ if(upload){const session=await readSession(db,cookie(request));if(path.startsWith("/admin/events/")?(session?.role!=="admin"||!productionReady(env)):(session?.role!=="member"||!memberModeEnabled(env)))return json({error:"Forbidden"},403);}
+ const reader=request.body?.getReader();let size=0;const chunks=[];if(reader){while(true){const {done,value}=await reader.read();if(done)break;size+=value.length;if(size>(upload?540672:path==="/profile/save"?131072:32768)){await reader.cancel();return json({error:"Request too large"},413);}chunks.push(value);}}
  const bytes=new Uint8Array(size);let offset=0;for(const chunk of chunks){bytes.set(chunk,offset);offset+=chunk.length;}
  const form=upload?await new Request(request.url,{method:"POST",headers:{"Content-Type":contentType},body:bytes}).formData():new URLSearchParams(new TextDecoder().decode(bytes)),email=typeof form.get("email")==="string"?form.get("email").trim().toLowerCase():"",password=typeof form.get("password")==="string"?form.get("password"):"";
  const csrfCookie=csrfCookieValue(request),submitted=form.get("csrf");
  if(!csrfCookie||typeof submitted!=="string"||!/^[a-f0-9]{64}$/.test(submitted)||!await equalSecret(submitted,csrfCookie))return page("csrf","安全確認の有効期限切れ、または画面とCookieの不一致により操作を中断しました。送信内容は保存されていません。",403,'<p><a href="/">ポータルを開き直す</a></p><p>入力し直してから再送信してください。</p>');
+ if(["/messages/send","/messages/read","/admin/messages/send","/admin/messages/read","/messages/read-all","/admin/messages/read-all"].includes(path)){
+ const session=await readSession(db,cookie(request)),admin=path.startsWith("/admin/");if(!session||session.role!==(admin?"admin":"member")||(!admin&&!memberModeEnabled(env)))return json({error:"Forbidden"},403);
+ step="message-mutation";return await mutateMessages(env,session,form,path);
+ }
+ if(path.startsWith("/events/")||path.startsWith("/admin/events/")){const session=await readSession(db,cookie(request)),admin=path.startsWith("/admin/");if(!session||session.role!==(admin?"admin":"member")||(!admin&&!memberModeEnabled(env)))return json({error:"Forbidden"},403);if(admin&&["/admin/events/master-create","/admin/events/master-link"].includes(path))return await createEventMaster(env,session,form,path.endsWith("master-link"));if(admin&&path==="/admin/events/master-reconcile")return await reconcileMasterJob(env,session,form);if(admin&&path==="/admin/events/master-recover")return await recoverMasterJob(env,session,form);if(admin&&path==="/admin/events/master-image-save")return await saveMasterImage(env,session,form);if(admin&&path==="/admin/events/connect")return await grantCmsEventSession(env,session,request,form);if(admin&&["/admin/events/master-edit","/admin/events/master-merge"].includes(path))return await mutateEventMaster(env,session,form,path);if(admin&&path==="/admin/events/bulk-add")return await bulkEventAdd(env,session,form);if(admin&&["/admin/events/add","/admin/events/edit"].includes(path))return await saveEvent(env,session,form,path,true);return admin?await eventPublish(env,session,form,path):await saveEvent(env,session,form,path);}
  if(path==="/logout"){await revokeSession(db,cookie(request));return redirect("/",clearSessionCookie());}
+ if(path==="/admin/member-support/assign"){const session=await readSession(db,cookie(request));if(!memberSupportEnabled(env)||session?.role!=="admin")return json({error:"Forbidden"},403);return await mutateSupportAssignment(env,session,form);}
+ if(["/admin/member-support/resources/save","/admin/member-support/resources/state"].includes(path)){
+ const session=await readSession(db,cookie(request));
+ if(!memberSupportEnabled(env)||session?.role!=="admin")return json({error:"Forbidden"},403);
+ return await mutateSupportResource(env,session,form,path);
+ }
+ if(path.startsWith("/member-support/requests/")||path.startsWith("/admin/member-support/requests/")){
+ const session=await readSession(db,cookie(request)),admin=path.startsWith("/admin/");
+ if(!memberSupportEnabled(env)||session?.role!==(admin?"admin":"member")||(!admin&&!memberModeEnabled(env)))return json({error:"Forbidden"},403);
+ return await mutateSupportRequest(env,session,form,path,admin);
+ }
+ if(["/member-support/goals/save","/member-support/goals/state","/member-support/goals/event"].includes(path)){
+ const session=await readSession(db,cookie(request));
+ if(!memberSupportEnabled(env)||session?.role!=="member"||!memberModeEnabled(env))return json({error:"Forbidden"},403);
+ return path.endsWith("/event")?await mutateGoalEvent(env,session,form):await mutateMemberGoal(env,session,form,path);
+ }
+ if(path==="/communication-center/read"){
+ const session=await readSession(db,cookie(request));
+ if(!communicationCenterEnabled(env)||session?.role!=="member"||!memberModeEnabled(env))return json({error:"Forbidden"},403);
+ return await markCommunicationSeen(env,session,form);
+ }
+ if(["/account/discord/save","/account/discord/delete","/account/discord/test"].includes(path)){
+ const session=await readSession(db,cookie(request));
+ if(!session||session.role!=="member"||!memberModeEnabled(env))return json({error:"Forbidden"},403);
+ return await mutateMemberDiscord(env,session,form,path);
+ }
  if(path==="/account/password"){const session=await readSession(db,cookie(request));if(!session||(session.role!=="admin"&&!memberModeEnabled(env)))return json({error:"Forbidden"},403);return await changePassword(env,session,form);}
  if(path.startsWith("/avatars/")){
  const session=await readSession(db,cookie(request));if(session?.role!=="member"||!memberModeEnabled(env))return json({error:"Forbidden"},403);
@@ -1054,14 +2812,19 @@ async function handleRequest(request,env){
  if(!oneAffected(result))return json({error:"Submission unavailable"},409);
  return redirect("/avatars");
  }
- if(["/activity/save","/activity/delete","/activity/publish","/notices/read","/applications/submit","/applications/withdraw"].includes(path)){
+ if(["/activity/save","/activity/delete","/activity/publish","/notices/read","/notices/target-read","/applications/submit","/applications/withdraw"].includes(path)){
  const session=await readSession(db,cookie(request));if(session?.role!=="member"||!memberModeEnabled(env))return json({error:"Forbidden"},403);
  if(path==="/activity/publish")return await submitActivityPublication(env,session,form);
  if(path.startsWith("/activity/"))return await mutateActivity(db,session,form,path);
  const id=form.get("id")||"";
+ if(path==="/notices/target-read"){
+ if(!communicationEnabled(env)||!safeId(id))return json({error:"Forbidden"},403);
+ await db.prepare("INSERT OR IGNORE INTO targeted_notice_reads(notice_id) SELECT id FROM targeted_notices WHERE id=? AND recipient_id=? AND "+targetedVisibility+" AND EXISTS(SELECT 1 FROM accounts WHERE id=? AND role='member' AND status='active')").bind(id,session.id,session.id).run();
+ return redirect("/notices");
+ }
  if(path==="/notices/read"){
  if(!safeId(id))return json({error:"Invalid notice"},400);
- await db.prepare("INSERT OR IGNORE INTO notice_reads(notice_id,account_id) SELECT id,? FROM portal_notices WHERE id=? AND published=1 AND EXISTS(SELECT 1 FROM accounts WHERE id=? AND status='active' AND role='member')").bind(session.id,id,session.id).run();return redirect("/notices");
+ await db.prepare(communicationEnabled(env)?"INSERT OR IGNORE INTO notice_reads(notice_id,account_id) SELECT n.id,? FROM portal_notices n LEFT JOIN notice_metadata m ON m.notice_id=n.id WHERE n.id=? AND "+noticeVisibility+" AND EXISTS(SELECT 1 FROM accounts WHERE id=? AND status='active' AND role='member')":"INSERT OR IGNORE INTO notice_reads(notice_id,account_id) SELECT id,? FROM portal_notices WHERE id=? AND published=1 AND EXISTS(SELECT 1 FROM accounts WHERE id=? AND status='active' AND role='member')").bind(session.id,id,session.id).run();return redirect("/notices");
  }
  let result;
  if(path==="/applications/submit"){
@@ -1089,34 +2852,56 @@ async function handleRequest(request,env){
   if(!memberModeEnabled(env)||!pepperReady(env)||!kdfConfigValid(env))return json({error:"Activation disabled"},404);
   const token=(form.get("token")||"").trim();if(!/^[a-f0-9]{64}$/.test(token)||!passwordValid(password)||encoder.encode(password).length>1024||password!==form.get("confirm"))return activationPage("入力内容を確認してください。",400);
   const tokenHash=await digest(token);
-  const target=await db.prepare("SELECT a.id FROM activation_tokens t JOIN accounts a ON a.id=t.account_id WHERE t.token_hash=? AND t.used_at IS NULL AND t.expires_at>? AND a.role='member' AND a.status='invited'").bind(tokenHash,now()).first();
+  const target=await db.prepare("SELECT a.id FROM activation_tokens t JOIN accounts a ON a.id=t.account_id WHERE t.token_hash=? AND t.used_at IS NULL AND t.expires_at>? AND (a.role='member' OR (a.role='admin' AND EXISTS(SELECT 1 FROM administrator_authority p WHERE p.account_id=a.id))) AND a.status='invited'").bind(tokenHash,now()).first();
   if(!target)return activationPage("招待コードが無効または期限切れです。",400);
   step="activation-password-hash";const hash=await hashPassword(password,env);
-  const results=await db.batch([db.prepare("UPDATE accounts SET password_hash=?,status='active',updated_at=CURRENT_TIMESTAMP WHERE id=? AND role='member' AND status='invited' AND EXISTS(SELECT 1 FROM activation_tokens WHERE token_hash=? AND account_id=accounts.id AND used_at IS NULL AND expires_at>?) RETURNING 1 AS affected").bind(hash,target.id,tokenHash,now()),db.prepare("UPDATE activation_tokens SET used_at=CURRENT_TIMESTAMP WHERE token_hash=? AND account_id=? AND used_at IS NULL AND EXISTS(SELECT 1 FROM accounts WHERE id=? AND status='active')").bind(tokenHash,target.id,target.id)]);
+  const results=await db.batch([db.prepare("UPDATE accounts SET password_hash=?,status='active',updated_at=CURRENT_TIMESTAMP WHERE id=? AND (role='member' OR (role='admin' AND EXISTS(SELECT 1 FROM administrator_authority p WHERE p.account_id=accounts.id))) AND status='invited' AND EXISTS(SELECT 1 FROM activation_tokens WHERE token_hash=? AND account_id=accounts.id AND used_at IS NULL AND expires_at>?) RETURNING 1 AS affected").bind(hash,target.id,tokenHash,now()),db.prepare("UPDATE activation_tokens SET used_at=CURRENT_TIMESTAMP WHERE token_hash=? AND account_id=? AND used_at IS NULL AND EXISTS(SELECT 1 FROM accounts WHERE id=? AND status='active')").bind(tokenHash,target.id,target.id)]);
   if(!oneAffected(results[0]))return activationPage("招待コードが無効または期限切れです。",400);
   return redirect("/");
  }
+ if(path.startsWith("/collab-board/")||path==="/admin/collab-board/state"){
+ const session=await readSession(db,cookie(request)),admin=path.startsWith("/admin/");
+ if(!session||session.role!==(admin?"admin":"member")||(!admin&&!memberModeEnabled(env)))return json({error:"Forbidden"},403);
+ return await mutateCollabBoard(env,session,form,path);
+ }
+ if(path==="/surveys/answer"||["/admin/surveys/create","/admin/surveys/state","/admin/surveys/edit","/admin/surveys/delete"].includes(path)){
+ const session=await readSession(db,cookie(request)),admin=path.startsWith("/admin/");
+ if(!session||session.role!==(admin?"admin":"member")||(!admin&&!memberModeEnabled(env)))return json({error:"Forbidden"},403);
+ return await mutateSurvey(env,session,form,path);
+ }
  if(path.startsWith("/admin/")){
+ step="admin-session";
  const session=await readSession(db,cookie(request));if(session?.role!=="admin")return json({error:"Forbidden"},403);
+ if(path==="/admin/account-delete")return await deleteStoppedAccount(env,session,form);
+ if(path==="/admin/administrators")return await mutateAdministrators(env,session,form);
+ if(path==="/admin/tasks/save")return await saveTask(env,session,form);
+ if(path==="/admin/notification-retry")return await retryNotification(env,session,form);
+ if(path==="/admin/member-email")return await changeMemberEmail(env,session,form);
  if(path==="/admin/reset-account")return await resetMemberAccount(env,session,form);
- if(path==="/admin/review")return await reviewSubmission(env,session,form);
+ if(path==="/admin/review"){step="review-submit";return await reviewSubmission(env,session,form);}
  if(path==="/admin/reconcile")return await reconcilePublication(env,form);
  if(path==="/admin/collab-publish")return await publishCollab(env,session,form);
  if(path==="/admin/collab-reconcile")return await reconcileCollab(env,form);
- if(["/admin/notice-create","/admin/notice-toggle","/admin/application-review"].includes(path))return await mutateOperations(db,session,form,path);
+ if(["/admin/notice-create","/admin/notice-toggle","/admin/notice-metadata","/admin/notice-target-save","/admin/notice-delete","/admin/application-review"].includes(path))return await mutateOperations(db,session,form,path,communicationEnabled(env));
  if(path==="/admin/accounts"){
  if(!memberModeEnabled(env)||!pepperReady(env)||!kdfConfigValid(env))return json({error:"Account issuance disabled"},403);
  const memberId=form.get("member_id")||"";if(!validEmail(email)||! /^[A-Za-z0-9_-]{1,100}$/.test(memberId))return await adminPage(db,"入力内容を確認してください。",400,memberModeEnabled(env));
- const members=await publishedMembers(env);if(!members.some(m=>m.id===memberId))return await adminPage(db,"公開メンバーを選択してください。",400,memberModeEnabled(env));
- const id=crypto.randomUUID();const result=await db.prepare("INSERT INTO accounts(id,email,member_id,role,status) VALUES (?,?,?,\'member\',\'invited\') ON CONFLICT DO NOTHING RETURNING 1 AS affected").bind(id,email,memberId).all();if(!oneAffected(result))return await adminPage(db,"メールアドレスまたはメンバーは登録済みです。",409,memberModeEnabled(env));
- return redirect("/admin");
+ // Issuance uses the same public, read-only registry as the account selection page.
+ step="account-registry";
+ const members=await publishedMembers();if(members.filter(m=>m.id===memberId).length!==1)return await adminPage(db,"公開メンバーを選択してください。",400,memberModeEnabled(env));
+ step="account-insert";
+ const id=crypto.randomUUID();const result=await db.prepare("INSERT INTO accounts(id,email,member_id,role,status) SELECT ?,?,?,\'member\',\'invited\' WHERE EXISTS(SELECT 1 FROM accounts WHERE id=? AND role=\'admin\' AND status=\'active\') ON CONFLICT DO NOTHING RETURNING 1 AS affected").bind(id,email,memberId,session.id).all();if(!oneAffected(result))return await adminPage(db,"メールアドレスまたはメンバーは登録済みです。",409,memberModeEnabled(env));
+ return redirect("/admin/accounts");
  }
  const id=form.get("id")||"";if(!safeId(id))return json({error:"Invalid account"},400);
  if(path==="/admin/invite"){
   if(!memberModeEnabled(env)||!pepperReady(env)||!kdfConfigValid(env))return json({error:"Invitation disabled"},403);
+  step="invite-token";
   const token=randomToken(),tokenHash=await digest(token);
+  step="invite-save";
   const result=await db.batch([db.prepare("DELETE FROM activation_tokens WHERE account_id IN (SELECT id FROM accounts WHERE id=? AND role='member' AND status='invited')").bind(id),db.prepare("INSERT INTO activation_tokens(token_hash,account_id,expires_at) SELECT ?,id,? FROM accounts WHERE id=? AND role='member' AND status='invited' RETURNING 1 AS affected").bind(tokenHash,now()+86400,id)]);
   if(!oneAffected(result[1]))return json({error:"Account not eligible"},409);
+  step="invite-display";
   return await adminPage(db,"招待コードを発行しました。",200,true,token);
  }
  if(path!=="/admin/suspend")return json({error:"Not found"},404);
@@ -1126,7 +2911,7 @@ async function handleRequest(request,env){
  db.prepare("DELETE FROM activation_tokens WHERE account_id IN (SELECT id FROM accounts WHERE id=? AND role='member' AND status='suspended')").bind(id)
  ]);
  if(!oneAffected(stopped[0]))return json({error:"Account unavailable or publication in progress"},409);
- return redirect("/admin");
+ return redirect("/admin/accounts");
  }
  if(!validEmail(email)||encoder.encode(password).length>1024)return page(path==="/setup"?"setup":"login","入力内容を確認してください。",400);
  if(path==="/setup"){
@@ -1154,9 +2939,19 @@ async function handleRequest(request,env){
  }
  await revokeSession(db,cookie(request));
  step="session-create";
- const session=await createSession(db,account.id,account.password_hash);
+ const session=await createSession(db,account.id,account.password_hash,email);
  try{await audit(db,account.id,"login",account.id);}catch{}
- return redirect("/",sessionCookie(session.token,account.role));
- }catch(error){const diagnostic=safeGitDiagnostic(error);console.error("Portal operation failed",step,error?.name||"Error",diagnostic);return json({error:"Service unavailable",step,revision:"release-1.0-rc1",...(["schedule-read","schedule-publication"].includes(step)?diagnostic:{})},503);}
+ const cms=url.searchParams.get("cms");
+ return redirect(account.role==="admin"&&cmsEventsEnabled(env)&&cmsChallenge(cms)?"/admin/events/connect?challenge="+cms:"/",sessionCookie(session.token,account.role));
+ }catch(error){const diagnostic=safeGitDiagnostic(error);console.error("Portal operation failed",step,error?.name||"Error",diagnostic);return json({error:"Service unavailable",step,revision:"all-updates-rc1-hardening1",...(["schedule-read","schedule-publication","review-read","review-submit"].includes(step)?diagnostic:{})},503);}
 }
-export default {async fetch(request,env){return preserveCsrf(request,await handleRequest(request,env));}};
+export default {
+ async fetch(request,env,ctx){
+ const response=await handleRequest(request,env);
+ if(ctx&&request.method==="POST"&&response.status===303&&["/profile/save","/avatars/upload","/activity/publish","/applications/submit","/schedule/collab","/messages/send","/events/save","/events/withdraw"].includes(new URL(request.url).pathname)&&notificationEnabled(env)){
+ ctx.waitUntil(deliverNotifications(env).catch(()=>{}));
+ }
+ return preserveCsrf(request,response);
+ },
+ async scheduled(controller,env,ctx){ctx.waitUntil(Promise.all([deliverNotifications(env).catch(()=>{}),deliverMemberCommunication(env).catch(()=>{}),deliverSharedCommunication(env).catch(()=>{})]));}
+};

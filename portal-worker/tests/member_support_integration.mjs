@@ -1,0 +1,199 @@
+// Runs the actual Worker against isolated SQLite and in-memory Git. No network or real credentials.
+import assert from "node:assert/strict";
+import {readFileSync,readdirSync} from "node:fs";
+import {DatabaseSync} from "node:sqlite";
+import {createHash,timingSafeEqual} from "node:crypto";
+const root=new URL("../",import.meta.url),read=p=>readFileSync(new URL(p,root),"utf8"),sql=new DatabaseSync(":memory:");
+sql.exec("PRAGMA foreign_keys=ON;");sql.exec(read("install-v1.sql"));
+for(const name of readdirSync(new URL("migrations/",root)).filter(n=>/^(001[0-9]|002[0-9]|003[0-3])_.*\.sql$/.test(n)).sort())sql.exec(read("migrations/"+name));
+class Statement{constructor(q,params=[]){this.q=q;this.params=params;}bind(...p){return new Statement(this.q,p);}async first(col){const r=sql.prepare(this.q).get(...this.params);return col?r?.[col]??null:r??null;}async all(){return {success:true,results:sql.prepare(this.q).all(...this.params)};}async run(){const x=sql.prepare(this.q).run(...this.params);return {success:true,meta:{changes:Number(x.changes)}};}}
+const DB={prepare:q=>new Statement(q),async batch(xs){sql.exec("BEGIN");try{const out=[];for(const x of xs)out.push(/\bRETURNING\b/i.test(x.q)||/^\s*SELECT/i.test(x.q)?await x.all():await x.run());sql.exec("COMMIT");return out;}catch(e){sql.exec("ROLLBACK");throw e;}}};
+if(!crypto.subtle.timingSafeEqual)Object.defineProperty(crypto.subtle,"timingSafeEqual",{value:(a,b)=>timingSafeEqual(Buffer.from(a),Buffer.from(b))});
+const hash=t=>createHash("sha256").update(t).digest("hex"),sha=t=>createHash("sha1").update(t).digest("hex"),uid=n=>String(n).padStart(8,"0")+"-0000-4000-8000-000000000000";
+const admin=uid(1),a=uid(2),b=uid(3),c=uid(4),parent="a".repeat(64),memberToken="b".repeat(64),csrf="c".repeat(64);
+const accounts=[[admin,"admin",null],[a,"member","member-a"],[b,"member","member-b"],[c,"member","member-c"]];
+for(const [id,role,m] of accounts)sql.prepare("INSERT INTO accounts(id,email,role,status,password_hash,member_id) VALUES(?,?,?,'active','fixture',?)").run(id,id+"@example.invalid",role,m);
+const expiry=Math.floor(Date.now()/1000)+3600;
+for(const [t,id] of [[parent,admin],[memberToken,a],["e".repeat(64),b]])sql.prepare("INSERT INTO sessions(token_hash,account_id,expires_at) VALUES(?,?,?)").run(hash(t),id,expiry);
+const trees=new Map(),commits=new Map(),blobs=new Map();let sequence=0;
+const storeBlob=data=>{const id=sha(data);blobs.set(id,data);return id;};
+const initial=new Map();
+const talents=[{id:"member-a",name:"A",published:true},{id:"member-b",name:"B",published:true},{id:"member-c",name:"C",published:true}];
+for(const [name,value] of Object.entries({talents,events:[],news:[],schedule:[]}))initial.set("data/"+name+".json",storeBlob(Buffer.from(JSON.stringify(value)).toString("base64")));
+const initialTree=sha("initial-tree"),initialHead=sha("initial-head");trees.set(initialTree,initial);commits.set(initialHead,{sha:initialHead,tree:{sha:initialTree},parents:[]});let head=initialHead,ambiguous=false,failRefBefore=false;
+const makeJson=(x,status=200)=>new Response(JSON.stringify(x),{status,headers:{"Content-Type":"application/json"}});
+const ancestors=id=>{const r=[];while(id){r.push(id);id=commits.get(id)?.parents[0]?.sha;}return r;};
+function compare(x,y){const xa=ancestors(x),ya=ancestors(y),common=xa.find(z=>ya.includes(z));if(!common)throw Error("unrelated");const behind=xa.indexOf(common),ahead=ya.indexOf(common);return {status:behind&&ahead?"diverged":behind?"behind":ahead?"ahead":"identical",behind_by:behind,ahead_by:ahead,merge_base_commit:{sha:common}};}
+globalThis.fetch=async (input,options={})=>{
+ const u=new URL(input),method=options.method||"GET",p=u.pathname.replace("/repos/rinseishirasu/poppoo-official","");
+ if(u.origin==="https://rinseishirasu.github.io"&&u.pathname.endsWith("/data/talents.json"))return makeJson(talents);
+ if(u.origin!=="https://api.github.com"||!u.pathname.startsWith("/repos/rinseishirasu/poppoo-official/"))throw Error("Unexpected outbound network");
+ const body=options.body?JSON.parse(options.body):null;
+ if(p.startsWith("/contents/")&&method==="GET"){const ref=u.searchParams.get("ref"),tree=trees.get(commits.get(ref==="main"?head:ref)?.tree.sha),blob=tree?.get(p.slice(10));return blob?makeJson({sha:blob,encoding:"base64",content:blobs.get(blob)}):makeJson({},404);}
+ if(p==="/git/ref/heads/main"&&method==="GET")return makeJson({object:{sha:head}});
+ if(p.startsWith("/git/commits/")&&method==="GET"){const v=commits.get(p.split("/").pop());return v?makeJson(v):makeJson({},404);}
+ if(p.startsWith("/compare/")&&method==="GET"){const [x,y]=p.slice(9).split("...");return makeJson(compare(x,y==="main"?head:y));}
+ if(p==="/git/blobs"&&method==="POST")return makeJson({sha:storeBlob(body.content)});
+ if(p==="/git/trees"&&method==="POST"){const t=new Map(trees.get(body.base_tree));for(const x of body.tree){if(x.sha===null){if(!t.has(x.path))return makeJson({},422);t.delete(x.path);}else if(blobs.has(x.sha))t.set(x.path,x.sha);else throw Error("unknown blob");}const id=sha("tree"+ ++sequence);trees.set(id,t);return makeJson({sha:id});}
+ if(p==="/git/commits"&&method==="POST"){const id=sha("commit"+ ++sequence);commits.set(id,{sha:id,tree:{sha:body.tree},parents:body.parents.map(sha=>({sha}))});return makeJson({sha:id});}
+ if(p==="/git/refs/heads/main"&&method==="PATCH"){assert.equal(body.force,false);if(!ancestors(body.sha).includes(head))return makeJson({},422);if(failRefBefore){failRefBefore=false;throw Error("simulated timeout before update");}head=body.sha;if(ambiguous){ambiguous=false;throw Error("simulated timeout after update");}return makeJson({object:{sha:head}});}
+ throw Error("Unexpected Git operation "+method+" "+p);
+};
+const src=read("index.js"),worker=(await import("data:text/javascript;base64,"+Buffer.from(src).toString("base64"))).default;
+const env={DB,PORTAL_COMMUNICATION_ENABLED:"true",PORTAL_SURVEYS_ENABLED:"true",PORTAL_COLLAB_BOARD_ENABLED:"true",PORTAL_COMMUNICATION_CENTER_ENABLED:"true",PORTAL_MEMBER_SUPPORT_ENABLED:"true",PORTAL_MEMBER_DISCORD_ENABLED:"true",MEMBER_DISCORD_ENCRYPTION_KEY:"a".repeat(64),PASSWORD_PEPPER:"d".repeat(64),PORTAL_PRODUCTION_ENABLED:"true",PORTAL_CMS_EVENTS_ENABLED:"true",PORTAL_PUBLICATION_ENABLED:"true",GITHUB_PUBLISH_TOKEN:"test_fixture"};
+const base="https://portal.example.invalid",site="https://rinseishirasu.github.io",headers=t=>({Origin:site,Authorization:"Bearer "+t});
+const req=(path,options={},e=env)=>worker.fetch(new Request(base+path,options),e);
+const normal=(path,form,t=parent,e=env)=>req(path,{method:"POST",headers:{Origin:base,"Sec-Fetch-Site":"same-origin",Cookie:"__Host-poppoo_session="+t+"; __Host-poppoo_csrf="+csrf},body:new URLSearchParams({...form,csrf})},e);
+let count=0;const ok=(label,condition)=>{assert.ok(condition,label);console.log("PASS "+label);count++;};
+const getRow=(table,id)=>sql.prepare("SELECT * FROM "+table+" WHERE id=?").get(id);
+const publicData=k=>JSON.parse(Buffer.from(blobs.get(trees.get(commits.get(head).tree.sha).get("data/"+k+".json")),"base64").toString());
+
+const memberB="e".repeat(64);
+const view=(path,t,e=env)=>req(path,{headers:{Cookie:"__Host-poppoo_session="+t}},e);
+
+
+
+
+let r=await req("/health");ok("MS1 health",r.status===200&&(await r.json()).memberSupportEnabled);
+r=await view("/member-support",parent);ok("admin denied private dashboard",r.status===403);
+r=await req("/member-support");ok("anonymous denied",r.status===403);
+r=await normal("/activity/save",{kind:"activity",event_date:"2026-12-03",title:"MS1_PRIVATE_FIXTURE",description:"private body"},memberToken);ok("activity fixture created",r.status===303);
+r=await view("/member-support",memberToken);ok("own dashboard",r.status===200&&(await r.text()).includes("MS1_PRIVATE_FIXTURE"));
+r=await view("/member-support",memberB);ok("other member isolation",r.status===200&&!(await r.text()).includes("MS1_PRIVATE_FIXTURE"));
+r=await view("/member-support",memberToken,{...env,PORTAL_MEMBER_SUPPORT_ENABLED:"false"});ok("feature disabled",r.status===403);
+sql.prepare("UPDATE accounts SET status='suspended' WHERE id=?").run(a);
+r=await view("/member-support",memberToken);ok("suspended member denied",r.status===403);
+console.log("MEMBER SUPPORT MS1 PASS "+count);
+
+sql.prepare("UPDATE accounts SET status='active' WHERE id=?").run(a);
+const goal={title:"MS2_PRIVATE_GOAL",description:"private goal",category:"stream",unit:"回",target_value:"10",current_value:"0",deadline:"2099-12-31"};
+const save="/member-support/goals/save",state="/member-support/goals/state";
+r=await normal(save,goal,parent);ok("admin cannot create personal goal",r.status===403);
+r=await normal(save,{...goal,target_value:"0"},memberToken);ok("zero target rejected",r.status===400);
+r=await normal(save,{...goal,current_value:"1.5"},memberToken);ok("fraction rejected",r.status===400);
+r=await normal(save,goal,memberToken);ok("goal created",r.status===303);
+const g=sql.prepare("SELECT * FROM member_support_goals WHERE account_id=?").get(a);
+r=await view("/member-support/goals",memberToken);ok("own goal visible",r.status===200&&(await r.text()).includes(goal.title));
+r=await view("/member-support/goals",memberB);ok("other goal hidden",r.status===200&&!(await r.text()).includes(goal.title));
+r=await normal(save,{...goal,id:g.id,revision:"1",current_value:"10"},memberB);ok("other member edit denied",r.status===409);
+r=await normal(state,{id:g.id,revision:"1",state:"completed"},memberToken);ok("premature completion denied",r.status===409);
+r=await normal(save,{...goal,id:g.id,revision:"1",current_value:"10"},memberToken);ok("progress updated",r.status===303);
+r=await normal(save,{...goal,id:g.id,revision:"1"},memberToken);ok("stale revision denied",r.status===409);
+r=await normal(state,{id:g.id,revision:"2",state:"completed"},memberToken);ok("goal completed",r.status===303);
+r=await normal(state,{id:g.id,revision:"3",state:"archived"},memberToken);ok("goal archived",r.status===303);
+r=await normal(state,{id:g.id,revision:"4",state:"active"},memberToken);ok("goal resumed",r.status===303);
+r=await normal(save,goal,memberToken,{...env,PORTAL_MEMBER_SUPPORT_ENABLED:"false"});ok("disabled goal writes denied",r.status===403);
+ok("no public changes",head===initialHead);
+console.log("MEMBER SUPPORT MS2 PASS "+count);
+
+const eventA=uid(51),eventB=uid(52),eventC=uid(53);
+for(const [id,owner,member,title,status] of [[eventA,a,"member-a","MY_PRIVATE_EVENT","private"],[eventB,b,"member-b","OTHER_PRIVATE_EVENT","private"],[eventC,a,"member-a","CANCELLED_EVENT","cancelled"]])sql.prepare("INSERT INTO participation_events(id,account_id,member_id,payload,state,actor_id) VALUES(?,?,?,?,?,?)").run(id,owner,member,JSON.stringify({title}),status,owner);
+r=await normal(save,{...goal,title:"Event goal",category:"event"},memberToken);ok("event goal created",r.status===303);
+const eg=sql.prepare("SELECT * FROM member_support_goals WHERE account_id=? AND category='event'").get(a),link="/member-support/goals/event";
+r=await normal(link,{id:eg.id,revision:"1",event_id:eventB},memberToken);ok("foreign event denied",r.status===409);
+r=await normal(link,{id:eg.id,revision:"1",event_id:eventC},memberToken);ok("cancelled event denied",r.status===409);
+r=await normal(link,{id:eg.id,revision:"1",event_id:eventA},memberB);ok("foreign goal denied",r.status===409);
+r=await normal(link,{id:eg.id,revision:"1",event_id:eventA},memberToken);ok("own event linked",r.status===303);
+ok("link persisted",sql.prepare("SELECT event_id FROM member_support_event_links WHERE goal_id=?").get(eg.id)?.event_id===eventA);
+r=await normal(link,{id:eg.id,revision:"1",event_id:""},memberToken);ok("stale unlink denied",r.status===409);
+r=await view("/member-support/goals",memberToken);const html=await r.text();ok("own event only",r.status===200&&html.includes("MY_PRIVATE_EVENT")&&!html.includes("OTHER_PRIVATE_EVENT"));
+let rev=sql.prepare("SELECT revision FROM member_support_goals WHERE id=?").get(eg.id).revision;
+r=await normal(link,{id:eg.id,revision:String(rev),event_id:""},memberToken);ok("unlink allowed",r.status===303&&!sql.prepare("SELECT * FROM member_support_event_links WHERE goal_id=?").get(eg.id));
+ok("event state unchanged",getRow("participation_events",eventA).state==="private");
+ok("no public event changes",head===initialHead);
+ok("MS3 foreign keys",sql.prepare("PRAGMA foreign_key_check").all().length===0);
+console.log("MEMBER SUPPORT MS3 PASS "+count);
+
+const requestBase="/member-support/requests",adminBase="/admin/member-support/requests";
+const requestData={title:"MS4_PRIVATE_REQUEST",category:"event",body:"MS4_CONFIDENTIAL_BODY"};
+r=await normal(requestBase+"/create",requestData,memberToken);ok("support case created",r.status===303);
+const sr=sql.prepare("SELECT * FROM member_support_requests WHERE account_id=?").get(a);
+ok("initial message stored",sql.prepare("SELECT body FROM member_support_request_messages WHERE request_id=?").get(sr.id)?.body===requestData.body);
+r=await view(requestBase+"?id="+sr.id,memberToken);ok("owner sees private case",r.status===200&&(await r.text()).includes(requestData.body));
+r=await view(requestBase+"?id="+sr.id,memberB);ok("other member cannot see case",r.status===404);
+r=await view(requestBase,memberB);ok("other member list excludes case",r.status===200&&!(await r.text()).includes(requestData.title));
+r=await view(adminBase+"?id="+sr.id,memberToken);ok("member cannot access admin desk",r.status===403);
+r=await view(adminBase+"?id="+sr.id,parent);ok("admin sees case",r.status===200&&(await r.text()).includes(requestData.body));
+r=await normal(requestBase+"/reply",{id:sr.id,revision:"1",body:"unauthorized"},memberB);ok("other member reply denied",r.status===409);
+r=await normal(adminBase+"/reply",{id:sr.id,revision:"1",body:"MS4_ADMIN_REPLY"},parent);ok("admin reply stored",r.status===303);
+const caseRow=()=>sql.prepare("SELECT * FROM member_support_requests WHERE id=?").get(sr.id);
+ok("reply starts handling",caseRow().state==="in_progress");
+r=await normal(adminBase+"/state",{id:sr.id,revision:"1",state:"resolved"},parent);ok("stale transition denied",r.status===409);
+r=await normal(adminBase+"/state",{id:sr.id,revision:String(caseRow().revision),state:"waiting_member"},parent);ok("waiting for member",r.status===303);
+r=await normal(requestBase+"/reply",{id:sr.id,revision:String(caseRow().revision),body:"Member reply"},memberToken);ok("member reply resumes handling",r.status===303&&caseRow().state==="in_progress");
+r=await normal(adminBase+"/state",{id:sr.id,revision:String(caseRow().revision),state:"resolved"},parent);ok("admin resolves",r.status===303);
+r=await normal(requestBase+"/reply",{id:sr.id,revision:String(caseRow().revision),body:"late reply"},memberToken);ok("resolved reply denied",r.status===409);
+r=await normal(requestBase+"/state",{id:sr.id,revision:String(caseRow().revision),state:"open"},memberToken);ok("member reopens resolved case",r.status===303);
+r=await normal(requestBase+"/state",{id:sr.id,revision:String(caseRow().revision),state:"closed"},memberToken);ok("member closes case",r.status===303);
+r=await normal(adminBase+"/reply",{id:sr.id,revision:String(caseRow().revision),body:"closed reply"},parent);ok("closed reply denied",r.status===409);
+ok("no support publication",head===initialHead);
+ok("MS4 foreign keys",sql.prepare("PRAGMA foreign_key_check").all().length===0);
+console.log("MEMBER SUPPORT MS4 PASS "+count);
+
+const resources="/member-support/resources",resourceAdmin="/admin/member-support/resources",resource={title:"MS5_PRIVATE_GUIDE",description:"Member only guide",category:"guide",url:"https://example.org/guide"};
+r=await normal(resourceAdmin+"/save",resource,memberToken);ok("member cannot register resource",r.status===403);
+for(const url of ["http://example.org","javascript:alert(1)","https://user:pass@example.org/","https://127.0.0.1/","https://host.local/","https://[::1]/","https://example.org:444/"]) {r=await normal(resourceAdmin+"/save",{...resource,url},parent);ok("unsafe URL rejected "+url,r.status===400);}
+r=await normal(resourceAdmin+"/save",resource,parent);ok("admin creates resource draft",r.status===303);
+const rr=sql.prepare("SELECT * FROM member_support_resources WHERE title=?").get(resource.title),resourceRow=()=>getRow("member_support_resources",rr.id);
+r=await view(resources,memberToken);ok("draft hidden",r.status===200&&!(await r.text()).includes(resource.title));
+r=await view(resourceAdmin,parent);ok("admin sees draft",r.status===200&&(await r.text()).includes(resource.title));
+r=await normal(resourceAdmin+"/state",{id:rr.id,revision:"1",state:"published"},parent);ok("resource published",r.status===303);
+r=await view(resources,memberToken);ok("published resource visible",r.status===200&&(await r.text()).includes(resource.title));
+r=await view(resources+"?category=asset",memberToken);ok("category filter",r.status===200&&!(await r.text()).includes(resource.title));
+r=await req(resources);ok("anonymous denied resource",r.status===403);
+r=await normal(resourceAdmin+"/save",{...resource,id:rr.id,revision:"1"},parent);ok("stale resource edit denied",r.status===409);
+r=await normal(resourceAdmin+"/save",{...resource,id:rr.id,revision:"2",description:"Updated guide"},parent);ok("editing returns to draft",r.status===303&&resourceRow().state==="draft");
+r=await normal(resourceAdmin+"/state",{id:rr.id,revision:"3",state:"published"},parent);ok("resource republished",r.status===303);
+r=await normal(resourceAdmin+"/state",{id:rr.id,revision:"4",state:"archived"},parent);ok("resource archived",r.status===303);
+r=await view(resources,memberToken);ok("archived resource hidden",r.status===200&&!(await r.text()).includes(resource.title));
+ok("resource audit",sql.prepare("SELECT COUNT(*) AS n FROM audit_log WHERE target_id=? AND action LIKE 'support.resource.%'").get(rr.id).n===5);
+ok("no resource publication to public site",head===initialHead);
+ok("MS5 foreign keys",sql.prepare("PRAGMA foreign_key_check").all().length===0);
+console.log("MEMBER SUPPORT MS5 PASS "+count);
+
+r=await normal(requestBase+"/create",{...requestData,title:"MS6_ASSIGNMENT_CASE"},memberToken);ok("MS6 case created",r.status===303);
+const acase=sql.prepare("SELECT * FROM member_support_requests WHERE title='MS6_ASSIGNMENT_CASE'").get(),assign="/admin/member-support/assign";
+const assignment={id:acase.id,revision:"0",request_revision:String(acase.revision),assignee_id:admin,priority:"high"};
+r=await normal(assign,assignment,memberToken);ok("member assignment denied",r.status===403);
+r=await normal(assign,{...assignment,assignee_id:b},parent);ok("member assignee denied",r.status===409);
+r=await normal(assign,assignment,parent);ok("admin assignment created",r.status===303);
+const ar=()=>sql.prepare("SELECT * FROM member_support_assignments WHERE request_id=?").get(acase.id);
+ok("assignment stored",ar().assignee_id===admin&&ar().priority==="high");
+r=await normal(assign,assignment,parent);ok("stale assignment denied",r.status===409);
+r=await view(adminBase+"?assignee=mine",parent);ok("mine filter",r.status===200&&(await r.text()).includes("MS6_ASSIGNMENT_CASE"));
+r=await view(adminBase+"?assignee=unassigned",parent);ok("unassigned filter excludes assigned",r.status===200&&!(await r.text()).includes("MS6_ASSIGNMENT_CASE"));
+r=await view(adminBase+"?member="+a+"&state=all",parent);ok("member history",r.status===200&&(await r.text()).includes("MS6_ASSIGNMENT_CASE"));
+r=await view(adminBase+"?member="+b+"&state=all",parent);ok("other member filter",r.status===200&&!(await r.text()).includes("MS6_ASSIGNMENT_CASE"));
+r=await normal(assign,{...assignment,revision:"1",assignee_id:"",priority:"low"},parent);ok("unassign and lower priority",r.status===303&&ar().assignee_id===null&&ar().priority==="low");
+r=await normal(adminBase+"/state",{id:acase.id,revision:String(acase.revision),state:"resolved"},parent);ok("resolve assigned case",r.status===303);
+r=await normal(assign,{...assignment,revision:"2",request_revision:String(acase.revision+1)},parent);ok("resolved assignment denied",r.status===409);
+ok("assignment audit",sql.prepare("SELECT COUNT(*) AS n FROM audit_log WHERE target_id=? AND action LIKE 'support.assignment.%'").get(acase.id).n===2);
+ok("MS6 no publication",head===initialHead);
+ok("MS6 foreign keys",sql.prepare("PRAGMA foreign_key_check").all().length===0);
+console.log("MEMBER SUPPORT MS6 PASS "+count);
+
+const sent=[],oldFetch=globalThis.fetch,webhook="https://discord.com/api/webhooks/123456789012345678/"+"x".repeat(40);
+globalThis.fetch=async(input,options={})=>{if(String(input)===webhook+"?wait=true"){sent.push(JSON.parse(options.body));return new Response("{}",{status:200});}return oldFetch(input,options);};
+const settings={revision:"0",webhook,confirm:"1",enabled:"1"};
+r=await normal("/account/discord/save",settings,memberToken);ok("MS7 register settings",r.status===303);
+const pref=()=>sql.prepare("SELECT * FROM member_discord_preferences WHERE account_id=?").get(a);
+ok("MS7 defaults off",["support_reply","support_state","support_deadline","support_resource"].every(k=>pref()[k]===0));
+r=await view("/communication-center",memberToken);let notificationHtml=await r.text();ok("own support reply and state visible",r.status===200&&notificationHtml.includes("MS4_PRIVATE_REQUEST")&&notificationHtml.includes("MS6_ASSIGNMENT_CASE"));
+r=await view("/communication-center",memberB);notificationHtml=await r.text();ok("foreign support cases hidden",r.status===200&&!notificationHtml.includes("MS4_PRIVATE_REQUEST")&&!notificationHtml.includes("MS6_ASSIGNMENT_CASE"));
+const tick=async(e=env)=>{const pending=[];await worker.scheduled({},e,{waitUntil:p=>pending.push(p)});await Promise.all(pending);};
+await tick();ok("MS7 opt out no send",sent.length===0);
+r=await normal("/account/discord/save",{...settings,revision:"1",webhook:"",support_reply:"1"},memberToken);ok("MS7 opt in",r.status===303&&pref().support_reply===1&&pref().support_state===0);
+await tick();ok("MS7 generic reply notification",sent.length===1&&sent[0].content.includes("運営からの相談返信")&&!JSON.stringify(sent).includes("MS4_PRIVATE_REQUEST")&&!JSON.stringify(sent).includes("MS4_ADMIN_REPLY"));
+await tick();ok("MS7 duplicate prevented",sent.length===1);
+r=await normal("/account/discord/save",{...settings,revision:"2",webhook:"",support_state:"1",support_deadline:"1",support_resource:"1"},memberToken);ok("MS7 other categories enabled",r.status===303&&pref().support_reply===0&&pref().support_state===1);
+const deadline=new Date(Date.now()+9*3600000).toISOString().slice(0,10);
+r=await normal(save,{...goal,title:"MS7_SECRET_GOAL",deadline},memberToken);ok("deadline goal created",r.status===303);
+r=await normal(resourceAdmin+"/state",{id:rr.id,revision:"5",state:"published"},parent);ok("MS7 resource republished",r.status===303);
+for(let i=0;i<5;i++)await tick();
+ok("MS7 state deadline resource delivered",["相談案件の状態変更","活動目標の期限接近","活動支援資料の公開"].every(label=>sent.some(m=>m.content.includes(label))));
+ok("MS7 generic data only",!JSON.stringify(sent).includes("MS7_SECRET_GOAL")&&!JSON.stringify(sent).includes(resource.title)&&!JSON.stringify(sent).includes("MS6_ASSIGNMENT_CASE"));
+r=await view("/communication-center",memberB);ok("deadline private resource shared",r.status===200&&!(notificationHtml=await r.text()).includes("MS7_SECRET_GOAL")&&notificationHtml.includes(resource.title));
+const before=sent.length;await tick({...env,PORTAL_MEMBER_SUPPORT_ENABLED:"false"});ok("MS7 disabled no send",sent.length===before);
+ok("MS7 no public changes",head===initialHead);
+ok("MS7 foreign keys",sql.prepare("PRAGMA foreign_key_check").all().length===0);
+console.log("MEMBER SUPPORT MS7 PASS "+count);
