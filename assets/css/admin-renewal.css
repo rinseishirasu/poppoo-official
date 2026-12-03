@@ -297,3 +297,5 @@
 .admin-page .cms-translation-missing p{margin:0;color:#555;font-size:.85rem}
 .admin-page .cms-translation-missing button{justify-self:start;white-space:normal}
 @media(max-width:600px){.admin-page .cms-translation-table :is(th,td){padding:8px 5px;font-size:.78rem}}
+
+.cms-bulk-panel{border:1px solid #d6e0ed;border-radius:10px;padding:14px;margin:12px 0;background:#f8fbff}.cms-bulk-panel summary{cursor:pointer;font-weight:700}.cms-bulk-actions,.cms-news-template{display:flex;gap:10px;flex-wrap:wrap;align-items:center}.cms-bulk-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin:14px 0}.cms-bulk-fields label,.cms-news-template label{display:grid;gap:4px;min-width:0}.cms-bulk-fields select,.cms-news-template select{min-width:0;width:100%;padding:8px}.cms-bulk-member-choice:not([hidden]){display:flex;gap:6px;align-items:center;font-size:.8rem;color:#34577e;margin-bottom:5px}.cms-news-template{padding:12px;border:1px solid #c7d7e8;border-radius:8px;background:#f6faff}.cms-news-template small{flex-basis:100%}#cms-history-diff{display:grid;gap:8px;margin-bottom:16px}@media(max-width:600px){.cms-bulk-fields{grid-template-columns:1fr}}

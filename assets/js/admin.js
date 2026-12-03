@@ -218,6 +218,7 @@ function renderForm(item={}){
  const select=i=>{fields.querySelectorAll("[data-profile-group]").forEach((p,j)=>p.hidden=i!==j);Array.from(tabs.children).forEach((b,j)=>b.setAttribute("aria-pressed",String(i===j)))};
  groups.forEach(([label],i)=>{const b=document.createElement("button");b.type="button";b.textContent=label;b.onclick=()=>select(i);tabs.append(b)});select(0);
  }else fields.innerHTML=SCHEMAS[current].map(fieldHtml).join("");
+ if(current==="news"&&editing<0){const box=document.createElement("div");box.className="admin-field-wide cms-news-template";box.innerHTML='<label>お知らせテンプレート<select data-news-template><option value="">選択してください</option>'+Object.entries(NEWS_TEMPLATES).map(([k,v])=>'<option value="'+esc(k)+'">'+esc(v.label)+'</option>').join("")+'</select></label><button type="button" class="btn secondary" data-apply-news-template>テンプレートを適用</button><small>未入力部分を置き換え、掲載許諾を確認してから公開してください。</small>';fields.prepend(box);box.querySelector("[data-apply-news-template]").onclick=()=>{const t=newsTemplate(box.querySelector("select").value);if(!t)return;const e=form.elements;if((e.namedItem("title").value||e.namedItem("body").value||e.namedItem("summary").value)&&!confirm("タイトル・本文・概要・カテゴリーをテンプレートで置き換えますか？"))return;for(const k of ["title","body","category"])e.namedItem(k).value=t[k];e.namedItem("summary").value="";e.namedItem("published").checked=false;if(!e.namedItem("date").value)e.namedItem("date").value=new Date(Date.now()+9*3600000).toISOString().slice(0,10);formDirty=true;status("テンプレートを適用しました。要入力部分を編集してください。");};}
  const translationTarget=current==="talents"?fields.querySelector('[data-profile-group="9"]'):fields;
  if(translationTarget){translationTarget.insertAdjacentHTML("beforeend",translationEditorHtml(current));if(current==="talents")translationTarget.querySelector("[data-translation-editor]").open=true;}
  if(form._profileInvalidHandler)form.removeEventListener("invalid",form._profileInvalidHandler,true);form._profileInvalidHandler=e=>{const group=e.target.closest("[data-profile-group]");if(group&&group.hidden)tabs.children[Number(group.dataset.profileGroup)]?.click()};form.addEventListener("invalid",form._profileInvalidHandler,true);
@@ -331,8 +332,8 @@ function renderDashboard(){
 }
 
 function canonical(v){return JSON.stringify(v,(_,x)=>x&&typeof x==="object"&&!Array.isArray(x)?Object.fromEntries(Object.keys(x).sort().map(k=>[k,x[k]])):x)}
-function changes(kind,after=data[kind]){
- const before=baseline[kind]||[],key=x=>singleton(kind)?"settings":kind==="schedule"?(x.id?"id:"+x.id:"legacy:"+canonical([x.date,x.time,x.talent,x.title])):String(x.id||"");
+function changes(kind,after=data[kind],before=baseline[kind]||[]){
+ const key=x=>singleton(kind)?"settings":kind==="schedule"?(x.id?"id:"+x.id:"legacy:"+canonical([x.date,x.time,x.talent,x.title])):String(x.id||"");
  const groups=a=>{const m=new Map();for(const x of a){const k=key(x);if(!m.has(k))m.set(k,[]);m.get(k).push(x)}return m};
  const old=groups(before),next=groups(after),out=[];
  for(const k of new Set([...old.keys(),...next.keys()])){
@@ -371,19 +372,51 @@ function adminListRows(kind,items,before,options={}){
  else if(kind==="talents")rows.sort((a,b)=>Number(a.item.isRetired===true)-Number(b.item.isRetired===true)||memberDisplayRank(a.item)-memberDisplayRank(b.item)||a.i-b.i);
  return rows;
 }
+// Bulk edits only touch explicitly selected editorial fields. Management and retirement remain individual settings.
+function buildMemberBulk(items,ids,patch,open){
+ const wanted=new Set(ids);if(!wanted.size||wanted.size!==ids.length)throw Error("対象メンバーを選択してください。");
+ if(!["","活動中","活動休止中","準備中","不定期活動"].includes(patch.activity)||!["","yes","no"].includes(patch.visibility)||!["","add","remove"].includes(patch.cohortMode))throw Error("一括編集の指定が不正です。");
+ if(patch.cohortMode&&!open.includes(patch.cohort))throw Error("受付中の期生を選択してください。");
+ if(!patch.activity&&!patch.visibility&&!patch.cohortMode)throw Error("変更する項目を指定してください。");
+ let found=0,changed=0;
+ const next=items.map(t=>{if(!wanted.has(t.id))return t;found++;if(t.isRetired===true)throw Error("退会済みメンバーは個別編集してください。");
+ const n={...t};if(patch.activity)n.activityStatus=patch.activity;if(patch.visibility)n.published=patch.visibility==="yes";
+ if(patch.cohortMode){const values=cohortValues(t.cohort);n.cohort=patch.cohortMode==="add"?[...new Set([...values,patch.cohort])]:values.filter(v=>v!==patch.cohort);}
+ if(canonical(n)!==canonical(t))changed++;return n;});
+ if(found!==wanted.size)throw Error("対象メンバーが変更されました。選択し直してください。");return {next,changed};
+}
+const NEWS_TEMPLATES=Object.freeze({
+ join:{label:"新メンバー加入",title:"新メンバー加入のお知らせ",category:"メンバー情報",body:"いつもぽっぽーを応援いただき、ありがとうございます。\n\nこのたび、【要入力：メンバー名】が新たに加入いたしました。\n\n加入日：【要入力：加入日】\n\n今後の活動にぜひご注目ください。"},
+ pause:{label:"活動休止",title:"活動休止のお知らせ",category:"メンバー情報",body:"いつもぽっぽーを応援いただき、ありがとうございます。\n\n【要入力：メンバー名】は、【要入力：休止開始日】より活動を休止いたします。\n\n今後の活動については、本人の意向を尊重し、必要に応じてお知らせいたします。"},
+ resume:{label:"活動再開",title:"活動再開のお知らせ",category:"メンバー情報",body:"いつもぽっぽーを応援いただき、ありがとうございます。\n\n【要入力：メンバー名】が【要入力：再開日】より活動を再開いたします。\n\n引き続き温かい応援をよろしくお願いいたします。"},
+ leave:{label:"退会",title:"退会のお知らせ",category:"メンバー情報",body:"いつもぽっぽーを応援いただき、ありがとうございます。\n\n【要入力：メンバー名】は、【要入力：退会日】をもってぽっぽーを退会いたしました。\n\nこれまでの活動に感謝し、今後の活動を応援しております。"},
+ maintenance:{label:"サイト更新・メンテナンス",title:"公式HPに関するお知らせ",category:"サイト更新",body:"いつも公式HPをご利用いただき、ありがとうございます。\n\n【要入力：更新・メンテナンス内容】についてお知らせいたします。\n\n対象・日時：【要入力：対象・日時】\n\nご確認のほどよろしくお願いいたします。"}
+});
+function newsTemplate(key){return Object.hasOwn(NEWS_TEMPLATES,key)?{...NEWS_TEMPLATES[key]}:null;}
+function hasNewsPlaceholder(item){return [item.title,item.body,item.summary].some(v=>typeof v==="string"&&v.includes("【要入力："));}
+const bulkSelected=new Set();
+function renderBulkSelection(){
+ const panel=$("cms-member-bulk");panel.hidden=current!=="talents";if(panel.hidden){bulkSelected.clear();return;}
+ const visible=[...$("content-list").querySelectorAll("[data-bulk-id]")],valid=new Set(visible.map(el=>el.dataset.bulkId));
+ for(const id of bulkSelected)if(!valid.has(id))bulkSelected.delete(id);
+ for(const el of visible){el.checked=bulkSelected.has(el.dataset.bulkId);el.closest("label").hidden=!panel.open;}
+ $("cms-bulk-count").textContent=bulkSelected.size+"名選択";
+ const cohort=$("cms-bulk-cohort"),old=cohort.value;cohort.replaceChildren(new Option("選択してください",""),...openCohorts(baseline.settings).map(v=>new Option(v,v)));cohort.value=[...cohort.options].some(o=>o.value===old)?old:"";
+}
+
 function renderList(){
  renderChanges();
  renderDashboard();
  const list=data[current],today=new Date(Date.now()+9*3600000).toISOString().slice(0,10),filtered=adminListRows(current,list,baseline[current],{term:$("cms-search").value,visibility:$("cms-visibility").value,period:$("cms-period").value,sort:$("cms-sort").value,changedOnly:$("cms-changed-only").checked,today});$("item-count").textContent=filtered.length+" / "+list.length+"件";
  $("cms-period-field").hidden=current!=="schedule";
  for(const option of $("cms-visibility").options)if(["retired","current"].includes(option.value))option.hidden=current!=="talents";
- $("content-list").innerHTML=filtered.length?filtered.map(({item,i,change})=>`<article class="admin-list-item"><div><strong>${esc(summary(item)||"名称未設定")}</strong><div class="cms-record-tags"><span class="admin-publish-state ${item.published?"is-published":""}">${item.published?"公開設定":"非公開"}</span>${current==="talents"?`<span class="admin-publish-state">${item.isRetired===true?"退会済み":"現役・登録中"}</span>${item.memberDisplayOrder?`<span class="admin-publish-state">掲載順 ${esc(item.memberDisplayOrder)}</span>`:""}`:""}${change?`<span class="cms-record-change">未公開・${change}</span>`:""}${current==="schedule"?`<span class="admin-publish-state">${item.scheduleSource==="member"&&item.published===true?"本人管理":"運営管理"}</span><span class="admin-publish-state">${item.date<today?"過去":"本日以降"}</span>`:""}</div></div><div class="admin-list-actions"><button type="button" data-edit="${i}" class="admin-small-button">編集</button><button type="button" data-delete="${i}" class="admin-small-button danger">削除</button></div></article>`).join(""):'<p class="admin-empty">'+(list.length?"条件に一致するデータはありません。":"登録済みデータはありません。")+'</p>';
-
+ $("content-list").innerHTML=filtered.length?filtered.map(({item,i,change})=>`<article class="admin-list-item"><div>${current==="talents"&&item.isRetired!==true?`<label class="cms-bulk-member-choice" hidden><input type="checkbox" data-bulk-id="${esc(item.id)}"> 一括編集の対象</label>`:""}<strong>${esc(summary(item)||"名称未設定")}</strong><div class="cms-record-tags"><span class="admin-publish-state ${item.published?"is-published":""}">${item.published?"公開設定":"非公開"}</span>${current==="talents"?`<span class="admin-publish-state">${item.isRetired===true?"退会済み":"現役・登録中"}</span>${item.memberDisplayOrder?`<span class="admin-publish-state">掲載順 ${esc(item.memberDisplayOrder)}</span>`:""}`:""}${change?`<span class="cms-record-change">未公開・${change}</span>`:""}${current==="schedule"?`<span class="admin-publish-state">${item.scheduleSource==="member"&&item.published===true?"本人管理":"運営管理"}</span><span class="admin-publish-state">${item.date<today?"過去":"本日以降"}</span>`:""}</div></div><div class="admin-list-actions"><button type="button" data-edit="${i}" class="admin-small-button">編集</button><button type="button" data-delete="${i}" class="admin-small-button danger">削除</button></div></article>`).join(""):'<p class="admin-empty">'+(list.length?"条件に一致するデータはありません。":"登録済みデータはありません。")+'</p>';
+ renderBulkSelection();
 }
 $("cms-search")?.addEventListener("input",renderList);
 $("cms-visibility")?.addEventListener("change",renderList);
 for(const id of ["cms-period","cms-sort","cms-changed-only"])$(id).addEventListener("change",renderList);
-function clearListFilters(){$("cms-search").value="";$("cms-visibility").value="";$("cms-period").value="";$("cms-sort").value="default";$("cms-changed-only").checked=false}
+function clearListFilters(){bulkSelected.clear();$("cms-member-bulk").open=false;$("cms-search").value="";$("cms-visibility").value="";$("cms-period").value="";$("cms-sort").value="default";$("cms-changed-only").checked=false}
 $("cms-list-reset").addEventListener("click",()=>{clearListFilters();renderList();$("cms-search").focus()});
 let formDirty=false;
 function editorMode(open){$("cms-workspace-title").textContent=LABELS[current]+(open?"を編集":"の管理");$("cms-workspace-hint").textContent=open?"入力 → 下書きを保存 → 公開": "登録済みデータの確認・編集・公開";$("clear-button").hidden=!open;$("cms-other-actions").open=false;document.querySelector(".admin-form-actions").hidden=!open;$("publish-button").hidden=open&&!singleton(current);document.querySelector(".admin-editor").hidden=!open;document.querySelector(".admin-list-panel").hidden=open&&!singleton(current);$("cms-new-record").hidden=singleton(current)||open;$("cms-back-list").hidden=!open||singleton(current);}
@@ -454,6 +487,7 @@ function validateDataset(kind,items){
    if(ids.has(item.id))return "ID「"+item.id+"」が重複しています。";
    ids.add(item.id);
   }
+  if(kind==="news"&&item.published===true&&hasNewsPlaceholder(item))return (i+1)+"件目: お知らせテンプレートの要入力部分を置き換えてください。";
   if(kind==="news"&&item.memberIds!==undefined&&(!Array.isArray(item.memberIds)||item.memberIds.some(id=>typeof id!=="string"||!/^[A-Za-z0-9_-]+$/.test(id))||new Set(item.memberIds).size!==item.memberIds.length))return (i+1)+"件目: 関連メンバーIDを確認してください。";
   if(kind==="schedule"&&item.scheduleSource!==undefined&&(!["admin","member"].includes(item.scheduleSource)||item.scheduleSource==="member"&&(item.published!==true||typeof item.memberId!=="string"||!item.memberId||typeof item.id!=="string"||!(/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/).test(item.id))))return (i+1)+"件目: 配信予定の管理区分を確認してください。";
   if(kind==="schedule"){const error=scheduleParticipantError(item);if(error)return (i+1)+"件目: "+error;}
@@ -592,6 +626,19 @@ $("content-form").addEventListener("submit",e=>{
  editing=singleton(current)?0:-1;renderForm(singleton(current)?data[current][0]:{});renderList();const saved=saveDraft();formDirty=false;editorMode(singleton(current));if(saved)status("変更を一時保存しました。公開するには「このデータを公開する」を押してください。");
 });
 $("clear-button").addEventListener("click",()=>{if(!allowDiscard())return;editing=singleton(current)&&data[current].length?0:-1;renderForm();formDirty=false;status("入力欄をクリアしました。")});
+$("cms-member-bulk").addEventListener("toggle",renderBulkSelection);
+$("content-list").addEventListener("change",e=>{const el=e.target.closest("[data-bulk-id]");if(!el||current!=="talents")return;if(el.checked)bulkSelected.add(el.dataset.bulkId);else bulkSelected.delete(el.dataset.bulkId);renderBulkSelection();});
+$("cms-bulk-select").onclick=()=>{for(const el of $("content-list").querySelectorAll("[data-bulk-id]"))bulkSelected.add(el.dataset.bulkId);renderBulkSelection();};
+$("cms-bulk-clear").onclick=()=>{bulkSelected.clear();renderBulkSelection();};
+$("cms-bulk-form").addEventListener("submit",e=>{e.preventDefault();if(current!=="talents"||!dataReady||publishing||imageBusy||draftConflict||formDirty){status("現在、一括編集できません。");return;}
+ try{const patch=Object.fromEntries(new FormData(e.currentTarget)),{next,changed}=buildMemberBulk(data.talents,[...bulkSelected],patch,openCohorts(baseline.settings));
+ const invalid=validateDataset("talents",JSON.parse(JSON.stringify(next)));if(invalid)throw Error(invalid);
+ if(!changed){status("変更対象はありません。");return;}
+ const names=data.talents.filter(t=>bulkSelected.has(t.id)).map(t=>t.name).join("、");
+ if(!confirm("対象："+names+"\n変更 "+changed+"名\n活動状況："+(patch.activity||"変更なし")+"\n公開："+(patch.visibility==="yes"?"公開":patch.visibility==="no"?"非公開":"変更なし")+"\n期生："+(patch.cohortMode?(patch.cohortMode==="add"?"追加 ":"解除 ")+patch.cohort:"変更なし")+"\n下書きに反映します。まだ公開されません。"))return;
+ data.talents=next;bulkSelected.clear();e.currentTarget.reset();renderList();if(saveDraft())status(changed+"名の変更を一時保存しました。公開前に変更内容を確認してください。");
+ }catch(err){status("一括編集を停止しました："+err.message);}
+});
 $("content-list").addEventListener("click",e=>{
  const edit=e.target.closest("[data-edit]"),del=e.target.closest("[data-delete]");
  if(edit){if(!allowDiscard())return;editing=Number(edit.dataset.edit);renderForm(data[current][editing]);formDirty=false;editorMode(true);window.scrollTo({top:0,behavior:"instant"})}
@@ -750,7 +797,7 @@ $("cms-media-apply").onclick=()=>{if(imageBusy||publishing||!dataReady){$("cms-m
 $("cms-media-upload").onclick=async()=>{if(mediaBusy)return;mediaBusy=true;try{if(!authReady())throw Error("GitHubへログインしてください。");const folder=$("cms-media-upload-folder").value; if(!["talents","news","home","common"].includes(folder))throw Error("保存先が不正です");const files=Array.from($("cms-media-files").files);for(const file of files){const ext=({"image/png":"png","image/jpeg":"jpg","image/webp":"webp","image/gif":"gif"})[file.type];if(!ext||file.size>8*1024*1024)throw Error("PNG/JPG/WebP/GIF、8MB以下の画像を選択してください。")}for(const file of files){const ext=({"image/png":"png","image/jpeg":"jpg","image/webp":"webp","image/gif":"gif"})[file.type],path="assets/images/"+folder+"/"+crypto.randomUUID()+"."+ext;const bytes=new Uint8Array(await file.arrayBuffer());let binary="";for(let i=0;i<bytes.length;i+=8192)binary+=String.fromCharCode(...bytes.subarray(i,i+8192));const r=await githubRequest("/repos/"+REPO+"/contents/"+path,{method:"PUT",body:JSON.stringify({message:"Upload media "+path,content:btoa(binary),branch:BRANCH})});if(!r.ok)throw Error("アップロード失敗 ("+r.status+")。先に成功した画像はGitHubに残ります。")} $("cms-media-files").value="";$("cms-media-status").textContent="アップロード完了。画像は公開リポジトリに保存されました。"}catch(e){$("cms-media-status").textContent=e.message}finally{mediaBusy=false}};
 const historyPanel=$("cms-history-panel"),historyKind=$("cms-history-kind"),historyList=$("cms-history-list"),historyStatus=$("cms-history-status");
 let historySnapshot=null,historyBusy=false;
-function clearHistory(){historySnapshot=null;$("cms-history-restore").disabled=true;$("cms-history-content").textContent="";historyList.replaceChildren()}
+function clearHistory(){historySnapshot=null;$("cms-history-meta").textContent="";$("cms-history-diff").replaceChildren();$("cms-history-restore").disabled=true;$("cms-history-content").textContent="";historyList.replaceChildren()}
 async function historyAction(fn){if(historyBusy)return;historyBusy=true;for(const id of ["cms-history-load","cms-history-kind","cms-history-close","cms-history-open"])$(id).disabled=true;try{if(!authReady())throw Error("GitHubへログインしてください。");await fn()}catch(e){historyStatus.textContent=e.message}finally{historyBusy=false;for(const id of ["cms-history-load","cms-history-kind","cms-history-close","cms-history-open"])$(id).disabled=false}}
 $("cms-history-open").addEventListener("click",()=>{historyPanel.hidden=false;historyKind.value=current;clearHistory();historyStatus.textContent="カテゴリを選び、履歴を取得してください。";historyPanel.scrollIntoView({block:"start"})});
 $("cms-history-close").addEventListener("click",()=>{clearHistory();historyPanel.hidden=true});
@@ -760,12 +807,15 @@ $("cms-history-load").addEventListener("click",()=>historyAction(async()=>{
  const q=new URLSearchParams({sha:BRANCH,path:"data/"+FILES[kind],per_page:"20"});
  const r=await githubRequest("/repos/"+REPO+"/commits?"+q);if(!r.ok)throw Error("履歴取得に失敗しました ("+r.status+")");
  const list=await r.json();if(!Array.isArray(list))throw Error("履歴形式が不正です");
- for(const entry of list){if(!/^[a-f0-9]{40}$/.test(entry.sha))continue;const b=document.createElement("button");b.type="button";b.className="cms-history-entry";b.textContent=(entry.commit?.committer?.date||"")+" | "+entry.sha.slice(0,8)+" | "+(entry.commit?.message||"");b.addEventListener("click",()=>historyAction(async()=>{
- historySnapshot=null;$("cms-history-restore").disabled=true;$("cms-history-content").textContent="";
+ for(const entry of list){if(!/^[a-f0-9]{40}$/.test(entry.sha))continue;const b=document.createElement("button");b.type="button";b.className="cms-history-entry";b.textContent=(entry.commit?.committer?.date||"")+" | "+entry.sha.slice(0,8)+" | "+(entry.author?.login?"@"+entry.author.login:entry.commit?.author?.name||"作者不明")+" | "+(entry.commit?.message||"");b.addEventListener("click",()=>historyAction(async()=>{
+ historySnapshot=null;$("cms-history-restore").disabled=true;$("cms-history-content").textContent="";$("cms-history-meta").textContent="";$("cms-history-diff").replaceChildren();
  const response=await githubRequest("/repos/"+REPO+"/contents/data/"+FILES[kind]+"?ref="+entry.sha);if(!response.ok)throw Error("過去データを取得できません ("+response.status+")");
  const file=await response.json();const items=JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(file.content.replace(/\s/g,"")),ch=>ch.charCodeAt(0))));
  if(!Array.isArray(items))throw Error("過去データ形式が不正です");
- const validation=validateDataset(kind,items);$("cms-history-content").textContent=JSON.stringify(items,null,2);
+ const validation=validateDataset(kind,JSON.parse(JSON.stringify(items)));$("cms-history-content").textContent=JSON.stringify(items,null,2);
+ $("cms-history-meta").textContent="比較基準：読み込み時の公開データ / 過去版："+entry.sha.slice(0,8)+" / GitHub作者："+(entry.author?.login?"@"+entry.author.login:entry.commit?.author?.name||"不明");
+ const diff=changes(kind,items),target=$("cms-history-diff");target.replaceChildren();const lead=document.createElement("p");lead.textContent="過去版へ戻した場合の差分 "+diff.length+"件（未公開の下書きは比較対象外）";target.append(lead);
+ for(const d of diff){const detail=document.createElement("details"),summary=document.createElement("summary");summary.textContent=d.type+"｜"+(d.after?.name||d.after?.title||d.before?.name||d.before?.title||d.after?.id||d.before?.id||LABELS[kind]);detail.className="cms-change-row";detail.append(summary);for(const k of new Set([...Object.keys(d.before||{}),...Object.keys(d.after||{})])){const before=d.before?.[k],after=d.after?.[k];if(canonical(before)===canonical(after))continue;const row=document.createElement("div");row.className="cms-change-field";const label=document.createElement("strong");label.textContent=SCHEMAS[kind].find(f=>f[0]===k)?.[1]||k;row.append(label);for(const [title,v] of [["現在の公開版",before],["選択した過去版",after]]){const box=document.createElement("div"),small=document.createElement("small"),pre=document.createElement("pre");small.textContent=title;pre.textContent=v===undefined?"（なし）":JSON.stringify(v,null,2);box.append(small,pre);row.append(box);}detail.append(row);}target.append(detail);}
  historyStatus.textContent=items.length+"件 / "+entry.sha.slice(0,8)+(validation?" / 復元不可: "+validation:" / 復元可能");
  if(!validation){historySnapshot={kind,items,sha:entry.sha};$("cms-history-restore").disabled=false}
  }));historyList.append(b)}
