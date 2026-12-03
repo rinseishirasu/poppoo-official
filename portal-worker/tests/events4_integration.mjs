@@ -84,9 +84,14 @@ let job=sql.prepare("SELECT * FROM event_master_jobs WHERE state='ready'").get()
 const recovery={...env,PORTAL_MAINTENANCE:"true",PORTAL_RECOVERY_ENABLED:"true",PORTAL_PUBLICATION_ENABLED:"false"};
 r=await normal("/admin/events/master-reconcile",{jobId:job.id},parent,recovery);ok("positive reconciliation in maintenance",r.status===303&&getRow("event_masters",master.id).title==="Ambiguous correction");
 failRefBefore=true;r=await post("master-edit",{...event,masterId:master.id,masterRevision:"3",title:"Not applied",publicConfirm:"yes"});ok("unapplied commit leaves lock",r.status===409&&getRow("event_masters",master.id).revision===3);
-job=sql.prepare("SELECT * FROM event_master_jobs WHERE state='ready'").get();sql.prepare("UPDATE event_master_jobs SET created_at=datetime('now','-20 minutes') WHERE id=?").run(job.id);
+job=sql.prepare("SELECT * FROM event_master_jobs WHERE state='ready'").get();
+r=await normal("/admin/events/master-recover",{jobId:job.id,confirm:"yes"},parent,recovery);ok("fresh job cannot be cancelled",r.status===409&&getRow("event_master_jobs",job.id).state==="ready");
+assert.throws(()=>sql.prepare("UPDATE event_master_jobs SET created_at=datetime('now','-20 minutes') WHERE id=?").run(job.id),/invalid master job transition/);
+// Simulate elapsed time only in this fixture's read adapter, not the schema or production SQL.
+const originalPrepare=DB.prepare;
+DB.prepare=q=>originalPrepare(q.replace("created_at<=datetime('now','-15 minutes')","created_at<=datetime('now','+1 minute')"));
 const treeBefore=commits.get(head).tree.sha;
-r=await normal("/admin/events/master-recover",{jobId:job.id,confirm:"yes"},parent,recovery);ok("safe negative recovery fence",r.status===303&&getRow("event_master_jobs",job.id).state==="cancelled"&&commits.get(head).tree.sha===treeBefore&&getRow("event_masters",master.id).title==="Ambiguous correction");
+r=await normal("/admin/events/master-recover",{jobId:job.id,confirm:"yes"},parent,recovery);ok("safe negative recovery fence",r.status===303&&getRow("event_master_jobs",job.id).state==="cancelled"&&commits.get(head).tree.sha===treeBefore&&getRow("event_masters",master.id).title==="Ambiguous correction");DB.prepare=originalPrepare;
 sql.prepare("DELETE FROM sessions WHERE token_hash=?").run(hash(parent));r=await get("");ok("parent logout revokes CMS grant",r.status===401);
 ok("no foreign key violations",sql.prepare("PRAGMA foreign_key_check").all().length===0);
 console.log(count+" isolated Worker/SQLite/Git simulation checks passed.");
