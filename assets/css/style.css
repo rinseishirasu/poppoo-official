@@ -1850,3 +1850,6 @@ body.lightbox-open{overflow:hidden}
 .profile-member-link strong{font-size:1rem;overflow-wrap:anywhere}
 .profile-member-link.next{text-align:right;align-items:flex-end}
 @media(max-width:560px){.profile-member-nav{gap:8px}.profile-member-link{padding:13px 12px}.profile-member-link strong{font-size:.9rem}}
+
+/* Public membership classification; distinct from role and cohort pills. */
+.member-category-pill.is-management{background:#e7effb;color:#234c81;border:1px solid #b8cdea;font-weight:700}.member-category-pill.is-liver{background:#f4f6f8;color:#475569;border:1px solid #d8dfe7;font-weight:600}.home-mosaic-caption .home-mosaic-category{white-space:normal;overflow-wrap:anywhere;line-height:1.35;font-size:.68rem;display:block;max-width:100%;color:inherit}.home-mosaic-caption .home-mosaic-category.is-management{font-weight:700}.home-mosaic-caption .home-mosaic-category.is-liver{font-weight:500}
