@@ -4,7 +4,7 @@ const read=path=>fs.readFileSync(new URL("../"+path,import.meta.url),"utf8"),sit
 const api=new Function(site.slice(site.indexOf("function memberDisplayRank"),site.indexOf("function managementMembers"))+";return {memberDisplayRank,orderedMembers,isNewPublicMember,memberActivityTone};")();
 const adminListRows=new Function("canonical","singleton","memberDisplayRank",admin.slice(admin.indexOf("function adminListRows("),admin.indexOf("function renderList()"))+";return adminListRows;")(JSON.stringify,()=>false,api.memberDisplayRank);
 const member={published:true,joinDate:"2026-11-25"},rows=[{id:"a",published:true,memberDisplayOrder:"2"},{id:"b",published:false,isRetired:true,memberDisplayOrder:"1"},{id:"c",published:false},{id:"d",published:true,memberDisplayOrder:"1"}];
-const ids=x=>x.map(y=>y.id).join(",");
+const ids=x=>x.map(y=>(y.item||y).id).join(",");
 let checks=0;const test=(label,value)=>{assert.ok(value,label);checks++;console.log("PASS "+label)};
 test("numeric order",ids(api.orderedMembers([{id:"a"},{id:"b",memberDisplayOrder:"10"},{id:"c",memberDisplayOrder:"2"},{id:"d"}]))==="c,b,a,d");
 test("stable ties",ids(api.orderedMembers([{id:"a",memberDisplayOrder:"1"},{id:"b",memberDisplayOrder:"1"}]))==="a,b");
