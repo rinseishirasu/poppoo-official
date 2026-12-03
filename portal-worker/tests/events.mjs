@@ -2,10 +2,14 @@
 import {readFileSync} from "node:fs";
 import assert from "node:assert/strict";
 const s=readFileSync(new URL("../index.js",import.meta.url),"utf8");
-const api=new Function(s.replace(/export default /g,"const __worker = ").replace(/export (?=(async )?function )/g,"")+";return {eventPayload,eventLocal,eventForm,eventSummary,imageMime,notificationLink,eventExternalReady,eventOrganizerText,eventExternalNotice,eventNormalize,eventMasterKey,masterFromForm,masterFields,masterForm,bulkIds,bulkEventForm,eventSimilarity,similarEventRows,correctedPublicData,masterRecoveryDecision,masterImagePath};")();
+const api=new Function(s.replace(/export default /g,"const __worker = ").replace(/export (?=(async )?function )/g,"")+";return {eventPayload,eventLocal,eventForm,eventSummary,imageMime,notificationLink,eventExternalReady,eventOrganizerText,eventExternalNotice,eventNormalize,eventMasterKey,masterFromForm,masterFields,masterForm,bulkIds,bulkEventForm,eventSimilarity,similarEventRows,correctedPublicData,masterRecoveryDecision,masterImagePath,masterImageTreeChanges};")();
 const data={title:"Test",goal:"Goal",message:"<script>alert(1)</script>",result:"",url:"https://example.invalid/event",start:"2099-12-03T18:00",end:"2099-12-08T23:59",style:"serious",kind:"app"};
 const v=(p={})=>api.eventPayload(new URLSearchParams({...data,...p}));
 const checks=[
+ ["image-only correction leaves NEWS untouched",()=>{const p=v(),id="p",m={id:"m",event_key:api.eventMasterKey(p)},old={...p,id,memberId:"member",published:true,newsId:"event-p"},n=[{id:"event-p",published:true,body:"Manually edited"}];const r=api.correctedPublicData([old],n,[{id:"member",name:"Member",published:true}],[{id,member_id:"member"}],m,{title:p.title,kind:p.kind,organizer:p.organizer,start:p.start,end:p.end,url:p.url},null,true);return r.news[0].body==="Manually edited";}],
+ ["shared image deletion preserves other references",()=>{const id="01234567-1234-1234-1234-0123456789ab",path=api.masterImagePath(id,"image/png"),before=[{id:"p",masterImage:path},{id:"q",masterImage:path}];return api.masterImageTreeChanges(before,[{id:"p"},before[1]],new Set(["p"]),id,null).length===0;}],
+ ["shared image deletion removes unreferenced file",()=>{const id="01234567-1234-1234-1234-0123456789ab",path=api.masterImagePath(id,"image/png");return api.masterImageTreeChanges([{id:"p",masterImage:path}],[{id:"p"}],new Set(["p"]),id,null)[0].sha===null;}],
+
  ["prepared job cancellation",()=>api.masterRecoveryDecision({state:"prepared",commit_sha:null},null,null,null)==="cancel-prepared"],
  ["ready committed finish",()=>api.masterRecoveryDecision({state:"ready",commit_sha:"a".repeat(40)},{behind_by:0,status:"ahead",merge_base_commit:{sha:"a".repeat(40)}},"b".repeat(40),"c".repeat(40))==="finish"],
  ["ready unchanged head stays locked",()=>api.masterRecoveryDecision({state:"ready",commit_sha:"a".repeat(40)},{status:"behind",merge_base_commit:{sha:"b".repeat(40)}},"b".repeat(40),"b".repeat(40))==="retry"],

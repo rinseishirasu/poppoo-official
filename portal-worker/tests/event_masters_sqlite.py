@@ -107,4 +107,13 @@ participant("image-participant","b","image-key","image",state="published",public
 rejected("published image guarded",lambda:db.execute("UPDATE event_master_images SET mime='',data='',removed=1,revision=revision+1 WHERE master_id='image'"))
 rejected("master image physical deletion guarded",lambda:db.execute("DELETE FROM event_master_images WHERE master_id='image'"))
 check("master image audit",scalar("SELECT COUNT(*) FROM audit_log WHERE action='event.master.image'")==3)
+# A published image job uses the same lock and finalization, but does not rewrite master metadata or NEWS.
+image_proposal=json.dumps(dict(title="Sample",kind="app",organizer="",start=start,end=end,url="",imageChange=dict(mime="",data="",removed=1,revision=3)))
+db.execute("INSERT INTO event_master_jobs(id,master_id,master_revision,proposal,event_key,actor_id) VALUES('image-job','image',1,?,'image-key','admin')",(image_proposal,))
+check("image unchanged while job prepared",scalar("SELECT removed FROM event_master_images WHERE master_id='image'")==0)
+db.execute("UPDATE event_master_jobs SET state='ready',commit_sha=? WHERE id='image-job'",("c"*40,))
+db.execute("UPDATE event_master_jobs SET state='applying' WHERE id='image-job'")
+check("published image removal confirmed",scalar("SELECT removed FROM event_master_images WHERE master_id='image'")==1 and scalar("SELECT state FROM event_master_jobs WHERE id='image-job'")=="done")
+check("image-only update preserves master revision",scalar("SELECT revision FROM event_masters WHERE id='image'")==1)
+check("image-only update preserves public state",db.execute("SELECT state,commit_sha FROM participation_events WHERE id='image-participant'").fetchone()==("published","c"*40))
 print(f"{checks} SQLite checks passed")

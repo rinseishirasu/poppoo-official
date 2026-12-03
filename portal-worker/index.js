@@ -1327,7 +1327,7 @@ async function githubConnectionDiagnostic(env){
  const anonymous=await probe("anonymous-read",githubBaseHeaders(),false);
  const authenticated=format?await probe("authenticated-read",githubHeaders(env),false):{ok:false,githubReason:configured?"token-format":"token-missing"};
  const noStore=authenticated.ok?await probe("authenticated-no-store",githubHeaders(env),true):{ok:false,githubReason:"skipped"};
- return json({revision:"release-1.0-rc10-events4-dev5",tokenConfigured:configured,tokenFormatValid:format,anonymous,authenticated,noStore});
+ return json({revision:"release-1.0-rc10-events4-dev6",tokenConfigured:configured,tokenFormatValid:format,anonymous,authenticated,noStore});
 }
 async function reviewRegistry(env){
  const configured=publicationReady(env);
@@ -1621,17 +1621,25 @@ async function recoverMasterJob(env,session,f){
  let decision="stop";
  if(j.state==="prepared"&&!j.commit_sha)decision="cancel-prepared";
  else if(shaValid(j.commit_sha)){
- const head=await gitHead(env),candidate=await gitCall(env,"/git/commits/"+j.commit_sha);
+ let head=await gitHead(env);const candidate=await gitCall(env,"/git/commits/"+j.commit_sha);
  if(candidate.sha!==j.commit_sha||candidate.parents?.length!==1||!shaValid(candidate.parents[0].sha))return json({error:"Cannot verify candidate"},409);
- const parent=candidate.parents[0].sha,comparison=await gitCall(env,"/compare/"+j.commit_sha+"..."+head.sha);
+ const parent=candidate.parents[0].sha;let comparison=await gitCall(env,"/compare/"+j.commit_sha+"..."+head.sha);
  decision=masterRecoveryDecision(j,comparison,head.sha,parent);
+ if(decision==="retry"){
+ // A same-tree sibling commit fences off the original candidate without changing public files.
+ // Only explicit maintenance/recovery mode, after the stale-job interval, may do this.
+ const fence=await gitCall(env,"/git/commits","POST",{message:"Fence interrupted event master job "+id,tree:head.tree,parents:[head.sha]});
+ if(!shaValid(fence.sha))return json({error:"Invalid recovery fence"},409);
+ try{await gitCall(env,"/git/refs/heads/main","PATCH",{sha:fence.sha,force:false});}catch{/* Ref result may be ambiguous; re-read. */}
+ head=await gitHead(env);comparison=await gitCall(env,"/compare/"+j.commit_sha+"..."+head.sha);
+ decision=masterRecoveryDecision(j,comparison,head.sha,parent);
+ }
  if(decision==="cancel-diverged"){
  const ancestry=await gitCall(env,"/compare/"+parent+"..."+head.sha);
  if(ancestry.behind_by!==0||!["ahead","identical"].includes(ancestry.status)||ancestry.merge_base_commit?.sha!==parent)decision="stop";
  }
  if(decision==="finish"){await finishMasterJob(db,id,j.commit_sha);return redirect("/admin/events");}
- // Never re-send a commit in recovery mode. It requires a separate reviewed release operation.
- if(decision==="retry")return json({error:"Candidate not applied; original head unchanged. Keep locked for reviewed recovery."},409);
+ if(decision==="retry")return json({error:"Recovery fence unconfirmed; keep locked"},409);
  if(decision==="cancel-diverged"&&(await gitHead(env)).sha!==head.sha)return json({error:"Head changed during recovery"},409);
  }
  if(!["cancel-prepared","cancel-diverged"].includes(decision))return json({error:"Cannot prove safe cancellation; keep locked"},409);
@@ -1641,7 +1649,7 @@ async function recoverMasterJob(env,session,f){
 
 const masterJobCommon=j=>JSON.parse(j.proposal);
 const masterJobStatus=j=>'<article><p>共通情報公開ジョブ：'+esc(j.id)+' / '+esc(j.state)+'</p>'+(j.commit_sha?'<p>Git commit：'+esc(j.commit_sha)+'</p><form method="post" action="/admin/events/master-reconcile">'+hInput("jobId",j.id)+'<button>公開結果を照合して確定</button></form>':"")+'<form method="post" action="/admin/events/master-recover">'+hInput("jobId",j.id)+'<label><input type="checkbox" name="confirm" value="yes" required> 復旧モードで中断ジョブを照合し、安全に取り消せる場合のみ解除する</label><button>中断ジョブの復旧</button></form></article>';
-function correctedPublicData(events,news,talents,participants,master,common,targetId){
+function correctedPublicData(events,news,talents,participants,master,common,targetId,imageOnly=false){
  const ids=new Set(participants.map(r=>r.id));
  const sourceKey=master.event_key;
  const orphans=events.filter(x=>x.published===true&&!ids.has(x.id)&&(x.masterId===master.id||eventMasterKey(x)===sourceKey));
@@ -1656,6 +1664,7 @@ function correctedPublicData(events,news,talents,participants,master,common,targ
  const member=talents.find(x=>x.id===r.member_id&&x.published===true);
  if(!member)throw Error("Member not public");
  replacements.set(r.id,e);
+ if(imageOnly)continue;
  const nId="event-"+r.id,resultId="event-result-"+r.id;
  const prior=news.filter(n=>n.id===nId),result=news.filter(n=>n.id===resultId);
  if(prior.length>1||result.length>1)throw Error("Duplicate linked news");
@@ -1685,29 +1694,30 @@ async function reconcileMasterJob(env,session,f){
  if(c.behind_by!==0||!["ahead","identical"].includes(c.status)||c.merge_base_commit?.sha!==j.commit_sha)return json({error:"Commit unconfirmed; keep locked"},409);
  await finishMasterJob(db,id,j.commit_sha);return redirect("/admin/events");
 }
-async function publishMasterCorrection(env,session,f,master,path){
+async function publishMasterCorrection(env,session,f,master,path,imageChange=null){
  const db=env.DB,merge=path.endsWith("master-merge"),targetId=merge?f.get("targetId"):null;
- if(!publicationReady(env)||f.get("publicConfirm")!=="yes")return json({error:"Public correction requires explicit confirmation and publication enabled"},403);
+ if(!publicationReady(env)||f.get(imageChange?"confirm":"publicConfirm")!=="yes")return json({error:"Public correction requires explicit confirmation and publication enabled"},403);
  const target=merge&&safeId(targetId)&&targetId!==master.id?await masterLookup(db,targetId):null;
  if(merge&&!target)return json({error:"Invalid merge target"},400);
- const e=merge?masterFields(target):masterFromForm(f);
+ const e=merge?masterFields(target):imageChange?masterFields(master):masterFromForm(f);
  if(!e)return json({error:"Invalid common event fields"},400);
  const common=eventCommon(e),key=eventMasterKey(common),jobId=crypto.randomUUID();
  const otherRows=(await db.prepare("SELECT a.member_id,json_remove(b.payload,'$.imageData') AS payload FROM participation_events a JOIN participation_events b ON a.member_id=b.member_id AND a.id<>b.id WHERE a.master_id=? AND b.state<>'cancelled' AND (b.master_id IS NULL OR b.master_id<>?)").bind(master.id,master.id).all()).results;
  if(otherRows.some(r=>eventMasterKey(JSON.parse(r.payload))===key))return json({error:"Overlapping participant; review legacy registrations"},409);
  // The insert trigger validates and locks the source and target before any external write.
- try{await db.prepare("INSERT INTO event_master_jobs(id,master_id,master_revision,target_id,target_revision,proposal,event_key,actor_id) VALUES(?,?,?,?,?,?,?,?)").bind(jobId,master.id,master.revision,target?.id||null,target?.revision||null,JSON.stringify(common),key,session.id).run();}catch{return json({error:"Master busy, overlapping participants, or unsupported publication history"},409);}
+ try{await db.prepare("INSERT INTO event_master_jobs(id,master_id,master_revision,target_id,target_revision,proposal,event_key,actor_id) VALUES(?,?,?,?,?,?,?,?)").bind(jobId,master.id,master.revision,target?.id||null,target?.revision||null,JSON.stringify(imageChange?{...common,imageChange}:common),key,session.id).run();}catch{return json({error:"Master busy, overlapping participants, or unsupported publication history"},409);}
  let attempted=false;
  try{
  const rows=(await db.prepare("SELECT id,member_id FROM participation_events WHERE master_id=? AND state='published' AND was_public=1").bind(master.id).all()).results;
  if(!rows.length)throw Error("No published participant");
  const head=await gitHead(env),[events,news,talents]=await Promise.all(["events","news","talents"].map(k=>githubDataset(env,k,head.sha)));
- const updated=correctedPublicData(events.data,news.data,talents.data,rows,master,common,target?.id);
- const commonImage=await stageMasterImage(env,target?.id||master.id);
+ const updated=correctedPublicData(events.data,news.data,talents.data,rows,master,common,target?.id,!!imageChange);
+ const commonImage=await stageMasterImage(env,target?.id||master.id,imageChange);
  const changedIds=new Set(rows.map(r=>r.id));
  for(const item of updated.events)if(changedIds.has(item.id)){delete item.masterImage;if(commonImage)item.masterImage=commonImage.path;}
+ const imageEntries=masterImageTreeChanges(events.data,updated.events,changedIds,master.id,commonImage);
  const blobs=await Promise.all([updated.events,updated.news].map(v=>gitBlob(env,encodeGitHubJson(v))));
- const tree=await gitCall(env,"/git/trees","POST",{base_tree:head.tree,tree:[...["events","news"].map((k,i)=>({path:"data/"+k+".json",mode:"100644",type:"blob",sha:blobs[i]})),...(commonImage?[commonImage]:[])]});
+ const tree=await gitCall(env,"/git/trees","POST",{base_tree:head.tree,tree:[...["events","news"].map((k,i)=>({path:"data/"+k+".json",mode:"100644",type:"blob",sha:blobs[i]})),...imageEntries]});
  if(!shaValid(tree.sha))throw Error("Invalid tree");
  const commit=await gitCall(env,"/git/commits","POST",{message:"Correct approved shared event and linked news",tree:tree.sha,parents:[head.sha]});
  if(!shaValid(commit.sha))throw Error("Invalid commit");
@@ -1726,15 +1736,26 @@ async function publishMasterCorrection(env,session,f,master,path){
 
 const masterImagePath=(id,mime)=>{const ext={"image/png":"png","image/jpeg":"jpg","image/webp":"webp"}[mime];return safeId(id)&&ext?"assets/images/event-masters/"+id+"."+ext:"";};
 const masterImageRow=(db,id)=>db.prepare("SELECT mime,data FROM event_master_images WHERE master_id=? AND removed=0").bind(id).first();
-function masterImageForm(master,hasImage){return '<details><summary>共通イベント告知画像</summary>'+(hasImage?'<p><img width="320" alt="共通告知画像" src="/admin/events/master-image?id='+esc(master.id)+'"></p>':"<p>共通画像は未登録です。</p>")+'<form method="post" enctype="multipart/form-data" action="/admin/events/master-image-save">'+hInput("masterId",master.id)+hInput("masterRevision",master.revision)+'<label>共通告知画像（PNG・JPEG・WebP、512KiB以下）<input type="file" name="image" accept="image/png,image/jpeg,image/webp"></label><label><input type="checkbox" name="removeImage" value="yes"> 共通画像を削除する</label><label><input type="checkbox" name="confirm" value="yes" required> 主催者等の掲載許諾を確認した</label><button>画像を保存</button></form><p>公開履歴がないイベントのみ変更できます。承認済みの参加情報が公開される際に共通画像を掲載します。</p></details>';}
+const masterImageRevision=(db,id)=>db.prepare("SELECT revision,removed FROM event_master_images WHERE master_id=?").bind(id).first();
+function masterImageTreeChanges(before,after,changedIds,masterId,next){
+ const entries=next?[next]:[],remaining=new Set(after.flatMap(x=>[x.masterImage,x.image]).filter(Boolean));
+ const paths=new Set(before.filter(x=>changedIds.has(x.id)).map(x=>x.masterImage).filter(p=>["image/png","image/jpeg","image/webp"].some(m=>p===masterImagePath(masterId,m))));
+ for(const path of paths)if(!remaining.has(path))entries.push({path,mode:"100644",type:"blob",sha:null});
+ return entries;
+}
+function masterImageForm(master,imageInfo){const hasImage=imageInfo&&imageInfo.removed===0;return '<details><summary>共通イベント告知画像</summary>'+(hasImage?'<p><img width="320" alt="共通告知画像" src="/admin/events/master-image?id='+esc(master.id)+'"></p>':"<p>共通画像は未登録です。</p>")+'<form method="post" enctype="multipart/form-data" action="/admin/events/master-image-save">'+hInput("masterId",master.id)+hInput("masterRevision",master.revision)+hInput("imageRevision",imageInfo?.revision||0)+'<label>共通告知画像（PNG・JPEG・WebP、512KiB以下）<input type="file" name="image" accept="image/png,image/jpeg,image/webp"></label><label><input type="checkbox" name="removeImage" value="yes"> 共通画像を削除する</label><label><input type="checkbox" name="confirm" value="yes" required> 主催者等の掲載許諾を確認した</label><button>画像を保存</button></form><p>公開前は承認時に掲載します。公開後は公開ジョブで参加情報と画像を同時更新します。現在の公開画像は置換・削除されますが、過去のGit履歴には残ります。</p></details>';}
 async function saveMasterImage(env,session,f){
- const db=env.DB,id=f.get("masterId"),revision=f.get("masterRevision");
- if(!productionReady(env)||f.get("confirm")!=="yes"||!safeId(id)||!/^\d+$/.test(revision||""))return json({error:"Master image unavailable"},403);
+ const db=env.DB,id=f.get("masterId"),revision=f.get("masterRevision"),imageRevision=f.get("imageRevision");
+ if(!productionReady(env)||f.get("confirm")!=="yes"||!safeId(id)||!/^\d+$/.test(revision||"")||!/^\d+$/.test(imageRevision||""))return json({error:"Master image unavailable"},403);
+ const master=await masterLookup(db,id),info=await masterImageRevision(db,id);
+ if(!master||master.revision!==Number(revision)||(info?.revision||0)!==Number(imageRevision))return json({error:"Master image changed"},409);
  const file=f.get("image"),remove=f.get("removeImage")==="yes";if(file&&typeof file.arrayBuffer!=="function")return json({error:"Invalid image"},400);
  if(remove&&file?.size||!remove&&(!file?.size||file.size>524288))return json({error:"Invalid image or size"},400);
  let mime="",data="";
  if(!remove){const bytes=new Uint8Array(await file.arrayBuffer());mime=imageMime(bytes);if(!mime||mime!==file.type)return json({error:"Unsupported image"},400);data=bytesBase64(bytes);}
- try{const result=await db.prepare("INSERT INTO event_master_images(master_id,mime,data,removed,actor_id,master_revision) SELECT ?,?,?,?,?,? FROM event_masters WHERE id=? AND revision=? AND merged_into IS NULL ON CONFLICT(master_id) DO UPDATE SET mime=excluded.mime,data=excluded.data,removed=excluded.removed,actor_id=excluded.actor_id,master_revision=excluded.master_revision,revision=event_master_images.revision+1 RETURNING 1 AS affected").bind(id,mime,data,Number(remove),session.id,Number(revision),id,Number(revision)).all();if(!oneAffected(result))return json({error:"Master changed"},409);}catch{return json({error:"Published or busy master; image change blocked"},409);}
+ const published=await db.prepare("SELECT 1 FROM participation_events WHERE master_id=? AND was_public=1 LIMIT 1").bind(id).first();
+ if(published)return await publishMasterCorrection(env,session,f,master,"/admin/events/master-image-save",{mime,data,removed:Number(remove),revision:Number(imageRevision)});
+ try{const result=await db.prepare("INSERT INTO event_master_images(master_id,mime,data,removed,actor_id,master_revision) SELECT ?,?,?,?,?,? FROM event_masters WHERE id=? AND revision=? AND merged_into IS NULL AND COALESCE((SELECT revision FROM event_master_images WHERE master_id=?),0)=? ON CONFLICT(master_id) DO UPDATE SET mime=excluded.mime,data=excluded.data,removed=excluded.removed,actor_id=excluded.actor_id,master_revision=excluded.master_revision,revision=event_master_images.revision+1 RETURNING 1 AS affected").bind(id,mime,data,Number(remove),session.id,Number(revision),id,Number(revision),id,Number(imageRevision)).all();if(!oneAffected(result))return json({error:"Master changed"},409);}catch{return json({error:"Published or busy master; image change blocked"},409);}
  return redirect("/admin/events?master="+id);
 }
 async function previewMasterImage(db,url){
@@ -1743,8 +1764,8 @@ async function previewMasterImage(db,url){
  const bytes=Uint8Array.from(atob(row.data),c=>c.charCodeAt(0));if(imageMime(bytes)!==row.mime)return json({error:"Not found"},404);
  return new Response(bytes,{headers:{"Content-Type":row.mime,"Cache-Control":"private, no-store","X-Content-Type-Options":"nosniff","Content-Security-Policy":"default-src 'none'","Cross-Origin-Resource-Policy":"same-origin"}});
 }
-async function stageMasterImage(env,id){
- const row=await masterImageRow(env.DB,id);if(!row)return null;
+async function stageMasterImage(env,id,change=null){
+ const row=change||await masterImageRow(env.DB,id);if(!row||row.removed===1)return null;
  const path=masterImagePath(id,row.mime),bytes=Uint8Array.from(atob(row.data),c=>c.charCodeAt(0));
  if(!path||imageMime(bytes)!==row.mime)throw Error("Invalid master image");
  return {path,mode:"100644",type:"blob",sha:await gitBlob(env,row.data)};
@@ -1802,7 +1823,7 @@ async function eventsPage(env,session,admin,url){
  let adminAccounts=null;
  if(admin&&selected){const accounts=(await db.prepare("SELECT id,member_id FROM accounts WHERE role='member' AND status='active' ORDER BY member_id").all()).results;const registry=new Map((await publishedMembers(env)).map(m=>[m.id,m.name]));adminAccounts=accounts.filter(a=>registry.has(a.member_id)).map(a=>({id:a.id,name:registry.get(a.member_id)}));}
  const allMasters=new Map((await db.prepare("SELECT * FROM event_masters WHERE merged_into IS NULL").all()).results.map(m=>[m.id,m]));
- const hasMasterImage=admin&&selected?!!await db.prepare("SELECT 1 FROM event_master_images WHERE master_id=? AND removed=0").bind(selected.id).first():false;
+ const hasMasterImage=admin&&selected?await masterImageRevision(db,selected.id):null;
  const rows=(await (admin?db.prepare("SELECT id,account_id,member_id,master_id,json_remove(payload,'$.imageData') AS payload,state,note,revision,was_public,remove_requested,commit_sha FROM participation_events ORDER BY (state='pending') DESC,updated_at DESC LIMIT 200"):db.prepare("SELECT id,account_id,member_id,master_id,json_remove(payload,'$.imageData') AS payload,state,note,revision,was_public,remove_requested,commit_sha FROM participation_events WHERE account_id=? ORDER BY updated_at DESC LIMIT 100").bind(session.id)).all()).results;
  const cards=rows.map(row=>{
  const h=hInput("id",row.id)+hInput("revision",row.revision);
@@ -1955,7 +1976,7 @@ async function handleRequest(request,env){
  const triggers=["audit_account_create","audit_account_status","audit_password_change","audit_profile_submit","audit_profile_status","audit_notice_create","audit_notice_status","audit_application_create","audit_application_status","audit_publication_start","audit_publication_status","audit_collab_start","audit_collab_status","collab_finish_application","notify_profile_insert","notify_profile_submit","notify_avatar_insert","notify_avatar_replace","notify_application_insert","audit_direct_message","notify_direct_message","audit_task_create","audit_task_update","admin_authority_bootstrap","admin_last_system_status","admin_last_system_level","admin_last_system_delete","account_delete_execute","account_delete_audit","account_archive_no_update","account_archive_no_delete","account_deleted_no_reinsert","account_deletion_no_update","account_deletion_no_delete","audit_event_insert","audit_event_update","notify_event_insert","notify_event_update","guard_event_account_status","guard_event_account_delete","audit_event_master_insert","guard_event_master_update","guard_event_master_delete","audit_event_master_update","guard_event_participant_insert","sync_event_master_participants","guard_event_unlinked_insert","guard_event_unlinked_update","guard_master_job_insert","guard_master_job_update","guard_master_job_delete","finish_master_job","lock_master_job_participant_insert","lock_master_job_participant_update","lock_master_job_account","lock_master_job_new_key","guard_master_image_insert","guard_master_image_update","guard_master_image_delete","audit_master_image_insert","audit_master_image_update"];
  const found=(await db.prepare("SELECT name,type FROM sqlite_master WHERE type IN ('table','trigger','view')").all()).results;
  const schemaReady=found.some(x=>x.name==="account_deletion_candidates"&&x.type==="view")&&tables.every(t=>found.some(x=>x.name===t&&x.type==="table"))&&triggers.every(t=>found.some(x=>x.name===t&&x.type==="trigger"));
- return json({ok:schemaReady,stage:productionReady(env)?"production":"release-validation",authenticationEnabled:true,revision:"release-1.0-rc10-events4-dev5",schemaReady,passwordPepperConfigured:pepperReady(env),passwordKdfIterations:configuredIterations(env),passwordKdfConfigValid:kdfConfigValid(env),passwordKdfProductionReady:false,csrfPolicy:"stable-browser-token-v1",adminSessionMaxSeconds:ADMIN_SESSION_SECONDS,memberSessionMaxSeconds:MEMBER_SESSION_SECONDS,authIpLimitPer15Minutes:AUTH_IP_LIMIT,authEmailLimitPer15Minutes:AUTH_EMAIL_LIMIT,productionEnabled:schemaReady&&productionReady(env),memberModeEnabled:schemaReady&&memberModeEnabled(env),testModeEnabled:env.PORTAL_TEST_MODE==="true",maintenanceEnabled:env.PORTAL_MAINTENANCE==="true",reconciliationEnabled:reconciliationReady(env),publicationEnabled:publicationReady(env),discordEnabled:notificationEnabled(env),discordWebhookConfigured:discordWebhookValid(env.DISCORD_WEBHOOK_URL),directMessagesEnabled:schemaReady&&memberModeEnabled(env),activityReportEnabled:schemaReady,messageDiscordEnabled:schemaReady&&notificationEnabled(env),operationsTasksEnabled:schemaReady,memberDossierEnabled:schemaReady,adminDashboardEnabled:schemaReady,administratorManagementEnabled:schemaReady,memberEmailChangeEnabled:schemaReady&&productionReady(env),accountDeletionEnabled:schemaReady&&productionReady(env)},schemaReady?200:503);
+ return json({ok:schemaReady,stage:productionReady(env)?"production":"release-validation",authenticationEnabled:true,revision:"release-1.0-rc10-events4-dev6",schemaReady,passwordPepperConfigured:pepperReady(env),passwordKdfIterations:configuredIterations(env),passwordKdfConfigValid:kdfConfigValid(env),passwordKdfProductionReady:false,csrfPolicy:"stable-browser-token-v1",adminSessionMaxSeconds:ADMIN_SESSION_SECONDS,memberSessionMaxSeconds:MEMBER_SESSION_SECONDS,authIpLimitPer15Minutes:AUTH_IP_LIMIT,authEmailLimitPer15Minutes:AUTH_EMAIL_LIMIT,productionEnabled:schemaReady&&productionReady(env),memberModeEnabled:schemaReady&&memberModeEnabled(env),testModeEnabled:env.PORTAL_TEST_MODE==="true",maintenanceEnabled:env.PORTAL_MAINTENANCE==="true",reconciliationEnabled:reconciliationReady(env),publicationEnabled:publicationReady(env),discordEnabled:notificationEnabled(env),discordWebhookConfigured:discordWebhookValid(env.DISCORD_WEBHOOK_URL),directMessagesEnabled:schemaReady&&memberModeEnabled(env),activityReportEnabled:schemaReady,messageDiscordEnabled:schemaReady&&notificationEnabled(env),operationsTasksEnabled:schemaReady,memberDossierEnabled:schemaReady,adminDashboardEnabled:schemaReady,administratorManagementEnabled:schemaReady,memberEmailChangeEnabled:schemaReady&&productionReady(env),accountDeletionEnabled:schemaReady&&productionReady(env)},schemaReady?200:503);
  }
  if(env.PORTAL_MAINTENANCE==="true"&&!(request.method==="GET"&&["/","/admin","/admin/accounts","/admin/reviews","/admin/operations","/admin/audit","/account","/admin/events"].includes(path))&&!(request.method==="POST"&&["/login","/logout","/admin/reconcile","/admin/collab-reconcile","/admin/events/reconcile","/admin/events/master-reconcile","/admin/events/master-recover"].includes(path)))return json({error:"Maintenance mode"},503);
  if(request.method==="GET"&&["/events","/admin/events","/events/image","/admin/events/image","/admin/events/master-image"].includes(path)){const session=await readSession(db,cookie(request)),admin=path.startsWith("/admin/");if(!session||session.role!==(admin?"admin":"member")||(!admin&&!memberModeEnabled(env)))return json({error:"Forbidden"},403);return path==="/admin/events/master-image"?await previewMasterImage(db,url):path.endsWith("/image")?await eventImage(db,session,admin,url):await eventsPage(env,session,admin,url);}
@@ -2141,7 +2162,7 @@ async function handleRequest(request,env){
  const session=await createSession(db,account.id,account.password_hash,email);
  try{await audit(db,account.id,"login",account.id);}catch{}
  return redirect("/",sessionCookie(session.token,account.role));
- }catch(error){const diagnostic=safeGitDiagnostic(error);console.error("Portal operation failed",step,error?.name||"Error",diagnostic);return json({error:"Service unavailable",step,revision:"release-1.0-rc10-events4-dev5",...(["schedule-read","schedule-publication","review-read","review-submit"].includes(step)?diagnostic:{})},503);}
+ }catch(error){const diagnostic=safeGitDiagnostic(error);console.error("Portal operation failed",step,error?.name||"Error",diagnostic);return json({error:"Service unavailable",step,revision:"release-1.0-rc10-events4-dev6",...(["schedule-read","schedule-publication","review-read","review-submit"].includes(step)?diagnostic:{})},503);}
 }
 export default {
  async fetch(request,env,ctx){
