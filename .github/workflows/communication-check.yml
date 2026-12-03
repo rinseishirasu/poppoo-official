@@ -19,6 +19,7 @@ jobs:
       - run: node --experimental-sqlite portal-worker/tests/survey_integration.mjs
       - run: node --experimental-sqlite portal-worker/tests/collab_board_integration.mjs
       - run: node --experimental-sqlite portal-worker/tests/member_discord_integration.mjs
+      - run: node --experimental-sqlite portal-worker/tests/shared_discord_integration.mjs
       - run: node portal-worker/tests/events.mjs
       - run: node portal-worker/tests/regression.mjs
       - run: python3 portal-worker/tests/event_masters_sqlite.py
