@@ -1,0 +1,15 @@
+name: Events4 isolated validation
+on:
+  push:
+    branches: ['portal/release-1.0-rc10-events4']
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - run: node portal-worker/tests/events.mjs
+      - run: node portal-worker/tests/regression.mjs
+      - run: python3 portal-worker/tests/event_masters_sqlite.py

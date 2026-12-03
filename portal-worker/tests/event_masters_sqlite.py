@@ -1,0 +1,77 @@
+"""Isolated SQLite migration rehearsal. No network or production data."""
+import json
+import sqlite3
+from pathlib import Path
+
+root = Path(__file__).resolve().parents[1]
+db = sqlite3.connect(":memory:")
+db.execute("PRAGMA foreign_keys=ON")
+db.executescript((root / "install-v1.sql").read_text(encoding="utf-8"))
+for f in sorted((root / "migrations").glob("*.sql")):
+    if 10 <= int(f.name[:4]) <= 13:
+        db.executescript(f.read_text(encoding="utf-8"))
+for account, member in [("admin", None), ("a", "member-a"), ("b", "member-b"), ("c", "member-c")]:
+    db.execute("INSERT INTO accounts(id,email,member_id,role,status,password_hash) VALUES(?,?,?,?,?,?)",
+               (account, account+"@example.invalid", member, "admin" if member is None else "member", "active", "test-only"))
+start, end = "2099-01-01T00:00:00.000Z", "2099-01-02T00:00:00.000Z"
+def payload(key=None, title="Sample", result=""):
+    p = dict(title=title, kind="app", organizer="", start=start, end=end, url="", goal="Keep me", message="Keep me too", result=result, style="normal", externalPermission=True)
+    if key is not None:
+        p["eventKey"] = key
+    return json.dumps(p)
+db.execute("INSERT INTO participation_events(id,account_id,member_id,payload,state,actor_id) VALUES(?,?,?,?,?,?)", ("legacy","a","member-a",payload(),"published","a"))
+db.commit()
+db.executescript((root / "migrations" / "0014_event_masters.sql").read_text(encoding="utf-8"))
+checks = 0
+def check(label, yes):
+    global checks
+    assert yes, label
+    checks += 1
+    print("PASS", label)
+def scalar(sql, params=()):
+    return db.execute(sql, params).fetchone()[0]
+def master(id, key, title="Sample"):
+    db.execute("INSERT INTO event_masters(id,event_key,title,kind,organizer,starts_at,ends_at,actor_id) VALUES(?,?,?,'app','',?,?,'admin')", (id,key,title,start,end))
+def participant(id, acc, key, master_id=None, state="pending", public=0, result=""):
+    db.execute("INSERT INTO participation_events(id,account_id,member_id,payload,state,actor_id,master_id,was_public) VALUES(?,?,?,?,?,?,?,?)",
+               (id,acc,"member-"+acc,payload(key,result=result),state,"admin",master_id,public))
+def rejected(label, fn):
+    db.execute("SAVEPOINT attempt")
+    try:
+        fn()
+    except sqlite3.IntegrityError:
+        db.execute("ROLLBACK TO attempt")
+        db.execute("RELEASE attempt")
+        check(label,True)
+        return
+    db.execute("ROLLBACK TO attempt")
+    db.execute("RELEASE attempt")
+    check(label,False)
+check("existing record retained",scalar("SELECT state FROM participation_events WHERE id='legacy'")=="published" and scalar("SELECT master_id FROM participation_events WHERE id='legacy'") is None)
+check("schema objects",dict(db.execute("SELECT type,count(*) FROM sqlite_master WHERE type IN ('table','trigger','view') AND name NOT LIKE 'sqlite_%' GROUP BY type"))=={"table":22,"trigger":48,"view":1})
+participant("proposal","a","proposal")
+rejected("duplicate pending proposal",lambda:participant("proposal2","b","proposal"))
+participant("private","b","proposal",state="private")
+check("private independent of pending",scalar("SELECT state FROM participation_events WHERE id='private'")=="private")
+master("m1","key1");master("m2","key2");master("m3","key3");master("m4","key4")
+rejected("master duplicate",lambda:master("m5","key1"))
+rejected("unlinked public request for known master",lambda:participant("bad","c","key1"))
+participant("p1","a","key1","m1")
+participant("p2","b","key2","m2",state="private")
+rejected("same participant twice",lambda:participant("p3","a","key1","m1"))
+db.execute("UPDATE event_masters SET title='Corrected',event_key='key1-corrected',revision=revision+1 WHERE id='m1'")
+row=db.execute("SELECT state,payload,revision FROM participation_events WHERE id='p1'").fetchone()
+p=json.loads(row[1])
+check("atomic propagation and re-review",row[0]=="returned" and row[2]==2 and p["title"]=="Corrected" and p["eventKey"]=="key1-corrected" and p["goal"]=="Keep me" and p["externalPermission"] is False)
+db.execute("UPDATE event_masters SET merged_into='m1',revision=revision+1 WHERE id='m2'")
+check("merge reassigns participant",scalar("SELECT master_id FROM participation_events WHERE id='p2'")=="m1" and scalar("SELECT state FROM participation_events WHERE id='p2'")=="private")
+check("merged alias retained",scalar("SELECT merged_into FROM event_masters WHERE id='m2'")=="m1")
+participant("p4","a","key3","m3")
+rejected("overlapping merge rolled back",lambda:db.execute("UPDATE event_masters SET merged_into='m1',revision=revision+1 WHERE id='m3'"))
+check("rollback preserves original",scalar("SELECT merged_into FROM event_masters WHERE id='m3'") is None and scalar("SELECT master_id FROM participation_events WHERE id='p4'")=="m3")
+participant("p5","c","key4","m4",state="published",public=1)
+rejected("published master protected",lambda:db.execute("UPDATE event_masters SET title='No',revision=revision+1 WHERE id='m4'"))
+rejected("published merge protected",lambda:db.execute("UPDATE event_masters SET merged_into='m1',revision=revision+1 WHERE id='m4'"))
+check("audit recorded",scalar("SELECT COUNT(*) FROM audit_log WHERE action='event.master.merge'")==1)
+check("foreign key check",not db.execute("PRAGMA foreign_key_check").fetchall())
+print(f"{checks} SQLite checks passed")
