@@ -5,7 +5,7 @@ import {DatabaseSync} from "node:sqlite";
 import {createHash,timingSafeEqual} from "node:crypto";
 const root=new URL("../",import.meta.url),read=p=>readFileSync(new URL(p,root),"utf8"),sql=new DatabaseSync(":memory:");
 sql.exec("PRAGMA foreign_keys=ON;");sql.exec(read("install-v1.sql"));
-for(const name of readdirSync(new URL("migrations/",root)).filter(n=>/^(001[0-9]|002[0-9]|0030)_.*\.sql$/.test(n)).sort())sql.exec(read("migrations/"+name));
+for(const name of readdirSync(new URL("migrations/",root)).filter(n=>/^(001[0-9]|002[0-9]|003[01])_.*\.sql$/.test(n)).sort())sql.exec(read("migrations/"+name));
 class Statement{constructor(q,params=[]){this.q=q;this.params=params;}bind(...p){return new Statement(this.q,p);}async first(col){const r=sql.prepare(this.q).get(...this.params);return col?r?.[col]??null:r??null;}async all(){return {success:true,results:sql.prepare(this.q).all(...this.params)};}async run(){const x=sql.prepare(this.q).run(...this.params);return {success:true,meta:{changes:Number(x.changes)}};}}
 const DB={prepare:q=>new Statement(q),async batch(xs){sql.exec("BEGIN");try{const out=[];for(const x of xs)out.push(/\bRETURNING\b/i.test(x.q)||/^\s*SELECT/i.test(x.q)?await x.all():await x.run());sql.exec("COMMIT");return out;}catch(e){sql.exec("ROLLBACK");throw e;}}};
 if(!crypto.subtle.timingSafeEqual)Object.defineProperty(crypto.subtle,"timingSafeEqual",{value:(a,b)=>timingSafeEqual(Buffer.from(a),Buffer.from(b))});
@@ -129,3 +129,24 @@ r=await normal(adminBase+"/reply",{id:sr.id,revision:String(caseRow().revision),
 ok("no support publication",head===initialHead);
 ok("MS4 foreign keys",sql.prepare("PRAGMA foreign_key_check").all().length===0);
 console.log("MEMBER SUPPORT MS4 PASS "+count);
+
+const resources="/member-support/resources",resourceAdmin="/admin/member-support/resources",resource={title:"MS5_PRIVATE_GUIDE",description:"Member only guide",category:"guide",url:"https://example.org/guide"};
+r=await normal(resourceAdmin+"/save",resource,memberToken);ok("member cannot register resource",r.status===403);
+for(const url of ["http://example.org","javascript:alert(1)","https://user:pass@example.org/","https://127.0.0.1/","https://host.local/","https://[::1]/","https://example.org:444/"]) {r=await normal(resourceAdmin+"/save",{...resource,url},parent);ok("unsafe URL rejected "+url,r.status===400);}
+r=await normal(resourceAdmin+"/save",resource,parent);ok("admin creates resource draft",r.status===303);
+const rr=sql.prepare("SELECT * FROM member_support_resources WHERE title=?").get(resource.title),resourceRow=()=>getRow("member_support_resources",rr.id);
+r=await view(resources,memberToken);ok("draft hidden",r.status===200&&!(await r.text()).includes(resource.title));
+r=await view(resourceAdmin,parent);ok("admin sees draft",r.status===200&&(await r.text()).includes(resource.title));
+r=await normal(resourceAdmin+"/state",{id:rr.id,revision:"1",state:"published"},parent);ok("resource published",r.status===303);
+r=await view(resources,memberToken);ok("published resource visible",r.status===200&&(await r.text()).includes(resource.title));
+r=await view(resources+"?category=asset",memberToken);ok("category filter",r.status===200&&!(await r.text()).includes(resource.title));
+r=await req(resources);ok("anonymous denied resource",r.status===403);
+r=await normal(resourceAdmin+"/save",{...resource,id:rr.id,revision:"1"},parent);ok("stale resource edit denied",r.status===409);
+r=await normal(resourceAdmin+"/save",{...resource,id:rr.id,revision:"2",description:"Updated guide"},parent);ok("editing returns to draft",r.status===303&&resourceRow().state==="draft");
+r=await normal(resourceAdmin+"/state",{id:rr.id,revision:"3",state:"published"},parent);ok("resource republished",r.status===303);
+r=await normal(resourceAdmin+"/state",{id:rr.id,revision:"4",state:"archived"},parent);ok("resource archived",r.status===303);
+r=await view(resources,memberToken);ok("archived resource hidden",r.status===200&&!(await r.text()).includes(resource.title));
+ok("resource audit",sql.prepare("SELECT COUNT(*) AS n FROM audit_log WHERE target_id=? AND action LIKE 'support.resource.%'").get(rr.id).n===5);
+ok("no resource publication to public site",head===initialHead);
+ok("MS5 foreign keys",sql.prepare("PRAGMA foreign_key_check").all().length===0);
+console.log("MEMBER SUPPORT MS5 PASS "+count);
