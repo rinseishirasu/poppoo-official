@@ -10,6 +10,11 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
       - run: node portal-worker/tests/events.mjs
       - run: node portal-worker/tests/regression.mjs
       - run: python3 portal-worker/tests/event_masters_sqlite.py
+      - run: node --experimental-sqlite portal-worker/tests/events4_integration.mjs
+      - run: node --check assets/js/admin-events.js && node --check assets/js/admin-navigation.js && node --check assets/js/participation-events.js
