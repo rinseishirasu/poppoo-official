@@ -5,7 +5,7 @@ import {DatabaseSync} from "node:sqlite";
 import {createHash,timingSafeEqual} from "node:crypto";
 const root=new URL("../",import.meta.url),read=p=>readFileSync(new URL(p,root),"utf8"),sql=new DatabaseSync(":memory:");
 sql.exec("PRAGMA foreign_keys=ON;");sql.exec(read("install-v1.sql"));
-for(const name of readdirSync(new URL("migrations/",root)).filter(n=>/^(001[0-9]|002[0-9])_.*\.sql$/.test(n)).sort())sql.exec(read("migrations/"+name));
+for(const name of readdirSync(new URL("migrations/",root)).filter(n=>/^(001[0-9]|002[0-9]|0030)_.*\.sql$/.test(n)).sort())sql.exec(read("migrations/"+name));
 class Statement{constructor(q,params=[]){this.q=q;this.params=params;}bind(...p){return new Statement(this.q,p);}async first(col){const r=sql.prepare(this.q).get(...this.params);return col?r?.[col]??null:r??null;}async all(){return {success:true,results:sql.prepare(this.q).all(...this.params)};}async run(){const x=sql.prepare(this.q).run(...this.params);return {success:true,meta:{changes:Number(x.changes)}};}}
 const DB={prepare:q=>new Statement(q),async batch(xs){sql.exec("BEGIN");try{const out=[];for(const x of xs)out.push(/\bRETURNING\b/i.test(x.q)||/^\s*SELECT/i.test(x.q)?await x.all():await x.run());sql.exec("COMMIT");return out;}catch(e){sql.exec("ROLLBACK");throw e;}}};
 if(!crypto.subtle.timingSafeEqual)Object.defineProperty(crypto.subtle,"timingSafeEqual",{value:(a,b)=>timingSafeEqual(Buffer.from(a),Buffer.from(b))});
@@ -103,3 +103,29 @@ ok("event state unchanged",getRow("participation_events",eventA).state==="privat
 ok("no public event changes",head===initialHead);
 ok("MS3 foreign keys",sql.prepare("PRAGMA foreign_key_check").all().length===0);
 console.log("MEMBER SUPPORT MS3 PASS "+count);
+
+const requestBase="/member-support/requests",adminBase="/admin/member-support/requests";
+const requestData={title:"MS4_PRIVATE_REQUEST",category:"event",body:"MS4_CONFIDENTIAL_BODY"};
+r=await normal(requestBase+"/create",requestData,memberToken);ok("support case created",r.status===303);
+const sr=sql.prepare("SELECT * FROM member_support_requests WHERE account_id=?").get(a);
+ok("initial message stored",sql.prepare("SELECT body FROM member_support_request_messages WHERE request_id=?").get(sr.id)?.body===requestData.body);
+r=await view(requestBase+"?id="+sr.id,memberToken);ok("owner sees private case",r.status===200&&(await r.text()).includes(requestData.body));
+r=await view(requestBase+"?id="+sr.id,memberB);ok("other member cannot see case",r.status===404);
+r=await view(requestBase,memberB);ok("other member list excludes case",r.status===200&&!(await r.text()).includes(requestData.title));
+r=await view(adminBase+"?id="+sr.id,memberToken);ok("member cannot access admin desk",r.status===403);
+r=await view(adminBase+"?id="+sr.id,parent);ok("admin sees case",r.status===200&&(await r.text()).includes(requestData.body));
+r=await normal(requestBase+"/reply",{id:sr.id,revision:"1",body:"unauthorized"},memberB);ok("other member reply denied",r.status===409);
+r=await normal(adminBase+"/reply",{id:sr.id,revision:"1",body:"MS4_ADMIN_REPLY"},parent);ok("admin reply stored",r.status===303);
+const caseRow=()=>sql.prepare("SELECT * FROM member_support_requests WHERE id=?").get(sr.id);
+ok("reply starts handling",caseRow().state==="in_progress");
+r=await normal(adminBase+"/state",{id:sr.id,revision:"1",state:"resolved"},parent);ok("stale transition denied",r.status===409);
+r=await normal(adminBase+"/state",{id:sr.id,revision:String(caseRow().revision),state:"waiting_member"},parent);ok("waiting for member",r.status===303);
+r=await normal(requestBase+"/reply",{id:sr.id,revision:String(caseRow().revision),body:"Member reply"},memberToken);ok("member reply resumes handling",r.status===303&&caseRow().state==="in_progress");
+r=await normal(adminBase+"/state",{id:sr.id,revision:String(caseRow().revision),state:"resolved"},parent);ok("admin resolves",r.status===303);
+r=await normal(requestBase+"/reply",{id:sr.id,revision:String(caseRow().revision),body:"late reply"},memberToken);ok("resolved reply denied",r.status===409);
+r=await normal(requestBase+"/state",{id:sr.id,revision:String(caseRow().revision),state:"open"},memberToken);ok("member reopens resolved case",r.status===303);
+r=await normal(requestBase+"/state",{id:sr.id,revision:String(caseRow().revision),state:"closed"},memberToken);ok("member closes case",r.status===303);
+r=await normal(adminBase+"/reply",{id:sr.id,revision:String(caseRow().revision),body:"closed reply"},parent);ok("closed reply denied",r.status===409);
+ok("no support publication",head===initialHead);
+ok("MS4 foreign keys",sql.prepare("PRAGMA foreign_key_check").all().length===0);
+console.log("MEMBER SUPPORT MS4 PASS "+count);
