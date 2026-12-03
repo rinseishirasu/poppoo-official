@@ -666,7 +666,7 @@
   },
   {
     "id": "shiki",
-    "published": false,
+    "published": true,
     "name": "詩姫",
     "imageColor": "",
     "cohort": [
