@@ -5,7 +5,7 @@ import {DatabaseSync} from "node:sqlite";
 import {createHash,timingSafeEqual} from "node:crypto";
 const root=new URL("../",import.meta.url),read=p=>readFileSync(new URL(p,root),"utf8"),sql=new DatabaseSync(":memory:");
 sql.exec("PRAGMA foreign_keys=ON;");sql.exec(read("install-v1.sql"));
-for(const name of readdirSync(new URL("migrations/",root)).filter(n=>/^(001[0-9]|002[0-9]|003[0-2])_.*\.sql$/.test(n)).sort())sql.exec(read("migrations/"+name));
+for(const name of readdirSync(new URL("migrations/",root)).filter(n=>/^(001[0-9]|002[0-9]|003[0-3])_.*\.sql$/.test(n)).sort())sql.exec(read("migrations/"+name));
 class Statement{constructor(q,params=[]){this.q=q;this.params=params;}bind(...p){return new Statement(this.q,p);}async first(col){const r=sql.prepare(this.q).get(...this.params);return col?r?.[col]??null:r??null;}async all(){return {success:true,results:sql.prepare(this.q).all(...this.params)};}async run(){const x=sql.prepare(this.q).run(...this.params);return {success:true,meta:{changes:Number(x.changes)}};}}
 const DB={prepare:q=>new Statement(q),async batch(xs){sql.exec("BEGIN");try{const out=[];for(const x of xs)out.push(/\bRETURNING\b/i.test(x.q)||/^\s*SELECT/i.test(x.q)?await x.all():await x.run());sql.exec("COMMIT");return out;}catch(e){sql.exec("ROLLBACK");throw e;}}};
 if(!crypto.subtle.timingSafeEqual)Object.defineProperty(crypto.subtle,"timingSafeEqual",{value:(a,b)=>timingSafeEqual(Buffer.from(a),Buffer.from(b))});
@@ -171,3 +171,29 @@ ok("assignment audit",sql.prepare("SELECT COUNT(*) AS n FROM audit_log WHERE tar
 ok("MS6 no publication",head===initialHead);
 ok("MS6 foreign keys",sql.prepare("PRAGMA foreign_key_check").all().length===0);
 console.log("MEMBER SUPPORT MS6 PASS "+count);
+
+const sent=[],oldFetch=globalThis.fetch,webhook="https://discord.com/api/webhooks/123456789012345678/"+"x".repeat(40);
+globalThis.fetch=async(input,options={})=>{if(String(input)===webhook+"?wait=true"){sent.push(JSON.parse(options.body));return new Response("{}",{status:200});}return oldFetch(input,options);};
+const settings={revision:"0",webhook,confirm:"1",enabled:"1"};
+r=await normal("/account/discord/save",settings,memberToken);ok("MS7 register settings",r.status===303);
+const pref=()=>sql.prepare("SELECT * FROM member_discord_preferences WHERE account_id=?").get(a);
+ok("MS7 defaults off",["support_reply","support_state","support_deadline","support_resource"].every(k=>pref()[k]===0));
+r=await view("/communication-center",memberToken);let notificationHtml=await r.text();ok("own support reply and state visible",r.status===200&&notificationHtml.includes("MS4_PRIVATE_REQUEST")&&notificationHtml.includes("MS6_ASSIGNMENT_CASE"));
+r=await view("/communication-center",memberB);notificationHtml=await r.text();ok("foreign support cases hidden",r.status===200&&!notificationHtml.includes("MS4_PRIVATE_REQUEST")&&!notificationHtml.includes("MS6_ASSIGNMENT_CASE"));
+const tick=async(e=env)=>{const pending=[];await worker.scheduled({},e,{waitUntil:p=>pending.push(p)});await Promise.all(pending);};
+await tick();ok("MS7 opt out no send",sent.length===0);
+r=await normal("/account/discord/save",{...settings,revision:"1",webhook:"",support_reply:"1"},memberToken);ok("MS7 opt in",r.status===303&&pref().support_reply===1&&pref().support_state===0);
+await tick();ok("MS7 generic reply notification",sent.length===1&&sent[0].content.includes("運営からの相談返信")&&!JSON.stringify(sent).includes("MS4_PRIVATE_REQUEST")&&!JSON.stringify(sent).includes("MS4_ADMIN_REPLY"));
+await tick();ok("MS7 duplicate prevented",sent.length===1);
+r=await normal("/account/discord/save",{...settings,revision:"2",webhook:"",support_state:"1",support_deadline:"1",support_resource:"1"},memberToken);ok("MS7 other categories enabled",r.status===303&&pref().support_reply===0&&pref().support_state===1);
+const deadline=new Date(Date.now()+9*3600000).toISOString().slice(0,10);
+r=await normal(save,{...goal,title:"MS7_SECRET_GOAL",deadline},memberToken);ok("deadline goal created",r.status===303);
+r=await normal(resourceAdmin+"/state",{id:rr.id,revision:"5",state:"published"},parent);ok("MS7 resource republished",r.status===303);
+for(let i=0;i<5;i++)await tick();
+ok("MS7 state deadline resource delivered",["相談案件の状態変更","活動目標の期限接近","活動支援資料の公開"].every(label=>sent.some(m=>m.content.includes(label))));
+ok("MS7 generic data only",!JSON.stringify(sent).includes("MS7_SECRET_GOAL")&&!JSON.stringify(sent).includes(resource.title)&&!JSON.stringify(sent).includes("MS6_ASSIGNMENT_CASE"));
+r=await view("/communication-center",memberB);ok("deadline private resource shared",r.status===200&&!(notificationHtml=await r.text()).includes("MS7_SECRET_GOAL")&&notificationHtml.includes(resource.title));
+const before=sent.length;await tick({...env,PORTAL_MEMBER_SUPPORT_ENABLED:"false"});ok("MS7 disabled no send",sent.length===before);
+ok("MS7 no public changes",head===initialHead);
+ok("MS7 foreign keys",sql.prepare("PRAGMA foreign_key_check").all().length===0);
+console.log("MEMBER SUPPORT MS7 PASS "+count);
