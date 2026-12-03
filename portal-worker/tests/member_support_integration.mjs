@@ -5,7 +5,7 @@ import {DatabaseSync} from "node:sqlite";
 import {createHash,timingSafeEqual} from "node:crypto";
 const root=new URL("../",import.meta.url),read=p=>readFileSync(new URL(p,root),"utf8"),sql=new DatabaseSync(":memory:");
 sql.exec("PRAGMA foreign_keys=ON;");sql.exec(read("install-v1.sql"));
-for(const name of readdirSync(new URL("migrations/",root)).filter(n=>/^(001[0-9]|002[0-7])_.*\.sql$/.test(n)).sort())sql.exec(read("migrations/"+name));
+for(const name of readdirSync(new URL("migrations/",root)).filter(n=>/^(001[0-9]|002[0-8])_.*\.sql$/.test(n)).sort())sql.exec(read("migrations/"+name));
 class Statement{constructor(q,params=[]){this.q=q;this.params=params;}bind(...p){return new Statement(this.q,p);}async first(col){const r=sql.prepare(this.q).get(...this.params);return col?r?.[col]??null:r??null;}async all(){return {success:true,results:sql.prepare(this.q).all(...this.params)};}async run(){const x=sql.prepare(this.q).run(...this.params);return {success:true,meta:{changes:Number(x.changes)}};}}
 const DB={prepare:q=>new Statement(q),async batch(xs){sql.exec("BEGIN");try{const out=[];for(const x of xs)out.push(/\bRETURNING\b/i.test(x.q)||/^\s*SELECT/i.test(x.q)?await x.all():await x.run());sql.exec("COMMIT");return out;}catch(e){sql.exec("ROLLBACK");throw e;}}};
 if(!crypto.subtle.timingSafeEqual)Object.defineProperty(crypto.subtle,"timingSafeEqual",{value:(a,b)=>timingSafeEqual(Buffer.from(a),Buffer.from(b))});
@@ -64,3 +64,24 @@ r=await view("/member-support",memberToken,{...env,PORTAL_MEMBER_SUPPORT_ENABLED
 sql.prepare("UPDATE accounts SET status='suspended' WHERE id=?").run(a);
 r=await view("/member-support",memberToken);ok("suspended member denied",r.status===403);
 console.log("MEMBER SUPPORT MS1 PASS "+count);
+
+sql.prepare("UPDATE accounts SET status='active' WHERE id=?").run(a);
+const goal={title:"MS2_PRIVATE_GOAL",description:"private goal",category:"stream",unit:"回",target_value:"10",current_value:"0",deadline:"2099-12-31"};
+const save="/member-support/goals/save",state="/member-support/goals/state";
+r=await normal(save,goal,parent);ok("admin cannot create personal goal",r.status===403);
+r=await normal(save,{...goal,target_value:"0"},memberToken);ok("zero target rejected",r.status===400);
+r=await normal(save,{...goal,current_value:"1.5"},memberToken);ok("fraction rejected",r.status===400);
+r=await normal(save,goal,memberToken);ok("goal created",r.status===303);
+const g=sql.prepare("SELECT * FROM member_support_goals WHERE account_id=?").get(a);
+r=await view("/member-support/goals",memberToken);ok("own goal visible",r.status===200&&(await r.text()).includes(goal.title));
+r=await view("/member-support/goals",memberB);ok("other goal hidden",r.status===200&&!(await r.text()).includes(goal.title));
+r=await normal(save,{...goal,id:g.id,revision:"1",current_value:"10"},memberB);ok("other member edit denied",r.status===409);
+r=await normal(state,{id:g.id,revision:"1",state:"completed"},memberToken);ok("premature completion denied",r.status===409);
+r=await normal(save,{...goal,id:g.id,revision:"1",current_value:"10"},memberToken);ok("progress updated",r.status===303);
+r=await normal(save,{...goal,id:g.id,revision:"1"},memberToken);ok("stale revision denied",r.status===409);
+r=await normal(state,{id:g.id,revision:"2",state:"completed"},memberToken);ok("goal completed",r.status===303);
+r=await normal(state,{id:g.id,revision:"3",state:"archived"},memberToken);ok("goal archived",r.status===303);
+r=await normal(state,{id:g.id,revision:"4",state:"active"},memberToken);ok("goal resumed",r.status===303);
+r=await normal(save,goal,memberToken,{...env,PORTAL_MEMBER_SUPPORT_ENABLED:"false"});ok("disabled goal writes denied",r.status===403);
+ok("no public changes",head===initialHead);
+console.log("MEMBER SUPPORT MS2 PASS "+count);
