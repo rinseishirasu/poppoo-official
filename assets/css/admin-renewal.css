@@ -268,3 +268,35 @@
 @media(max-width:380px){.admin-page .cms-metrics{grid-template-columns:minmax(0,1fr)}}
 
 .admin-page .admin-voice-field [data-voice-path]{display:grid;gap:10px;min-width:0;overflow-wrap:anywhere}.admin-page .admin-voice-field audio{width:100%;max-width:420px}.admin-page .admin-voice-field button{justify-self:start;min-height:44px}.admin-page .admin-voice-field input[type=file]{width:100%;min-width:0}
+
+.admin-page .admin-closed-cohorts{padding:10px 12px;border:1px solid #ddd;border-radius:8px;background:#f5f5f5;color:#444;font-size:.85rem;font-weight:700;overflow-wrap:anywhere;margin:6px 0 10px}.admin-page .admin-closed-cohorts[hidden]{display:none!important}
+
+/* Cohort registration policy is independent of public-site settings. */
+.admin-page .admin-cohort-policy .admin-choice-grid label{align-items:center;min-height:48px}.admin-page .admin-cohort-policy .admin-choice-grid label>span{display:grid;gap:2px}.admin-page .admin-cohort-policy [data-cohort-choice-status]{font-size:.7rem;color:#666}.admin-page .admin-cohort-policy label:has(input:checked) [data-cohort-choice-status]{color:#333;font-weight:700}.admin-page .admin-cohort-policy [data-cohort-policy-current],.admin-page .admin-cohort-policy [data-cohort-policy-count]{font-size:.85rem;overflow-wrap:anywhere;margin:8px 0}.admin-page .admin-cohort-policy .admin-form-guide{margin:0 0 8px}
+
+/* M3 translation editor */
+.admin-page .admin-translation-editor{min-width:0;border:1px solid #ddd;border-radius:10px;padding:14px;margin-block:12px;background:#fff}
+.admin-page .admin-translation-editor>summary{cursor:pointer;font-weight:750;min-height:36px;padding-block:6px}
+.admin-page .admin-translation-language{display:grid;gap:5px;margin-block:12px;max-width:380px}
+.admin-page .admin-translation-language select{width:100%;min-height:44px;border:1px solid #ccc;border-radius:8px;background:#fff;color:#333;padding:8px;font:inherit}
+.admin-page .admin-translation-panel{display:grid;gap:14px;min-width:0}
+.admin-page .admin-translation-panel[hidden]{display:none!important}
+.admin-page .admin-translation-panel h3{margin:0;font-size:1rem}
+.admin-page .admin-translation-panel textarea{width:100%;min-width:0;resize:vertical}
+.admin-page .admin-translation-source{white-space:pre-wrap;overflow-wrap:anywhere;max-height:130px;overflow:auto;background:#f6f6f6;border-radius:6px;padding:6px 8px;color:#444;display:block}
+.admin-page [data-translation-progress]{font-size:.85rem;font-weight:700;color:#444}
+
+/* M7-6 translation progress dashboard */
+.admin-page .cms-translation-dashboard{margin-block:16px;min-width:0}
+.admin-page .cms-translation-table{max-width:100%;overflow-x:auto;margin-block:12px}
+.admin-page .cms-translation-table table{width:100%;border-collapse:collapse;font-size:.85rem}
+.admin-page .cms-translation-table caption{text-align:left;font-weight:750;padding:8px 0}
+.admin-page .cms-translation-table :is(th,td){padding:10px 8px;border-bottom:1px solid #e5e5e5;text-align:left;overflow-wrap:anywhere}
+.admin-page .cms-translation-table thead th{background:#f5f5f5}
+.admin-page .cms-translation-missing{display:grid;gap:6px;padding:12px 0;border-bottom:1px solid #e5e5e5;overflow-wrap:anywhere}
+.admin-page .cms-translation-missing p{margin:0;color:#555;font-size:.85rem}
+.admin-page .cms-translation-missing button{justify-self:start;white-space:normal}
+@media(max-width:600px){.admin-page .cms-translation-table :is(th,td){padding:8px 5px;font-size:.78rem}}
+
+/* Dedicated CMS event management: all sensitive state stays in memory. */
+.cms-events-panel form{display:grid;gap:.75rem;margin:.8rem 0}.cms-events-panel label{display:grid;gap:.3rem;min-width:0}.cms-events-panel label:has(input[type=checkbox]){display:flex;align-items:flex-start;gap:.5rem}.cms-events-panel input:not([type=checkbox]),.cms-events-panel textarea,.cms-events-panel select{width:100%;min-width:0;padding:.6rem;border:1px solid #c7d4e4;border-radius:6px}.cms-events-panel article,.cms-events-panel details{border:1px solid #d6e0ed;border-radius:9px;padding:1rem;margin:.8rem 0;background:var(--surface,#fff)}.cms-events-panel h3{margin:.8rem 0}.cms-events-panel summary{cursor:pointer;font-weight:700}.cms-events-panel .cms-event-actions{display:flex;gap:.5rem;flex-wrap:wrap}.cms-events-panel [hidden]{display:none!important}
