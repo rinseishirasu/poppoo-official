@@ -2679,6 +2679,16 @@ async function cmsEventAPI(request,env,url){
 const managementEnabled=env=>env.PORTAL_MANAGEMENT_ENABLED==="true";
 
 
+
+async function managementArchivePage(env,session,url){
+ if(!managementEnabled(env)||!productionReady(env)||session?.role!=="member")return json({error:"Forbidden"},403);
+ const db=env.DB,offset=Number(url.searchParams.get("offset")||"0");
+ if(!Number.isSafeInteger(offset)||offset<0||offset>100000)return json({error:"Invalid page"},400);
+ const rows=(await db.prepare("SELECT r.sender_id,r.manager_id,r.slot,r.assignment_revision,r.kind,r.body,r.meeting_at,r.created_at FROM management_contact_records r JOIN accounts a ON a.id=r.member_id AND a.status='active' AND a.role='member' WHERE r.member_id=? ORDER BY r.created_at DESC,r.id DESC LIMIT 101 OFFSET ?").bind(session.id,offset).all()).results;
+ const cards=rows.slice(0,100).map(x=>'<article><strong>'+esc({message:"メッセージ",meeting:"面談予定",meeting_record:"共有面談記録"}[x.kind])+' / '+(x.sender_id===session.id?"自分":"当時の担当者")+'</strong><p>'+esc(x.slot==="primary"?"主担当":"副担当")+' / 担当期間 '+esc(x.assignment_revision)+'</p>'+(x.meeting_at?'<p>'+esc(x.meeting_at)+' JST</p>':"")+'<pre>'+esc(x.body)+'</pre><small>'+esc(displayJst(x.created_at))+'</small></article>').join("");
+ return page("myManagers","",200,'<p><a href="/my-managers">担当者一覧へ戻る</a></p><h2>自分の連絡・面談履歴</h2><p>担当終了後も本人のみ確認できます。新担当者に自動共有されません。</p>'+ (cards||"<p>記録はありません。</p>")+(offset?'<a href="/management/archive?offset='+Math.max(0,offset-100)+'">前のページ</a> ':"")+(rows.length>100?'<a href="/management/archive?offset='+(offset+100)+'">次のページ</a>':""),"member");
+}
+
 async function managementContactScope(db,session,member,manager,slot){
  if(!session||!safeId(member)||!safeId(manager)||!["primary","deputy"].includes(slot)||![member,manager].includes(session.id))return null;
  return db.prepare("SELECT member_id,manager_id,slot,revision FROM management_active_assignments WHERE member_id=? AND manager_id=? AND slot=?").bind(member,manager,slot).first();
@@ -2694,7 +2704,7 @@ async function managementContactPage(env,session,url){
  const labels={message:"メッセージ",meeting:"面談予定（日本時間）",meeting_record:"共有面談記録"};
  const thread=rows.map(x=>'<article class="chat-bubble '+(x.sender_id===session.id?"chat-own":"chat-incoming")+'"><strong>'+esc(labels[x.kind])+' / '+(x.sender_id===session.id?"自分":"相手")+'</strong>'+(x.meeting_at?'<p>'+esc(x.meeting_at.replace("T"," "))+' JST</p>':"")+'<pre>'+esc(x.body)+'</pre><small>'+esc(displayJst(x.created_at))+'</small></article>').join("");
  const form=(kind,label,extra="")=>'<form method="post" action="/management/contact">'+fields+hInput("kind",kind)+extra+textField("body",label,4000)+'<button>登録</button></form>';
- return page("managementContact","",200,'<p><a href="'+(manager?"/manager":"/my-managers")+'">担当一覧へ戻る</a></p><h2>担当者との個別連絡</h2><p>現在の担当期間の共有記録です。新担当者には自動共有されません。機微な個人情報は記載しないでください。</p><div class="chat-thread">'+(thread||"<p>まだ記録がありません。</p>")+'</div>'+form("message","メッセージ")+(manager?'<details><summary>面談予定を登録</summary>'+form("meeting","面談の目的",'<label>日時（日本時間）<input type="datetime-local" name="meeting_at" required></label>')+'</details><details><summary>共有面談記録を登録</summary>'+form("meeting_record","メンバーと共有する面談記録")+'</details>':""),session.role);
+ return page("managementContact","",200,'<p><a href="'+(manager?"/manager":"/my-managers")+'">担当一覧へ戻る</a></p><h2>担当者との個別連絡</h2><p>現在の担当期間の共有記録です。新担当者には自動共有されません。機微な個人情報は記載しないでください。</p><div class="chat-thread">'+(thread||"<p>まだ記録がありません。</p>")+'</div>'+form("message","メッセージ")+(manager?"":'<details><summary>引継ぎ事項を共有する</summary><p>過去の記録は自動転送されません。現在の担当者に伝えたい内容だけを記入してください。</p>'+form("message","引継ぎ事項（本人が共有を希望する内容）")+"</details>")+(manager?'<details><summary>面談予定を登録</summary>'+form("meeting","面談の目的",'<label>日時（日本時間）<input type="datetime-local" name="meeting_at" required></label>')+'</details><details><summary>共有面談記録を登録</summary>'+form("meeting_record","メンバーと共有する面談記録")+'</details>':""),session.role);
 }
 async function mutateManagementContact(env,session,form){
  if(!managementEnabled(env)||!productionReady(env)||!session)return json({error:"Forbidden"},403);
@@ -2726,7 +2736,7 @@ async function myManagersPage(env,session){
  if(!managementEnabled(env)||!productionReady(env)||session?.role!=="member")return json({error:"Forbidden"},403);
  const rows=(await env.DB.prepare("SELECT x.member_id,x.manager_id,x.slot,COALESCE(p.display_name,a.member_id,'運営マネージャー') AS label FROM management_active_assignments x JOIN accounts a ON a.id=x.manager_id LEFT JOIN administrator_authority p ON p.account_id=a.id WHERE x.member_id=? ORDER BY CASE x.slot WHEN 'primary' THEN 0 ELSE 1 END").bind(session.id).all()).results;
  const cards=rows.map(x=>'<article><h3>'+ (x.slot==="primary"?"主担当":"副担当")+'</h3><p>'+esc(x.label)+'</p><a href="'+esc(managementContactUrl(x.member_id,x.manager_id,x.slot))+'">個別連絡・面談</a></article>').join("");
- return page("myManagers","",200,memberBack+'<h2>あなたの担当マネージャー</h2>'+ (cards||'<p>担当者の設定をお待ちください。通常のポータル機能は引き続き利用できます。</p>'),"member");
+ return page("myManagers","",200,memberBack+'<p><a href="/management/archive">過去の連絡・面談履歴</a></p><h2>あなたの担当マネージャー</h2>'+ (cards||'<p>担当者の設定をお待ちください。通常のポータル機能は引き続き利用できます。</p>'),"member");
 }
 async function managementHistoryPage(env,session){
  if(!managementEnabled(env)||!productionReady(env)||!await systemAdmin(env.DB,session))return json({error:"Forbidden"},403);
@@ -2857,6 +2867,7 @@ async function handleRequest(request,env){
  }
  if(request.method==="GET"&&path==="/activate"){if(!memberModeEnabled(env))return json({error:"Activation disabled"},404);return activationPage();}
  if(request.method==="GET"&&path==="/admin/account-delete"){const session=await readSession(db,cookie(request));return accountDeletePage(env,session,url.searchParams.get("id"));}
+ if(request.method==="GET"&&path==="/management/archive")return managementArchivePage(env,await readSession(db,cookie(request)),url);
  if(request.method==="GET"&&path==="/management/contact")return managementContactPage(env,await readSession(db,cookie(request)),url);
  if(request.method==="GET"&&path==="/manager")return managerCenterPage(env,await readSession(db,cookie(request)));
  if(request.method==="GET"&&path==="/my-managers")return myManagersPage(env,await readSession(db,cookie(request)));
