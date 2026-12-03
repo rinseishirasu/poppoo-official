@@ -141,7 +141,9 @@ async function memberDashboard(env,session){
   const pending=await db.prepare("SELECT COUNT(*) AS total FROM communication_surveys s WHERE s.state='open' AND (s.deadline IS NULL OR s.deadline>unixepoch()) AND (s.recipient_id IS NULL OR s.recipient_id=?) AND NOT EXISTS(SELECT 1 FROM communication_survey_answers r WHERE r.survey_id=s.id AND r.account_id=?)").bind(session.id,session.id).first();
   surveyLink='<article><h2>アンケート</h2><p>未回答：'+esc(pending?.total??0)+'件</p><a href="/surveys">アンケートを開く</a></article>';
  }
- return page("home","",200,html+surveyLink+(collabBoardEnabled(env)?'<article><h2>コラボ募集</h2><a href="/collab-board">募集掲示板を開く</a></article>':""));
+ let centerLink="";
+ if(communicationCenterEnabled(env)){const events=await communicationEvents(env,session.id);centerLink='<article><h2>通知センター</h2><p>未確認：'+events.filter(e=>!e.seen).length+'件</p><a href="/communication-center">通知を確認</a></article>';}
+ return page("home","",200,html+surveyLink+centerLink+(collabBoardEnabled(env)?'<article><h2>コラボ募集</h2><a href="/collab-board">募集掲示板を開く</a></article>':""));
 }
 // Only these text fields may be requested by members. Identity, roles, publication and images are administrator-controlled.
 const LEGACY_PROFILE_FIELDS=[["catchphrase","キャッチフレーズ",100],["bio","自己紹介",800],["hobbies","趣味",200],["skills","特技",200],["fanName","ファンネーム",60],["oshiMark","推しマーク",60],["streamTag","配信タグ",100],["fanArtTag","ファンアートタグ",100],["message","メッセージ",400],["greeting","挨拶",200],["likes","好きなもの",200],["dislikes","苦手なもの",200],["favoriteFood","好きな食べ物",200],["favoriteWorks","好きな作品",300],["activityGoal","活動目標",400],["regularSchedule","定期配信時間",150],["illustrator","イラストレーター",100],["modeler","モデラー",100],["height","身長",40],["bloodType","血液型",40],["affiliationAgency","所属事務所",150]];
@@ -456,6 +458,75 @@ async function privateAvatar(db,session,slot,version){
 // Optional Discord transport; durable enqueue is committed with the submission.
 const notificationLabels={event:"参加イベント（ガチ走り）",message:"個別メッセージ",profile:"プロフィール変更",activity:"活動実績掲載",anniversary:"記念日掲載",icon:"アイコン画像",avatar:"アバター画像",collab:"コラボ配信",pause:"活動休止",resume:"活動再開",leave:"退所",other:"その他の申請"};
 const discordWebhookValid=v=>typeof v==="string"&&/^https:\/\/discord\.com\/api\/webhooks\/[0-9]{15,25}\/[A-Za-z0-9_-]{20,200}$/.test(v);
+const communicationCenterEnabled=env=>communicationEnabled(env)&&env.PORTAL_COMMUNICATION_CENTER_ENABLED==="true";
+const centerLabels={global:"運営からのお知らせ",target:"個別連絡",survey:"アンケート",reminder:"未回答アンケート",join:"コラボ参加申請",decision:"コラボ参加結果",cancel:"コラボ募集中止"};
+async function communicationEvents(env,id){
+ const db=env.DB,events=[];
+ const add=(rows,kind,category,path)=>{for(const row of rows.results)events.push({key:kind+":"+row.event_id,kind,category,path,title:row.title,created:row.created,seen:!!row.seen});};
+ const global=await db.prepare("SELECT n.id||':'||COALESCE(m.revision,0) AS event_id,n.title,n.created_at AS created,r.read_at AS seen FROM portal_notices n LEFT JOIN notice_metadata m ON m.notice_id=n.id LEFT JOIN notice_reads r ON r.notice_id=n.id AND r.account_id=? WHERE "+noticeVisibility+" ORDER BY n.created_at DESC LIMIT 100").bind(id).all();
+ add(global,"global","notices","/notices");
+ const target=await db.prepare("SELECT n.id||':'||n.revision AS event_id,n.title,n.created_at AS created,r.read_at AS seen FROM targeted_notices n LEFT JOIN targeted_notice_reads r ON r.notice_id=n.id WHERE n.recipient_id=? AND "+targetedVisibility+" ORDER BY n.created_at DESC LIMIT 100").bind(id).all();
+ add(target,"target","notices","/notices");
+ if(surveyEnabled(env)){
+ const rows=await db.prepare("SELECT s.id AS event_id,s.title,s.created_at AS created,r.updated_at AS seen FROM communication_surveys s LEFT JOIN communication_survey_answers r ON r.survey_id=s.id AND r.account_id=? WHERE (s.recipient_id IS NULL OR s.recipient_id=?) AND s.state='open' AND (s.deadline IS NULL OR s.deadline>unixepoch()) ORDER BY s.created_at DESC LIMIT 100").bind(id,id).all();
+ add(rows,"survey","surveys","/surveys");
+ const reminders=await db.prepare("SELECT s.id AS event_id,s.title,s.created_at AS created,NULL AS seen FROM communication_surveys s WHERE (s.recipient_id IS NULL OR s.recipient_id=?) AND s.state='open' AND s.deadline>unixepoch() AND s.deadline<=unixepoch()+86400 AND NOT EXISTS(SELECT 1 FROM communication_survey_answers r WHERE r.survey_id=s.id AND r.account_id=?) ORDER BY s.deadline LIMIT 100").bind(id,id).all();
+ add(reminders,"reminder","surveys","/surveys");
+ }
+ if(collabBoardEnabled(env)){
+ const joins=await db.prepare("SELECT p.id||':'||e.account_id||':'||e.notification_version AS event_id,p.title,e.created_at AS created,NULL AS seen FROM communication_collab_posts p JOIN communication_collab_entries e ON e.post_id=p.id JOIN accounts a ON a.id=e.account_id WHERE p.owner_id=? AND p.state='open' AND p.deadline>unixepoch() AND e.state='pending' AND a.status='active' ORDER BY e.created_at DESC LIMIT 100").bind(id).all();
+ add(joins,"join","collab","/collab-board");
+ const decisions=await db.prepare("SELECT p.id||':'||e.notification_version AS event_id,p.title,e.created_at AS created,NULL AS seen FROM communication_collab_posts p JOIN communication_collab_entries e ON e.post_id=p.id WHERE e.account_id=? AND e.state IN ('accepted','declined') AND p.state<>'cancelled' ORDER BY e.created_at DESC LIMIT 100").bind(id).all();
+ add(decisions,"decision","collab","/collab-board");
+ const cancelled=await db.prepare("SELECT p.id AS event_id,p.title,p.created_at AS created,NULL AS seen FROM communication_collab_posts p JOIN communication_collab_entries e ON e.post_id=p.id WHERE e.account_id=? AND p.state='cancelled' AND e.state IN ('pending','accepted') ORDER BY p.created_at DESC LIMIT 100").bind(id).all();
+ add(cancelled,"cancel","collab","/collab-board");
+ }
+ const seen=new Set((await db.prepare("SELECT event_key FROM member_communication_seen WHERE account_id=?").bind(id).all()).results.map(r=>r.event_key));
+ return events.map(e=>({...e,seen:e.seen||seen.has(e.key)})).sort((a,b)=>String(b.created).localeCompare(String(a.created))||a.key.localeCompare(b.key));
+}
+async function communicationCenterPage(env,session){
+ const events=await communicationEvents(env,session.id);
+ const items=events.map(e=>'<article><strong>'+esc(centerLabels[e.kind])+'</strong> <span class="portal-tag">'+(e.seen?"確認済み":"未確認")+'</span><p>'+esc(e.title)+'</p><p><a href="'+e.path+'">内容を確認</a></p>'+(!e.seen?'<form method="post" action="/communication-center/read">'+hInput("key",e.key)+'<button>確認済みにする</button></form>':"")+'</article>').join("");
+ return page("notices","",200,memberBack+'<h2>通知センター</h2><p>未確認：'+events.filter(e=>!e.seen).length+'件</p><p><a href="/account/discord">個人Discord通知設定（有効時）</a></p>'+ (items||"<p>通知はありません。</p>"));
+}
+async function markCommunicationSeen(env,session,form){
+ const key=form.get("key");
+ if(typeof key!=="string"||key.length>200||!(await communicationEvents(env,session.id)).some(e=>e.key===key))return json({error:"Notification unavailable"},409);
+ await env.DB.prepare("INSERT OR IGNORE INTO member_communication_seen(account_id,event_key) SELECT ?,? WHERE EXISTS(SELECT 1 FROM accounts WHERE id=? AND role='member' AND status='active')").bind(session.id,key,session.id).run();
+ return redirect("/communication-center");
+}
+async function deliverMemberCommunication(env){
+ if(!communicationCenterEnabled(env)||!personalDiscordReady(env)||!productionReady(env))return;
+ const db=env.DB;
+ await db.prepare("UPDATE member_communication_deliveries SET state='uncertain',updated_at=CURRENT_TIMESTAMP WHERE state='sending' AND claimed_at<?").bind(now()-120).run();
+ const accounts=(await db.prepare("SELECT p.account_id FROM member_discord_preferences p JOIN accounts a ON a.id=p.account_id WHERE p.enabled=1 AND a.role='member' AND a.status='active' ORDER BY p.account_id").all()).results;
+ let budget=5;
+ for(const a of accounts){
+ if(budget<=0)break;
+ const events=await communicationEvents(env,a.account_id);
+ for(const e of events){
+ if(budget<=0)break;
+ if(e.seen)continue;
+ const row=await db.prepare("SELECT p.* FROM member_discord_preferences p JOIN accounts a ON a.id=p.account_id WHERE p.account_id=? AND p.enabled=1 AND a.role='member' AND a.status='active'").bind(a.account_id).first();
+ if(!row||!row[e.category])continue;
+ const claim=await db.prepare("INSERT INTO member_communication_deliveries(account_id,event_key,preference_revision,state,claimed_at) SELECT ?,?,?,'sending',? WHERE EXISTS(SELECT 1 FROM member_discord_preferences p JOIN accounts a ON a.id=p.account_id WHERE p.account_id=? AND p.enabled=1 AND p.revision=? AND a.role='member' AND a.status='active') ON CONFLICT(account_id,event_key) DO NOTHING RETURNING 1 AS affected").bind(a.account_id,e.key,row.revision,now(),a.account_id,row.revision).all();
+ if(!oneAffected(claim))continue;
+ budget--;
+ let state="uncertain";
+ try{
+ const current=await db.prepare("SELECT p.* FROM member_discord_preferences p JOIN accounts a ON a.id=p.account_id WHERE p.account_id=? AND p.revision=? AND p.enabled=1 AND a.role='member' AND a.status='active'").bind(a.account_id,row.revision).first();
+ const eligible=current&&current[e.category]&&(await communicationEvents(env,a.account_id)).some(x=>x.key===e.key&&!x.seen);
+ if(!eligible)state="failed";
+ else{
+ const webhook=await decryptMemberWebhook(env,a.account_id,current);
+ const res=await fetch(webhook+"?wait=true",{method:"POST",redirect:"manual",headers:{"Content-Type":"application/json"},body:JSON.stringify({username:"POPPŌ MEMBER PORTAL",content:centerLabels[e.kind]+"があります。メンバーポータルでご確認ください。",allowed_mentions:{parse:[]}}),signal:AbortSignal.timeout(8000)});
+ state=res.ok?"sent":res.status>=400&&res.status<500?"failed":"uncertain";
+ }
+ }catch{}
+ await db.prepare("UPDATE member_communication_deliveries SET state=?,updated_at=CURRENT_TIMESTAMP WHERE account_id=? AND event_key=? AND state='sending' AND preference_revision=?").bind(state,a.account_id,e.key,row.revision).run();
+ }
+ }
+}
 const personalDiscordConfigured=env=>communicationEnabled(env)&&env.PORTAL_MEMBER_DISCORD_ENABLED==="true";
 const personalDiscordKeyReady=env=>typeof env.MEMBER_DISCORD_ENCRYPTION_KEY==="string"&&/^[a-f0-9]{64}$/i.test(env.MEMBER_DISCORD_ENCRYPTION_KEY);
 const personalDiscordReady=env=>personalDiscordConfigured(env)&&personalDiscordKeyReady(env)&&memberModeEnabled(env);
@@ -1618,7 +1689,7 @@ async function githubConnectionDiagnostic(env){
  const anonymous=await probe("anonymous-read",githubBaseHeaders(),false);
  const authenticated=format?await probe("authenticated-read",githubHeaders(env),false):{ok:false,githubReason:configured?"token-format":"token-missing"};
  const noStore=authenticated.ok?await probe("authenticated-no-store",githubHeaders(env),true):{ok:false,githubReason:"skipped"};
- return json({revision:"communication-update-c5-dev1",tokenConfigured:configured,tokenFormatValid:format,anonymous,authenticated,noStore});
+ return json({revision:"communication-update-c5-dev2",tokenConfigured:configured,tokenFormatValid:format,anonymous,authenticated,noStore});
 }
 async function reviewRegistry(env){
  const configured=publicationReady(env);
@@ -2363,11 +2434,16 @@ async function handleRequest(request,env){
  const tables=["accounts","sessions","activation_tokens","profile_requests","audit_log","login_limits","avatar_requests","member_activity","portal_notices","notice_reads","member_applications","publication_jobs","collab_publication_jobs","review_notifications","direct_messages","message_notifications","operations_tasks","administrator_authority","account_deletions","participation_events","event_notification_ids","event_masters","event_master_jobs","event_master_images","cms_event_sessions"];
  const triggers=["audit_account_create","audit_account_status","audit_password_change","audit_profile_submit","audit_profile_status","audit_notice_create","audit_notice_status","audit_application_create","audit_application_status","audit_publication_start","audit_publication_status","audit_collab_start","audit_collab_status","collab_finish_application","notify_profile_insert","notify_profile_submit","notify_avatar_insert","notify_avatar_replace","notify_application_insert","audit_direct_message","notify_direct_message","audit_task_create","audit_task_update","admin_authority_bootstrap","admin_last_system_status","admin_last_system_level","admin_last_system_delete","account_delete_execute","account_delete_audit","account_archive_no_update","account_archive_no_delete","account_deleted_no_reinsert","account_deletion_no_update","account_deletion_no_delete","audit_event_insert","audit_event_update","notify_event_insert","notify_event_update","guard_event_account_status","guard_event_account_delete","audit_event_master_insert","guard_event_master_update","guard_event_master_delete","audit_event_master_update","guard_event_participant_insert","sync_event_master_participants","guard_event_unlinked_insert","guard_event_unlinked_update","guard_master_job_insert","guard_master_job_update","guard_master_job_delete","finish_master_job","lock_master_job_participant_insert","lock_master_job_participant_update","lock_master_job_account","lock_master_job_new_key","guard_master_image_insert","guard_master_image_update","guard_master_image_delete","audit_master_image_insert","audit_master_image_update"];
  const found=(await db.prepare("SELECT name,type FROM sqlite_master WHERE type IN ('table','trigger','view')").all()).results;
- const schemaReady=(!personalDiscordConfigured(env)||found.some(x=>x.name==="member_discord_preferences"&&x.type==="table"))&&(!collabBoardEnabled(env)||(["communication_collab_posts","communication_collab_entries"].every(t=>found.some(x=>x.name===t&&x.type==="table"))&&["collab_board_entry_guard","collab_board_capacity_guard","collab_board_edit_guard"].every(t=>found.some(x=>x.name===t&&x.type==="trigger"))))&&(!surveyEnabled(env)||(["communication_surveys","communication_survey_answers"].every(t=>found.some(x=>x.name===t&&x.type==="table"))&&["survey_answer_insert_guard","survey_answer_update_guard","survey_create_audit"].every(t=>found.some(x=>x.name===t&&x.type==="trigger"))))&&(!communicationEnabled(env)||(["notice_metadata","targeted_notices","targeted_notice_reads","notice_deletion_requests"].every(t=>found.some(x=>x.name===t&&x.type==="table"))&&["audit_notice_metadata_insert","audit_notice_metadata_update","audit_targeted_notice_update","guard_scheduled_notice_legacy_publish","guard_notice_deletion","execute_notice_deletion","reset_global_notice_reads","reset_targeted_notice_reads"].every(t=>found.some(x=>x.name===t&&x.type==="trigger"))))&&found.some(x=>x.name==="account_deletion_candidates"&&x.type==="view")&&tables.every(t=>found.some(x=>x.name===t&&x.type==="table"))&&triggers.every(t=>found.some(x=>x.name===t&&x.type==="trigger"));
- return json({ok:schemaReady,stage:productionReady(env)?"production":"release-validation",authenticationEnabled:true,revision:"communication-update-c5-dev1",schemaReady,passwordPepperConfigured:pepperReady(env),passwordKdfIterations:configuredIterations(env),passwordKdfConfigValid:kdfConfigValid(env),passwordKdfProductionReady:false,csrfPolicy:"stable-browser-token-v1",adminSessionMaxSeconds:ADMIN_SESSION_SECONDS,memberSessionMaxSeconds:MEMBER_SESSION_SECONDS,authIpLimitPer15Minutes:AUTH_IP_LIMIT,authEmailLimitPer15Minutes:AUTH_EMAIL_LIMIT,productionEnabled:schemaReady&&productionReady(env),memberModeEnabled:schemaReady&&memberModeEnabled(env),testModeEnabled:env.PORTAL_TEST_MODE==="true",maintenanceEnabled:env.PORTAL_MAINTENANCE==="true",reconciliationEnabled:reconciliationReady(env),publicationEnabled:publicationReady(env),discordEnabled:notificationEnabled(env),discordWebhookConfigured:discordWebhookValid(env.DISCORD_WEBHOOK_URL),directMessagesEnabled:schemaReady&&memberModeEnabled(env),activityReportEnabled:schemaReady,messageDiscordEnabled:schemaReady&&notificationEnabled(env),operationsTasksEnabled:schemaReady,memberDossierEnabled:schemaReady,adminDashboardEnabled:schemaReady,administratorManagementEnabled:schemaReady,memberEmailChangeEnabled:schemaReady&&productionReady(env),accountDeletionEnabled:schemaReady&&productionReady(env),communicationEnabled:schemaReady&&communicationEnabled(env),surveyEnabled:schemaReady&&surveyEnabled(env),collabBoardEnabled:schemaReady&&collabBoardEnabled(env),memberDiscordConfigured:personalDiscordConfigured(env),memberDiscordKeyReady:personalDiscordKeyReady(env),memberDiscordSettingsEnabled:schemaReady&&personalDiscordReady(env),cmsEventsEnabled:schemaReady&&cmsEventsEnabled(env)},schemaReady?200:503);
+ const schemaReady=(!communicationCenterEnabled(env)||(["member_communication_deliveries","member_communication_seen"].every(t=>found.some(x=>x.name===t&&x.type==="table"))&&found.some(x=>x.name==="collab_entry_notification_version"&&x.type==="trigger")))&&(!personalDiscordConfigured(env)||found.some(x=>x.name==="member_discord_preferences"&&x.type==="table"))&&(!collabBoardEnabled(env)||(["communication_collab_posts","communication_collab_entries"].every(t=>found.some(x=>x.name===t&&x.type==="table"))&&["collab_board_entry_guard","collab_board_capacity_guard","collab_board_edit_guard"].every(t=>found.some(x=>x.name===t&&x.type==="trigger"))))&&(!surveyEnabled(env)||(["communication_surveys","communication_survey_answers"].every(t=>found.some(x=>x.name===t&&x.type==="table"))&&["survey_answer_insert_guard","survey_answer_update_guard","survey_create_audit"].every(t=>found.some(x=>x.name===t&&x.type==="trigger"))))&&(!communicationEnabled(env)||(["notice_metadata","targeted_notices","targeted_notice_reads","notice_deletion_requests"].every(t=>found.some(x=>x.name===t&&x.type==="table"))&&["audit_notice_metadata_insert","audit_notice_metadata_update","audit_targeted_notice_update","guard_scheduled_notice_legacy_publish","guard_notice_deletion","execute_notice_deletion","reset_global_notice_reads","reset_targeted_notice_reads"].every(t=>found.some(x=>x.name===t&&x.type==="trigger"))))&&found.some(x=>x.name==="account_deletion_candidates"&&x.type==="view")&&tables.every(t=>found.some(x=>x.name===t&&x.type==="table"))&&triggers.every(t=>found.some(x=>x.name===t&&x.type==="trigger"));
+ return json({ok:schemaReady,stage:productionReady(env)?"production":"release-validation",authenticationEnabled:true,revision:"communication-update-c5-dev2",schemaReady,passwordPepperConfigured:pepperReady(env),passwordKdfIterations:configuredIterations(env),passwordKdfConfigValid:kdfConfigValid(env),passwordKdfProductionReady:false,csrfPolicy:"stable-browser-token-v1",adminSessionMaxSeconds:ADMIN_SESSION_SECONDS,memberSessionMaxSeconds:MEMBER_SESSION_SECONDS,authIpLimitPer15Minutes:AUTH_IP_LIMIT,authEmailLimitPer15Minutes:AUTH_EMAIL_LIMIT,productionEnabled:schemaReady&&productionReady(env),memberModeEnabled:schemaReady&&memberModeEnabled(env),testModeEnabled:env.PORTAL_TEST_MODE==="true",maintenanceEnabled:env.PORTAL_MAINTENANCE==="true",reconciliationEnabled:reconciliationReady(env),publicationEnabled:publicationReady(env),discordEnabled:notificationEnabled(env),discordWebhookConfigured:discordWebhookValid(env.DISCORD_WEBHOOK_URL),directMessagesEnabled:schemaReady&&memberModeEnabled(env),activityReportEnabled:schemaReady,messageDiscordEnabled:schemaReady&&notificationEnabled(env),operationsTasksEnabled:schemaReady,memberDossierEnabled:schemaReady,adminDashboardEnabled:schemaReady,administratorManagementEnabled:schemaReady,memberEmailChangeEnabled:schemaReady&&productionReady(env),accountDeletionEnabled:schemaReady&&productionReady(env),communicationEnabled:schemaReady&&communicationEnabled(env),surveyEnabled:schemaReady&&surveyEnabled(env),collabBoardEnabled:schemaReady&&collabBoardEnabled(env),communicationCenterEnabled:schemaReady&&communicationCenterEnabled(env),memberDiscordConfigured:personalDiscordConfigured(env),memberDiscordKeyReady:personalDiscordKeyReady(env),memberDiscordSettingsEnabled:schemaReady&&personalDiscordReady(env),cmsEventsEnabled:schemaReady&&cmsEventsEnabled(env)},schemaReady?200:503);
  }
  if(env.PORTAL_MAINTENANCE==="true"&&!(request.method==="GET"&&["/","/admin","/admin/accounts","/admin/reviews","/admin/operations","/admin/audit","/account","/admin/events"].includes(path))&&!(request.method==="POST"&&["/login","/logout","/admin/reconcile","/admin/collab-reconcile","/admin/events/reconcile","/admin/events/master-reconcile","/admin/events/master-recover"].includes(path)))return json({error:"Maintenance mode"},503);
  if(request.method==="GET"&&["/events","/admin/events","/events/image","/admin/events/image","/admin/events/master-image"].includes(path)){const session=await readSession(db,cookie(request)),admin=path.startsWith("/admin/");if(!session||session.role!==(admin?"admin":"member")||(!admin&&!memberModeEnabled(env)))return json({error:"Forbidden"},403);return path==="/admin/events/master-image"?await previewMasterImage(db,url):path.endsWith("/image")?await eventImage(db,session,admin,url):await eventsPage(env,session,admin,url);}
+ if(request.method==="GET"&&path==="/communication-center"){
+ const session=await readSession(db,cookie(request));
+ if(!communicationCenterEnabled(env)||session?.role!=="member"||!memberModeEnabled(env))return json({error:"Forbidden"},403);
+ return await communicationCenterPage(env,session);
+ }
  if(request.method==="GET"&&path==="/account/discord"){
  const session=await readSession(db,cookie(request));
  if(!personalDiscordConfigured(env)||!session||session.role!=="member"||!memberModeEnabled(env))return json({error:"Forbidden"},403);
@@ -2420,7 +2496,7 @@ async function handleRequest(request,env){
  if(request.method==="GET"&&path==="/admin/account-delete"){const session=await readSession(db,cookie(request));return accountDeletePage(env,session,url.searchParams.get("id"));}
  if(request.method==="GET"&&path==="/admin/administrators"){const session=await readSession(db,cookie(request));return administratorsPage(env,session);}
  if(request.method==="GET"&&(path==="/admin"||path==="/admin/accounts")){const session=await readSession(db,cookie(request));if(!session)return redirect("/");if(session.role!=="admin")return json({error:"Forbidden"},403);return path==="/admin"?await adminOverview(env,session):await adminPage(db,"",200,memberModeEnabled(env),"",productionReady(env)&&await systemAdmin(db,session)); }
- if(request.method!=="POST"||!["/setup","/login","/logout","/admin/accounts","/admin/suspend","/admin/invite","/admin/account-delete","/admin/administrators","/activate","/profile/save","/profile/withdraw","/avatars/upload","/avatars/withdraw","/schedule/save","/schedule/delete","/schedule/collab","/activity/save","/activity/delete","/activity/publish","/notices/read","/notices/target-read","/collab-board/create","/collab-board/edit","/collab-board/join","/collab-board/withdraw","/collab-board/review","/collab-board/state","/admin/collab-board/state","/surveys/answer","/admin/surveys/create","/admin/surveys/state","/admin/surveys/edit","/admin/surveys/delete","/applications/submit","/applications/withdraw","/admin/notice-create","/admin/notice-toggle","/admin/notice-metadata","/admin/notice-target-save","/admin/notice-delete","/admin/application-review","/admin/collab-publish","/admin/collab-reconcile","/admin/review","/admin/reconcile","/account/password","/account/discord/save","/account/discord/delete","/account/discord/test","/admin/reset-account","/admin/member-email","/admin/notification-retry","/messages/send","/messages/read","/admin/messages/send","/admin/messages/read","/messages/read-all","/admin/messages/read-all","/admin/tasks/save","/events/save","/events/withdraw","/admin/events/master-create","/admin/events/master-link","/admin/events/master-edit","/admin/events/master-merge","/admin/events/master-reconcile","/admin/events/master-recover","/admin/events/master-image-save","/admin/events/connect","/admin/events/bulk-add","/admin/events/add","/admin/events/edit","/admin/events/publish","/admin/events/return","/admin/events/remove","/admin/events/reconcile"].includes(path))return json({error:"Not found"},404);
+ if(request.method!=="POST"||!["/setup","/login","/logout","/admin/accounts","/admin/suspend","/admin/invite","/admin/account-delete","/admin/administrators","/activate","/profile/save","/profile/withdraw","/avatars/upload","/avatars/withdraw","/schedule/save","/schedule/delete","/schedule/collab","/activity/save","/activity/delete","/activity/publish","/notices/read","/notices/target-read","/collab-board/create","/collab-board/edit","/collab-board/join","/collab-board/withdraw","/collab-board/review","/collab-board/state","/admin/collab-board/state","/surveys/answer","/admin/surveys/create","/admin/surveys/state","/admin/surveys/edit","/admin/surveys/delete","/applications/submit","/applications/withdraw","/admin/notice-create","/admin/notice-toggle","/admin/notice-metadata","/admin/notice-target-save","/admin/notice-delete","/admin/application-review","/admin/collab-publish","/admin/collab-reconcile","/admin/review","/admin/reconcile","/account/password","/account/discord/save","/account/discord/delete","/account/discord/test","/communication-center/read","/admin/reset-account","/admin/member-email","/admin/notification-retry","/messages/send","/messages/read","/admin/messages/send","/admin/messages/read","/messages/read-all","/admin/messages/read-all","/admin/tasks/save","/events/save","/events/withdraw","/admin/events/master-create","/admin/events/master-link","/admin/events/master-edit","/admin/events/master-merge","/admin/events/master-reconcile","/admin/events/master-recover","/admin/events/master-image-save","/admin/events/connect","/admin/events/bulk-add","/admin/events/add","/admin/events/edit","/admin/events/publish","/admin/events/return","/admin/events/remove","/admin/events/reconcile"].includes(path))return json({error:"Not found"},404);
  const origin=request.headers.get("Origin");
  if(origin!==url.origin||["cross-site","same-site"].includes(request.headers.get("Sec-Fetch-Site")))return json({error:"Cross-origin request rejected"},403);
 
@@ -2441,6 +2517,11 @@ async function handleRequest(request,env){
  }
  if(path.startsWith("/events/")||path.startsWith("/admin/events/")){const session=await readSession(db,cookie(request)),admin=path.startsWith("/admin/");if(!session||session.role!==(admin?"admin":"member")||(!admin&&!memberModeEnabled(env)))return json({error:"Forbidden"},403);if(admin&&["/admin/events/master-create","/admin/events/master-link"].includes(path))return await createEventMaster(env,session,form,path.endsWith("master-link"));if(admin&&path==="/admin/events/master-reconcile")return await reconcileMasterJob(env,session,form);if(admin&&path==="/admin/events/master-recover")return await recoverMasterJob(env,session,form);if(admin&&path==="/admin/events/master-image-save")return await saveMasterImage(env,session,form);if(admin&&path==="/admin/events/connect")return await grantCmsEventSession(env,session,request,form);if(admin&&["/admin/events/master-edit","/admin/events/master-merge"].includes(path))return await mutateEventMaster(env,session,form,path);if(admin&&path==="/admin/events/bulk-add")return await bulkEventAdd(env,session,form);if(admin&&["/admin/events/add","/admin/events/edit"].includes(path))return await saveEvent(env,session,form,path,true);return admin?await eventPublish(env,session,form,path):await saveEvent(env,session,form,path);}
  if(path==="/logout"){await revokeSession(db,cookie(request));return redirect("/",clearSessionCookie());}
+ if(path==="/communication-center/read"){
+ const session=await readSession(db,cookie(request));
+ if(!communicationCenterEnabled(env)||session?.role!=="member"||!memberModeEnabled(env))return json({error:"Forbidden"},403);
+ return await markCommunicationSeen(env,session,form);
+ }
  if(["/account/discord/save","/account/discord/delete","/account/discord/test"].includes(path)){
  const session=await readSession(db,cookie(request));
  if(!session||session.role!=="member"||!memberModeEnabled(env))return json({error:"Forbidden"},403);
@@ -2586,7 +2667,7 @@ async function handleRequest(request,env){
  try{await audit(db,account.id,"login",account.id);}catch{}
  const cms=url.searchParams.get("cms");
  return redirect(account.role==="admin"&&cmsEventsEnabled(env)&&cmsChallenge(cms)?"/admin/events/connect?challenge="+cms:"/",sessionCookie(session.token,account.role));
- }catch(error){const diagnostic=safeGitDiagnostic(error);console.error("Portal operation failed",step,error?.name||"Error",diagnostic);return json({error:"Service unavailable",step,revision:"communication-update-c5-dev1",...(["schedule-read","schedule-publication","review-read","review-submit"].includes(step)?diagnostic:{})},503);}
+ }catch(error){const diagnostic=safeGitDiagnostic(error);console.error("Portal operation failed",step,error?.name||"Error",diagnostic);return json({error:"Service unavailable",step,revision:"communication-update-c5-dev2",...(["schedule-read","schedule-publication","review-read","review-submit"].includes(step)?diagnostic:{})},503);}
 }
 export default {
  async fetch(request,env,ctx){
@@ -2596,5 +2677,5 @@ export default {
  }
  return preserveCsrf(request,response);
  },
- async scheduled(controller,env,ctx){ctx.waitUntil(deliverNotifications(env).catch(()=>{}));}
+ async scheduled(controller,env,ctx){ctx.waitUntil(Promise.all([deliverNotifications(env).catch(()=>{}),deliverMemberCommunication(env).catch(()=>{})]));}
 };
