@@ -1613,6 +1613,31 @@ async function bulkEventAdd(env,session,f){
 
 
 const masterRecoveryDecision=(j,comparison,head,parent)=>{if(j.state==="prepared"&&!j.commit_sha)return "cancel-prepared";if(j.state!=="ready"||!shaValid(j.commit_sha)||!shaValid(head)||!shaValid(parent))return "stop";if(comparison.behind_by===0&&["ahead","identical"].includes(comparison.status)&&comparison.merge_base_commit?.sha===j.commit_sha)return "finish";if(head===parent&&comparison.status==="behind"&&comparison.merge_base_commit?.sha===parent)return "retry";if(comparison.status==="diverged"&&comparison.behind_by>0&&comparison.ahead_by>0)return "cancel-diverged";return "stop";};
+
+async function recoveryGitRead(env,path){
+ if(!reconciliationReady(env)||!/^\/(?:git\/ref\/heads\/main|git\/commits\/[a-f0-9]{40}|compare\/[a-f0-9]{40}\.\.\.[a-f0-9]{40})$/.test(path))throw Error("Recovery read unavailable");
+ return gitFetchJson("event-recovery-read",gitRoot+path,{method:"GET",redirect:"manual",headers:githubHeaders(env)});
+}
+async function recoveryGitHead(env){
+ const ref=await recoveryGitRead(env,"/git/ref/heads/main");
+ if(!shaValid(ref?.object?.sha))throw Error("Invalid recovery head");
+ const c=await recoveryGitRead(env,"/git/commits/"+ref.object.sha);
+ if(c.sha!==ref.object.sha||!shaValid(c.tree?.sha))throw Error("Invalid recovery commit");
+ return {sha:c.sha,tree:c.tree.sha};
+}
+async function fenceMasterCandidate(env,id,head){
+ if(!reconciliationReady(env)||!safeId(id)||!shaValid(head.sha)||!shaValid(head.tree))throw Error("Recovery fence unavailable");
+ const latest=await recoveryGitHead(env);
+ if(latest.sha!==head.sha||latest.tree!==head.tree)throw Error("Recovery head changed");
+ const post=(path,method,body)=>gitFetchJson("event-recovery-fence",gitRoot+path,{method,redirect:"manual",headers:{...githubHeaders(env),"Content-Type":"application/json"},body:JSON.stringify(body)});
+ const fence=await post("/git/commits","POST",{message:"Fence interrupted event master job "+id,tree:head.tree,parents:[head.sha]});
+ if(!shaValid(fence.sha))throw Error("Invalid recovery fence");
+ const verified=await recoveryGitRead(env,"/git/commits/"+fence.sha);
+ if(verified.sha!==fence.sha||verified.tree?.sha!==head.tree||verified.parents?.length!==1||verified.parents[0].sha!==head.sha)throw Error("Fence tree or parent mismatch");
+ try{await post("/git/refs/heads/main","PATCH",{sha:fence.sha,force:false});}catch{/* A lost response requires comparison of the actual head. */}
+ return await recoveryGitHead(env);
+}
+
 async function recoverMasterJob(env,session,f){
  const db=env.DB,id=f.get("jobId");
  if(!reconciliationReady(env)||f.get("confirm")!=="yes"||!safeId(id))return json({error:"Recovery mode and explicit confirmation required"},403);
@@ -1621,26 +1646,23 @@ async function recoverMasterJob(env,session,f){
  let decision="stop";
  if(j.state==="prepared"&&!j.commit_sha)decision="cancel-prepared";
  else if(shaValid(j.commit_sha)){
- let head=await gitHead(env);const candidate=await gitCall(env,"/git/commits/"+j.commit_sha);
+ let head=await recoveryGitHead(env);const candidate=await recoveryGitRead(env,"/git/commits/"+j.commit_sha);
  if(candidate.sha!==j.commit_sha||candidate.parents?.length!==1||!shaValid(candidate.parents[0].sha))return json({error:"Cannot verify candidate"},409);
- const parent=candidate.parents[0].sha;let comparison=await gitCall(env,"/compare/"+j.commit_sha+"..."+head.sha);
+ const parent=candidate.parents[0].sha;let comparison=await recoveryGitRead(env,"/compare/"+j.commit_sha+"..."+head.sha);
  decision=masterRecoveryDecision(j,comparison,head.sha,parent);
  if(decision==="retry"){
  // A same-tree sibling commit fences off the original candidate without changing public files.
  // Only explicit maintenance/recovery mode, after the stale-job interval, may do this.
- const fence=await gitCall(env,"/git/commits","POST",{message:"Fence interrupted event master job "+id,tree:head.tree,parents:[head.sha]});
- if(!shaValid(fence.sha))return json({error:"Invalid recovery fence"},409);
- try{await gitCall(env,"/git/refs/heads/main","PATCH",{sha:fence.sha,force:false});}catch{/* Ref result may be ambiguous; re-read. */}
- head=await gitHead(env);comparison=await gitCall(env,"/compare/"+j.commit_sha+"..."+head.sha);
+ head=await fenceMasterCandidate(env,id,head);comparison=await recoveryGitRead(env,"/compare/"+j.commit_sha+"..."+head.sha);
  decision=masterRecoveryDecision(j,comparison,head.sha,parent);
  }
  if(decision==="cancel-diverged"){
- const ancestry=await gitCall(env,"/compare/"+parent+"..."+head.sha);
+ const ancestry=await recoveryGitRead(env,"/compare/"+parent+"..."+head.sha);
  if(ancestry.behind_by!==0||!["ahead","identical"].includes(ancestry.status)||ancestry.merge_base_commit?.sha!==parent)decision="stop";
  }
  if(decision==="finish"){await finishMasterJob(db,id,j.commit_sha);return redirect("/admin/events");}
  if(decision==="retry")return json({error:"Recovery fence unconfirmed; keep locked"},409);
- if(decision==="cancel-diverged"&&(await gitHead(env)).sha!==head.sha)return json({error:"Head changed during recovery"},409);
+ if(decision==="cancel-diverged"&&(await recoveryGitHead(env)).sha!==head.sha)return json({error:"Head changed during recovery"},409);
  }
  if(!["cancel-prepared","cancel-diverged"].includes(decision))return json({error:"Cannot prove safe cancellation; keep locked"},409);
  const changed=await db.prepare("UPDATE event_master_jobs SET state='cancelled' WHERE id=? AND state=? AND commit_sha IS ? AND EXISTS(SELECT 1 FROM accounts WHERE id=? AND role='admin' AND status='active') RETURNING 1 AS affected").bind(id,j.state,j.commit_sha,session.id).all();
