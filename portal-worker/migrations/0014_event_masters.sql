@@ -6,6 +6,13 @@ CREATE TABLE IF NOT EXISTS event_masters (
  organizer TEXT NOT NULL DEFAULT '', starts_at TEXT NOT NULL, ends_at TEXT NOT NULL CHECK(ends_at>starts_at),
  url TEXT NOT NULL DEFAULT '', actor_id TEXT NOT NULL, revision INTEGER NOT NULL DEFAULT 1, merged_into TEXT REFERENCES event_masters(id), created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
+CREATE TABLE IF NOT EXISTS event_master_jobs (
+ id TEXT PRIMARY KEY, master_id TEXT NOT NULL REFERENCES event_masters(id), master_revision INTEGER NOT NULL,
+ target_id TEXT REFERENCES event_masters(id), target_revision INTEGER,
+ proposal TEXT NOT NULL CHECK(json_valid(proposal)), event_key TEXT NOT NULL,
+ actor_id TEXT NOT NULL, state TEXT NOT NULL DEFAULT 'prepared' CHECK(state IN ('prepared','ready','applying','done','cancelled')),
+ commit_sha TEXT, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
 ALTER TABLE participation_events ADD COLUMN master_id TEXT REFERENCES event_masters(id);
 CREATE UNIQUE INDEX event_master_member_active ON participation_events(master_id,member_id) WHERE master_id IS NOT NULL AND state<>'cancelled';
 CREATE UNIQUE INDEX event_key_member_active ON participation_events(member_id,json_extract(payload,'$.eventKey')) WHERE json_extract(payload,'$.eventKey') IS NOT NULL AND state<>'cancelled';
@@ -13,7 +20,7 @@ CREATE TRIGGER IF NOT EXISTS audit_event_master_insert AFTER INSERT ON event_mas
  INSERT INTO audit_log(id,actor_id,action,target_id) VALUES(lower(hex(randomblob(16))),NEW.actor_id,'event.master.create',NEW.id);
 END;
 CREATE TRIGGER IF NOT EXISTS guard_event_master_update BEFORE UPDATE ON event_masters BEGIN
- SELECT CASE WHEN OLD.id<>NEW.id OR OLD.merged_into IS NOT NULL OR NEW.revision<>OLD.revision+1 OR EXISTS(SELECT 1 FROM participation_events WHERE master_id=OLD.id AND (state NOT IN ('private','pending','returned') OR was_public<>0 OR commit_sha IS NOT NULL OR remove_requested<>0)) OR EXISTS(SELECT 1 FROM participation_events p WHERE p.master_id=OLD.id AND COALESCE(json_extract(p.payload,'$.result'),'')<>'' AND COALESCE((SELECT ends_at FROM event_masters WHERE id=NEW.merged_into),NEW.ends_at)>strftime('%Y-%m-%dT%H:%M:%fZ','now')) OR EXISTS(SELECT 1 FROM event_masters WHERE merged_into=OLD.id) OR NOT EXISTS(SELECT 1 FROM accounts WHERE id=NEW.actor_id AND role='admin' AND status='active') OR (NEW.merged_into IS NOT NULL AND (NEW.merged_into=OLD.id OR NOT EXISTS(SELECT 1 FROM event_masters WHERE id=NEW.merged_into AND merged_into IS NULL))) THEN RAISE(ABORT,'event master in use or unavailable') END;
+ SELECT CASE WHEN OLD.id<>NEW.id OR OLD.merged_into IS NOT NULL OR NEW.revision<>OLD.revision+1 OR (EXISTS(SELECT 1 FROM event_master_jobs j WHERE (j.master_id=OLD.id OR j.target_id=OLD.id) AND j.state IN ('prepared','ready','applying')) AND NOT EXISTS(SELECT 1 FROM event_master_jobs j WHERE j.master_id=OLD.id AND j.state='applying' AND j.master_revision=OLD.revision AND j.actor_id=NEW.actor_id)) OR (EXISTS(SELECT 1 FROM participation_events WHERE master_id=OLD.id AND (state NOT IN ('private','pending','returned') OR was_public<>0 OR commit_sha IS NOT NULL OR remove_requested<>0)) AND NOT EXISTS(SELECT 1 FROM event_master_jobs j WHERE j.master_id=OLD.id AND j.state='applying' AND j.master_revision=OLD.revision AND j.actor_id=NEW.actor_id)) OR EXISTS(SELECT 1 FROM participation_events p WHERE p.master_id=OLD.id AND COALESCE(json_extract(p.payload,'$.result'),'')<>'' AND COALESCE((SELECT ends_at FROM event_masters WHERE id=NEW.merged_into),NEW.ends_at)>strftime('%Y-%m-%dT%H:%M:%fZ','now')) OR EXISTS(SELECT 1 FROM event_masters WHERE merged_into=OLD.id) OR NOT EXISTS(SELECT 1 FROM accounts WHERE id=NEW.actor_id AND role='admin' AND status='active') OR (NEW.merged_into IS NOT NULL AND (NEW.merged_into=OLD.id OR NOT EXISTS(SELECT 1 FROM event_masters WHERE id=NEW.merged_into AND merged_into IS NULL))) THEN RAISE(ABORT,'event master in use or unavailable') END;
 END;
 CREATE TRIGGER IF NOT EXISTS guard_event_master_delete BEFORE DELETE ON event_masters BEGIN
  SELECT RAISE(ABORT,'event master history retained');
@@ -36,8 +43,9 @@ CREATE TRIGGER IF NOT EXISTS sync_event_master_participants AFTER UPDATE ON even
  '$.end',(SELECT ends_at FROM event_masters WHERE id=COALESCE(NEW.merged_into,NEW.id)),
  '$.url',(SELECT url FROM event_masters WHERE id=COALESCE(NEW.merged_into,NEW.id)),
  '$.eventKey',(SELECT event_key FROM event_masters WHERE id=COALESCE(NEW.merged_into,NEW.id)),
- '$.externalPermission',json('false')),
- state=CASE WHEN state='private' THEN 'private' ELSE 'returned' END,
+ '$.externalPermission',CASE WHEN state='published' AND EXISTS(SELECT 1 FROM event_master_jobs j WHERE j.master_id=OLD.id AND j.state='applying' AND j.master_revision=OLD.revision AND j.actor_id=NEW.actor_id) THEN json('true') ELSE json('false') END),
+ state=CASE WHEN state='published' AND EXISTS(SELECT 1 FROM event_master_jobs j WHERE j.master_id=OLD.id AND j.state='applying' AND j.master_revision=OLD.revision AND j.actor_id=NEW.actor_id) THEN 'published' WHEN state='private' THEN 'private' ELSE 'returned' END,
+ commit_sha=CASE WHEN state='published' AND EXISTS(SELECT 1 FROM event_master_jobs j WHERE j.master_id=OLD.id AND j.state='applying' AND j.master_revision=OLD.revision AND j.actor_id=NEW.actor_id) THEN (SELECT commit_sha FROM event_master_jobs WHERE master_id=OLD.id AND state='applying') ELSE commit_sha END,
  note='イベント共通情報が変更されました。開催期間・結果・掲載許諾を確認し、必要に応じて再申請してください。',
  actor_id=NEW.actor_id, revision=revision+1, updated_at=CURRENT_TIMESTAMP
  WHERE master_id=OLD.id;
@@ -50,3 +58,40 @@ END;
 CREATE TRIGGER IF NOT EXISTS guard_event_unlinked_update BEFORE UPDATE OF payload,state,master_id ON participation_events WHEN NEW.master_id IS NULL AND NEW.state='pending' AND NEW.was_public=0 AND json_extract(NEW.payload,'$.eventKey') IS NOT NULL BEGIN
  SELECT CASE WHEN EXISTS(SELECT 1 FROM event_masters WHERE event_key=json_extract(NEW.payload,'$.eventKey')) THEN RAISE(ABORT,'use existing event master') END;
 END;
+
+CREATE TRIGGER IF NOT EXISTS guard_master_job_insert BEFORE INSERT ON event_master_jobs BEGIN
+ SELECT CASE WHEN NEW.state<>'prepared' OR NEW.commit_sha IS NOT NULL OR NOT EXISTS(SELECT 1 FROM accounts WHERE id=NEW.actor_id AND role='admin' AND status='active')
+ OR NOT EXISTS(SELECT 1 FROM event_masters WHERE id=NEW.master_id AND revision=NEW.master_revision AND merged_into IS NULL)
+ OR EXISTS(SELECT 1 FROM event_masters WHERE merged_into=NEW.master_id)
+ OR NOT EXISTS(SELECT 1 FROM participation_events WHERE master_id=NEW.master_id AND state='published' AND was_public=1)
+ OR EXISTS(SELECT 1 FROM participation_events WHERE master_id=NEW.master_id AND NOT ((state='published' AND was_public=1 AND remove_requested=0) OR (state IN ('private','pending','returned') AND was_public=0 AND commit_sha IS NULL AND remove_requested=0)))
+ OR EXISTS(SELECT 1 FROM participation_events p WHERE p.master_id=NEW.master_id AND COALESCE(json_extract(p.payload,'$.result'),'')<>'' AND json_extract(NEW.proposal,'$.end')>strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+ OR EXISTS(SELECT 1 FROM event_master_jobs j WHERE j.state IN ('prepared','ready','applying') AND (j.master_id IN (NEW.master_id,NEW.target_id) OR j.target_id IN (NEW.master_id,NEW.target_id)))
+ OR (NEW.target_id IS NULL AND EXISTS(SELECT 1 FROM event_masters WHERE event_key=NEW.event_key AND id<>NEW.master_id))
+ OR (NEW.target_id IS NOT NULL AND (NEW.target_id=NEW.master_id OR NOT EXISTS(SELECT 1 FROM event_masters WHERE id=NEW.target_id AND revision=NEW.target_revision AND merged_into IS NULL AND event_key=NEW.event_key)
+ OR EXISTS(SELECT 1 FROM participation_events a JOIN participation_events b ON a.member_id=b.member_id WHERE a.master_id=NEW.master_id AND b.master_id=NEW.target_id AND b.state<>'cancelled')))
+ OR EXISTS(SELECT 1 FROM participation_events a JOIN participation_events b ON a.member_id=b.member_id WHERE a.master_id=NEW.master_id AND b.id<>a.id AND b.state<>'cancelled' AND json_extract(b.payload,'$.eventKey')=NEW.event_key)
+ THEN RAISE(ABORT,'master correction unavailable') END;
+END;
+CREATE TRIGGER IF NOT EXISTS guard_master_job_update BEFORE UPDATE ON event_master_jobs BEGIN
+ SELECT CASE WHEN OLD.id<>NEW.id OR OLD.master_id<>NEW.master_id OR OLD.master_revision<>NEW.master_revision OR OLD.target_id IS NOT NEW.target_id OR OLD.target_revision IS NOT NEW.target_revision OR OLD.proposal<>NEW.proposal OR OLD.event_key<>NEW.event_key OR OLD.actor_id<>NEW.actor_id
+ OR NOT ((OLD.state='prepared' AND NEW.state='ready' AND length(NEW.commit_sha)=40) OR (OLD.state IN ('prepared','ready') AND NEW.state='cancelled' AND NEW.commit_sha IS OLD.commit_sha) OR (OLD.state='ready' AND NEW.state='applying' AND NEW.commit_sha IS OLD.commit_sha) OR (OLD.state='applying' AND NEW.state='done' AND NEW.commit_sha IS OLD.commit_sha))
+ THEN RAISE(ABORT,'invalid master job transition') END;
+END;
+CREATE TRIGGER IF NOT EXISTS guard_master_job_delete BEFORE DELETE ON event_master_jobs BEGIN SELECT RAISE(ABORT,'master job history retained'); END;
+CREATE TRIGGER IF NOT EXISTS finish_master_job AFTER UPDATE OF state ON event_master_jobs WHEN NEW.state='applying' BEGIN
+ UPDATE event_masters SET
+ title=CASE WHEN NEW.target_id IS NULL THEN json_extract(NEW.proposal,'$.title') ELSE title END,
+ kind=CASE WHEN NEW.target_id IS NULL THEN json_extract(NEW.proposal,'$.kind') ELSE kind END,
+ organizer=CASE WHEN NEW.target_id IS NULL THEN json_extract(NEW.proposal,'$.organizer') ELSE organizer END,
+ starts_at=CASE WHEN NEW.target_id IS NULL THEN json_extract(NEW.proposal,'$.start') ELSE starts_at END,
+ ends_at=CASE WHEN NEW.target_id IS NULL THEN json_extract(NEW.proposal,'$.end') ELSE ends_at END,
+ url=CASE WHEN NEW.target_id IS NULL THEN json_extract(NEW.proposal,'$.url') ELSE url END,
+ event_key=CASE WHEN NEW.target_id IS NULL THEN NEW.event_key ELSE event_key END,
+ merged_into=NEW.target_id,actor_id=NEW.actor_id,revision=revision+1 WHERE id=NEW.master_id AND revision=NEW.master_revision;
+ SELECT CASE WHEN changes()<>1 THEN RAISE(ABORT,'master finish conflict') END;
+ UPDATE event_master_jobs SET state='done' WHERE id=NEW.id AND state='applying';
+END;
+CREATE TRIGGER IF NOT EXISTS lock_master_job_participant_insert BEFORE INSERT ON participation_events WHEN EXISTS(SELECT 1 FROM event_master_jobs j WHERE j.state IN ('prepared','ready','applying') AND (NEW.master_id IN (j.master_id,j.target_id) OR json_extract(NEW.payload,'$.eventKey')=j.event_key)) BEGIN SELECT RAISE(ABORT,'master correction in progress'); END;
+CREATE TRIGGER IF NOT EXISTS lock_master_job_participant_update BEFORE UPDATE ON participation_events WHEN EXISTS(SELECT 1 FROM event_master_jobs j WHERE j.state IN ('prepared','ready') AND (OLD.master_id IN (j.master_id,j.target_id) OR NEW.master_id IN (j.master_id,j.target_id) OR json_extract(NEW.payload,'$.eventKey')=j.event_key)) BEGIN SELECT RAISE(ABORT,'master correction in progress'); END;
+CREATE TRIGGER IF NOT EXISTS lock_master_job_account BEFORE UPDATE OF status,role ON accounts WHEN (OLD.status<>NEW.status OR OLD.role<>NEW.role) AND EXISTS(SELECT 1 FROM event_master_jobs j WHERE j.state IN ('prepared','ready','applying') AND (j.actor_id=OLD.id OR EXISTS(SELECT 1 FROM participation_events p WHERE p.master_id IN (j.master_id,j.target_id) AND p.account_id=OLD.id))) BEGIN SELECT RAISE(ABORT,'master correction in progress'); END;
