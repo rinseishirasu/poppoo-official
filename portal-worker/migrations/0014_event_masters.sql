@@ -114,3 +114,9 @@ CREATE TRIGGER IF NOT EXISTS guard_master_image_update BEFORE UPDATE ON event_ma
 CREATE TRIGGER IF NOT EXISTS guard_master_image_delete BEFORE DELETE ON event_master_images BEGIN SELECT RAISE(ABORT,'use guarded image removal'); END;
 CREATE TRIGGER IF NOT EXISTS audit_master_image_insert AFTER INSERT ON event_master_images BEGIN INSERT INTO audit_log(id,actor_id,action,target_id) VALUES(lower(hex(randomblob(16))),NEW.actor_id,'event.master.image',NEW.master_id); END;
 CREATE TRIGGER IF NOT EXISTS audit_master_image_update AFTER UPDATE ON event_master_images BEGIN INSERT INTO audit_log(id,actor_id,action,target_id) VALUES(lower(hex(randomblob(16))),NEW.actor_id,'event.master.image',NEW.master_id); END;
+
+CREATE TABLE IF NOT EXISTS cms_event_sessions (
+ token_hash TEXT PRIMARY KEY CHECK(length(token_hash)=64),
+ parent_hash TEXT NOT NULL UNIQUE REFERENCES sessions(token_hash) ON DELETE CASCADE,
+ expires_at INTEGER NOT NULL
+);

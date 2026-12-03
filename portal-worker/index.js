@@ -1327,7 +1327,7 @@ async function githubConnectionDiagnostic(env){
  const anonymous=await probe("anonymous-read",githubBaseHeaders(),false);
  const authenticated=format?await probe("authenticated-read",githubHeaders(env),false):{ok:false,githubReason:configured?"token-format":"token-missing"};
  const noStore=authenticated.ok?await probe("authenticated-no-store",githubHeaders(env),true):{ok:false,githubReason:"skipped"};
- return json({revision:"release-1.0-rc10-events4-dev6",tokenConfigured:configured,tokenFormatValid:format,anonymous,authenticated,noStore});
+ return json({revision:"release-1.0-rc10-events4-dev7",tokenConfigured:configured,tokenFormatValid:format,anonymous,authenticated,noStore});
 }
 async function reviewRegistry(env){
  const configured=publicationReady(env);
@@ -1658,7 +1658,7 @@ function correctedPublicData(events,news,talents,participants,master,common,targ
  for(const r of participants){
  const old=events.filter(x=>x.id===r.id);
  if(old.length!==1||old[0].published!==true||old[0].memberId!==r.member_id||eventMasterKey(old[0])!==sourceKey)throw Error("Public participation mismatch");
- const e={...old[0],...common,masterId:targetId||master.id};
+ const e={...old[0],...(imageOnly?{}:common),masterId:targetId||master.id};
  if(events.some(x=>x.published===true&&!ids.has(x.id)&&x.memberId===r.member_id&&eventMasterKey(x)===eventMasterKey(common)))throw Error("Overlapping public participant");
  if(e.result&&Date.parse(e.end)>Date.now())throw Error("Result date conflict");
  const member=talents.find(x=>x.id===r.member_id&&x.published===true);
@@ -1967,16 +1967,91 @@ async function finishEvent(db,row){
  if(!oneAffected(done))throw Error("Event state unconfirmed");
 }
 
+
+const CMS_EVENT_ORIGIN="https://rinseishirasu.github.io";
+const cmsEventsEnabled=env=>productionReady(env)&&env.PORTAL_CMS_EVENTS_ENABLED==="true";
+const cmsChallenge=v=>typeof v==="string"&&/^[a-f0-9]{64}$/.test(v);
+const CMS_EVENT_ACTIONS=Object.freeze({"master-create":"/admin/events/master-create","master-link":"/admin/events/master-link","master-edit":"/admin/events/master-edit","master-merge":"/admin/events/master-merge","master-image-save":"/admin/events/master-image-save","bulk-add":"/admin/events/bulk-add","add":"/admin/events/add","edit":"/admin/events/edit","publish":"/admin/events/publish","return":"/admin/events/return","remove":"/admin/events/remove"});
+function cmsEventCors(response){
+ const h=new Headers(response.headers);h.set("Access-Control-Allow-Origin",CMS_EVENT_ORIGIN);h.set("Access-Control-Allow-Methods","GET, POST, OPTIONS");h.set("Access-Control-Allow-Headers","Authorization, Content-Type");h.set("Vary","Origin");h.set("Cache-Control","no-store");return new Response(response.body,{status:response.status,headers:h});
+}
+async function cmsConnectPage(request,env,url){
+ const challenge=url.searchParams.get("challenge");
+ if(!cmsEventsEnabled(env)||!cmsChallenge(challenge))return json({error:"CMS event management unavailable"},403);
+ const session=await readSession(env.DB,cookie(request));
+ if(session?.role==="admin")return page("adminEvents","",200,'<h2>公式HP Adminとの接続</h2><p>公式HP Adminのイベント管理に限り、最大10分間の操作権限を付与します。GitHubへのログイン権限やポータルの全機能を共有するものではありません。</p><form method="post" action="/admin/events/connect">'+hInput("challenge",challenge)+'<label><input type="checkbox" name="confirm" value="yes" required> 公式HPのイベント管理画面へ接続する</label><button>接続を許可</button></form>');
+ if(session)return json({error:"Administrator account required; sign out of the member portal first"},403);
+ const p=page("login","公式HP Adminとの接続にはポータル管理者認証が必要です。"),html=await p.text();
+ return new Response(html.replace('action="/login"','action="/login?cms='+challenge+'"').replace('</main>','<p><a href="/admin/events/connect?challenge='+challenge+'">既存のポータルログインを確認する</a></p></main>'),{status:p.status,headers:p.headers});
+}
+async function grantCmsEventSession(env,session,request,f){
+ const challenge=f.get("challenge"),db=env.DB;
+ if(!cmsEventsEnabled(env)||session?.role!=="admin"||!cmsChallenge(challenge)||f.get("confirm")!=="yes")return json({error:"CMS connection unavailable"},403);
+ const parent=await digest(cookie(request)),token=randomToken(),hash=await digest(token),expires=now()+600;
+ const inserted=await db.prepare("INSERT INTO cms_event_sessions(token_hash,parent_hash,expires_at) SELECT ?,s.token_hash,MIN(?,s.expires_at) FROM sessions s JOIN accounts a ON a.id=s.account_id WHERE s.token_hash=? AND s.expires_at>? AND s.created_at>datetime('now','-1 hour') AND a.id=? AND a.role='admin' AND a.status='active' ON CONFLICT(parent_hash) DO UPDATE SET token_hash=excluded.token_hash,expires_at=excluded.expires_at RETURNING 1 AS affected").bind(hash,expires,parent,now(),session.id).all();
+ if(!oneAffected(inserted))return json({error:"Session expired"},403);
+ try{await audit(db,session.id,"event.cms.connect",session.id);}catch{}
+ const nonce=randomToken(),payload=JSON.stringify({type:"POPPOO_EVENT_AUTH",challenge,token,expires}).replace(/</g,"\\u003c");
+ return new Response('<!doctype html><html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>イベント管理への接続</title><p>接続を許可しました。公式HP Adminへ戻ってください。</p><script nonce="'+nonce+'">if(window.opener){window.opener.postMessage('+payload+',"'+CMS_EVENT_ORIGIN+'");window.close();}</script></html>',{headers:{"Content-Type":"text/html; charset=utf-8","Cache-Control":"no-store","Referrer-Policy":"no-referrer","Content-Security-Policy":"default-src 'none'; script-src 'nonce-"+nonce+"'; frame-ancestors 'none'; base-uri 'none'","X-Content-Type-Options":"nosniff","X-Robots-Tag":"noindex,nofollow"}});
+}
+async function cmsEventSession(db,request){
+ const token=(request.headers.get("Authorization")||"").match(/^Bearer ([a-f0-9]{64})$/)?.[1];
+ if(!token)return null;const hash=await digest(token),t=now();
+ const row=await db.prepare("SELECT a.id,a.member_id,a.role,c.token_hash AS cms_hash FROM cms_event_sessions c JOIN sessions s ON s.token_hash=c.parent_hash JOIN accounts a ON a.id=s.account_id WHERE c.token_hash=? AND c.expires_at>? AND s.expires_at>? AND s.created_at>datetime('now','-1 hour') AND a.role='admin' AND a.status='active'").bind(hash,t,t).first();
+ return row||null;
+}
+async function cmsEventList(env,url){
+ const db=env.DB,q=eventNormalize(String(url.searchParams.get("q")||"").slice(0,150)),id=url.searchParams.get("master"),selected=safeId(id)?id:"";
+ const masters=(await db.prepare("SELECT m.id,m.title,m.kind,m.organizer,m.starts_at,m.ends_at,m.url,m.revision,COALESCE(i.revision,0) AS image_revision,CASE WHEN i.removed=0 THEN 1 ELSE 0 END AS has_image FROM event_masters m LEFT JOIN event_master_images i ON i.master_id=m.id WHERE m.merged_into IS NULL AND (m.id=? OR ?='' OR instr(json_extract(m.event_key,'$[0]'),?)>0 OR instr(json_extract(m.event_key,'$[2]'),?)>0) ORDER BY (m.id=?) DESC,m.starts_at DESC LIMIT 100").bind(selected,q,q,q,selected).all()).results;
+ const rows=(await db.prepare("SELECT id,account_id,member_id,master_id,revision,state,was_public,remove_requested,note,json_remove(payload,'$.imageData') AS payload FROM participation_events WHERE "+(selected?"master_id=?":"master_id IS NULL")+" ORDER BY (state='pending') DESC,updated_at DESC LIMIT 200").bind(...(selected?[selected]:[])).all()).results;
+ const registry=new Map((await publishedMembers(env)).map(m=>[m.id,m.name])),accounts=(await db.prepare("SELECT id,member_id FROM accounts WHERE role='member' AND status='active' ORDER BY member_id").all()).results;
+ const members=accounts.filter(a=>registry.has(a.member_id)).map(a=>({id:a.id,member_id:a.member_id,name:registry.get(a.member_id)}));
+ return json({masters,members,participants:rows.map(r=>{const p=JSON.parse(r.payload);return {id:r.id,account_id:r.account_id,member_id:r.member_id,memberName:registry.get(r.member_id)||r.member_id,master_id:r.master_id,revision:r.revision,state:r.state,was_public:r.was_public,remove_requested:r.remove_requested,note:r.note,title:p.title,kind:p.kind,organizer:p.organizer,start:p.start,end:p.end,url:p.url,style:p.style,goal:p.goal,message:p.message,result:p.result,externalPermission:p.externalPermission===true,hasImage:!!p.imageMime};}),publicationEnabled:publicationReady(env)});
+}
+async function cmsEventAPI(request,env,url){
+ if(request.headers.get("Origin")!==CMS_EVENT_ORIGIN)return json({error:"Origin rejected"},403);
+ const wrap=cmsEventCors;
+ if(request.method==="OPTIONS")return wrap(new Response(null,{status:204}));
+ try{
+ if(!cmsEventsEnabled(env))return wrap(json({error:"CMS event management disabled"},503));
+ const session=await cmsEventSession(env.DB,request);if(!session)return wrap(json({error:"CMS session expired"},401));
+ if(!await limit(env.DB,"cms-event:"+session.id,120))return wrap(json({error:"Too many requests"},429));
+ if(request.method==="GET"&&url.pathname==="/cms/events")return wrap(await cmsEventList(env,url));
+ if(request.method!=="POST")return wrap(json({error:"Not found"},404));
+ const op=url.pathname.slice("/cms/events/".length);
+ if(op==="disconnect"){await env.DB.prepare("DELETE FROM cms_event_sessions WHERE token_hash=?").bind(session.cms_hash).run();return wrap(json({ok:true}));}
+ if(!Object.hasOwn(CMS_EVENT_ACTIONS,op))return wrap(json({error:"Operation unavailable"},404));
+ const type=request.headers.get("Content-Type")||"",multipart=type.startsWith("multipart/form-data;");
+ if(!multipart&&!type.startsWith("application/x-www-form-urlencoded"))return wrap(json({error:"Invalid content type"},400));
+ const reader=request.body?.getReader(),chunks=[];let size=0;
+ if(reader)while(true){const {done,value}=await reader.read();if(done)break;size+=value.length;if(size>(multipart?540672:32768)){await reader.cancel();return wrap(json({error:"Request too large"},413));}chunks.push(value);}
+ const bytes=new Uint8Array(size);let offset=0;for(const c of chunks){bytes.set(c,offset);offset+=c.length;}
+ const f=multipart?await new Request(request.url,{method:"POST",headers:{"Content-Type":type},body:bytes}).formData():new URLSearchParams(new TextDecoder().decode(bytes));
+ const path=CMS_EVENT_ACTIONS[op];let response;
+ if(op==="master-create"||op==="master-link")response=await createEventMaster(env,session,f,op==="master-link");
+ else if(op==="master-edit"||op==="master-merge")response=await mutateEventMaster(env,session,f,path);
+ else if(op==="master-image-save")response=await saveMasterImage(env,session,f);
+ else if(op==="bulk-add")response=await bulkEventAdd(env,session,f);
+ else if(op==="add"||op==="edit")response=await saveEvent(env,session,f,path,true);
+ else response=await eventPublish(env,session,f,path);
+ if(response.status===303)return wrap(json({ok:true}));
+ if((response.headers.get("Content-Type")||"").startsWith("application/json"))return wrap(response);
+ return wrap(json({error:"Registration stopped; check existing events and review details in ADMIN CENTER."},response.status>=400?response.status:409));
+ }catch{return wrap(json({error:"Event operation unavailable"},503));}
+}
+
 async function handleRequest(request,env){
  const url=new URL(request.url),path=url.pathname,db=env.DB;
  let step="request";
  try{
+ if(path==="/cms/events"||path.startsWith("/cms/events/"))return await cmsEventAPI(request,env,url);
+ if(request.method==="GET"&&path==="/admin/events/connect")return await cmsConnectPage(request,env,url);
  if(request.method==="GET"&&path==="/health"){
- const tables=["accounts","sessions","activation_tokens","profile_requests","audit_log","login_limits","avatar_requests","member_activity","portal_notices","notice_reads","member_applications","publication_jobs","collab_publication_jobs","review_notifications","direct_messages","message_notifications","operations_tasks","administrator_authority","account_deletions","participation_events","event_notification_ids","event_masters","event_master_jobs","event_master_images"];
+ const tables=["accounts","sessions","activation_tokens","profile_requests","audit_log","login_limits","avatar_requests","member_activity","portal_notices","notice_reads","member_applications","publication_jobs","collab_publication_jobs","review_notifications","direct_messages","message_notifications","operations_tasks","administrator_authority","account_deletions","participation_events","event_notification_ids","event_masters","event_master_jobs","event_master_images","cms_event_sessions"];
  const triggers=["audit_account_create","audit_account_status","audit_password_change","audit_profile_submit","audit_profile_status","audit_notice_create","audit_notice_status","audit_application_create","audit_application_status","audit_publication_start","audit_publication_status","audit_collab_start","audit_collab_status","collab_finish_application","notify_profile_insert","notify_profile_submit","notify_avatar_insert","notify_avatar_replace","notify_application_insert","audit_direct_message","notify_direct_message","audit_task_create","audit_task_update","admin_authority_bootstrap","admin_last_system_status","admin_last_system_level","admin_last_system_delete","account_delete_execute","account_delete_audit","account_archive_no_update","account_archive_no_delete","account_deleted_no_reinsert","account_deletion_no_update","account_deletion_no_delete","audit_event_insert","audit_event_update","notify_event_insert","notify_event_update","guard_event_account_status","guard_event_account_delete","audit_event_master_insert","guard_event_master_update","guard_event_master_delete","audit_event_master_update","guard_event_participant_insert","sync_event_master_participants","guard_event_unlinked_insert","guard_event_unlinked_update","guard_master_job_insert","guard_master_job_update","guard_master_job_delete","finish_master_job","lock_master_job_participant_insert","lock_master_job_participant_update","lock_master_job_account","lock_master_job_new_key","guard_master_image_insert","guard_master_image_update","guard_master_image_delete","audit_master_image_insert","audit_master_image_update"];
  const found=(await db.prepare("SELECT name,type FROM sqlite_master WHERE type IN ('table','trigger','view')").all()).results;
  const schemaReady=found.some(x=>x.name==="account_deletion_candidates"&&x.type==="view")&&tables.every(t=>found.some(x=>x.name===t&&x.type==="table"))&&triggers.every(t=>found.some(x=>x.name===t&&x.type==="trigger"));
- return json({ok:schemaReady,stage:productionReady(env)?"production":"release-validation",authenticationEnabled:true,revision:"release-1.0-rc10-events4-dev6",schemaReady,passwordPepperConfigured:pepperReady(env),passwordKdfIterations:configuredIterations(env),passwordKdfConfigValid:kdfConfigValid(env),passwordKdfProductionReady:false,csrfPolicy:"stable-browser-token-v1",adminSessionMaxSeconds:ADMIN_SESSION_SECONDS,memberSessionMaxSeconds:MEMBER_SESSION_SECONDS,authIpLimitPer15Minutes:AUTH_IP_LIMIT,authEmailLimitPer15Minutes:AUTH_EMAIL_LIMIT,productionEnabled:schemaReady&&productionReady(env),memberModeEnabled:schemaReady&&memberModeEnabled(env),testModeEnabled:env.PORTAL_TEST_MODE==="true",maintenanceEnabled:env.PORTAL_MAINTENANCE==="true",reconciliationEnabled:reconciliationReady(env),publicationEnabled:publicationReady(env),discordEnabled:notificationEnabled(env),discordWebhookConfigured:discordWebhookValid(env.DISCORD_WEBHOOK_URL),directMessagesEnabled:schemaReady&&memberModeEnabled(env),activityReportEnabled:schemaReady,messageDiscordEnabled:schemaReady&&notificationEnabled(env),operationsTasksEnabled:schemaReady,memberDossierEnabled:schemaReady,adminDashboardEnabled:schemaReady,administratorManagementEnabled:schemaReady,memberEmailChangeEnabled:schemaReady&&productionReady(env),accountDeletionEnabled:schemaReady&&productionReady(env)},schemaReady?200:503);
+ return json({ok:schemaReady,stage:productionReady(env)?"production":"release-validation",authenticationEnabled:true,revision:"release-1.0-rc10-events4-dev7",schemaReady,passwordPepperConfigured:pepperReady(env),passwordKdfIterations:configuredIterations(env),passwordKdfConfigValid:kdfConfigValid(env),passwordKdfProductionReady:false,csrfPolicy:"stable-browser-token-v1",adminSessionMaxSeconds:ADMIN_SESSION_SECONDS,memberSessionMaxSeconds:MEMBER_SESSION_SECONDS,authIpLimitPer15Minutes:AUTH_IP_LIMIT,authEmailLimitPer15Minutes:AUTH_EMAIL_LIMIT,productionEnabled:schemaReady&&productionReady(env),memberModeEnabled:schemaReady&&memberModeEnabled(env),testModeEnabled:env.PORTAL_TEST_MODE==="true",maintenanceEnabled:env.PORTAL_MAINTENANCE==="true",reconciliationEnabled:reconciliationReady(env),publicationEnabled:publicationReady(env),discordEnabled:notificationEnabled(env),discordWebhookConfigured:discordWebhookValid(env.DISCORD_WEBHOOK_URL),directMessagesEnabled:schemaReady&&memberModeEnabled(env),activityReportEnabled:schemaReady,messageDiscordEnabled:schemaReady&&notificationEnabled(env),operationsTasksEnabled:schemaReady,memberDossierEnabled:schemaReady,adminDashboardEnabled:schemaReady,administratorManagementEnabled:schemaReady,memberEmailChangeEnabled:schemaReady&&productionReady(env),accountDeletionEnabled:schemaReady&&productionReady(env),cmsEventsEnabled:schemaReady&&cmsEventsEnabled(env)},schemaReady?200:503);
  }
  if(env.PORTAL_MAINTENANCE==="true"&&!(request.method==="GET"&&["/","/admin","/admin/accounts","/admin/reviews","/admin/operations","/admin/audit","/account","/admin/events"].includes(path))&&!(request.method==="POST"&&["/login","/logout","/admin/reconcile","/admin/collab-reconcile","/admin/events/reconcile","/admin/events/master-reconcile","/admin/events/master-recover"].includes(path)))return json({error:"Maintenance mode"},503);
  if(request.method==="GET"&&["/events","/admin/events","/events/image","/admin/events/image","/admin/events/master-image"].includes(path)){const session=await readSession(db,cookie(request)),admin=path.startsWith("/admin/");if(!session||session.role!==(admin?"admin":"member")||(!admin&&!memberModeEnabled(env)))return json({error:"Forbidden"},403);return path==="/admin/events/master-image"?await previewMasterImage(db,url):path.endsWith("/image")?await eventImage(db,session,admin,url):await eventsPage(env,session,admin,url);}
@@ -2017,7 +2092,7 @@ async function handleRequest(request,env){
  if(request.method==="GET"&&path==="/admin/account-delete"){const session=await readSession(db,cookie(request));return accountDeletePage(env,session,url.searchParams.get("id"));}
  if(request.method==="GET"&&path==="/admin/administrators"){const session=await readSession(db,cookie(request));return administratorsPage(env,session);}
  if(request.method==="GET"&&(path==="/admin"||path==="/admin/accounts")){const session=await readSession(db,cookie(request));if(!session)return redirect("/");if(session.role!=="admin")return json({error:"Forbidden"},403);return path==="/admin"?await adminOverview(env,session):await adminPage(db,"",200,memberModeEnabled(env),"",productionReady(env)&&await systemAdmin(db,session)); }
- if(request.method!=="POST"||!["/setup","/login","/logout","/admin/accounts","/admin/suspend","/admin/invite","/admin/account-delete","/admin/administrators","/activate","/profile/save","/profile/withdraw","/avatars/upload","/avatars/withdraw","/schedule/save","/schedule/delete","/schedule/collab","/activity/save","/activity/delete","/activity/publish","/notices/read","/applications/submit","/applications/withdraw","/admin/notice-create","/admin/notice-toggle","/admin/application-review","/admin/collab-publish","/admin/collab-reconcile","/admin/review","/admin/reconcile","/account/password","/admin/reset-account","/admin/member-email","/admin/notification-retry","/messages/send","/messages/read","/admin/messages/send","/admin/messages/read","/messages/read-all","/admin/messages/read-all","/admin/tasks/save","/events/save","/events/withdraw","/admin/events/master-create","/admin/events/master-link","/admin/events/master-edit","/admin/events/master-merge","/admin/events/master-reconcile","/admin/events/master-recover","/admin/events/master-image-save","/admin/events/bulk-add","/admin/events/add","/admin/events/edit","/admin/events/publish","/admin/events/return","/admin/events/remove","/admin/events/reconcile"].includes(path))return json({error:"Not found"},404);
+ if(request.method!=="POST"||!["/setup","/login","/logout","/admin/accounts","/admin/suspend","/admin/invite","/admin/account-delete","/admin/administrators","/activate","/profile/save","/profile/withdraw","/avatars/upload","/avatars/withdraw","/schedule/save","/schedule/delete","/schedule/collab","/activity/save","/activity/delete","/activity/publish","/notices/read","/applications/submit","/applications/withdraw","/admin/notice-create","/admin/notice-toggle","/admin/application-review","/admin/collab-publish","/admin/collab-reconcile","/admin/review","/admin/reconcile","/account/password","/admin/reset-account","/admin/member-email","/admin/notification-retry","/messages/send","/messages/read","/admin/messages/send","/admin/messages/read","/messages/read-all","/admin/messages/read-all","/admin/tasks/save","/events/save","/events/withdraw","/admin/events/master-create","/admin/events/master-link","/admin/events/master-edit","/admin/events/master-merge","/admin/events/master-reconcile","/admin/events/master-recover","/admin/events/master-image-save","/admin/events/connect","/admin/events/bulk-add","/admin/events/add","/admin/events/edit","/admin/events/publish","/admin/events/return","/admin/events/remove","/admin/events/reconcile"].includes(path))return json({error:"Not found"},404);
  const origin=request.headers.get("Origin");
  if(origin!==url.origin||["cross-site","same-site"].includes(request.headers.get("Sec-Fetch-Site")))return json({error:"Cross-origin request rejected"},403);
 
@@ -2036,7 +2111,7 @@ async function handleRequest(request,env){
  const session=await readSession(db,cookie(request)),admin=path.startsWith("/admin/");if(!session||session.role!==(admin?"admin":"member")||(!admin&&!memberModeEnabled(env)))return json({error:"Forbidden"},403);
  step="message-mutation";return await mutateMessages(env,session,form,path);
  }
- if(path.startsWith("/events/")||path.startsWith("/admin/events/")){const session=await readSession(db,cookie(request)),admin=path.startsWith("/admin/");if(!session||session.role!==(admin?"admin":"member")||(!admin&&!memberModeEnabled(env)))return json({error:"Forbidden"},403);if(admin&&["/admin/events/master-create","/admin/events/master-link"].includes(path))return await createEventMaster(env,session,form,path.endsWith("master-link"));if(admin&&path==="/admin/events/master-reconcile")return await reconcileMasterJob(env,session,form);if(admin&&path==="/admin/events/master-recover")return await recoverMasterJob(env,session,form);if(admin&&path==="/admin/events/master-image-save")return await saveMasterImage(env,session,form);if(admin&&["/admin/events/master-edit","/admin/events/master-merge"].includes(path))return await mutateEventMaster(env,session,form,path);if(admin&&path==="/admin/events/bulk-add")return await bulkEventAdd(env,session,form);if(admin&&["/admin/events/add","/admin/events/edit"].includes(path))return await saveEvent(env,session,form,path,true);return admin?await eventPublish(env,session,form,path):await saveEvent(env,session,form,path);}
+ if(path.startsWith("/events/")||path.startsWith("/admin/events/")){const session=await readSession(db,cookie(request)),admin=path.startsWith("/admin/");if(!session||session.role!==(admin?"admin":"member")||(!admin&&!memberModeEnabled(env)))return json({error:"Forbidden"},403);if(admin&&["/admin/events/master-create","/admin/events/master-link"].includes(path))return await createEventMaster(env,session,form,path.endsWith("master-link"));if(admin&&path==="/admin/events/master-reconcile")return await reconcileMasterJob(env,session,form);if(admin&&path==="/admin/events/master-recover")return await recoverMasterJob(env,session,form);if(admin&&path==="/admin/events/master-image-save")return await saveMasterImage(env,session,form);if(admin&&path==="/admin/events/connect")return await grantCmsEventSession(env,session,request,form);if(admin&&["/admin/events/master-edit","/admin/events/master-merge"].includes(path))return await mutateEventMaster(env,session,form,path);if(admin&&path==="/admin/events/bulk-add")return await bulkEventAdd(env,session,form);if(admin&&["/admin/events/add","/admin/events/edit"].includes(path))return await saveEvent(env,session,form,path,true);return admin?await eventPublish(env,session,form,path):await saveEvent(env,session,form,path);}
  if(path==="/logout"){await revokeSession(db,cookie(request));return redirect("/",clearSessionCookie());}
  if(path==="/account/password"){const session=await readSession(db,cookie(request));if(!session||(session.role!=="admin"&&!memberModeEnabled(env)))return json({error:"Forbidden"},403);return await changePassword(env,session,form);}
  if(path.startsWith("/avatars/")){
@@ -2161,8 +2236,9 @@ async function handleRequest(request,env){
  step="session-create";
  const session=await createSession(db,account.id,account.password_hash,email);
  try{await audit(db,account.id,"login",account.id);}catch{}
- return redirect("/",sessionCookie(session.token,account.role));
- }catch(error){const diagnostic=safeGitDiagnostic(error);console.error("Portal operation failed",step,error?.name||"Error",diagnostic);return json({error:"Service unavailable",step,revision:"release-1.0-rc10-events4-dev6",...(["schedule-read","schedule-publication","review-read","review-submit"].includes(step)?diagnostic:{})},503);}
+ const cms=url.searchParams.get("cms");
+ return redirect(account.role==="admin"&&cmsEventsEnabled(env)&&cmsChallenge(cms)?"/admin/events/connect?challenge="+cms:"/",sessionCookie(session.token,account.role));
+ }catch(error){const diagnostic=safeGitDiagnostic(error);console.error("Portal operation failed",step,error?.name||"Error",diagnostic);return json({error:"Service unavailable",step,revision:"release-1.0-rc10-events4-dev7",...(["schedule-read","schedule-publication","review-read","review-submit"].includes(step)?diagnostic:{})},503);}
 }
 export default {
  async fetch(request,env,ctx){
