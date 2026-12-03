@@ -4,7 +4,7 @@ CREATE TABLE IF NOT EXISTS event_masters (
  title TEXT NOT NULL CHECK(length(title) BETWEEN 1 AND 150),
  kind TEXT NOT NULL CHECK(kind IN ('app','agency','other')),
  organizer TEXT NOT NULL DEFAULT '', starts_at TEXT NOT NULL, ends_at TEXT NOT NULL CHECK(ends_at>starts_at),
- url TEXT NOT NULL DEFAULT '', actor_id TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+ url TEXT NOT NULL DEFAULT '', actor_id TEXT NOT NULL, revision INTEGER NOT NULL DEFAULT 1, merged_into TEXT REFERENCES event_masters(id), created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 ALTER TABLE participation_events ADD COLUMN master_id TEXT REFERENCES event_masters(id);
 CREATE UNIQUE INDEX event_master_member_active ON participation_events(master_id,member_id) WHERE master_id IS NOT NULL AND state<>'cancelled';
@@ -13,8 +13,14 @@ CREATE TRIGGER IF NOT EXISTS audit_event_master_insert AFTER INSERT ON event_mas
  INSERT INTO audit_log(id,actor_id,action,target_id) VALUES(lower(hex(randomblob(16))),NEW.actor_id,'event.master.create',NEW.id);
 END;
 CREATE TRIGGER IF NOT EXISTS guard_event_master_update BEFORE UPDATE ON event_masters BEGIN
- SELECT RAISE(ABORT,'event master updates require coordinated review');
+ SELECT CASE WHEN OLD.id<>NEW.id OR OLD.merged_into IS NOT NULL OR NEW.revision<>OLD.revision+1 OR EXISTS(SELECT 1 FROM participation_events WHERE master_id=OLD.id) OR EXISTS(SELECT 1 FROM event_masters WHERE merged_into=OLD.id) OR NOT EXISTS(SELECT 1 FROM accounts WHERE id=NEW.actor_id AND role='admin' AND status='active') OR (NEW.merged_into IS NOT NULL AND (NEW.merged_into=OLD.id OR NOT EXISTS(SELECT 1 FROM event_masters WHERE id=NEW.merged_into AND merged_into IS NULL))) THEN RAISE(ABORT,'event master in use or unavailable') END;
 END;
 CREATE TRIGGER IF NOT EXISTS guard_event_master_delete BEFORE DELETE ON event_masters BEGIN
  SELECT RAISE(ABORT,'event master history retained');
+END;
+CREATE TRIGGER IF NOT EXISTS audit_event_master_update AFTER UPDATE ON event_masters BEGIN
+ INSERT INTO audit_log(id,actor_id,action,target_id) VALUES(lower(hex(randomblob(16))),NEW.actor_id,CASE WHEN NEW.merged_into IS NULL THEN 'event.master.edit' ELSE 'event.master.merge' END,NEW.id);
+END;
+CREATE TRIGGER IF NOT EXISTS guard_event_participant_insert BEFORE INSERT ON participation_events WHEN NEW.master_id IS NOT NULL BEGIN
+ SELECT CASE WHEN NOT EXISTS(SELECT 1 FROM accounts WHERE id=NEW.account_id AND member_id=NEW.member_id AND role='member' AND status='active') OR NOT EXISTS(SELECT 1 FROM accounts WHERE id=NEW.actor_id AND status='active' AND (role='admin' OR id=NEW.account_id)) OR (SELECT COUNT(*) FROM participation_events WHERE account_id=NEW.account_id AND state<>'cancelled')>=100 OR NOT EXISTS(SELECT 1 FROM event_masters WHERE id=NEW.master_id AND merged_into IS NULL AND event_key=json_extract(NEW.payload,'$.eventKey')) THEN RAISE(ABORT,'participant unavailable') END;
 END;

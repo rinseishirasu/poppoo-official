@@ -2,10 +2,15 @@
 import {readFileSync} from "node:fs";
 import assert from "node:assert/strict";
 const s=readFileSync(new URL("../index.js",import.meta.url),"utf8");
-const api=new Function(s.replace(/export default /g,"const __worker = ").replace(/export (?=(async )?function )/g,"")+";return {eventPayload,eventLocal,eventForm,eventSummary,imageMime,notificationLink,eventExternalReady,eventOrganizerText,eventExternalNotice,eventNormalize,eventMasterKey,masterFromForm,masterFields,masterForm};")();
+const api=new Function(s.replace(/export default /g,"const __worker = ").replace(/export (?=(async )?function )/g,"")+";return {eventPayload,eventLocal,eventForm,eventSummary,imageMime,notificationLink,eventExternalReady,eventOrganizerText,eventExternalNotice,eventNormalize,eventMasterKey,masterFromForm,masterFields,masterForm,bulkIds,bulkEventForm};")();
 const data={title:"Test",goal:"Goal",message:"<script>alert(1)</script>",result:"",url:"https://example.invalid/event",start:"2099-12-03T18:00",end:"2099-12-08T23:59",style:"serious",kind:"app"};
 const v=(p={})=>api.eventPayload(new URLSearchParams({...data,...p}));
 const checks=[
+ ["bulk duplicate IDs rejected",()=>api.bulkIds({getAll:()=>["01234567-1234-1234-1234-0123456789ab","01234567-1234-1234-1234-0123456789ab"]})===null],
+ ["bulk invalid ID rejected",()=>api.bulkIds({getAll:()=>["bad"]})===null],
+ ["bulk 31 rejected",()=>api.bulkIds({getAll:()=>Array(31).fill("01234567-1234-1234-1234-0123456789ab")})===null],
+ ["bulk single accepted",()=>api.bulkIds({getAll:()=>["01234567-1234-1234-1234-0123456789ab"]})?.length===1],
+
  ["normalized full width and whitespace",()=>api.eventNormalize(" ＡＢＣ　テスト ")==="abcテスト"],["same event key",()=>api.eventMasterKey({...v(),title:"Ｔｅｓｔ"})===api.eventMasterKey(v())],["different organizer",()=>api.eventMasterKey({...v(),organizer:"Other"})!==api.eventMasterKey(v())],["different dates",()=>api.eventMasterKey({...v(),end:"2099-12-09T00:00:00.000Z"})!==api.eventMasterKey(v())],["app default organizer",()=>api.eventMasterKey(v())===api.eventMasterKey({...v(),organizer:"REALITY"})],["master form parsing",()=>api.masterFromForm(new URLSearchParams(data))?.title==="Test"],["master common fields only",()=>!Object.hasOwn(api.masterFromForm(new URLSearchParams(data)),"goal")],["master member form",()=>api.eventForm(null,"",{id:"01234567-1234-1234-1234-0123456789ab",title:"Test",kind:"app",organizer:"",starts_at:"2099-12-03T09:00:00.000Z",ends_at:"2099-12-08T14:59:00.000Z",url:""}).includes('name="masterId"')],
  ["valid",()=>v()?.title==="Test"],["JST conversion",()=>v()?.start==="2099-12-03T09:00:00.000Z"],
  ["invalid calendar date",()=>v({start:"2099-02-30T18:00"})===null],["inverted time",()=>v({end:"2099-12-01T23:59"})===null],

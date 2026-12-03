@@ -22,7 +22,7 @@ async function runRegression(source,sql,site,admin,migrations){
  new Function(site);new Function(admin);
  check("JS syntax: Worker, site and CMS",true);
  check("SQL contains all fourteen migrations",migrations.length===14&&migrations.every(x=>sql.includes(x.trim())));
- check("SQL 22 tables and 43 triggers",tables.length===22&&triggers.length===43&&new Set(views.map(v=>v.name)).size===1);
+ check("SQL 22 tables and 45 triggers",tables.length===22&&triggers.length===45&&new Set(views.map(v=>v.name)).size===1);
  const origin="https://portal.example",env={DB:db,PASSWORD_PEPPER:"ab".repeat(32),PORTAL_TEST_MODE:"true"},enabled={...env,PORTAL_TEST_MODE:"false",PORTAL_PRODUCTION_ENABLED:"true",PORTAL_PUBLICATION_ENABLED:"true",GITHUB_PUBLISH_TOKEN:"dummy-token"},maintenance={...enabled,PORTAL_MAINTENANCE:"true",PORTAL_PUBLICATION_ENABLED:"false",PORTAL_RECOVERY_ENABLED:"true"};
  const request=(path,method="GET",originValue=origin,csrf="a".repeat(64))=>{const h={"Cookie":"__Host-poppoo_session="+"a".repeat(64)+"; __Host-poppoo_csrf="+"a".repeat(64),"Content-Type":"application/x-www-form-urlencoded","Origin":originValue,"Sec-Fetch-Site":"same-origin"};let done=false;return {url:origin+path,method,headers:new HeadersMock(h),body:{getReader(){return {read:async()=>done?{done:true}:(done=true,{done:false,value:new Encoder().encode("csrf="+csrf)}),cancel:async()=>{}}}}}};
  const call=(path,method="GET",e=env,o=origin,csrf="a".repeat(64))=>api.worker.fetch(request(path,method,o,csrf),e);
