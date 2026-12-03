@@ -5,7 +5,7 @@ Status: development only. No production deployment or database migration is auth
 ## Preflight
 - Confirm the actual deployed Worker revision, D1 database ID and migration history; do not assume the branch base is deployed.
 - Export and independently verify a recoverable backup of the existing D1 database, and retain the deployed Worker version and configuration. Record a recovery bookmark if available.
-- Rehearse on a separate D1 database with sanitized fixtures. Apply migrations 0015 through 0026 in order, only where not already applied. Verify foreign_key_check, account counts, existing event data and authentication.
+- Rehearse on a separate D1 database with sanitized fixtures. Apply migrations 0015 through 0027 in order, only where not already applied. Verify foreign_key_check, account counts, existing event data and authentication.
 - Use a separate staging Worker and mock Discord transport. Never use production member webhooks in rehearsal.
 - Provision MEMBER_DISCORD_ENCRYPTION_KEY as a dedicated randomly generated 32-byte hex secret; never commit it, print it or reuse the password pepper. Preserve the key securely alongside the recovery plan.
 - Obtain explicit production approval before any live change.
@@ -31,3 +31,10 @@ Status: development only. No production deployment or database migration is auth
 - Verify actual schema/backup/restore, migration compatibility, runtime limits, scheduler cadence, account lifecycle, and residual notification races before release.
 - Existing direct schedule integration for collaboration board is not included.
 - Release approval remains separate from development approval.
+
+## RC1 candidate review (2026-12-03)
+- CI run 47102007431, code/test commit 72613f1c8a7dc8409bb404011370dcefac8582d0: all ten test steps passed, including suspension and deletion checks.
+- Migration 0027 disables opt-in on suspension/reset and removes stored webhook preferences when an account deletion is recorded.
+- Delivery deduplication is best-effort at the external transport boundary. Already-started requests may complete after revocation. A failed/uncertain receipt is not automatically retried.
+- Current delivery budgets are five personal and three shared sends per scheduler invocation. These bound outbound sends, not total database queries; measure D1 and Worker limits with representative data before activation. Notification queries expose only current eligible events, not a permanent event history.
+- Do not classify this candidate as production-ready until live migration rehearsal, restore verification, operational limits and remaining access-control review are complete.
