@@ -1327,7 +1327,7 @@ async function githubConnectionDiagnostic(env){
  const anonymous=await probe("anonymous-read",githubBaseHeaders(),false);
  const authenticated=format?await probe("authenticated-read",githubHeaders(env),false):{ok:false,githubReason:configured?"token-format":"token-missing"};
  const noStore=authenticated.ok?await probe("authenticated-no-store",githubHeaders(env),true):{ok:false,githubReason:"skipped"};
- return json({revision:"release-1.0-rc10-events3",tokenConfigured:configured,tokenFormatValid:format,anonymous,authenticated,noStore});
+ return json({revision:"release-1.0-rc10-events4-dev1",tokenConfigured:configured,tokenFormatValid:format,anonymous,authenticated,noStore});
 }
 async function reviewRegistry(env){
  const configured=publicationReady(env);
@@ -1541,10 +1541,47 @@ function eventPayload(f){
  const externalPermission=kind==="agency"&&f.get("externalPermission")==="yes";
  return {title,goal,message,result,url,start,end,style,kind,organizer,externalPermission};
 }
-function eventForm(row,affiliation=""){
- const e=row?JSON.parse(row.payload):{},opts=(name,map)=>'<label>'+esc(name==="style"?"参加スタイル":"イベント種別")+'<select name="'+name+'">'+Object.entries(map).map(([k,v])=>'<option value="'+k+'"'+(e[name]===k?' selected':'')+'>'+esc(v)+'</option>').join("")+'</select></label>';
+
+const eventNormalize=v=>String(v||"").normalize("NFKC").trim().toLowerCase().replace(/\s+/gu,"");
+const eventMasterKey=e=>JSON.stringify([eventNormalize(e.title),e.kind,eventNormalize(e.organizer||(e.kind==="app"?"REALITY":"")),e.start,e.end]);
+const eventCommon=e=>({title:e.title,kind:e.kind,organizer:e.organizer||"",start:e.start,end:e.end,url:e.url||""});
+const masterFields=m=>({title:m.title,kind:m.kind,organizer:m.organizer,start:m.starts_at,end:m.ends_at,url:m.url});
+const masterForm=(e={})=>'<form method="post" action="/admin/events/master-create">'+inputField("title","イベント名",150,e.title||"")+'<label>イベント種別<select name="kind">'+Object.entries(eventKinds).map(([k,v])=>'<option value="'+k+'">'+esc(v)+'</option>').join("")+'</select></label>'+inputField("organizer","主催者・事務所名（外部事務所は必須）",150,e.organizer||"")+'<label>開始日時（JST）<input type="datetime-local" name="start" required></label><label>終了日時（JST）<input type="datetime-local" name="end" required></label><label>イベント公式URL（HTTPS・任意）<input name="url" maxlength="500"></label><label><input type="checkbox" name="confirm" value="yes" required> 共通情報を全メンバーに提示できることを確認した</label><button>イベントマスタを登録</button></form>';
+function masterFromForm(f){
+ const p=eventPayload({get:k=>({goal:"",message:"",result:"",style:"normal"}[k]??f.get(k))});return p?eventCommon(p):null;
+}
+const masterLookup=(db,id)=>db.prepare("SELECT * FROM event_masters WHERE id=?").bind(id).first();
+async function eventCatalog(db,url,admin){
+ const q=String(url.searchParams.get("q")||"").trim().slice(0,150),like="%"+q.replace(/[\\%_]/g,x=>"\\"+x)+"%";
+ const rows=(await db.prepare("SELECT * FROM event_masters WHERE (?='' OR title LIKE ? ESCAPE '\\' OR organizer LIKE ? ESCAPE '\\') ORDER BY (ends_at<=?) ASC,starts_at DESC LIMIT 100").bind(q,like,like,new Date().toISOString()).all()).results;
+ const path=admin?"/admin/events":"/events";
+ return '<h2>登録済みイベントから探す</h2><form method="get" action="'+path+'"><label>イベント名・主催者名<input name="q" maxlength="150" value="'+esc(q)+'"></label><button>検索</button></form>'+rows.map(m=>'<article><h3>'+esc(m.title)+'</h3><p>'+esc(eventKinds[m.kind])+' / '+esc(m.organizer)+'</p><p>'+esc(eventLocal(m.starts_at))+' ～ '+esc(eventLocal(m.ends_at))+' JST</p><a href="'+path+'?master='+encodeURIComponent(m.id)+'">'+(admin?"参加メンバーを追加":"このイベントに参加する")+'</a></article>').join("")+(rows.length?"":"<p>該当するイベントはありません。</p>");
+}
+async function createEventMaster(env,session,f,link){
+ const db=env.DB;if(!productionReady(env)||f.get("confirm")!=="yes")return json({error:"Master registration unavailable"},403);
+ let e,row=null;
+ if(link){const id=f.get("id"),revision=f.get("revision");if(!safeId(id)||!/^\d+$/.test(revision||""))return json({error:"Invalid event"},400);
+ row=await db.prepare("SELECT * FROM participation_events WHERE id=? AND revision=? AND master_id IS NULL AND state IN ('pending','published','returned') AND remove_requested=0").bind(id,Number(revision)).first();
+ if(!row)return json({error:"Event changed or unavailable"},409);
+ const p=JSON.parse(row.payload);if(!eventExternalReady(p))return json({error:"External permission required"},400);e=eventCommon(p);
+ }else e=masterFromForm(f);
+ if(!e)return json({error:"Invalid common event fields"},400);
+ const key=eventMasterKey(e),id=crypto.randomUUID(),actor=session.id;
+ // Admin confirmation makes only the shared metadata available in the catalog.
+ const insert=db.prepare("INSERT INTO event_masters(id,event_key,title,kind,organizer,starts_at,ends_at,url,actor_id) SELECT ?,?,?,?,?,?,?,?,id FROM accounts WHERE id=? AND role='admin' AND status='active' ON CONFLICT(event_key) DO NOTHING").bind(id,key,e.title,e.kind,e.organizer,e.start,e.end,e.url,actor);
+ if(row){
+ const attach=db.prepare("UPDATE participation_events SET master_id=(SELECT id FROM event_masters WHERE event_key=?),payload=json_set(payload,'$.eventKey',?),revision=revision+1,actor_id=?,updated_at=CURRENT_TIMESTAMP WHERE id=? AND revision=? AND master_id IS NULL AND state IN ('pending','published','returned') AND remove_requested=0 AND EXISTS(SELECT 1 FROM accounts WHERE id=? AND role='admin' AND status='active') AND EXISTS(SELECT 1 FROM event_masters WHERE event_key=?) RETURNING 1 AS affected").bind(key,key,actor,row.id,row.revision,actor,key);
+ try{const results=await db.batch([insert,attach]);if(!oneAffected(results[1]))return json({error:"Event changed or duplicate participant; review before retry"},409);}catch{return json({error:"Duplicate participant or master registration conflict"},409);}
+ }else{await insert.run();}
+ return redirect("/admin/events");
+}
+
+function eventForm(row,affiliation="",master=null,adminAccounts=null){
+ const e={...(row?JSON.parse(row.payload):{}),...(master?masterFields(master):{})},opts=(name,map)=>'<label>'+esc(name==="style"?"参加スタイル":"イベント種別")+'<select name="'+name+'">'+Object.entries(map).map(([k,v])=>'<option value="'+k+'"'+(e[name]===k?' selected':'')+'>'+esc(v)+'</option>').join("")+'</select></label>';
  const field=(name,label,max)=>'<label>'+esc(label)+'<input name="'+name+'" maxlength="'+max+'" value="'+esc(e[name]||"")+'"></label>';
- return '<form method="post" action="/events/save" enctype="multipart/form-data">'+(row?hInput("id",row.id)+hInput("revision",row.revision):"")+inputField("title","イベント名",150,e.title||"")+opts("kind",eventKinds)+field("organizer","イベント主催者・事務所名（外部事務所イベントは必須）",150)+(affiliation?'<p>プロフィールの所属事務所：'+esc(affiliation)+'（主催者と一致する場合のみ入力してください）</p>':"")+'<p>外部所属事務所のイベントも登録できます。主催者名は正式名称を入力してください。</p><label><input type="checkbox" name="externalPermission" value="yes"'+(e.externalPermission===true?" checked":"")+'> 外部事務所イベントの公開情報・告知画像は、所属先・主催者の規定に従い掲載可能であることを確認しました（公式HPへの掲載申請時は必須）</label>'+opts("style",eventStyles)+["start","end"].map(k=>'<label>'+(k==="start"?"開始日時":"終了日時")+'（日本時間）<input type="datetime-local" name="'+k+'" value="'+(e[k]?esc(eventLocal(e[k])):"")+'" required></label>').join("")+field("goal","目標",200)+field("url","イベント詳細URL（HTTPS）",500)+textField("message","意気込み",1000,e.message||"")+field("result","結果（終了後のみ）",300)+'<label>告知画像（任意、PNG・JPEG・WebP、512KiB以下）<input type="file" name="image" accept="image/png,image/jpeg,image/webp"></label>'+(e.imageMime?'<label><input type="checkbox" name="removeImage" value="yes">登録画像を削除する</label>':"")+'<p>掲載許諾を得た画像のみ登録してください。画像は承認まで非公開です。</p>'+'<label>公開設定<select name="visibility"><option value="public"'+(row?.state!=="private"?' selected':'')+'>公式HP掲載を申請</option><option value="private"'+(row?.state==="private"?' selected':'')+'>運営のみ</option></select></label><p>公開申請には運営承認が必要です。公開済みイベントの編集は、承認まで以前の内容が表示されます。</p><button>登録・保存</button></form>';
+ const common=master?'<p><strong>'+esc(master.title)+'</strong> / '+esc(eventKinds[master.kind])+' / '+esc(master.organizer)+'</p><p>'+esc(eventLocal(master.starts_at))+' ～ '+esc(eventLocal(master.ends_at))+' JST</p>'+hInput("masterId",master.id):inputField("title","イベント名",150,e.title||"")+opts("kind",eventKinds)+field("organizer","イベント主催者・事務所名（外部事務所イベントは必須）",150);
+ const accountSelect=adminAccounts?'<label>参加メンバー<select name="accountId" required><option value="">選択してください</option>'+adminAccounts.map(a=>'<option value="'+esc(a.id)+'">'+esc(a.name)+'</option>').join("")+'</select></label><label><input type="checkbox" name="adminConfirm" value="yes" required> 本人の参加意思と掲載許諾を確認した</label>':"";
+ return '<form method="post" action="'+(adminAccounts?"/admin/events/add":"/events/save")+'" enctype="multipart/form-data">'+(row?hInput("id",row.id)+hInput("revision",row.revision):"")+accountSelect+common+(affiliation?'<p>プロフィールの所属事務所：'+esc(affiliation)+'（主催者と一致する場合のみ入力してください）</p>':"")+'<p>外部所属事務所のイベントも登録できます。主催者名は正式名称を入力してください。</p><label><input type="checkbox" name="externalPermission" value="yes"'+(e.externalPermission===true?" checked":"")+'> 外部事務所イベントの公開情報・告知画像は、所属先・主催者の規定に従い掲載可能であることを確認しました（公式HPへの掲載申請時は必須）</label>'+opts("style",eventStyles)+(master?"":["start","end"].map(k=>'<label>'+(k==="start"?"開始日時":"終了日時")+'（日本時間）<input type="datetime-local" name="'+k+'" value="'+(e[k]?esc(eventLocal(e[k])):"")+'" required></label>').join(""))+field("goal","目標",200)+(master?"":field("url","イベント詳細URL（HTTPS）",500))+textField("message","意気込み",1000,e.message||"")+field("result","結果（終了後のみ）",300)+'<label>告知画像（任意、PNG・JPEG・WebP、512KiB以下）<input type="file" name="image" accept="image/png,image/jpeg,image/webp"></label>'+(e.imageMime?'<label><input type="checkbox" name="removeImage" value="yes">登録画像を削除する</label>':"")+'<p>掲載許諾を得た画像のみ登録してください。画像は承認まで非公開です。</p>'+'<label>公開設定<select name="visibility"><option value="public"'+(row?.state!=="private"?' selected':'')+'>公式HP掲載を申請</option><option value="private"'+(row?.state==="private"?' selected':'')+'>運営のみ</option></select></label><p>公開申請には運営承認が必要です。公開済みイベントの編集は、承認まで以前の内容が表示されます。</p><button>登録・保存</button></form>';
 }
 function eventSummary(row,admin){
  const e=JSON.parse(row.payload);
@@ -1562,34 +1599,53 @@ async function eventImage(db,session,admin,url){
  if(imageMime(bytes)!==e.imageMime)return json({error:"Not found"},404);
  return new Response(bytes,{headers:{"Content-Type":e.imageMime,"Cache-Control":"private, no-store","X-Content-Type-Options":"nosniff","Content-Security-Policy":"default-src 'none'","Cross-Origin-Resource-Policy":"same-origin"}});
 }
-async function eventsPage(env,session,admin){
+async function eventsPage(env,session,admin,url){
  const db=env.DB;
  let affiliation="";
  if(!admin){try{const member=(await publishedMembers(env)).find(m=>m.id===session.member_id);if(typeof member?.affiliationAgency==="string")affiliation=member.affiliationAgency;}catch{}}
  const counts=admin?(await db.prepare("SELECT state,COUNT(*) AS total FROM participation_events GROUP BY state").all()).results:[];
- const rows=(await (admin?db.prepare("SELECT id,account_id,member_id,json_remove(payload,'$.imageData') AS payload,state,note,revision,was_public,remove_requested,commit_sha FROM participation_events ORDER BY (state='pending') DESC,updated_at DESC LIMIT 200"):db.prepare("SELECT id,account_id,member_id,json_remove(payload,'$.imageData') AS payload,state,note,revision,was_public,remove_requested,commit_sha FROM participation_events WHERE account_id=? ORDER BY updated_at DESC LIMIT 100").bind(session.id)).all()).results;
+ const catalog=await eventCatalog(db,url,admin),selectedId=url.searchParams.get("master"),selected=safeId(selectedId)?await masterLookup(db,selectedId):null;
+ let adminAccounts=null;
+ if(admin&&selected){const accounts=(await db.prepare("SELECT id,member_id FROM accounts WHERE role='member' AND status='active' ORDER BY member_id").all()).results;const registry=new Map((await publishedMembers(env)).map(m=>[m.id,m.name]));adminAccounts=accounts.filter(a=>registry.has(a.member_id)).map(a=>({id:a.id,name:registry.get(a.member_id)}));}
+ const allMasters=new Map((await db.prepare("SELECT * FROM event_masters").all()).results.map(m=>[m.id,m]));
+ const rows=(await (admin?db.prepare("SELECT id,account_id,member_id,master_id,json_remove(payload,'$.imageData') AS payload,state,note,revision,was_public,remove_requested,commit_sha FROM participation_events ORDER BY (state='pending') DESC,updated_at DESC LIMIT 200"):db.prepare("SELECT id,account_id,member_id,master_id,json_remove(payload,'$.imageData') AS payload,state,note,revision,was_public,remove_requested,commit_sha FROM participation_events WHERE account_id=? ORDER BY updated_at DESC LIMIT 100").bind(session.id)).all()).results;
  const cards=rows.map(row=>{
  const h=hInput("id",row.id)+hInput("revision",row.revision);
  const locked=["publishing","cancelled"].includes(row.state);
  let actions="";
  if(admin){
- if(row.state==="pending")actions='<form method="post" action="/admin/events/publish">'+h+textField("note","運営コメント（任意）",500)+'<label><input type="checkbox" name="confirm" value="yes" required> 公開内容・主催者名・所属先の掲載規定・掲載許諾を確認した</label><button>承認・公開</button></form><form method="post" action="/admin/events/return">'+h+textField("note","差し戻し理由",500)+'<button>差し戻す</button></form>';
+ if(!row.master_id&&["pending","published","returned"].includes(row.state)&&!row.remove_requested)actions='<form method="post" action="/admin/events/master-link">'+h+'<label><input type="checkbox" name="confirm" value="yes" required> 共通イベント情報を全メンバーに提示できることを確認した</label><button>イベントマスタへ登録・紐付け</button></form>';
+ if(row.state==="pending"&&(row.master_id||row.remove_requested))actions+='<form method="post" action="/admin/events/publish">'+h+textField("note","運営コメント（任意）",500)+'<label><input type="checkbox" name="confirm" value="yes" required> 公開内容・主催者名・所属先の掲載規定・掲載許諾を確認した</label><button>承認・公開</button></form><form method="post" action="/admin/events/return">'+h+textField("note","差し戻し理由",500)+'<button>差し戻す</button></form>';
  if(row.state==="publishing"&&row.commit_sha)actions='<form method="post" action="/admin/events/reconcile">'+h+'<button>公開結果を照合</button></form>';
  if(!locked&&row.was_public)actions+='<form method="post" action="/admin/events/remove">'+h+'<label><input type="checkbox" name="confirm" value="yes" required> 公開イベント・関連NEWSを取り下げる</label><button>掲載取り消し</button></form>';
- }else if(!locked){actions='<details><summary>登録内容を編集</summary>'+eventForm(row,affiliation)+'</details><form method="post" action="/events/withdraw">'+h+'<button>'+(row.was_public?"辞退・掲載取り消し申請":"登録を取り下げる")+'</button></form>';}
+ }else if(!locked){actions='<details><summary>登録内容を編集</summary>'+eventForm(row,affiliation,allMasters.get(row.master_id)||null)+'</details><form method="post" action="/events/withdraw">'+h+'<button>'+(row.was_public?"辞退・掲載取り消し申請":"登録を取り下げる")+'</button></form>';}
  return '<article>'+(admin?'<p>メンバーID：'+esc(row.member_id)+'</p>':"")+eventSummary(row,admin)+(row.remove_requested?'<p>掲載取り消し希望</p>':"")+actions+'</article>';
  }).join("");
- return page(admin?"adminEvents":"events","",200,(admin?adminBack:memberBack)+(admin?'<p>承認された公開申請のみ公式HPへ反映します。ガチ走りはNEWSも同一コミットで作成します。</p><p>'+counts.map(c=>esc(eventStates[c.state])+'：'+esc(c.total)+'件').join(' / ')+'</p>':'<h2>新しい参加イベント</h2>'+eventForm(null,affiliation))+'<h2>参加イベント一覧</h2>'+(cards||"<p>登録はありません。</p>"));
+ return page(admin?"adminEvents":"events","",200,(admin?adminBack:memberBack)+(admin?'<p>承認された公開申請のみ公式HPへ反映します。ガチ走りはNEWSも同一コミットで作成します。</p><p>'+counts.map(c=>esc(eventStates[c.state])+'：'+esc(c.total)+'件').join(' / ')+'</p><details><summary>新規イベントマスタ登録</summary>'+masterForm()+'</details>'+catalog+(selected?'<h2>参加メンバー追加</h2>'+eventForm(null,"",selected,adminAccounts):""):catalog+(selected?'<h2>既存イベントへの参加登録</h2>'+eventForm(null,affiliation,selected):"")+'<details><summary>該当イベントがない場合：新規イベント登録申請</summary>'+eventForm(null,affiliation)+'</details>')+'<h2>参加イベント一覧</h2>'+(cards||"<p>登録はありません。</p>"));
 }
-async function saveEvent(env,session,f,path){
+async function saveEvent(env,session,f,path,admin=false){
  const db=env.DB,id=f.get("id")||"",revision=f.get("revision")||"";
+ const accountId=admin?f.get("accountId"):session.id;
+ if(admin&&(!productionReady(env)||path!=="/admin/events/add"||id||!safeId(accountId)||f.get("adminConfirm")!=="yes"))return json({error:"Admin participant registration unavailable"},403);
  if(id&&(!safeId(id)||!/^\d+$/.test(revision)))return json({error:"Invalid event"},400);
  let q;
  if(path==="/events/withdraw"){
  if(!id)return json({error:"Invalid event"},400);
  q=db.prepare("UPDATE participation_events SET state=CASE WHEN was_public=1 THEN 'pending' ELSE 'cancelled' END,remove_requested=was_public,revision=revision+1,actor_id=?,updated_at=CURRENT_TIMESTAMP WHERE id=? AND account_id=? AND revision=? AND state NOT IN ('publishing','cancelled') AND EXISTS(SELECT 1 FROM accounts WHERE id=? AND role='member' AND status='active') RETURNING 1 AS affected").bind(session.id,id,session.id,Number(revision),session.id);
  }else{
- const e=eventPayload(f),visibility=f.get("visibility");if(!e||!["public","private"].includes(visibility))return json({error:"Invalid event fields"},400);
+ const old=id?await db.prepare("SELECT * FROM participation_events WHERE id=? AND account_id=? AND revision=?").bind(id,accountId,Number(revision)).first():null;
+ if(id&&!old)return json({error:"Event changed"},409);
+ const requested=f.get("masterId")||"",masterId=old?.master_id||requested;
+ if(requested&&(!safeId(requested)||old&&old.master_id!==requested)||admin&&!masterId)return json({error:"Invalid event master"},400);
+ const master=masterId?await masterLookup(db,masterId):null;if(masterId&&!master)return json({error:"Event master unavailable"},409);
+ const common=master?{...masterFields(master),start:eventLocal(master.starts_at),end:eventLocal(master.ends_at)}:{};
+ const e=eventPayload({get:k=>Object.hasOwn(common,k)?common[k]:f.get(k)}),visibility=f.get("visibility");if(!e||!["public","private"].includes(visibility))return json({error:"Invalid event fields"},400);
+ e.eventKey=eventMasterKey(e);
+ if(!master){const match=await db.prepare("SELECT id FROM event_masters WHERE event_key=?").bind(e.eventKey).first();if(match)return json({error:"既存イベントがあります。登録済みイベントから参加登録してください。"},409);}
+ const account=await db.prepare("SELECT id,member_id FROM accounts WHERE id=? AND role='member' AND status='active'").bind(accountId).first();
+ if(!account)return json({error:"Member inactive"},403);
+ const prior=(await db.prepare("SELECT id,json_remove(payload,'$.imageData') AS payload FROM participation_events WHERE member_id=? AND state<>'cancelled'").bind(account.member_id).all()).results;
+ if(prior.some(r=>r.id!==id&&eventMasterKey(JSON.parse(r.payload))===e.eventKey))return json({error:"Already registered for this event"},409);
  if(visibility==="public"&&!eventExternalReady(e))return json({error:"External agency event publication permission required"},400);
  const state=visibility==="public"?"pending":"private";
  const file=f.get("image"),removeImage=f.get("removeImage")==="yes";
@@ -1600,16 +1656,14 @@ async function saveEvent(env,session,f,path){
  if(!mime||mime!==file.type)return json({error:"Unsupported image structure, metadata or dimensions"},400);
  e.imageData=bytesBase64(bytes);e.imageMime=mime;
  }else if(id&&!removeImage){
- const old=await db.prepare("SELECT payload FROM participation_events WHERE id=? AND account_id=? AND revision=?").bind(id,session.id,Number(revision)).first();
- if(!old)return json({error:"Event changed"},409);
  const previous=JSON.parse(old.payload);
  if(previous.imageMime&&previous.imageData){e.imageMime=previous.imageMime;e.imageData=previous.imageData;}
  }
  if(id)q=db.prepare("UPDATE participation_events SET payload=?,state=CASE WHEN was_public=1 THEN 'pending' ELSE ? END,remove_requested=CASE WHEN was_public=1 AND ?='private' THEN 1 ELSE 0 END,revision=revision+1,note='',actor_id=?,updated_at=CURRENT_TIMESTAMP WHERE id=? AND account_id=? AND revision=? AND state NOT IN ('publishing','cancelled') AND EXISTS(SELECT 1 FROM accounts WHERE id=? AND role='member' AND status='active') RETURNING 1 AS affected").bind(JSON.stringify(e),state,state,session.id,id,session.id,Number(revision),session.id);
- else q=db.prepare("INSERT INTO participation_events(id,account_id,member_id,payload,state,actor_id) SELECT ?,id,member_id,?,?,id FROM accounts WHERE id=? AND role='member' AND status='active' AND (SELECT COUNT(*) FROM participation_events WHERE account_id=? AND state<>'cancelled')<100 RETURNING 1 AS affected").bind(crypto.randomUUID(),JSON.stringify(e),state,session.id,session.id);
+ else q=db.prepare("INSERT INTO participation_events(id,account_id,member_id,payload,state,actor_id,master_id) SELECT ?,id,member_id,?,?,?,? FROM accounts WHERE id=? AND role='member' AND status='active' AND (SELECT COUNT(*) FROM participation_events WHERE account_id=? AND state<>'cancelled')<100 AND EXISTS(SELECT 1 FROM accounts WHERE id=? AND role=? AND status='active') RETURNING 1 AS affected").bind(crypto.randomUUID(),JSON.stringify(e),state,session.id,masterId||null,accountId,accountId,session.id,admin?"admin":"member");
  }
- if(!oneAffected(await q.all()))return json({error:"Event changed or unavailable"},409);
- return redirect("/events");
+ try{if(!oneAffected(await q.all()))return json({error:"Event changed or unavailable"},409);}catch{return json({error:"Duplicate event or conflicting registration"},409);}
+ return redirect(admin?"/admin/events":"/events");
 }
 async function eventPublish(env,session,f,path){
  const db=env.DB,id=f.get("id"),revision=f.get("revision"),note=path==="/admin/events/remove"?"":getText(f,"note",500);
@@ -1630,6 +1684,7 @@ async function eventPublish(env,session,f,path){
  const row=await db.prepare("SELECT * FROM participation_events WHERE id=? AND revision=? AND state NOT IN ('publishing','cancelled')").bind(id,Number(revision)).first();
  if(!row||!(path==="/admin/events/remove"?row.was_public:row.state==="pending"))return json({error:"Event unavailable"},409);
  const remove=path==="/admin/events/remove"||row.remove_requested===1;
+ if(!remove&&!row.master_id)return json({error:"Register or link the common event master before publication"},409);
  const lock=await db.prepare("UPDATE participation_events SET state='publishing',previous_state=state,remove_requested=?,note=?,actor_id=?,commit_sha=NULL,revision=revision+1,updated_at=CURRENT_TIMESTAMP WHERE id=? AND revision=? AND state=? AND EXISTS(SELECT 1 FROM accounts WHERE id=? AND role='admin' AND status='active') RETURNING 1 AS affected").bind(Number(remove),note,session.id,id,Number(revision),row.state,session.id).all();
  if(!oneAffected(lock))return json({error:"Event changed"},409);
  let attempted=false;
@@ -1646,7 +1701,7 @@ async function eventPublish(env,session,f,path){
  let imagePath="";
  if(!remove){
  const {imageData,imageMime:storedMime}=e;
- const item={id,memberId:row.member_id,published:true,title:e.title,goal:e.goal,message:e.message,result:e.result,url:e.url,start:e.start,end:e.end,style:e.style,kind:e.kind,organizer:e.organizer||""};
+ const item={id,memberId:row.member_id,published:true,masterId:row.master_id,title:e.title,goal:e.goal,message:e.message,result:e.result,url:e.url,start:e.start,end:e.end,style:e.style,kind:e.kind,organizer:e.organizer||""};
  if(imageData){
  const bytes=Uint8Array.from(atob(imageData),c=>c.charCodeAt(0)),mime=imageMime(bytes),ext={"image/png":"png","image/jpeg":"jpg","image/webp":"webp"}[mime];
  if(!ext||mime!==storedMime)throw Error("Invalid event image");
@@ -1691,14 +1746,14 @@ async function handleRequest(request,env){
  let step="request";
  try{
  if(request.method==="GET"&&path==="/health"){
- const tables=["accounts","sessions","activation_tokens","profile_requests","audit_log","login_limits","avatar_requests","member_activity","portal_notices","notice_reads","member_applications","publication_jobs","collab_publication_jobs","review_notifications","direct_messages","message_notifications","operations_tasks","administrator_authority","account_deletions","participation_events","event_notification_ids"];
- const triggers=["audit_account_create","audit_account_status","audit_password_change","audit_profile_submit","audit_profile_status","audit_notice_create","audit_notice_status","audit_application_create","audit_application_status","audit_publication_start","audit_publication_status","audit_collab_start","audit_collab_status","collab_finish_application","notify_profile_insert","notify_profile_submit","notify_avatar_insert","notify_avatar_replace","notify_application_insert","audit_direct_message","notify_direct_message","audit_task_create","audit_task_update","admin_authority_bootstrap","admin_last_system_status","admin_last_system_level","admin_last_system_delete","account_delete_execute","account_delete_audit","account_archive_no_update","account_archive_no_delete","account_deleted_no_reinsert","account_deletion_no_update","account_deletion_no_delete","audit_event_insert","audit_event_update","notify_event_insert","notify_event_update","guard_event_account_status","guard_event_account_delete"];
+ const tables=["accounts","sessions","activation_tokens","profile_requests","audit_log","login_limits","avatar_requests","member_activity","portal_notices","notice_reads","member_applications","publication_jobs","collab_publication_jobs","review_notifications","direct_messages","message_notifications","operations_tasks","administrator_authority","account_deletions","participation_events","event_notification_ids","event_masters"];
+ const triggers=["audit_account_create","audit_account_status","audit_password_change","audit_profile_submit","audit_profile_status","audit_notice_create","audit_notice_status","audit_application_create","audit_application_status","audit_publication_start","audit_publication_status","audit_collab_start","audit_collab_status","collab_finish_application","notify_profile_insert","notify_profile_submit","notify_avatar_insert","notify_avatar_replace","notify_application_insert","audit_direct_message","notify_direct_message","audit_task_create","audit_task_update","admin_authority_bootstrap","admin_last_system_status","admin_last_system_level","admin_last_system_delete","account_delete_execute","account_delete_audit","account_archive_no_update","account_archive_no_delete","account_deleted_no_reinsert","account_deletion_no_update","account_deletion_no_delete","audit_event_insert","audit_event_update","notify_event_insert","notify_event_update","guard_event_account_status","guard_event_account_delete","audit_event_master_insert","guard_event_master_update","guard_event_master_delete"];
  const found=(await db.prepare("SELECT name,type FROM sqlite_master WHERE type IN ('table','trigger','view')").all()).results;
  const schemaReady=found.some(x=>x.name==="account_deletion_candidates"&&x.type==="view")&&tables.every(t=>found.some(x=>x.name===t&&x.type==="table"))&&triggers.every(t=>found.some(x=>x.name===t&&x.type==="trigger"));
- return json({ok:schemaReady,stage:productionReady(env)?"production":"release-validation",authenticationEnabled:true,revision:"release-1.0-rc10-events3",schemaReady,passwordPepperConfigured:pepperReady(env),passwordKdfIterations:configuredIterations(env),passwordKdfConfigValid:kdfConfigValid(env),passwordKdfProductionReady:false,csrfPolicy:"stable-browser-token-v1",adminSessionMaxSeconds:ADMIN_SESSION_SECONDS,memberSessionMaxSeconds:MEMBER_SESSION_SECONDS,authIpLimitPer15Minutes:AUTH_IP_LIMIT,authEmailLimitPer15Minutes:AUTH_EMAIL_LIMIT,productionEnabled:schemaReady&&productionReady(env),memberModeEnabled:schemaReady&&memberModeEnabled(env),testModeEnabled:env.PORTAL_TEST_MODE==="true",maintenanceEnabled:env.PORTAL_MAINTENANCE==="true",reconciliationEnabled:reconciliationReady(env),publicationEnabled:publicationReady(env),discordEnabled:notificationEnabled(env),discordWebhookConfigured:discordWebhookValid(env.DISCORD_WEBHOOK_URL),directMessagesEnabled:schemaReady&&memberModeEnabled(env),activityReportEnabled:schemaReady,messageDiscordEnabled:schemaReady&&notificationEnabled(env),operationsTasksEnabled:schemaReady,memberDossierEnabled:schemaReady,adminDashboardEnabled:schemaReady,administratorManagementEnabled:schemaReady,memberEmailChangeEnabled:schemaReady&&productionReady(env),accountDeletionEnabled:schemaReady&&productionReady(env)},schemaReady?200:503);
+ return json({ok:schemaReady,stage:productionReady(env)?"production":"release-validation",authenticationEnabled:true,revision:"release-1.0-rc10-events4-dev1",schemaReady,passwordPepperConfigured:pepperReady(env),passwordKdfIterations:configuredIterations(env),passwordKdfConfigValid:kdfConfigValid(env),passwordKdfProductionReady:false,csrfPolicy:"stable-browser-token-v1",adminSessionMaxSeconds:ADMIN_SESSION_SECONDS,memberSessionMaxSeconds:MEMBER_SESSION_SECONDS,authIpLimitPer15Minutes:AUTH_IP_LIMIT,authEmailLimitPer15Minutes:AUTH_EMAIL_LIMIT,productionEnabled:schemaReady&&productionReady(env),memberModeEnabled:schemaReady&&memberModeEnabled(env),testModeEnabled:env.PORTAL_TEST_MODE==="true",maintenanceEnabled:env.PORTAL_MAINTENANCE==="true",reconciliationEnabled:reconciliationReady(env),publicationEnabled:publicationReady(env),discordEnabled:notificationEnabled(env),discordWebhookConfigured:discordWebhookValid(env.DISCORD_WEBHOOK_URL),directMessagesEnabled:schemaReady&&memberModeEnabled(env),activityReportEnabled:schemaReady,messageDiscordEnabled:schemaReady&&notificationEnabled(env),operationsTasksEnabled:schemaReady,memberDossierEnabled:schemaReady,adminDashboardEnabled:schemaReady,administratorManagementEnabled:schemaReady,memberEmailChangeEnabled:schemaReady&&productionReady(env),accountDeletionEnabled:schemaReady&&productionReady(env)},schemaReady?200:503);
  }
  if(env.PORTAL_MAINTENANCE==="true"&&!(request.method==="GET"&&["/","/admin","/admin/accounts","/admin/reviews","/admin/operations","/admin/audit","/account","/admin/events"].includes(path))&&!(request.method==="POST"&&["/login","/logout","/admin/reconcile","/admin/collab-reconcile","/admin/events/reconcile"].includes(path)))return json({error:"Maintenance mode"},503);
- if(request.method==="GET"&&["/events","/admin/events","/events/image","/admin/events/image"].includes(path)){const session=await readSession(db,cookie(request)),admin=path.startsWith("/admin/");if(!session||session.role!==(admin?"admin":"member")||(!admin&&!memberModeEnabled(env)))return json({error:"Forbidden"},403);return path.endsWith("/image")?await eventImage(db,session,admin,url):await eventsPage(env,session,admin);}
+ if(request.method==="GET"&&["/events","/admin/events","/events/image","/admin/events/image"].includes(path)){const session=await readSession(db,cookie(request)),admin=path.startsWith("/admin/");if(!session||session.role!==(admin?"admin":"member")||(!admin&&!memberModeEnabled(env)))return json({error:"Forbidden"},403);return path.endsWith("/image")?await eventImage(db,session,admin,url):await eventsPage(env,session,admin,url);}
  if(request.method==="GET"&&path==="/account"){const session=await readSession(db,cookie(request));if(!session)return redirect("/");if(session.role!=="admin"&&(!memberModeEnabled(env)||env.PORTAL_MAINTENANCE==="true"))return json({error:"Forbidden"},403);return await accountPage(env,session);}
  if(request.method==="GET"&&["/messages","/admin/messages","/admin/activity-report","/messages/updates","/admin/messages/updates","/admin/tasks","/admin/dossier"].includes(path)){
  const session=await readSession(db,cookie(request));const admin=path.startsWith("/admin/");if(!session||session.role!==(admin?"admin":"member")||(!admin&&!memberModeEnabled(env)))return json({error:"Forbidden"},403);
@@ -1736,16 +1791,16 @@ async function handleRequest(request,env){
  if(request.method==="GET"&&path==="/admin/account-delete"){const session=await readSession(db,cookie(request));return accountDeletePage(env,session,url.searchParams.get("id"));}
  if(request.method==="GET"&&path==="/admin/administrators"){const session=await readSession(db,cookie(request));return administratorsPage(env,session);}
  if(request.method==="GET"&&(path==="/admin"||path==="/admin/accounts")){const session=await readSession(db,cookie(request));if(!session)return redirect("/");if(session.role!=="admin")return json({error:"Forbidden"},403);return path==="/admin"?await adminOverview(env,session):await adminPage(db,"",200,memberModeEnabled(env),"",productionReady(env)&&await systemAdmin(db,session)); }
- if(request.method!=="POST"||!["/setup","/login","/logout","/admin/accounts","/admin/suspend","/admin/invite","/admin/account-delete","/admin/administrators","/activate","/profile/save","/profile/withdraw","/avatars/upload","/avatars/withdraw","/schedule/save","/schedule/delete","/schedule/collab","/activity/save","/activity/delete","/activity/publish","/notices/read","/applications/submit","/applications/withdraw","/admin/notice-create","/admin/notice-toggle","/admin/application-review","/admin/collab-publish","/admin/collab-reconcile","/admin/review","/admin/reconcile","/account/password","/admin/reset-account","/admin/member-email","/admin/notification-retry","/messages/send","/messages/read","/admin/messages/send","/admin/messages/read","/messages/read-all","/admin/messages/read-all","/admin/tasks/save","/events/save","/events/withdraw","/admin/events/publish","/admin/events/return","/admin/events/remove","/admin/events/reconcile"].includes(path))return json({error:"Not found"},404);
+ if(request.method!=="POST"||!["/setup","/login","/logout","/admin/accounts","/admin/suspend","/admin/invite","/admin/account-delete","/admin/administrators","/activate","/profile/save","/profile/withdraw","/avatars/upload","/avatars/withdraw","/schedule/save","/schedule/delete","/schedule/collab","/activity/save","/activity/delete","/activity/publish","/notices/read","/applications/submit","/applications/withdraw","/admin/notice-create","/admin/notice-toggle","/admin/application-review","/admin/collab-publish","/admin/collab-reconcile","/admin/review","/admin/reconcile","/account/password","/admin/reset-account","/admin/member-email","/admin/notification-retry","/messages/send","/messages/read","/admin/messages/send","/admin/messages/read","/messages/read-all","/admin/messages/read-all","/admin/tasks/save","/events/save","/events/withdraw","/admin/events/master-create","/admin/events/master-link","/admin/events/add","/admin/events/publish","/admin/events/return","/admin/events/remove","/admin/events/reconcile"].includes(path))return json({error:"Not found"},404);
  const origin=request.headers.get("Origin");
  if(origin!==url.origin||["cross-site","same-site"].includes(request.headers.get("Sec-Fetch-Site")))return json({error:"Cross-origin request rejected"},403);
 
  const ip=request.headers.get("CF-Connecting-IP")||"unknown";
  if(["/login","/activate","/setup","/account/password"].includes(path)&&!await limit(db,"auth-ip:"+ip,AUTH_IP_LIMIT))return page(path==="/setup"?"setup":"login","試行回数の上限です。15分後にお試しください。",429);
  if(!["/login","/activate","/setup","/account/password","/logout"].includes(path)&&!await limit(db,"mutation-ip:"+ip,120))return json({error:"Too many requests"},429);
- const upload=path==="/avatars/upload"||path==="/events/save"&&(request.headers.get("Content-Type")||"").startsWith("multipart/form-data;"),contentType=request.headers.get("Content-Type")||"";
+ const upload=path==="/avatars/upload"||["/events/save","/admin/events/add"].includes(path)&&(request.headers.get("Content-Type")||"").startsWith("multipart/form-data;"),contentType=request.headers.get("Content-Type")||"";
  if(upload?!contentType.startsWith("multipart/form-data;"):!contentType.startsWith("application/x-www-form-urlencoded"))return json({error:"Invalid request"},400);
- if(upload){const session=await readSession(db,cookie(request));if(session?.role!=="member"||!memberModeEnabled(env))return json({error:"Forbidden"},403);}
+ if(upload){const session=await readSession(db,cookie(request));if(path==="/admin/events/add"?(session?.role!=="admin"||!productionReady(env)):(session?.role!=="member"||!memberModeEnabled(env)))return json({error:"Forbidden"},403);}
  const reader=request.body?.getReader();let size=0;const chunks=[];if(reader){while(true){const {done,value}=await reader.read();if(done)break;size+=value.length;if(size>(upload?540672:path==="/profile/save"?131072:32768)){await reader.cancel();return json({error:"Request too large"},413);}chunks.push(value);}}
  const bytes=new Uint8Array(size);let offset=0;for(const chunk of chunks){bytes.set(chunk,offset);offset+=chunk.length;}
  const form=upload?await new Request(request.url,{method:"POST",headers:{"Content-Type":contentType},body:bytes}).formData():new URLSearchParams(new TextDecoder().decode(bytes)),email=typeof form.get("email")==="string"?form.get("email").trim().toLowerCase():"",password=typeof form.get("password")==="string"?form.get("password"):"";
@@ -1755,7 +1810,7 @@ async function handleRequest(request,env){
  const session=await readSession(db,cookie(request)),admin=path.startsWith("/admin/");if(!session||session.role!==(admin?"admin":"member")||(!admin&&!memberModeEnabled(env)))return json({error:"Forbidden"},403);
  step="message-mutation";return await mutateMessages(env,session,form,path);
  }
- if(path.startsWith("/events/")||path.startsWith("/admin/events/")){const session=await readSession(db,cookie(request)),admin=path.startsWith("/admin/");if(!session||session.role!==(admin?"admin":"member")||(!admin&&!memberModeEnabled(env)))return json({error:"Forbidden"},403);return admin?await eventPublish(env,session,form,path):await saveEvent(env,session,form,path);}
+ if(path.startsWith("/events/")||path.startsWith("/admin/events/")){const session=await readSession(db,cookie(request)),admin=path.startsWith("/admin/");if(!session||session.role!==(admin?"admin":"member")||(!admin&&!memberModeEnabled(env)))return json({error:"Forbidden"},403);if(admin&&["/admin/events/master-create","/admin/events/master-link"].includes(path))return await createEventMaster(env,session,form,path.endsWith("master-link"));if(path==="/admin/events/add")return await saveEvent(env,session,form,path,true);return admin?await eventPublish(env,session,form,path):await saveEvent(env,session,form,path);}
  if(path==="/logout"){await revokeSession(db,cookie(request));return redirect("/",clearSessionCookie());}
  if(path==="/account/password"){const session=await readSession(db,cookie(request));if(!session||(session.role!=="admin"&&!memberModeEnabled(env)))return json({error:"Forbidden"},403);return await changePassword(env,session,form);}
  if(path.startsWith("/avatars/")){
@@ -1881,7 +1936,7 @@ async function handleRequest(request,env){
  const session=await createSession(db,account.id,account.password_hash,email);
  try{await audit(db,account.id,"login",account.id);}catch{}
  return redirect("/",sessionCookie(session.token,account.role));
- }catch(error){const diagnostic=safeGitDiagnostic(error);console.error("Portal operation failed",step,error?.name||"Error",diagnostic);return json({error:"Service unavailable",step,revision:"release-1.0-rc10-events3",...(["schedule-read","schedule-publication","review-read","review-submit"].includes(step)?diagnostic:{})},503);}
+ }catch(error){const diagnostic=safeGitDiagnostic(error);console.error("Portal operation failed",step,error?.name||"Error",diagnostic);return json({error:"Service unavailable",step,revision:"release-1.0-rc10-events4-dev1",...(["schedule-read","schedule-publication","review-read","review-submit"].includes(step)?diagnostic:{})},503);}
 }
 export default {
  async fetch(request,env,ctx){
