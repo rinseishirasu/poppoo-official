@@ -1546,14 +1546,14 @@ const eventNormalize=v=>String(v||"").normalize("NFKC").trim().toLowerCase().rep
 const eventMasterKey=e=>JSON.stringify([eventNormalize(e.title),e.kind,eventNormalize(e.organizer||(e.kind==="app"?"REALITY":"")),e.start,e.end]);
 const eventCommon=e=>({title:e.title,kind:e.kind,organizer:e.organizer||"",start:e.start,end:e.end,url:e.url||""});
 const masterFields=m=>({title:m.title,kind:m.kind,organizer:m.organizer,start:m.starts_at,end:m.ends_at,url:m.url});
-const masterForm=(e={})=>'<form method="post" action="/admin/events/master-create">'+inputField("title","イベント名",150,e.title||"")+'<label>イベント種別<select name="kind">'+Object.entries(eventKinds).map(([k,v])=>'<option value="'+k+'">'+esc(v)+'</option>').join("")+'</select></label>'+inputField("organizer","主催者・事務所名（外部事務所は必須）",150,e.organizer||"")+'<label>開始日時（JST）<input type="datetime-local" name="start" required></label><label>終了日時（JST）<input type="datetime-local" name="end" required></label><label>イベント公式URL（HTTPS・任意）<input name="url" maxlength="500"></label><label><input type="checkbox" name="confirm" value="yes" required> 共通情報を全メンバーに提示できることを確認した</label><button>イベントマスタを登録</button></form>';
+const masterForm=(e={})=>'<form method="post" action="/admin/events/master-create">'+inputField("title","イベント名",150,e.title||"")+'<label>イベント種別<select name="kind">'+Object.entries(eventKinds).map(([k,v])=>'<option value="'+k+'">'+esc(v)+'</option>').join("")+'</select></label>'+'<label>主催者・事務所名（外部事務所は必須）<input name="organizer" maxlength="150" value="'+esc(e.organizer||"")+'"></label>'+'<label>開始日時（JST）<input type="datetime-local" name="start" required></label><label>終了日時（JST）<input type="datetime-local" name="end" required></label><label>イベント公式URL（HTTPS・任意）<input name="url" maxlength="500"></label><label><input type="checkbox" name="confirm" value="yes" required> 共通情報を全メンバーに提示できることを確認した</label><button>イベントマスタを登録</button></form>';
 function masterFromForm(f){
  const p=eventPayload({get:k=>({goal:"",message:"",result:"",style:"normal"}[k]??f.get(k))});return p?eventCommon(p):null;
 }
 const masterLookup=(db,id)=>db.prepare("SELECT * FROM event_masters WHERE id=?").bind(id).first();
 async function eventCatalog(db,url,admin){
- const q=String(url.searchParams.get("q")||"").trim().slice(0,150),like="%"+q.replace(/[\\%_]/g,x=>"\\"+x)+"%";
- const rows=(await db.prepare("SELECT * FROM event_masters WHERE (?='' OR title LIKE ? ESCAPE '\\' OR organizer LIKE ? ESCAPE '\\') ORDER BY (ends_at<=?) ASC,starts_at DESC LIMIT 100").bind(q,like,like,new Date().toISOString()).all()).results;
+ const q=String(url.searchParams.get("q")||"").trim().slice(0,150),normalized=eventNormalize(q);
+ const rows=(await db.prepare("SELECT * FROM event_masters WHERE (?='' OR instr(json_extract(event_key,'$[0]'),?)>0 OR instr(json_extract(event_key,'$[2]'),?)>0) ORDER BY (ends_at<=?) ASC,starts_at DESC LIMIT 100").bind(normalized,normalized,normalized,new Date().toISOString()).all()).results;
  const path=admin?"/admin/events":"/events";
  return '<h2>登録済みイベントから探す</h2><form method="get" action="'+path+'"><label>イベント名・主催者名<input name="q" maxlength="150" value="'+esc(q)+'"></label><button>検索</button></form>'+rows.map(m=>'<article><h3>'+esc(m.title)+'</h3><p>'+esc(eventKinds[m.kind])+' / '+esc(m.organizer)+'</p><p>'+esc(eventLocal(m.starts_at))+' ～ '+esc(eventLocal(m.ends_at))+' JST</p><a href="'+path+'?master='+encodeURIComponent(m.id)+'">'+(admin?"参加メンバーを追加":"このイベントに参加する")+'</a></article>').join("")+(rows.length?"":"<p>該当するイベントはありません。</p>");
 }
@@ -1568,11 +1568,12 @@ async function createEventMaster(env,session,f,link){
  if(!e)return json({error:"Invalid common event fields"},400);
  const key=eventMasterKey(e),id=crypto.randomUUID(),actor=session.id;
  // Admin confirmation makes only the shared metadata available in the catalog.
- const insert=db.prepare("INSERT INTO event_masters(id,event_key,title,kind,organizer,starts_at,ends_at,url,actor_id) SELECT ?,?,?,?,?,?,?,?,id FROM accounts WHERE id=? AND role='admin' AND status='active' ON CONFLICT(event_key) DO NOTHING").bind(id,key,e.title,e.kind,e.organizer,e.start,e.end,e.url,actor);
+ const args=[id,key,e.title,e.kind,e.organizer,e.start,e.end,e.url,actor];
+ const insert=db.prepare("INSERT INTO event_masters(id,event_key,title,kind,organizer,starts_at,ends_at,url,actor_id) SELECT ?,?,?,?,?,?,?,?,id FROM accounts WHERE id=? AND role='admin' AND status='active'"+(row?" AND EXISTS(SELECT 1 FROM participation_events WHERE id=? AND revision=? AND master_id IS NULL AND state IN ('pending','published','returned') AND remove_requested=0)":"")+" ON CONFLICT(event_key) DO NOTHING").bind(...args,...(row?[row.id,row.revision]:[]));
  if(row){
  const attach=db.prepare("UPDATE participation_events SET master_id=(SELECT id FROM event_masters WHERE event_key=?),payload=json_set(payload,'$.eventKey',?),revision=revision+1,actor_id=?,updated_at=CURRENT_TIMESTAMP WHERE id=? AND revision=? AND master_id IS NULL AND state IN ('pending','published','returned') AND remove_requested=0 AND EXISTS(SELECT 1 FROM accounts WHERE id=? AND role='admin' AND status='active') AND EXISTS(SELECT 1 FROM event_masters WHERE event_key=?) RETURNING 1 AS affected").bind(key,key,actor,row.id,row.revision,actor,key);
  try{const results=await db.batch([insert,attach]);if(!oneAffected(results[1]))return json({error:"Event changed or duplicate participant; review before retry"},409);}catch{return json({error:"Duplicate participant or master registration conflict"},409);}
- }else{await insert.run();}
+ }else{const created=await insert.run();if(created.meta?.changes!==1)return json({error:"Event master already exists or administrator inactive"},409);}
  return redirect("/admin/events");
 }
 
@@ -1615,7 +1616,8 @@ async function eventsPage(env,session,admin,url){
  let actions="";
  if(admin){
  if(!row.master_id&&["pending","published","returned"].includes(row.state)&&!row.remove_requested)actions='<form method="post" action="/admin/events/master-link">'+h+'<label><input type="checkbox" name="confirm" value="yes" required> 共通イベント情報を全メンバーに提示できることを確認した</label><button>イベントマスタへ登録・紐付け</button></form>';
- if(row.state==="pending"&&(row.master_id||row.remove_requested))actions+='<form method="post" action="/admin/events/publish">'+h+textField("note","運営コメント（任意）",500)+'<label><input type="checkbox" name="confirm" value="yes" required> 公開内容・主催者名・所属先の掲載規定・掲載許諾を確認した</label><button>承認・公開</button></form><form method="post" action="/admin/events/return">'+h+textField("note","差し戻し理由",500)+'<button>差し戻す</button></form>';
+ if(row.state==="pending"&&(row.master_id||row.remove_requested))actions+='<form method="post" action="/admin/events/publish">'+h+textField("note","運営コメント（任意）",500)+'<label><input type="checkbox" name="confirm" value="yes" required> 公開内容・主催者名・所属先の掲載規定・掲載許諾を確認した</label><button>承認・公開</button></form>';
+ if(row.state==="pending")actions+='<form method="post" action="/admin/events/return">'+h+textField("note","差し戻し理由",500)+'<button>差し戻す</button></form>';
  if(row.state==="publishing"&&row.commit_sha)actions='<form method="post" action="/admin/events/reconcile">'+h+'<button>公開結果を照合</button></form>';
  if(!locked&&row.was_public)actions+='<form method="post" action="/admin/events/remove">'+h+'<label><input type="checkbox" name="confirm" value="yes" required> 公開イベント・関連NEWSを取り下げる</label><button>掲載取り消し</button></form>';
  }else if(!locked){actions='<details><summary>登録内容を編集</summary>'+eventForm(row,affiliation,allMasters.get(row.master_id)||null)+'</details><form method="post" action="/events/withdraw">'+h+'<button>'+(row.was_public?"辞退・掲載取り消し申請":"登録を取り下げる")+'</button></form>';}
@@ -1636,14 +1638,16 @@ async function saveEvent(env,session,f,path,admin=false){
  const old=id?await db.prepare("SELECT * FROM participation_events WHERE id=? AND account_id=? AND revision=?").bind(id,accountId,Number(revision)).first():null;
  if(id&&!old)return json({error:"Event changed"},409);
  const requested=f.get("masterId")||"",masterId=old?.master_id||requested;
- if(requested&&(!safeId(requested)||old&&old.master_id!==requested)||admin&&!masterId)return json({error:"Invalid event master"},400);
+ if(requested&&(!safeId(requested)||old?.master_id&&old.master_id!==requested)||admin&&!masterId)return json({error:"Invalid event master"},400);
  const master=masterId?await masterLookup(db,masterId):null;if(masterId&&!master)return json({error:"Event master unavailable"},409);
  const common=master?{...masterFields(master),start:eventLocal(master.starts_at),end:eventLocal(master.ends_at)}:{};
  const e=eventPayload({get:k=>Object.hasOwn(common,k)?common[k]:f.get(k)}),visibility=f.get("visibility");if(!e||!["public","private"].includes(visibility))return json({error:"Invalid event fields"},400);
+ if(old&&!old.master_id&&master&&eventMasterKey(JSON.parse(old.payload))!==eventMasterKey(e))return json({error:"Existing participation cannot switch to another event"},409);
  e.eventKey=eventMasterKey(e);
- if(!master){const match=await db.prepare("SELECT id FROM event_masters WHERE event_key=?").bind(e.eventKey).first();if(match)return json({error:"既存イベントがあります。登録済みイベントから参加登録してください。"},409);}
+ if(!master){const match=await db.prepare("SELECT id FROM event_masters WHERE event_key=?").bind(e.eventKey).first();if(match&&!old)return json({error:"既存イベントがあります。登録済みイベントから参加登録してください。"},409);}
  const account=await db.prepare("SELECT id,member_id FROM accounts WHERE id=? AND role='member' AND status='active'").bind(accountId).first();
  if(!account)return json({error:"Member inactive"},403);
+ if(admin&&!(await publishedMembers(env)).some(m=>m.id===account.member_id))return json({error:"Member not public"},409);
  const prior=(await db.prepare("SELECT id,json_remove(payload,'$.imageData') AS payload FROM participation_events WHERE member_id=? AND state<>'cancelled'").bind(account.member_id).all()).results;
  if(prior.some(r=>r.id!==id&&eventMasterKey(JSON.parse(r.payload))===e.eventKey))return json({error:"Already registered for this event"},409);
  if(visibility==="public"&&!eventExternalReady(e))return json({error:"External agency event publication permission required"},400);
@@ -1659,7 +1663,7 @@ async function saveEvent(env,session,f,path,admin=false){
  const previous=JSON.parse(old.payload);
  if(previous.imageMime&&previous.imageData){e.imageMime=previous.imageMime;e.imageData=previous.imageData;}
  }
- if(id)q=db.prepare("UPDATE participation_events SET payload=?,state=CASE WHEN was_public=1 THEN 'pending' ELSE ? END,remove_requested=CASE WHEN was_public=1 AND ?='private' THEN 1 ELSE 0 END,revision=revision+1,note='',actor_id=?,updated_at=CURRENT_TIMESTAMP WHERE id=? AND account_id=? AND revision=? AND state NOT IN ('publishing','cancelled') AND EXISTS(SELECT 1 FROM accounts WHERE id=? AND role='member' AND status='active') RETURNING 1 AS affected").bind(JSON.stringify(e),state,state,session.id,id,session.id,Number(revision),session.id);
+ if(id)q=db.prepare("UPDATE participation_events SET payload=?,master_id=?,state=CASE WHEN was_public=1 THEN 'pending' ELSE ? END,remove_requested=CASE WHEN was_public=1 AND ?='private' THEN 1 ELSE 0 END,revision=revision+1,note='',actor_id=?,updated_at=CURRENT_TIMESTAMP WHERE id=? AND account_id=? AND revision=? AND state NOT IN ('publishing','cancelled') AND EXISTS(SELECT 1 FROM accounts WHERE id=? AND role='member' AND status='active') RETURNING 1 AS affected").bind(JSON.stringify(e),masterId||null,state,state,session.id,id,session.id,Number(revision),session.id);
  else q=db.prepare("INSERT INTO participation_events(id,account_id,member_id,payload,state,actor_id,master_id) SELECT ?,id,member_id,?,?,?,? FROM accounts WHERE id=? AND role='member' AND status='active' AND (SELECT COUNT(*) FROM participation_events WHERE account_id=? AND state<>'cancelled')<100 AND EXISTS(SELECT 1 FROM accounts WHERE id=? AND role=? AND status='active') RETURNING 1 AS affected").bind(crypto.randomUUID(),JSON.stringify(e),state,session.id,masterId||null,accountId,accountId,session.id,admin?"admin":"member");
  }
  try{if(!oneAffected(await q.all()))return json({error:"Event changed or unavailable"},409);}catch{return json({error:"Duplicate event or conflicting registration"},409);}
@@ -1691,6 +1695,7 @@ async function eventPublish(env,session,f,path){
  try{
  const head=await gitHead(env),[events,news,talents]=await Promise.all(["events","news","talents"].map(k=>githubDataset(env,k,head.sha)));
  const e=JSON.parse(row.payload),member=talents.data.find(t=>t.id===row.member_id&&t.published===true);
+ if(!remove){const master=await masterLookup(db,row.master_id);if(!master||eventMasterKey(e)!==master.event_key)throw Error("Event master mismatch");Object.assign(e,masterFields(master));}
  if(!remove&&!member)throw Error("Member not public");
  if(!remove&&!eventExternalReady(e))throw Error("External agency event needs updated permission and organizer");
  const active=await db.prepare("SELECT id FROM accounts WHERE id=? AND role='member' AND status='active' AND member_id=?").bind(row.account_id,row.member_id).first();
