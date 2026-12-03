@@ -366,6 +366,7 @@ function publicDateLabel(value,short=false){
 }
 for(const [lang,entries] of Object.entries({"en":{"メンバー区分":"Member category","すべてのメンバー区分":"All member categories","運営メンバー兼所属ライバー":"Staff & affiliated streamer","所属ライバー":"Affiliated streamer"},"ko":{"メンバー区分":"멤버 구분","すべてのメンバー区分":"모든 멤버 구분","運営メンバー兼所属ライバー":"운영진 겸 소속 스트리머","所属ライバー":"소속 스트리머"},"zh-Hant":{"メンバー区分":"成員類別","すべてのメンバー区分":"所有成員類別","運営メンバー兼所属ライバー":"營運成員兼所屬直播主","所属ライバー":"所屬直播主"},"zh-Hans":{"メンバー区分":"成员类别","すべてのメンバー区分":"所有成员类别","運営メンバー兼所属ライバー":"运营成员兼所属主播","所属ライバー":"所属主播"},"id":{"メンバー区分":"Kategori anggota","すべてのメンバー区分":"Semua kategori anggota","運営メンバー兼所属ライバー":"Staf & streamer anggota","所属ライバー":"Streamer anggota"},"th":{"メンバー区分":"ประเภทสมาชิก","すべてのメンバー区分":"ทุกประเภทสมาชิก","運営メンバー兼所属ライバー":"ทีมงานและสตรีมเมอร์ในสังกัด","所属ライバー":"สตรีมเมอร์ในสังกัด"}}))Object.assign(lang==="en"?PUBLIC_EN_TEXT:PUBLIC_OTHER_TEXT[lang],entries);
 for(const [lang,entries] of Object.entries({"en":{"運営設定順":"Editorial order","新メンバー":"New member","活動中":"Active","活動休止中":"On hiatus","休止中":"On hiatus","準備中":"Preparing","活動準備中":"Preparing","不定期活動":"Occasional activity"},"ko":{"運営設定順":"운영 설정 순서","新メンバー":"신규 멤버","活動中":"활동 중","活動休止中":"활동 휴식 중","休止中":"휴식 중","準備中":"준비 중","活動準備中":"활동 준비 중","不定期活動":"비정기 활동"},"zh-Hant":{"運営設定順":"營運設定順序","新メンバー":"新成員","活動中":"活動中","活動休止中":"活動暫停中","休止中":"暫停中","準備中":"準備中","活動準備中":"活動準備中","不定期活動":"不定期活動"},"zh-Hans":{"運営設定順":"运营设置顺序","新メンバー":"新成员","活動中":"活动中","活動休止中":"活动暂停中","休止中":"暂停中","準備中":"准备中","活動準備中":"活动准备中","不定期活動":"不定期活动"},"id":{"運営設定順":"Urutan pengelola","新メンバー":"Anggota baru","活動中":"Aktif","活動休止中":"Hiatus","休止中":"Hiatus","準備中":"Persiapan","活動準備中":"Persiapan aktivitas","不定期活動":"Aktivitas tidak tetap"},"th":{"運営設定順":"ลำดับที่ทีมงานกำหนด","新メンバー":"สมาชิกใหม่","活動中":"กำลังทำกิจกรรม","活動休止中":"พักกิจกรรม","休止中":"พักกิจกรรม","準備中":"กำลังเตรียมตัว","活動準備中":"กำลังเตรียมกิจกรรม","不定期活動":"ทำกิจกรรมไม่ประจำ"}}))Object.assign(lang==="en"?PUBLIC_EN_TEXT:PUBLIC_OTHER_TEXT[lang],entries);
+for(const [lang,entries] of Object.entries({"en":{"表示形式":"View","一覧表示":"List","週間カレンダー":"Week","月間カレンダー":"Month","前の期間":"Previous period","次の期間":"Next period","今日へ":"Go to today","日付を選択すると配信予定を表示します。":"Select a date to see its streams.","選択日の配信予定":"Streams on selected date","選択日に該当する配信予定はありません。":"No matching streams on this date.","配信予定をカレンダーや一覧でご案内します。":"Browse upcoming streams in calendar or list view."},"ko":{"表示形式":"보기 형식","一覧表示":"목록","週間カレンダー":"주간 달력","月間カレンダー":"월간 달력","前の期間":"이전 기간","次の期間":"다음 기간","今日へ":"오늘로","日付を選択すると配信予定を表示します。":"날짜를 선택하면 방송 일정이 표시됩니다.","選択日の配信予定":"선택한 날짜의 방송 일정","選択日に該当する配信予定はありません。":"선택한 날짜에 해당하는 방송 일정이 없습니다.","配信予定をカレンダーや一覧でご案内します。":"방송 일정을 달력 또는 목록으로 안내합니다."},"zh-Hant":{"表示形式":"顯示方式","一覧表示":"列表","週間カレンダー":"週行事曆","月間カレンダー":"月行事曆","前の期間":"上一期間","次の期間":"下一期間","今日へ":"回到今天","日付を選択すると配信予定を表示します。":"選擇日期即可查看直播行程。","選択日の配信予定":"所選日期的直播行程","選択日に該当する配信予定はありません。":"所選日期沒有符合條件的直播行程。","配信予定をカレンダーや一覧でご案内します。":"以行事曆或列表查看直播行程。"},"zh-Hans":{"表示形式":"显示方式","一覧表示":"列表","週間カレンダー":"周日历","月間カレンダー":"月日历","前の期間":"上一时段","次の期間":"下一时段","今日へ":"返回今天","日付を選択すると配信予定を表示します。":"选择日期即可查看直播日程。","選択日の配信予定":"所选日期的直播日程","選択日に該当する配信予定はありません。":"所选日期没有符合条件的直播日程。","配信予定をカレンダーや一覧でご案内します。":"通过日历或列表查看直播日程。"},"id":{"表示形式":"Tampilan","一覧表示":"Daftar","週間カレンダー":"Kalender mingguan","月間カレンダー":"Kalender bulanan","前の期間":"Periode sebelumnya","次の期間":"Periode berikutnya","今日へ":"Ke hari ini","日付を選択すると配信予定を表示します。":"Pilih tanggal untuk melihat jadwal siaran.","選択日の配信予定":"Jadwal pada tanggal pilihan","選択日に該当する配信予定はありません。":"Tidak ada jadwal yang cocok pada tanggal ini.","配信予定をカレンダーや一覧でご案内します。":"Lihat jadwal siaran melalui kalender atau daftar."},"th":{"表示形式":"รูปแบบการแสดง","一覧表示":"รายการ","週間カレンダー":"ปฏิทินรายสัปดาห์","月間カレンダー":"ปฏิทินรายเดือน","前の期間":"ช่วงก่อนหน้า","次の期間":"ช่วงถัดไป","今日へ":"ไปวันนี้","日付を選択すると配信予定を表示します。":"เลือกวันที่เพื่อดูตารางสตรีม","選択日の配信予定":"ตารางสตรีมวันที่เลือก","選択日に該当する配信予定はありません。":"ไม่มีตารางสตรีมที่ตรงกับวันที่เลือก","配信予定をカレンダーや一覧でご案内します。":"ดูตารางสตรีมผ่านปฏิทินหรือรายการ"}}))Object.assign(lang==="en"?PUBLIC_EN_TEXT:PUBLIC_OTHER_TEXT[lang],entries);
 function translateStaticPublic(root){
  if(publicLanguage==="ja"||!root)return;
  const walker=document.createTreeWalker(root,NodeFilter.SHOW_TEXT);let node;
@@ -685,6 +686,28 @@ function isNewPublicMember(t,todayJST){
  return days>=0&&days<30;
 }
 function memberActivityTone(value){const tones={"活動中":"active","活動休止中":"paused","休止中":"paused","準備中":"preparing","活動準備中":"preparing","不定期活動":"occasional"},key=String(value??"").trim();return Object.hasOwn(tones,key)?tones[key]:"neutral";}
+// Calendar dates are civil dates in JST, calculated in UTC to avoid device timezone and DST shifts.
+function scheduleCalendarDate(value){if(typeof value!=="string"||!/^\d{4}-\d{2}-\d{2}$/.test(value))return null;const d=new Date(value+"T00:00:00Z");return Number.isFinite(d.getTime())&&d.toISOString().slice(0,10)===value?d:null;}
+function scheduleCalendarShift(value,days){const d=scheduleCalendarDate(value);if(!d||!Number.isInteger(days))return "";d.setUTCDate(d.getUTCDate()+days);return d.toISOString().slice(0,10);}
+function scheduleCalendarRange(view,anchor){
+ const d=scheduleCalendarDate(anchor);if(!d||!["month","week"].includes(view))return null;
+ const iso=v=>v.toISOString().slice(0,10);
+ if(view==="week"){const start=scheduleCalendarShift(anchor,-((d.getUTCDay()+6)%7));return {start,end:scheduleCalendarShift(start,6),days:Array.from({length:7},(_,i)=>scheduleCalendarShift(start,i))};}
+ const first=new Date(d);first.setUTCDate(1);const last=new Date(first);last.setUTCMonth(last.getUTCMonth()+1);last.setUTCDate(0);
+ const start=iso(first),end=iso(last),gridStart=scheduleCalendarShift(start,-((first.getUTCDay()+6)%7)),total=Math.ceil(((first.getUTCDay()+6)%7+last.getUTCDate())/7)*7;
+ return {start,end,days:Array.from({length:total},(_,i)=>scheduleCalendarShift(gridStart,i))};
+}
+function scheduleCalendarMove(view,anchor,step){
+ const range=scheduleCalendarRange(view,anchor);if(!range||![-1,1].includes(step))return "";
+ if(view==="week")return scheduleCalendarShift(range.start,7*step);
+ const d=scheduleCalendarDate(range.start);d.setUTCMonth(d.getUTCMonth()+step);return d.toISOString().slice(0,10);
+}
+function scheduleCalendarSelection(view,anchor,today){
+ const range=scheduleCalendarRange(view,anchor),now=scheduleCalendarDate(today);if(!range||!now)return today;
+ if(range.end<today)return today;return anchor<today?today:anchor;
+}
+function scheduleCalendarCounts(rows){const counts=new Map();for(const row of rows){if(scheduleCalendarDate(row.date))counts.set(row.date,(counts.get(row.date)||0)+1);}return counts;}
+
 function isManagementMember(member){return member?.isManagement===true;}
 function managementMembers(talents){
  const order=t=>/^[1-9][0-9]{0,3}$/.test(String(t.managementSortOrder??""))?Number(t.managementSortOrder):Infinity;
