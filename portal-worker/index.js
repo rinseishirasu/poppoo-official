@@ -466,20 +466,20 @@ async function communicationEvents(env,id){
  const global=await db.prepare("SELECT n.id||':'||COALESCE(m.revision,0) AS event_id,n.title,n.created_at AS created,r.read_at AS seen FROM portal_notices n LEFT JOIN notice_metadata m ON m.notice_id=n.id LEFT JOIN notice_reads r ON r.notice_id=n.id AND r.account_id=? WHERE "+noticeVisibility+" ORDER BY n.created_at DESC LIMIT 100").bind(id).all();
  add(global,"global","notices","/notices");
  const target=await db.prepare("SELECT n.id||':'||n.revision AS event_id,n.title,n.created_at AS created,r.read_at AS seen FROM targeted_notices n LEFT JOIN targeted_notice_reads r ON r.notice_id=n.id WHERE n.recipient_id=? AND "+targetedVisibility+" ORDER BY n.created_at DESC LIMIT 100").bind(id).all();
- add(target,"target","notices","/notices");
+ add(target,"target","target","/notices");
  if(surveyEnabled(env)){
  const rows=await db.prepare("SELECT s.id AS event_id,s.title,s.created_at AS created,r.updated_at AS seen FROM communication_surveys s LEFT JOIN communication_survey_answers r ON r.survey_id=s.id AND r.account_id=? WHERE (s.recipient_id IS NULL OR s.recipient_id=?) AND s.state='open' AND (s.deadline IS NULL OR s.deadline>unixepoch()) ORDER BY s.created_at DESC LIMIT 100").bind(id,id).all();
  add(rows,"survey","surveys","/surveys");
  const reminders=await db.prepare("SELECT s.id AS event_id,s.title,s.created_at AS created,NULL AS seen FROM communication_surveys s WHERE (s.recipient_id IS NULL OR s.recipient_id=?) AND s.state='open' AND s.deadline>unixepoch() AND s.deadline<=unixepoch()+86400 AND NOT EXISTS(SELECT 1 FROM communication_survey_answers r WHERE r.survey_id=s.id AND r.account_id=?) ORDER BY s.deadline LIMIT 100").bind(id,id).all();
- add(reminders,"reminder","surveys","/surveys");
+ add(reminders,"reminder","reminder","/surveys");
  }
  if(collabBoardEnabled(env)){
  const joins=await db.prepare("SELECT p.id||':'||e.account_id||':'||e.notification_version AS event_id,p.title,e.created_at AS created,NULL AS seen FROM communication_collab_posts p JOIN communication_collab_entries e ON e.post_id=p.id JOIN accounts a ON a.id=e.account_id WHERE p.owner_id=? AND p.state='open' AND p.deadline>unixepoch() AND e.state='pending' AND a.status='active' ORDER BY e.created_at DESC LIMIT 100").bind(id).all();
  add(joins,"join","collab","/collab-board");
  const decisions=await db.prepare("SELECT p.id||':'||e.notification_version AS event_id,p.title,e.created_at AS created,NULL AS seen FROM communication_collab_posts p JOIN communication_collab_entries e ON e.post_id=p.id WHERE e.account_id=? AND e.state IN ('accepted','declined') AND p.state<>'cancelled' ORDER BY e.created_at DESC LIMIT 100").bind(id).all();
- add(decisions,"decision","collab","/collab-board");
+ add(decisions,"decision","decision","/collab-board");
  const cancelled=await db.prepare("SELECT p.id AS event_id,p.title,p.created_at AS created,NULL AS seen FROM communication_collab_posts p JOIN communication_collab_entries e ON e.post_id=p.id WHERE e.account_id=? AND p.state='cancelled' AND e.state IN ('pending','accepted') ORDER BY p.created_at DESC LIMIT 100").bind(id).all();
- add(cancelled,"cancel","collab","/collab-board");
+ add(cancelled,"cancel","cancel","/collab-board");
  }
  const seen=new Set((await db.prepare("SELECT event_key FROM member_communication_seen WHERE account_id=?").bind(id).all()).results.map(r=>r.event_key));
  return events.map(e=>({...e,seen:e.seen||seen.has(e.key)})).sort((a,b)=>String(b.created).localeCompare(String(a.created))||a.key.localeCompare(b.key));
@@ -499,7 +499,7 @@ async function deliverMemberCommunication(env){
  if(!communicationCenterEnabled(env)||!personalDiscordReady(env)||!productionReady(env))return;
  const db=env.DB;
  await db.prepare("UPDATE member_communication_deliveries SET state='uncertain',updated_at=CURRENT_TIMESTAMP WHERE state='sending' AND claimed_at<?").bind(now()-120).run();
- const accounts=(await db.prepare("SELECT p.account_id FROM member_discord_preferences p JOIN accounts a ON a.id=p.account_id WHERE p.enabled=1 AND a.role='member' AND a.status='active' ORDER BY p.account_id").all()).results;
+ const accounts=(await db.prepare("SELECT p.account_id FROM member_discord_preferences p JOIN accounts a ON a.id=p.account_id WHERE p.enabled=1 AND a.role='member' AND a.status='active' ORDER BY COALESCE((SELECT MAX(d.claimed_at) FROM member_communication_deliveries d WHERE d.account_id=p.account_id),0),p.account_id").all()).results;
  let budget=5;
  for(const a of accounts){
  if(budget<=0)break;
@@ -509,12 +509,12 @@ async function deliverMemberCommunication(env){
  if(e.seen)continue;
  const row=await db.prepare("SELECT p.* FROM member_discord_preferences p JOIN accounts a ON a.id=p.account_id WHERE p.account_id=? AND p.enabled=1 AND a.role='member' AND a.status='active'").bind(a.account_id).first();
  if(!row||!row[e.category])continue;
- const claim=await db.prepare("INSERT INTO member_communication_deliveries(account_id,event_key,preference_revision,state,claimed_at) SELECT ?,?,?,'sending',? WHERE EXISTS(SELECT 1 FROM member_discord_preferences p JOIN accounts a ON a.id=p.account_id WHERE p.account_id=? AND p.enabled=1 AND p.revision=? AND a.role='member' AND a.status='active') ON CONFLICT(account_id,event_key) DO NOTHING RETURNING 1 AS affected").bind(a.account_id,e.key,row.revision,now(),a.account_id,row.revision).all();
+ const claim=await db.prepare("INSERT INTO member_communication_deliveries(account_id,event_key,preference_revision,state,claimed_at) SELECT ?,?,?,'sending',? WHERE EXISTS(SELECT 1 FROM member_discord_preferences p JOIN accounts a ON a.id=p.account_id WHERE p.account_id=? AND p.enabled=1 AND p.revision=? AND p.generation=? AND a.role='member' AND a.status='active') ON CONFLICT(account_id,event_key) DO NOTHING RETURNING 1 AS affected").bind(a.account_id,e.key,row.revision,now(),a.account_id,row.revision,row.generation).all();
  if(!oneAffected(claim))continue;
  budget--;
  let state="uncertain";
  try{
- const current=await db.prepare("SELECT p.* FROM member_discord_preferences p JOIN accounts a ON a.id=p.account_id WHERE p.account_id=? AND p.revision=? AND p.enabled=1 AND a.role='member' AND a.status='active'").bind(a.account_id,row.revision).first();
+ const current=await db.prepare("SELECT p.* FROM member_discord_preferences p JOIN accounts a ON a.id=p.account_id WHERE p.account_id=? AND p.revision=? AND p.generation=? AND p.enabled=1 AND a.role='member' AND a.status='active'").bind(a.account_id,row.revision,row.generation).first();
  const eligible=current&&current[e.category]&&(await communicationEvents(env,a.account_id)).some(x=>x.key===e.key&&!x.seen);
  if(!eligible)state="failed";
  else{
@@ -524,6 +524,7 @@ async function deliverMemberCommunication(env){
  }
  }catch{}
  await db.prepare("UPDATE member_communication_deliveries SET state=?,updated_at=CURRENT_TIMESTAMP WHERE account_id=? AND event_key=? AND state='sending' AND preference_revision=?").bind(state,a.account_id,e.key,row.revision).run();
+ break;
  }
  }
 }
@@ -543,13 +544,16 @@ async function decryptMemberWebhook(env,id,row){
  const url=new TextDecoder().decode(clear);if(!discordWebhookValid(url))throw Error("Invalid stored webhook");return url;
 }
 async function memberDiscordPage(env,session,message="",status=200){
- const row=await env.DB.prepare("SELECT notices,surveys,collab,enabled,revision FROM member_discord_preferences WHERE account_id=?").bind(session.id).first();
+ const row=await env.DB.prepare("SELECT notices,surveys,collab,target,reminder,decision,cancel,enabled,revision FROM member_discord_preferences WHERE account_id=?").bind(session.id).first();
  const check=(name,label,value)=>'<label><input type="checkbox" name="'+name+'" value="1"'+(value?" checked":"")+'>'+label+'</label>';
- const fields=check("enabled","Discord通知を利用する",row?.enabled??0)+check("notices","運営からのお知らせ・個別連絡",row?.notices??1)+check("surveys","アンケート",row?.surveys??1)+check("collab","コラボ募集・参加状況",row?.collab??1);
+ const fields=check("enabled","Discord通知を利用する",row?.enabled??0)+check("notices","運営からのお知らせ",row?.notices??1)+check("target","個別連絡",row?.target??1)+check("surveys","新着アンケート",row?.surveys??1)+check("reminder","未回答アンケート",row?.reminder??1)+check("collab","コラボ参加申請",row?.collab??1)+check("decision","コラボ参加結果",row?.decision??1)+check("cancel","コラボ募集中止",row?.cancel??1);
  const save='<form method="post" action="/account/discord/save">'+hInput("revision",row?.revision??0)+'<label>Discord Webhook URL<input type="password" name="webhook" autocomplete="off" maxlength="300" '+(!row?"required":"")+'></label><p>'+ (row?"登録済みです。URLを変更しない場合は空欄にしてください。":"ご自身が管理する非公開チャンネルのWebhookを登録してください。")+'</p>'+fields+check("confirm","自分が管理する送信先であることを確認しました",false)+'<button>設定を保存</button></form>';
+ const history=communicationCenterEnabled(env)?(await env.DB.prepare("SELECT event_key,state,updated_at FROM member_communication_deliveries WHERE account_id=? ORDER BY updated_at DESC,event_key LIMIT 30").bind(session.id).all()).results:[];
+ const states={sending:"送信中",sent:"送信済み",failed:"送信失敗・取り消し",uncertain:"結果不明"};
+ const historyHtml=communicationCenterEnabled(env)?'<h2>個人通知履歴（最新30件）</h2>'+history.map(h=>'<p>'+esc(centerLabels[h.event_key.split(":")[0]]||"通知")+' / '+esc(states[h.state]||h.state)+' / '+esc(displayJst(h.updated_at))+'</p>').join(""):"";
  const remove=row?'<form method="post" action="/account/discord/delete">'+hInput("revision",row.revision)+check("confirm","登録解除を確認しました",false)+'<button>登録解除</button></form>':"";
  const test=row&&row.enabled?'<form method="post" action="/account/discord/test">'+hInput("revision",row.revision)+'<button>テスト通知を送信</button></form>':"";
- return page("account",message,status,memberBack+'<h2>個人Discord通知設定</h2><p>Webhookは秘密情報です。通知には個別連絡や回答の本文を含めません。共有チャンネルへの登録は避けてください。</p>'+(personalDiscordReady(env)?save+test:"<p>現在、通知設定の登録・送信は利用できません。</p>")+remove,"member");
+ return page("account",message,status,memberBack+'<h2>個人Discord通知設定</h2><p>Webhookは秘密情報です。通知には個別連絡や回答の本文を含めません。共有チャンネルへの登録は避けてください。</p>'+(personalDiscordReady(env)?save+test:"<p>現在、通知設定の登録・送信は利用できません。</p>")+remove+historyHtml,"member");
 }
 async function mutateMemberDiscord(env,session,form,path){
  const db=env.DB,id=session.id,revision=Number(form.get("revision"));
@@ -571,15 +575,15 @@ async function mutateMemberDiscord(env,session,form,path){
   return await memberDiscordPage(env,session,ok?"テスト通知を送信しました。":"テスト通知を確認できませんでした。WebhookとDiscordをご確認ください。",ok?200:502);
  }
  if(path!=="/account/discord/save")return json({error:"Not found"},404);
- const webhook=form.get("webhook"),flags=["notices","surveys","collab","enabled"];
+ const webhook=form.get("webhook"),flags=["notices","surveys","collab","target","reminder","decision","cancel","enabled"];
  if(typeof webhook!=="string"||webhook.length>300||form.get("confirm")!=="1"||flags.some(k=>![null,"1"].includes(form.get(k)))||(webhook&&!discordWebhookValid(webhook))||(!webhook&&!revision))return json({error:"Invalid settings"},400);
  const values=flags.map(k=>form.get(k)==="1"?1:0);
  let result;
  if(webhook){
   const enc=await encryptMemberWebhook(env,id,webhook);
-  if(!revision)result=await db.prepare("INSERT INTO member_discord_preferences(account_id,webhook_ciphertext,webhook_iv,notices,surveys,collab,enabled) SELECT ?,?,?,?,?,?,? WHERE "+active+" ON CONFLICT(account_id) DO NOTHING RETURNING 1 AS affected").bind(id,enc.cipher,enc.iv,...values,id).all();
-  else result=await db.prepare("UPDATE member_discord_preferences SET webhook_ciphertext=?,webhook_iv=?,notices=?,surveys=?,collab=?,enabled=?,revision=revision+1,updated_at=CURRENT_TIMESTAMP WHERE account_id=? AND revision=? AND "+active+" RETURNING 1 AS affected").bind(enc.cipher,enc.iv,...values,id,revision,id).all();
- }else result=await db.prepare("UPDATE member_discord_preferences SET notices=?,surveys=?,collab=?,enabled=?,revision=revision+1,updated_at=CURRENT_TIMESTAMP WHERE account_id=? AND revision=? AND "+active+" RETURNING 1 AS affected").bind(...values,id,revision,id).all();
+  if(!revision)result=await db.prepare("INSERT INTO member_discord_preferences(account_id,webhook_ciphertext,webhook_iv,notices,surveys,collab,target,reminder,decision,cancel,enabled,generation) SELECT ?,?,?,?,?,?,?,?,?,?,?,? WHERE "+active+" ON CONFLICT(account_id) DO NOTHING RETURNING 1 AS affected").bind(id,enc.cipher,enc.iv,...values,crypto.randomUUID(),id).all();
+  else result=await db.prepare("UPDATE member_discord_preferences SET webhook_ciphertext=?,webhook_iv=?,notices=?,surveys=?,collab=?,target=?,reminder=?,decision=?,cancel=?,enabled=?,revision=revision+1,updated_at=CURRENT_TIMESTAMP WHERE account_id=? AND revision=? AND "+active+" RETURNING 1 AS affected").bind(enc.cipher,enc.iv,...values,id,revision,id).all();
+ }else result=await db.prepare("UPDATE member_discord_preferences SET notices=?,surveys=?,collab=?,target=?,reminder=?,decision=?,cancel=?,enabled=?,revision=revision+1,updated_at=CURRENT_TIMESTAMP WHERE account_id=? AND revision=? AND "+active+" RETURNING 1 AS affected").bind(...values,id,revision,id).all();
  if(!oneAffected(result))return json({error:"Settings changed"},409);
  return redirect("/account/discord");
 }
@@ -1689,7 +1693,7 @@ async function githubConnectionDiagnostic(env){
  const anonymous=await probe("anonymous-read",githubBaseHeaders(),false);
  const authenticated=format?await probe("authenticated-read",githubHeaders(env),false):{ok:false,githubReason:configured?"token-format":"token-missing"};
  const noStore=authenticated.ok?await probe("authenticated-no-store",githubHeaders(env),true):{ok:false,githubReason:"skipped"};
- return json({revision:"communication-update-c5-dev2",tokenConfigured:configured,tokenFormatValid:format,anonymous,authenticated,noStore});
+ return json({revision:"communication-update-c5-dev3",tokenConfigured:configured,tokenFormatValid:format,anonymous,authenticated,noStore});
 }
 async function reviewRegistry(env){
  const configured=publicationReady(env);
@@ -2435,7 +2439,7 @@ async function handleRequest(request,env){
  const triggers=["audit_account_create","audit_account_status","audit_password_change","audit_profile_submit","audit_profile_status","audit_notice_create","audit_notice_status","audit_application_create","audit_application_status","audit_publication_start","audit_publication_status","audit_collab_start","audit_collab_status","collab_finish_application","notify_profile_insert","notify_profile_submit","notify_avatar_insert","notify_avatar_replace","notify_application_insert","audit_direct_message","notify_direct_message","audit_task_create","audit_task_update","admin_authority_bootstrap","admin_last_system_status","admin_last_system_level","admin_last_system_delete","account_delete_execute","account_delete_audit","account_archive_no_update","account_archive_no_delete","account_deleted_no_reinsert","account_deletion_no_update","account_deletion_no_delete","audit_event_insert","audit_event_update","notify_event_insert","notify_event_update","guard_event_account_status","guard_event_account_delete","audit_event_master_insert","guard_event_master_update","guard_event_master_delete","audit_event_master_update","guard_event_participant_insert","sync_event_master_participants","guard_event_unlinked_insert","guard_event_unlinked_update","guard_master_job_insert","guard_master_job_update","guard_master_job_delete","finish_master_job","lock_master_job_participant_insert","lock_master_job_participant_update","lock_master_job_account","lock_master_job_new_key","guard_master_image_insert","guard_master_image_update","guard_master_image_delete","audit_master_image_insert","audit_master_image_update"];
  const found=(await db.prepare("SELECT name,type FROM sqlite_master WHERE type IN ('table','trigger','view')").all()).results;
  const schemaReady=(!communicationCenterEnabled(env)||(["member_communication_deliveries","member_communication_seen"].every(t=>found.some(x=>x.name===t&&x.type==="table"))&&found.some(x=>x.name==="collab_entry_notification_version"&&x.type==="trigger")))&&(!personalDiscordConfigured(env)||found.some(x=>x.name==="member_discord_preferences"&&x.type==="table"))&&(!collabBoardEnabled(env)||(["communication_collab_posts","communication_collab_entries"].every(t=>found.some(x=>x.name===t&&x.type==="table"))&&["collab_board_entry_guard","collab_board_capacity_guard","collab_board_edit_guard"].every(t=>found.some(x=>x.name===t&&x.type==="trigger"))))&&(!surveyEnabled(env)||(["communication_surveys","communication_survey_answers"].every(t=>found.some(x=>x.name===t&&x.type==="table"))&&["survey_answer_insert_guard","survey_answer_update_guard","survey_create_audit"].every(t=>found.some(x=>x.name===t&&x.type==="trigger"))))&&(!communicationEnabled(env)||(["notice_metadata","targeted_notices","targeted_notice_reads","notice_deletion_requests"].every(t=>found.some(x=>x.name===t&&x.type==="table"))&&["audit_notice_metadata_insert","audit_notice_metadata_update","audit_targeted_notice_update","guard_scheduled_notice_legacy_publish","guard_notice_deletion","execute_notice_deletion","reset_global_notice_reads","reset_targeted_notice_reads"].every(t=>found.some(x=>x.name===t&&x.type==="trigger"))))&&found.some(x=>x.name==="account_deletion_candidates"&&x.type==="view")&&tables.every(t=>found.some(x=>x.name===t&&x.type==="table"))&&triggers.every(t=>found.some(x=>x.name===t&&x.type==="trigger"));
- return json({ok:schemaReady,stage:productionReady(env)?"production":"release-validation",authenticationEnabled:true,revision:"communication-update-c5-dev2",schemaReady,passwordPepperConfigured:pepperReady(env),passwordKdfIterations:configuredIterations(env),passwordKdfConfigValid:kdfConfigValid(env),passwordKdfProductionReady:false,csrfPolicy:"stable-browser-token-v1",adminSessionMaxSeconds:ADMIN_SESSION_SECONDS,memberSessionMaxSeconds:MEMBER_SESSION_SECONDS,authIpLimitPer15Minutes:AUTH_IP_LIMIT,authEmailLimitPer15Minutes:AUTH_EMAIL_LIMIT,productionEnabled:schemaReady&&productionReady(env),memberModeEnabled:schemaReady&&memberModeEnabled(env),testModeEnabled:env.PORTAL_TEST_MODE==="true",maintenanceEnabled:env.PORTAL_MAINTENANCE==="true",reconciliationEnabled:reconciliationReady(env),publicationEnabled:publicationReady(env),discordEnabled:notificationEnabled(env),discordWebhookConfigured:discordWebhookValid(env.DISCORD_WEBHOOK_URL),directMessagesEnabled:schemaReady&&memberModeEnabled(env),activityReportEnabled:schemaReady,messageDiscordEnabled:schemaReady&&notificationEnabled(env),operationsTasksEnabled:schemaReady,memberDossierEnabled:schemaReady,adminDashboardEnabled:schemaReady,administratorManagementEnabled:schemaReady,memberEmailChangeEnabled:schemaReady&&productionReady(env),accountDeletionEnabled:schemaReady&&productionReady(env),communicationEnabled:schemaReady&&communicationEnabled(env),surveyEnabled:schemaReady&&surveyEnabled(env),collabBoardEnabled:schemaReady&&collabBoardEnabled(env),communicationCenterEnabled:schemaReady&&communicationCenterEnabled(env),memberDiscordConfigured:personalDiscordConfigured(env),memberDiscordKeyReady:personalDiscordKeyReady(env),memberDiscordSettingsEnabled:schemaReady&&personalDiscordReady(env),cmsEventsEnabled:schemaReady&&cmsEventsEnabled(env)},schemaReady?200:503);
+ return json({ok:schemaReady,stage:productionReady(env)?"production":"release-validation",authenticationEnabled:true,revision:"communication-update-c5-dev3",schemaReady,passwordPepperConfigured:pepperReady(env),passwordKdfIterations:configuredIterations(env),passwordKdfConfigValid:kdfConfigValid(env),passwordKdfProductionReady:false,csrfPolicy:"stable-browser-token-v1",adminSessionMaxSeconds:ADMIN_SESSION_SECONDS,memberSessionMaxSeconds:MEMBER_SESSION_SECONDS,authIpLimitPer15Minutes:AUTH_IP_LIMIT,authEmailLimitPer15Minutes:AUTH_EMAIL_LIMIT,productionEnabled:schemaReady&&productionReady(env),memberModeEnabled:schemaReady&&memberModeEnabled(env),testModeEnabled:env.PORTAL_TEST_MODE==="true",maintenanceEnabled:env.PORTAL_MAINTENANCE==="true",reconciliationEnabled:reconciliationReady(env),publicationEnabled:publicationReady(env),discordEnabled:notificationEnabled(env),discordWebhookConfigured:discordWebhookValid(env.DISCORD_WEBHOOK_URL),directMessagesEnabled:schemaReady&&memberModeEnabled(env),activityReportEnabled:schemaReady,messageDiscordEnabled:schemaReady&&notificationEnabled(env),operationsTasksEnabled:schemaReady,memberDossierEnabled:schemaReady,adminDashboardEnabled:schemaReady,administratorManagementEnabled:schemaReady,memberEmailChangeEnabled:schemaReady&&productionReady(env),accountDeletionEnabled:schemaReady&&productionReady(env),communicationEnabled:schemaReady&&communicationEnabled(env),surveyEnabled:schemaReady&&surveyEnabled(env),collabBoardEnabled:schemaReady&&collabBoardEnabled(env),communicationCenterEnabled:schemaReady&&communicationCenterEnabled(env),memberDiscordConfigured:personalDiscordConfigured(env),memberDiscordKeyReady:personalDiscordKeyReady(env),memberDiscordSettingsEnabled:schemaReady&&personalDiscordReady(env),cmsEventsEnabled:schemaReady&&cmsEventsEnabled(env)},schemaReady?200:503);
  }
  if(env.PORTAL_MAINTENANCE==="true"&&!(request.method==="GET"&&["/","/admin","/admin/accounts","/admin/reviews","/admin/operations","/admin/audit","/account","/admin/events"].includes(path))&&!(request.method==="POST"&&["/login","/logout","/admin/reconcile","/admin/collab-reconcile","/admin/events/reconcile","/admin/events/master-reconcile","/admin/events/master-recover"].includes(path)))return json({error:"Maintenance mode"},503);
  if(request.method==="GET"&&["/events","/admin/events","/events/image","/admin/events/image","/admin/events/master-image"].includes(path)){const session=await readSession(db,cookie(request)),admin=path.startsWith("/admin/");if(!session||session.role!==(admin?"admin":"member")||(!admin&&!memberModeEnabled(env)))return json({error:"Forbidden"},403);return path==="/admin/events/master-image"?await previewMasterImage(db,url):path.endsWith("/image")?await eventImage(db,session,admin,url):await eventsPage(env,session,admin,url);}
@@ -2667,7 +2671,7 @@ async function handleRequest(request,env){
  try{await audit(db,account.id,"login",account.id);}catch{}
  const cms=url.searchParams.get("cms");
  return redirect(account.role==="admin"&&cmsEventsEnabled(env)&&cmsChallenge(cms)?"/admin/events/connect?challenge="+cms:"/",sessionCookie(session.token,account.role));
- }catch(error){const diagnostic=safeGitDiagnostic(error);console.error("Portal operation failed",step,error?.name||"Error",diagnostic);return json({error:"Service unavailable",step,revision:"communication-update-c5-dev2",...(["schedule-read","schedule-publication","review-read","review-submit"].includes(step)?diagnostic:{})},503);}
+ }catch(error){const diagnostic=safeGitDiagnostic(error);console.error("Portal operation failed",step,error?.name||"Error",diagnostic);return json({error:"Service unavailable",step,revision:"communication-update-c5-dev3",...(["schedule-read","schedule-publication","review-read","review-submit"].includes(step)?diagnostic:{})},503);}
 }
 export default {
  async fetch(request,env,ctx){
