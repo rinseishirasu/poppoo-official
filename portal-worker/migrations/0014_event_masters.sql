@@ -42,3 +42,11 @@ CREATE TRIGGER IF NOT EXISTS sync_event_master_participants AFTER UPDATE ON even
  actor_id=NEW.actor_id, revision=revision+1, updated_at=CURRENT_TIMESTAMP
  WHERE master_id=OLD.id;
 END;
+-- Pending public proposals reserve their normalized key; private activity does not reserve it.
+CREATE UNIQUE INDEX event_pending_proposal_key ON participation_events(json_extract(payload,'$.eventKey')) WHERE master_id IS NULL AND state='pending' AND was_public=0 AND json_extract(payload,'$.eventKey') IS NOT NULL;
+CREATE TRIGGER IF NOT EXISTS guard_event_unlinked_insert BEFORE INSERT ON participation_events WHEN NEW.master_id IS NULL AND NEW.state='pending' AND NEW.was_public=0 AND json_extract(NEW.payload,'$.eventKey') IS NOT NULL BEGIN
+ SELECT CASE WHEN EXISTS(SELECT 1 FROM event_masters WHERE event_key=json_extract(NEW.payload,'$.eventKey')) THEN RAISE(ABORT,'use existing event master') END;
+END;
+CREATE TRIGGER IF NOT EXISTS guard_event_unlinked_update BEFORE UPDATE OF payload,state,master_id ON participation_events WHEN NEW.master_id IS NULL AND NEW.state='pending' AND NEW.was_public=0 AND json_extract(NEW.payload,'$.eventKey') IS NOT NULL BEGIN
+ SELECT CASE WHEN EXISTS(SELECT 1 FROM event_masters WHERE event_key=json_extract(NEW.payload,'$.eventKey')) THEN RAISE(ABORT,'use existing event master') END;
+END;
