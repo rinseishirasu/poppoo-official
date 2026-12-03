@@ -1,0 +1,102 @@
+// Runs the actual Worker against isolated SQLite and in-memory Git. No network or real credentials.
+import assert from "node:assert/strict";
+import {readFileSync,readdirSync} from "node:fs";
+import {DatabaseSync} from "node:sqlite";
+import {createHash,timingSafeEqual} from "node:crypto";
+const root=new URL("../",import.meta.url),read=p=>readFileSync(new URL(p,root),"utf8"),sql=new DatabaseSync(":memory:");
+sql.exec("PRAGMA foreign_keys=ON;");sql.exec(read("install-v1.sql"));
+for(const name of readdirSync(new URL("migrations/",root)).filter(n=>/^(001[0-9]|002[0-9]|003[0-7])_.*\.sql$/.test(n)).sort())sql.exec(read("migrations/"+name));
+class Statement{constructor(q,params=[]){this.q=q;this.params=params;}bind(...p){return new Statement(this.q,p);}async first(col){const r=sql.prepare(this.q).get(...this.params);return col?r?.[col]??null:r??null;}async all(){return {success:true,results:sql.prepare(this.q).all(...this.params)};}async run(){const x=sql.prepare(this.q).run(...this.params);return {success:true,meta:{changes:Number(x.changes)}};}}
+const DB={prepare:q=>new Statement(q),async batch(xs){sql.exec("BEGIN");try{const out=[];for(const x of xs)out.push(/\bRETURNING\b/i.test(x.q)||/^\s*SELECT/i.test(x.q)?await x.all():await x.run());sql.exec("COMMIT");return out;}catch(e){sql.exec("ROLLBACK");throw e;}}};
+if(!crypto.subtle.timingSafeEqual)Object.defineProperty(crypto.subtle,"timingSafeEqual",{value:(a,b)=>timingSafeEqual(Buffer.from(a),Buffer.from(b))});
+const hash=t=>createHash("sha256").update(t).digest("hex"),sha=t=>createHash("sha1").update(t).digest("hex"),uid=n=>String(n).padStart(8,"0")+"-0000-4000-8000-000000000000";
+const admin=uid(1),a=uid(2),b=uid(3),c=uid(4),parent="a".repeat(64),memberToken="b".repeat(64),csrf="c".repeat(64);
+const accounts=[[admin,"admin",null],[a,"member","member-a"],[b,"member","member-b"],[c,"member","member-c"]];
+for(const [id,role,m] of accounts)sql.prepare("INSERT INTO accounts(id,email,role,status,password_hash,member_id) VALUES(?,?,?,'active','fixture',?)").run(id,id+"@example.invalid",role,m);
+const expiry=Math.floor(Date.now()/1000)+3600;
+for(const [t,id] of [[parent,admin],[memberToken,a],["e".repeat(64),b]])sql.prepare("INSERT INTO sessions(token_hash,account_id,expires_at) VALUES(?,?,?)").run(hash(t),id,expiry);
+const trees=new Map(),commits=new Map(),blobs=new Map();let sequence=0;
+const storeBlob=data=>{const id=sha(data);blobs.set(id,data);return id;};
+const initial=new Map();
+const talents=[{id:"member-a",name:"A",published:true},{id:"member-b",name:"B",published:true},{id:"member-c",name:"C",published:true}];
+for(const [name,value] of Object.entries({talents,events:[],news:[],schedule:[]}))initial.set("data/"+name+".json",storeBlob(Buffer.from(JSON.stringify(value)).toString("base64")));
+const initialTree=sha("initial-tree"),initialHead=sha("initial-head");trees.set(initialTree,initial);commits.set(initialHead,{sha:initialHead,tree:{sha:initialTree},parents:[]});let head=initialHead,ambiguous=false,failRefBefore=false;
+const makeJson=(x,status=200)=>new Response(JSON.stringify(x),{status,headers:{"Content-Type":"application/json"}});
+const ancestors=id=>{const r=[];while(id){r.push(id);id=commits.get(id)?.parents[0]?.sha;}return r;};
+function compare(x,y){const xa=ancestors(x),ya=ancestors(y),common=xa.find(z=>ya.includes(z));if(!common)throw Error("unrelated");const behind=xa.indexOf(common),ahead=ya.indexOf(common);return {status:behind&&ahead?"diverged":behind?"behind":ahead?"ahead":"identical",behind_by:behind,ahead_by:ahead,merge_base_commit:{sha:common}};}
+globalThis.fetch=async (input,options={})=>{
+ const u=new URL(input),method=options.method||"GET",p=u.pathname.replace("/repos/rinseishirasu/poppoo-official","");
+ if(u.origin==="https://rinseishirasu.github.io"){if(u.pathname.endsWith("/data/talents.json"))return makeJson(talents);if(u.pathname.endsWith("/data/schedule.json"))return makeJson([{memberId:"member-a",date:"2099-01-01",time:"12:00",title:"PUBLIC_SCHEDULE",published:true},{memberId:"member-a",date:"2099-01-01",title:"HIDDEN_SCHEDULE",published:false}]);if(u.pathname.endsWith("/data/events.json"))return makeJson([{memberId:"member-a",title:"PUBLIC_EVENT",published:true},{memberId:"member-a",title:"HIDDEN_EVENT",published:false}]);}
+ if(u.origin!=="https://api.github.com"||!u.pathname.startsWith("/repos/rinseishirasu/poppoo-official/"))throw Error("Unexpected outbound network");
+ const body=options.body?JSON.parse(options.body):null;
+ if(p.startsWith("/contents/")&&method==="GET"){const ref=u.searchParams.get("ref"),tree=trees.get(commits.get(ref==="main"?head:ref)?.tree.sha),blob=tree?.get(p.slice(10));return blob?makeJson({sha:blob,encoding:"base64",content:blobs.get(blob)}):makeJson({},404);}
+ if(p==="/git/ref/heads/main"&&method==="GET")return makeJson({object:{sha:head}});
+ if(p.startsWith("/git/commits/")&&method==="GET"){const v=commits.get(p.split("/").pop());return v?makeJson(v):makeJson({},404);}
+ if(p.startsWith("/compare/")&&method==="GET"){const [x,y]=p.slice(9).split("...");return makeJson(compare(x,y==="main"?head:y));}
+ if(p==="/git/blobs"&&method==="POST")return makeJson({sha:storeBlob(body.content)});
+ if(p==="/git/trees"&&method==="POST"){const t=new Map(trees.get(body.base_tree));for(const x of body.tree){if(x.sha===null){if(!t.has(x.path))return makeJson({},422);t.delete(x.path);}else if(blobs.has(x.sha))t.set(x.path,x.sha);else throw Error("unknown blob");}const id=sha("tree"+ ++sequence);trees.set(id,t);return makeJson({sha:id});}
+ if(p==="/git/commits"&&method==="POST"){const id=sha("commit"+ ++sequence);commits.set(id,{sha:id,tree:{sha:body.tree},parents:body.parents.map(sha=>({sha}))});return makeJson({sha:id});}
+ if(p==="/git/refs/heads/main"&&method==="PATCH"){assert.equal(body.force,false);if(!ancestors(body.sha).includes(head))return makeJson({},422);if(failRefBefore){failRefBefore=false;throw Error("simulated timeout before update");}head=body.sha;if(ambiguous){ambiguous=false;throw Error("simulated timeout after update");}return makeJson({object:{sha:head}});}
+ throw Error("Unexpected Git operation "+method+" "+p);
+};
+const src=read("index.js"),worker=(await import("data:text/javascript;base64,"+Buffer.from(src).toString("base64"))).default;
+const env={DB,PORTAL_MANAGEMENT_ENABLED:"true",PORTAL_COMMUNICATION_ENABLED:"true",PORTAL_SURVEYS_ENABLED:"true",PORTAL_COLLAB_BOARD_ENABLED:"true",PORTAL_COMMUNICATION_CENTER_ENABLED:"true",PORTAL_MEMBER_SUPPORT_ENABLED:"true",PORTAL_MEMBER_DISCORD_ENABLED:"true",MEMBER_DISCORD_ENCRYPTION_KEY:"a".repeat(64),PASSWORD_PEPPER:"d".repeat(64),PORTAL_PRODUCTION_ENABLED:"true",PORTAL_CMS_EVENTS_ENABLED:"true",PORTAL_PUBLICATION_ENABLED:"true",GITHUB_PUBLISH_TOKEN:"test_fixture"};
+const base="https://portal.example.invalid",site="https://rinseishirasu.github.io",headers=t=>({Origin:site,Authorization:"Bearer "+t});
+const req=(path,options={},e=env)=>worker.fetch(new Request(base+path,options),e);
+const normal=(path,form,t=parent,e=env)=>req(path,{method:"POST",headers:{Origin:base,"Sec-Fetch-Site":"same-origin",Cookie:"__Host-poppoo_session="+t+"; __Host-poppoo_csrf="+csrf},body:new URLSearchParams({...form,csrf})},e);
+let count=0;const ok=(label,condition)=>{assert.ok(condition,label);console.log("PASS "+label);count++;};
+const getRow=(table,id)=>sql.prepare("SELECT * FROM "+table+" WHERE id=?").get(id);
+const publicData=k=>JSON.parse(Buffer.from(blobs.get(trees.get(commits.get(head).tree.sha).get("data/"+k+".json")),"base64").toString());
+
+const memberB="e".repeat(64);
+const view=(path,t,e=env)=>req(path,{headers:{Cookie:"__Host-poppoo_session="+t}},e);
+
+
+
+
+
+const managerToken=memberB, outsiderToken="f".repeat(64);
+sql.prepare("INSERT INTO sessions(token_hash,account_id,expires_at) VALUES(?,?,?)").run(hash(outsiderToken),c,expiry);
+const staff=(id)=>sql.prepare("INSERT INTO management_staff(account_id,enabled,actor_id) VALUES(?,1,?)").run(id,admin);
+staff(b);
+sql.prepare("INSERT INTO management_assignments(member_id,slot,manager_id,actor_id) VALUES(?,'primary',?,?)").run(a,b,admin);
+const contact="/management/contact", query="?member="+a+"&manager="+b+"&slot=primary", scope={member:a,manager:b,slot:"primary",revision:"1"};
+const detail="/manager/detail?member="+a+"&slot=primary", share="/management/goals", shareQuery="?manager="+b+"&slot=primary";
+let r=await req("/health");ok("management health",r.status===200&&(await r.json()).managementEnabled===true);
+r=await view("/manager",managerToken);ok("manager roster",r.status===200&&(await r.text()).includes("member-a"));
+r=await view("/manager",outsiderToken);ok("unappointed manager denied",r.status===403);
+r=await view("/admin/management",managerToken);ok("manager cannot administer",r.status===403);
+r=await view("/admin/management",parent);ok("system admin roster",r.status===200);
+r=await normal(contact,{...scope,kind:"message",body:"PRIVATE_CONTACT"},memberToken);ok("member message",r.status===303);
+r=await view(contact+query,managerToken);ok("manager sees contact",r.status===200&&(await r.text()).includes("PRIVATE_CONTACT"));
+r=await view(contact+query,parent);ok("admin excluded",r.status===404);
+r=await view(contact+query,outsiderToken);ok("unrelated member excluded",r.status===404);
+r=await normal(contact,{...scope,kind:"meeting_record",body:"INVALID"},memberToken);ok("member cannot create manager record",r.status===400);
+r=await normal(contact,{...scope,kind:"meeting",body:"MEETING",meeting_at:"2099-01-01T12:00"},managerToken);ok("meeting registered",r.status===303);
+const msg=sql.prepare("SELECT id FROM management_contact_records WHERE body='PRIVATE_CONTACT'").get().id;
+r=await normal(contact,{...scope,kind:"read",record:msg},managerToken);ok("read receipt",r.status===303&&sql.prepare("SELECT reader_id FROM management_contact_reads WHERE record_id=?").get(msg)?.reader_id===b);
+r=await normal(contact,{...scope,kind:"read",record:msg},managerToken);ok("read receipt idempotent",r.status===303);
+const goalId=uid(81),otherGoal=uid(82);
+for(const [id,owner,title] of [[goalId,a,"PRIVATE_GOAL"],[otherGoal,c,"OTHER_GOAL"]])sql.prepare("INSERT INTO member_support_goals(id,account_id,title,description,category,unit,target_value) VALUES(?,?,?,'HIDDEN_DESCRIPTION','stream','回',10)").run(id,owner,title);
+r=await view(detail,managerToken);let html=await r.text();ok("public only and goal private by default",r.status===200&&html.includes("PUBLIC_SCHEDULE")&&html.includes("PUBLIC_EVENT")&&!html.includes("HIDDEN_SCHEDULE")&&!html.includes("HIDDEN_EVENT")&&!html.includes("PRIVATE_GOAL"));
+r=await view(share+shareQuery,memberToken);ok("own share settings",r.status===200&&(await r.text()).includes("PRIVATE_GOAL"));
+const shareForm={goal:goalId,manager:b,slot:"primary",assignment_revision:"1",revision:"0",enabled:"1"};
+r=await normal(share,{...shareForm,goal:otherGoal},memberToken);ok("foreign goal rejected",r.status===409);
+r=await normal(share,shareForm,memberToken);ok("explicit share",r.status===303);
+r=await view(detail,managerToken);html=await r.text();ok("shared title only",r.status===200&&html.includes("PRIVATE_GOAL")&&!html.includes("HIDDEN_DESCRIPTION")&&!html.includes("OTHER_GOAL"));
+r=await normal(share,{...shareForm,revision:"1",enabled:"0"},memberToken);ok("share revoked",r.status===303);
+r=await view(detail,managerToken);ok("revoked goal hidden",r.status===200&&!(await r.text()).includes("PRIVATE_GOAL"));
+r=await normal(share,{...shareForm,revision:"2"},memberToken);ok("share reenabled",r.status===303);
+sql.prepare("UPDATE management_assignments SET manager_id=NULL,actor_id=?,revision=2 WHERE member_id=? AND slot='primary'").run(admin,a);
+r=await view(contact+query,managerToken);ok("old manager contact revoked",r.status===404);
+r=await view(detail,managerToken);ok("old manager detail revoked",r.status===404);
+r=await view("/management/archive",memberToken);ok("member archive retained",r.status===200&&(await r.text()).includes("PRIVATE_CONTACT"));
+sql.prepare("UPDATE management_assignments SET manager_id=?,actor_id=?,revision=3 WHERE member_id=? AND slot='primary'").run(b,admin,a);
+r=await view(contact+query,managerToken);ok("new revision no prior contact",r.status===200&&!(await r.text()).includes("PRIVATE_CONTACT"));
+r=await view(detail,managerToken);ok("new revision no prior goal",r.status===200&&!(await r.text()).includes("PRIVATE_GOAL"));
+r=await normal(contact,{...scope,kind:"message",body:"STALE"},memberToken);ok("stale contact form rejected",r.status===409);
+r=await normal(share,shareForm,memberToken);ok("stale sharing form rejected",r.status===409);
+r=await view("/manager",managerToken,{...env,PORTAL_MANAGEMENT_ENABLED:"false"});ok("feature disabled",r.status===403);
+ok("no public changes",head===initialHead);
+ok("foreign key check",sql.prepare("PRAGMA foreign_key_check").all().length===0);
+console.log("MANAGEMENT INTEGRATION PASS "+count);
