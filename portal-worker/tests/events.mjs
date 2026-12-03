@@ -2,10 +2,15 @@
 import {readFileSync} from "node:fs";
 import assert from "node:assert/strict";
 const s=readFileSync(new URL("../index.js",import.meta.url),"utf8");
-const api=new Function(s.replace(/export default /g,"const __worker = ").replace(/export (?=(async )?function )/g,"")+";return {eventPayload,eventLocal,eventForm,eventSummary,imageMime,notificationLink,eventExternalReady,eventOrganizerText,eventExternalNotice,eventNormalize,eventMasterKey,masterFromForm,masterFields,masterForm,bulkIds,bulkEventForm};")();
+const api=new Function(s.replace(/export default /g,"const __worker = ").replace(/export (?=(async )?function )/g,"")+";return {eventPayload,eventLocal,eventForm,eventSummary,imageMime,notificationLink,eventExternalReady,eventOrganizerText,eventExternalNotice,eventNormalize,eventMasterKey,masterFromForm,masterFields,masterForm,bulkIds,bulkEventForm,eventSimilarity,similarEventRows};")();
 const data={title:"Test",goal:"Goal",message:"<script>alert(1)</script>",result:"",url:"https://example.invalid/event",start:"2099-12-03T18:00",end:"2099-12-08T23:59",style:"serious",kind:"app"};
 const v=(p={})=>api.eventPayload(new URLSearchParams({...data,...p}));
 const checks=[
+ ["similar exact normalization",()=>api.eventSimilarity("ＡＢＣ","abc")===1],
+ ["similar substring",()=>api.eventSimilarity("Test event","Test event A")>=.6],
+ ["unrelated titles",()=>api.eventSimilarity("Alpha","Zebra")===0],
+ ["similar candidates same organizer and overlap",()=>{const e=v();return api.similarEventRows([{id:"a",title:"Test A",kind:"app",organizer:"REALITY",starts_at:e.start,ends_at:e.end},{id:"b",title:"Test A",kind:"app",organizer:"Different",starts_at:e.start,ends_at:e.end},{id:"c",title:"Test",kind:"app",organizer:"",starts_at:"2098-01-01T00:00:00.000Z",ends_at:"2098-01-02T00:00:00.000Z"}],e).map(x=>x.id).join()==="a";}],
+
  ["bulk duplicate IDs rejected",()=>api.bulkIds({getAll:()=>["01234567-1234-1234-1234-0123456789ab","01234567-1234-1234-1234-0123456789ab"]})===null],
  ["bulk invalid ID rejected",()=>api.bulkIds({getAll:()=>["bad"]})===null],
  ["bulk 31 rejected",()=>api.bulkIds({getAll:()=>Array(31).fill("01234567-1234-1234-1234-0123456789ab")})===null],
