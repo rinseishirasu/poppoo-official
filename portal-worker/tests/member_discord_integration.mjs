@@ -5,7 +5,7 @@ import {DatabaseSync} from "node:sqlite";
 import {createHash,timingSafeEqual} from "node:crypto";
 const root=new URL("../",import.meta.url),read=p=>readFileSync(new URL(p,root),"utf8"),sql=new DatabaseSync(":memory:");
 sql.exec("PRAGMA foreign_keys=ON;");sql.exec(read("install-v1.sql"));
-for(const name of readdirSync(new URL("migrations/",root)).filter(n=>/^(001[0-9]|002[0-5])_.*\.sql$/.test(n)).sort())sql.exec(read("migrations/"+name));
+for(const name of readdirSync(new URL("migrations/",root)).filter(n=>/^(001[0-9]|002[0-7])_.*\.sql$/.test(n)).sort())sql.exec(read("migrations/"+name));
 class Statement{constructor(q,params=[]){this.q=q;this.params=params;}bind(...p){return new Statement(this.q,p);}async first(col){const r=sql.prepare(this.q).get(...this.params);return col?r?.[col]??null:r??null;}async all(){return {success:true,results:sql.prepare(this.q).all(...this.params)};}async run(){const x=sql.prepare(this.q).run(...this.params);return {success:true,meta:{changes:Number(x.changes)}};}}
 const DB={prepare:q=>new Statement(q),async batch(xs){sql.exec("BEGIN");try{const out=[];for(const x of xs)out.push(/\bRETURNING\b/i.test(x.q)||/^\s*SELECT/i.test(x.q)?await x.all():await x.run());sql.exec("COMMIT");return out;}catch(e){sql.exec("ROLLBACK");throw e;}}};
 if(!crypto.subtle.timingSafeEqual)Object.defineProperty(crypto.subtle,"timingSafeEqual",{value:(a,b)=>timingSafeEqual(Buffer.from(a),Buffer.from(b))});
@@ -84,4 +84,17 @@ r=await normal("/admin/notice-target-save",{title:"SECOND_PRIVATE",body:"Secret"
 await tick();ok("disabled category not delivered",sent.length===2);
 r=await normal("/account/discord/delete",{revision:"2",confirm:"1"},memberToken);ok("registration removed",r.status===303&&!sql.prepare("SELECT * FROM member_discord_preferences WHERE account_id=?").get(a));
 await tick();ok("removed webhook not used",sent.length===2);
+r=await normal("/account/discord/save",settings,memberToken);ok("re-register for lifecycle test",r.status===303);
+sql.prepare("UPDATE accounts SET status='suspended' WHERE id=?").run(a);
+ok("suspension disables personal settings",sql.prepare("SELECT enabled FROM member_discord_preferences WHERE account_id=?").get(a).enabled===0);
+await tick();ok("suspended account receives no notification",sent.length===2);
+sql.prepare("UPDATE accounts SET status='active' WHERE id=?").run(a);
+ok("reactivation retains opt-out",sql.prepare("SELECT enabled FROM member_discord_preferences WHERE account_id=?").get(a).enabled===0);
+sql.prepare("UPDATE accounts SET status='suspended' WHERE id=?").run(a);
+const candidate=sql.prepare("SELECT mode FROM account_deletion_candidates WHERE id=?").get(a);
+ok("deletion candidate exists",!!candidate);
+sql.prepare("INSERT INTO account_deletions(account_id,mode,actor_id) VALUES(?,?,?)").run(a,candidate.mode,admin);
+ok("account deletion erases webhook",!sql.prepare("SELECT account_id FROM member_discord_preferences WHERE account_id=?").get(a));
+await tick();ok("deleted account receives no notification",sent.length===2);
+ok("foreign keys intact after deletion",sql.prepare("PRAGMA foreign_key_check").all().length===0);
 console.log("COMMUNICATION C5 PASS "+count);
