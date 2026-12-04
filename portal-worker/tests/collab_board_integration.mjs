@@ -93,3 +93,25 @@ r=await view("/applications?kind=pause",memberB);ok("application filter does not
 ok("application status invalid",(await view("/applications?status=unknown",memberToken)).status===400);
 ok("application duplicated kind denied",(await view("/applications?kind=other&kind=pause",memberToken)).status===400);
 console.log("COMMUNICATION C4 PASS "+count);
+
+const projectEnv={...env,PORTAL_OFFICIAL_PROJECTS_ENABLED:"true"},projectAdmin="/admin/projects",projectMember="/projects";
+r=await req("/health",{},projectEnv);ok("missing project schema",r.status===503&&!(await r.json()).officialProjectSchemaReady);
+sql.exec(read("migrations/0048_official_projects.sql"));
+r=await req("/health",{},projectEnv);ok("project schema ready",r.status===200&&(await r.json()).officialProjectsEnabled);
+const project={action:"create",id:uid(950),title:"OFFICIAL_PROJECT_FIXTURE",body:"企画 <任意参加>",deadline:"2099-01-01T12:00"};
+ok("member cannot create official project",(await normal(projectAdmin,project,memberToken,projectEnv)).status===403);
+ok("system creates project",(await normal(projectAdmin,project,parent,projectEnv)).status===303);
+ok("duplicate project denied",(await normal(projectAdmin,project,parent,projectEnv)).status===409);
+r=await view(projectMember,memberToken,projectEnv);ok("member sees project escaped",r.status===200&&(await r.text()).includes("企画 &lt;任意参加&gt;"));
+ok("member applies",(await normal(projectMember,{action:"join",id:project.id},memberToken,projectEnv)).status===303);
+ok("duplicate entry denied",(await normal(projectMember,{action:"join",id:project.id},memberToken,projectEnv)).status===409);
+ok("other member does not see applicant",(await (await view(projectMember,memberB,projectEnv)).text()).includes("参加を申請")&&!(await (await view(projectMember,memberB,projectEnv)).text()).includes("あなたの申請：審査待ち"));
+ok("admin closes intake",(await normal(projectAdmin,{action:"close",id:project.id,revision:"1"},parent,projectEnv)).status===303);
+ok("closed project blocks new entry",(await normal(projectMember,{action:"join",id:project.id},memberB,projectEnv)).status===409);
+ok("closed project hidden from nonparticipant",(await view(projectMember+"?id="+project.id,memberB,projectEnv)).status===404);
+ok("admin can review after deadline close",(await normal(projectAdmin,{action:"accept",id:project.id,account:a,revision:"1"},parent,projectEnv)).status===303);
+ok("member sees own approval",(await (await view(projectMember,memberToken,projectEnv)).text()).includes("あなたの申請：参加承認"));
+ok("member withdraws approved entry",(await normal(projectMember,{action:"withdraw",id:project.id,revision:"2"},memberToken,projectEnv)).status===303);
+ok("stale approval rejected",(await normal(projectAdmin,{action:"accept",id:project.id,account:a,revision:"1"},parent,projectEnv)).status===409);
+ok("project flag disabled",(await view(projectMember,memberToken,env)).status===403);
+ok("project foreign keys",sql.prepare("PRAGMA foreign_key_check").all().length===0);
