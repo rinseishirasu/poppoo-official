@@ -346,3 +346,11 @@ const rc2tick=async()=>{const pending=[];await worker.scheduled({},reminderEnv,{
 await rc2tick();ok("generic staff notice delivered",rc2sent.length===1&&rc2sent[0].content.includes("運営連絡")&&!JSON.stringify(rc2sent).includes(currentNotice.title));
 await rc2tick();ok("staff notice duplicate prevented",rc2sent.length===1);
 globalThis.fetch=rc2fetch;
+
+const monitor="/admin/system-monitor";
+r=await view(monitor,parent,reminderEnv);let monitorHtml=await r.text();ok("system monitor available",r.status===200&&monitorHtml.includes("SYSTEM MONITOR")&&monitorHtml.includes("integrated-update-rc2"));
+ok("monitor shows configuration names and no webhook or key values",monitorHtml.includes("PORTAL_EXTENDED_REMINDERS_ENABLED")&&!monitorHtml.includes(reminderEnv.MEMBER_DISCORD_ENCRYPTION_KEY)&&!monitorHtml.includes(testHook));
+ok("monitor member denied",(await view(monitor,memberToken,reminderEnv)).status===403);
+ok("monitor anonymous denied",(await req(monitor,{},reminderEnv)).status===403);
+r=await view(monitor,parent,{...reminderEnv,PORTAL_MAINTENANCE:"true"});ok("monitor available in maintenance",r.status===200&&(await r.text()).includes("実施中"));
+ok("monitor mutation not available",(await normal(monitor,{action:"enable"},parent,reminderEnv)).status===404);
