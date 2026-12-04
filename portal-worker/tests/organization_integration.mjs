@@ -158,7 +158,10 @@ sql.prepare("INSERT INTO management_staff(account_id,enabled,actor_id) VALUES(?,
 sql.prepare("INSERT INTO organization_staff(account_id,manager_revision,actor_id) VALUES(?,1,?)").run(a,admin);
 appoint.run(a,desk,1,admin);
 ok("other department staff cannot see the sales case",(await workView(taskUrl,memberToken)).status===200&&(await workView(caseNotes,memberToken)).status===404);
+ok("cross-department notes excluded from feed",!(await (await workView("/staff/updates",memberToken)).text()).includes("次の窓口に共有"));
 appoint.run(a,salesPos,1,admin);
+ok("authorized feed shows incoming note",(await (await workView("/staff/updates",memberToken)).text()).includes("次の窓口に共有"));
+ok("feed excludes own notes",!(await (await workView("/staff/updates",memberB)).text()).includes("次の窓口に共有"));
 ok("authorized successor can read past handover notes",(await (await workView(caseNotes,memberToken)).text()).includes("次の窓口に共有"));
 const handover=await save({...item,revision:"3",state:"agreed",assignee:a},memberToken);
 ok("authorized successor takes ownership",handover.status===303&&getRow("department_work_items",item.id).assignee_id===a);
@@ -180,3 +183,11 @@ ok("department activity audit recorded",sql.prepare("SELECT count(*) n FROM audi
 ok("work records do not publish",head===initialHead);
 ok("work migration foreign keys valid",sql.prepare("PRAGMA foreign_key_check").all().length===0);
 console.log("ORGANIZATION, STAFF AND DEPARTMENT WORK INTEGRATION PASS "+count);
+
+const todayJst=new Date(Date.now()+9*3600000).toISOString().slice(0,10);
+const entry=sql.prepare("INSERT INTO member_activity(id,account_id,kind,event_date,title) VALUES(?,?,?,?,?)");
+for(const [key,owner,kind,day] of [[301,a,"activity",todayJst],[302,a,"activity",todayJst],[303,b,"activity",todayJst],[304,a,"anniversary",todayJst],[305,a,"activity","2099-12-31"]])entry.run(uid(key),owner,kind,day,"fixture");
+const summary=await workView("/activity/summary",memberToken);
+ok("six monthly rows count only own elapsed activity dates",summary.status===200&&(await summary.text()).includes(todayJst.slice(0,7)+'</th><td>2件</td><td>1日</td>'));
+ok("administrator cannot view personal activity summary",(await workView("/activity/summary",parent)).status===403);
+ok("removed work role cannot open updates",(await workView("/staff/updates",memberB)).status===403);

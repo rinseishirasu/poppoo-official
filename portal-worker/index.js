@@ -155,7 +155,7 @@ async function memberDashboard(env,session){
  if(communicationCenterEnabled(env)){const events=await communicationEvents(env,session.id);centerLink='<article><h2>通知センター</h2><p>未確認：'+events.filter(e=>!e.seen).length+'件</p><a href="/communication-center">通知を確認</a></article>';}
  const integrationLink=accountLinkAuthEnabled(env)&&productionReady(env)?'<article><h2>POPPŌ ACCOUNT</h2><a href="/account/integration">アカウント統合・ポータル切替</a></article>':"";
  const staffLink=staffPortalEnabled(env)&&productionReady(env)&&await staffIdentity(db,session)?'<article><h2>STAFF PORTAL</h2><a href="/staff">運営メンバー専用ポータルを開く</a></article>':"";
- return page("home","",200,html+calendarLink(env,"member")+surveyLink+centerLink+integrationLink+staffLink+managerCenter+(memberSupportEnabled(env)?'<article><h2>活動支援</h2><a href="/member-support">活動支援ダッシュボードを開く</a></article>':"")+(collabBoardEnabled(env)?'<article><h2>コラボ募集</h2><a href="/collab-board">募集掲示板を開く</a></article>':""));
+ return page("home","",200,html+calendarLink(env,"member")+surveyLink+centerLink+integrationLink+staffLink+managerCenter+(memberSupportEnabled(env)?'<article><h2>活動支援</h2><a href="/member-support">活動支援ダッシュボードを開く</a><p><a href="/activity/summary">月別の活動集計を見る</a></p></article>':"")+(collabBoardEnabled(env)?'<article><h2>コラボ募集</h2><a href="/collab-board">募集掲示板を開く</a></article>':""));
 }
 // Only these text fields may be requested by members. Identity, roles, publication and images are administrator-controlled.
 const LEGACY_PROFILE_FIELDS=[["catchphrase","キャッチフレーズ",100],["bio","自己紹介",800],["hobbies","趣味",200],["skills","特技",200],["fanName","ファンネーム",60],["oshiMark","推しマーク",60],["streamTag","配信タグ",100],["fanArtTag","ファンアートタグ",100],["message","メッセージ",400],["greeting","挨拶",200],["likes","好きなもの",200],["dislikes","苦手なもの",200],["favoriteFood","好きな食べ物",200],["favoriteWorks","好きな作品",300],["activityGoal","活動目標",400],["regularSchedule","定期配信時間",150],["illustrator","イラストレーター",100],["modeler","モデラー",100],["height","身長",40],["bloodType","血液型",40],["affiliationAgency","所属事務所",150]];
@@ -1291,6 +1291,23 @@ async function submitActivityPublication(env,session,form){
  if(!oneAffected(result))return page("activity","記録が変更されたか、審査中・下書きのプロフィール申請があります。先に申請状況を確認してください。",409,memberBack+'<p><a href="/profile">申請状況を確認</a>　<a href="/activity">活動記録へ戻る</a></p>');
  return redirect("/profile");
 }
+async function memberActivitySummary(env,session){
+ if(!memberSupportEnabled(env)||!memberModeEnabled(env)||session?.role!=="member")return json({error:"Forbidden"},403);
+ const today=jstDate(),cursor=new Date(today.slice(0,7)+"-01T00:00:00Z"),months=[];
+ for(let i=0;i<6;i++){
+  months.push(cursor.toISOString().slice(0,7));
+  cursor.setUTCMonth(cursor.getUTCMonth()-1);
+ }
+ const rows=(await env.DB.prepare(`SELECT substr(event_date,1,7) AS month,count(*) AS entries,count(DISTINCT event_date) AS days
+  FROM member_activity WHERE account_id=? AND kind='activity' AND event_date BETWEEN ? AND ? GROUP BY substr(event_date,1,7)`)
+  .bind(session.id,months[5]+"-01",today).all()).results;
+ const body=months.map(month=>{
+  const row=rows.find(r=>r.month===month);
+  return '<tr><th scope="row">'+month+'</th><td>'+(row?.entries??0)+'件</td><td>'+(row?.days??0)+'日</td></tr>';
+ }).join("");
+ return page("activity","",200,memberBack+'<h2>月別の活動集計</h2><p>'+today+'（日本時間）までに活動日を迎えた本人の活動記録を集計しています。同じ日の記録は活動日数では1日と数えます。</p><table><thead><tr><th>月</th><th>活動記録</th><th>活動日数</th></tr></thead><tbody>'+body+'</tbody></table><p><a href="/activity">活動記録へ戻る</a></p>');
+}
+
 async function activityPage(env,session){
  const db=env.DB;
  const rows=(await db.prepare("SELECT id,kind,event_date,title,description FROM member_activity WHERE account_id=? ORDER BY event_date DESC,id LIMIT 100").bind(session.id).all()).results;
@@ -1298,7 +1315,7 @@ async function activityPage(env,session){
  const dates=member?[["誕生日",member.birthday],["REALITYデビュー日",member.debutDate],["ぽっぽー加入日",member.joinDate],...(Array.isArray(member.anniversaries)?member.anniversaries.filter(x=>x&&typeof x==="object").map(x=>[x.title,x.date]):[["活動記念日",member.anniversary]])].filter(([,date])=>typeof date==="string"&&date):[];
  const official=dates.map(([label,date])=>'<p>'+esc(label||"記念日")+'：'+esc(date)+'</p>').join("")||"<p>公開記念日は未登録です。</p>";
  const list=(await Promise.all(rows.map(async row=>'<article><strong>'+esc(row.event_date)+' '+esc(row.title)+'</strong><p>'+ (row.kind==="anniversary"?"記念日":"活動記録")+'</p><pre>'+esc(row.description)+'</pre><details><summary>編集する</summary><form method="post" action="/activity/save">'+hInput("id",row.id)+activityFields(row)+'<button>更新</button></form></details><form method="post" action="/activity/delete">'+hInput("id",row.id)+confirmDelete+'<button>削除</button></form>'+(member?'<form method="post" action="/activity/publish">'+hInput("id",row.id)+hInput("version",await digest(JSON.stringify([row.kind,row.event_date,row.title,row.description])))+'<p>'+(row.kind==="activity"?"日付・タイトル・詳細を公開申請します。":"日付・タイトルのみ公開申請します。詳細メモは非公開のままです。")+'</p><label><input type="checkbox" name="confirm" value="yes" required>公開内容を確認しました</label><button>公式サイトへの掲載を申請</button></form>':"")+'</article>'))).join("");
- return page("activity","",200,memberBack+'<p class="portal-notice">個人用の記録です。掲載を申請した項目だけ運営が審査します。記録の編集・削除は申請済みの内容や公開情報には影響しません。申請状況はプロフィール変更申請で確認できます。</p><h2>公式プロフィールの記念日</h2>'+official+'<h2>新規登録</h2><form method="post" action="/activity/save">'+activityFields()+'<button>保存</button></form><h2>登録済み記録（最大100件表示）</h2>'+(list||"<p>記録はありません。</p>"));
+ return page("activity","",200,memberBack+(memberSupportEnabled(env)?'<p><a href="/activity/summary">月別の活動集計を見る</a></p>':"")+'<p class="portal-notice">個人用の記録です。掲載を申請した項目だけ運営が審査します。記録の編集・削除は申請済みの内容や公開情報には影響しません。申請状況はプロフィール変更申請で確認できます。</p><h2>公式プロフィールの記念日</h2>'+official+'<h2>新規登録</h2><form method="post" action="/activity/save">'+activityFields()+'<button>保存</button></form><h2>登録済み記録（最大100件表示）</h2>'+(list||"<p>記録はありません。</p>"));
 }
 async function mutateActivity(db,session,form,path){
  const id=form.get("id")||"";
@@ -3011,6 +3028,27 @@ function departmentItemForm(row,assignees){
   +'<button>'+(row.revision?"変更を保存":"登録")+'</button></form>';
 }
 
+async function departmentUpdatesPage(env,session,url){
+ if(!workEnabled(env)||!session)return json({error:"Forbidden"},403);
+ const before=url.searchParams.get("before")??"0";
+ if(!/^\d{1,15}$/.test(before))return json({error:"Invalid cursor"},400);
+ const [access,notes]=await env.DB.batch([
+  env.DB.prepare("SELECT 1 FROM department_work_access WHERE account_id=? LIMIT 1").bind(session.id),
+  env.DB.prepare(`SELECT n.seq,n.created_at,n.body,w.id,w.kind,w.title,w.department_id,d.name,
+    COALESCE(p.display_name,a.member_id,'運営メンバー') AS author FROM department_work_notes n
+    JOIN department_work_items w ON w.id=n.item_id JOIN organization_departments d ON d.id=w.department_id
+    JOIN department_work_access x ON x.department_id=w.department_id AND x.kind=w.kind
+    LEFT JOIN accounts a ON a.id=n.actor_id LEFT JOIN administrator_authority p ON p.account_id=n.actor_id
+    WHERE x.account_id=? AND n.actor_id<>? AND (?=0 OR n.seq<?) ORDER BY n.seq DESC LIMIT 26`)
+   .bind(session.id,session.id,Number(before),Number(before))
+ ]);
+ if(!access.results.length)return json({error:"Forbidden"},403);
+ const shown=notes.results.slice(0,25);
+ const cards=shown.map(n=>'<article><small>'+esc(n.name)+' ／ '+esc(workKinds[n.kind])+'</small><h3><a href="'+esc(workPath(n.department_id,n.kind)+"&item="+n.id)+'">'+esc(n.title)+'</a></h3><p>'+esc(n.body).replace(/\n/g,"<br>")+'</p><small>'+esc(n.author)+' ／ '+esc(displayJst(n.created_at))+'</small></article>').join("");
+ const older=notes.results.length>25?'<p><a href="?before='+shown[24].seq+'">以前の連絡</a></p>':"";
+ return page("departmentWork","",200,'<p><a href="/staff">STAFF PORTALへ戻る</a></p><h2>部署からの引継ぎ連絡</h2><p>閲覧権限のある案件に、他の運営メンバーが追加したメモです。</p>'+(Number(before)?'<p><a href="/staff/updates">最新の連絡へ</a></p>':"")+(cards||'<p>該当する連絡はありません。</p>')+older,session.role);
+}
+
 async function departmentWorkPage(env,session,url){
  if(!workEnabled(env)||!session)return json({error:"Forbidden"},403);
  const db=env.DB;
@@ -3098,7 +3136,7 @@ async function staffPortalPage(env,session,chart=false){
  const unread=await db.prepare("SELECT COUNT(*) AS n FROM management_contact_records r JOIN management_active_assignments x ON x.member_id=r.member_id AND x.manager_id=r.manager_id AND x.slot=r.slot AND x.revision=r.assignment_revision WHERE x.manager_id=? AND r.sender_id<>? AND NOT EXISTS(SELECT 1 FROM management_contact_reads z WHERE z.record_id=r.id)").bind(session.id,session.id).first();
  if(!await staffIdentity(db,session))return json({error:"Forbidden"},403);
  const workLink=workEnabled(env)&&await db.prepare("SELECT 1 FROM department_work_access WHERE account_id=? LIMIT 1").bind(session.id).first()
-  ?'<p><a href="/staff/work">部署の業務・営業管理</a></p>':"";
+  ?'<p><a href="/staff/work">部署の業務・営業管理</a>　<a href="/staff/updates">部署からの引継ぎ連絡</a></p>':"";
  const assigned=roles.map(x=>'<article><strong>'+esc(x.department_name)+'</strong><p>'+esc(x.title)+'</p></article>').join("");
  return page("staffHome","",200,'<div class="portal-hero"><small>STAFF PORTAL</small><h2>'+esc(identity.name)+' / 運営ダッシュボード</h2><p>担当業務とメンバー支援を確認する運営専用ポータルです。</p></div><div class="portal-metrics"><a class="portal-metric" href="/manager"><small>担当メンバー</small><strong>'+esc(stats.total)+'名</strong></a><a class="portal-metric" href="/manager"><small>主担当</small><strong>'+esc(stats.primary_count)+'名</strong></a><a class="portal-metric" href="/manager#manager-contacts"><small>未読担当連絡</small><strong>'+esc(unread.n)+'件</strong></a></div><h2>所属部署・役職</h2>'+(assigned||"<p>役職未設定</p>")+calendarLink(env,"staff")+workLink+'<div class="portal-grid"><a class="portal-tile overview-shortcut" href="/staff/organization"><strong>組織図</strong><p>有効な部署・役職・任命を確認</p></a><a class="portal-tile overview-shortcut" href="/manager"><strong>MANAGER CENTER</strong><p>担当者への連絡・面談・活動支援</p></a><a class="portal-tile overview-shortcut" href="/account"><strong>アカウント設定</strong><p>本人の設定</p></a></div><p><a href="'+(session.role==="admin"?"/admin":"/")+'">元のポータルへ戻る</a></p>',session.role);
 }
@@ -3430,6 +3468,8 @@ async function handleRequest(request,env){
  if(request.method==="GET"&&path==="/management/goals")return managementGoalsPage(env,await readSession(db,cookie(request)),url);
  if(request.method==="GET"&&path==="/manager")return managerCenterPage(env,await readSession(db,cookie(request)));
  if(request.method==="GET"&&["/member/calendar","/admin/calendar","/manager/calendar","/staff/calendar"].includes(path))return await portalCalendar(env,request,url,path.split("/")[1]);
+ if(request.method==="GET"&&path==="/activity/summary")return await memberActivitySummary(env,await readSession(db,cookie(request)));
+ if(request.method==="GET"&&path==="/staff/updates")return await departmentUpdatesPage(env,await readSession(db,cookie(request)),url);
  if(request.method==="GET"&&path==="/staff/work")return await departmentWorkPage(env,await readSession(db,cookie(request)),url);
  if(request.method==="GET"&&path==="/my-managers")return myManagersPage(env,await readSession(db,cookie(request)));
  if(request.method==="GET"&&path==="/admin/management/history")return managementHistoryPage(env,await readSession(db,cookie(request)));
