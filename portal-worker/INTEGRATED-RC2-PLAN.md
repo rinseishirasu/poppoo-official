@@ -11,3 +11,6 @@ Baseline: RC1 commit 4fb0b59eff6fc6cc2f89a097b8bcd74141586dc8; CI 47388097717 pa
 7. SYSTEM CORE: diagnostics, recovery support, configuration and cost/security review.
 
 Each workstream requires authorization boundaries, additive migrations where needed, feature flags and tests. Avoid duplicating existing features, avoid new paid dependencies, preserve public data. RC2 is not a release candidate until all agreed scopes and regression checks are complete. No real account changes or automatic appointment.
+
+## Phase 1 / Phase 2 increment
+Schedule page places participation events below stream schedules with an in-page shortcut when events exist. Active events sort before upcoming events on that page; event stream preview links use public participant resolution and date/member filters, and show the actual related count rather than the five-row preview count. Admin audit now accepts exact action, actor and target filters, with bound SQL, escaped fields, a 200-row display cap and unchanged admin-only access. No new migrations. Remaining: mobile browser verification, broader admin diagnostics and permissions.

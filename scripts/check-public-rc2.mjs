@@ -20,3 +20,12 @@ assert.match(calendar,/count\.setAttribute\("aria-hidden", "true"\)/);
 assert.match(calendar,/events\.map\(publicAnniversaryTitle\)/);
 assert.match(read("assets/css/anniversary.css"),/\.anniversary-day-count/);
 console.log("PASS RC2 public roster eligibility, order, linkage, calendar count and accessibility source checks");
+
+const schedule=read("schedule.html"), participation=read("assets/js/participation-events.js");
+assert.ok(schedule.indexOf('id="schedule-list"')<schedule.indexOf('id="participation-events"'));
+assert.match(schedule,/id="participation-jump" hidden/);
+assert.match(participation,/jump.hidden=false/);
+assert.match(participation,/scheduleParticipants\(s,membersForSchedule\)/);
+assert.match(participation,/related.slice\(0,5\)/);
+assert.match(participation,/new URLSearchParams\(\{member:e.memberId,day:s.date\}\)/);
+console.log("PASS event placement, link and public participant source checks");

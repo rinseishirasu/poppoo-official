@@ -61,6 +61,17 @@ sql.prepare("UPDATE accounts SET password_hash=? WHERE id=?").run(await mod.hash
 sql.prepare("INSERT INTO management_staff(account_id,enabled,actor_id) VALUES(?,1,?)").run(b,admin);
 const path="/admin/organization",post=(x,t=parent,e=env)=>normal(path,{...x,current:pwd},t,e);
 let r=await req("/health");ok("organization health",r.status===200&&(await r.json()).organizationEnabled);
+sql.prepare("INSERT INTO audit_log(id,actor_id,action,target_id) VALUES(?,?,?,?)").run(uid(900),admin,"fixture-audit-unique",a);
+sql.prepare("INSERT INTO audit_log(id,actor_id,action,target_id) VALUES(?,?,?,?)").run(uid(901),admin,"fixture-audit-other",b);
+let auditResponse=await view("/admin/audit?action=fixture-audit-unique&actor="+admin,parent);
+let auditHtml=await auditResponse.text();
+ok("audit exact filters",auditResponse.status===200&&auditHtml.includes("fixture-audit-unique")&&!auditHtml.includes("fixture-audit-other"));
+auditResponse=await view("/admin/audit?target="+b,parent);auditHtml=await auditResponse.text();
+ok("audit target filter",auditResponse.status===200&&auditHtml.includes("fixture-audit-other")&&!auditHtml.includes("fixture-audit-unique"));
+ok("audit member denied",(await view("/admin/audit?action=fixture-audit-unique",memberToken)).status===403);
+ok("audit repeated filter rejected",(await view("/admin/audit?action=a&action=b",parent)).status===400);
+auditResponse=await view("/admin/audit?action="+encodeURIComponent("<script>alert(1)</script>"),parent);auditHtml=await auditResponse.text();
+ok("audit filter escaped",auditResponse.status===200&&!auditHtml.includes("<script>alert(1)</script>")&&auditHtml.includes("&lt;script&gt;"));
 r=await view(path,memberToken);ok("member denied",r.status===403);
 r=await view(path,parent,{...env,PORTAL_ORGANIZATION_ENABLED:"false"});ok("flag disabled",r.status===403);
 r=await view(path,parent);ok("organization dashboard",r.status===200&&(await r.text()).includes("ORGANIZATION CENTER"));

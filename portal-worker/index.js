@@ -2138,10 +2138,14 @@ async function resetMemberAccount(env,session,form){
  if(!oneAffected(result[0])||!oneAffected(result[1]))return json({error:"Reset unavailable; refresh account list"},409);
  return adminPage(db,"再設定用コードを発行しました。本人にのみ安全に渡してください。",200,true,token);
 }
-async function auditPage(db){
- const rows=(await db.prepare("SELECT actor_id,action,target_id,created_at FROM audit_log ORDER BY created_at DESC,id DESC LIMIT 200").all()).results;
- const list=rows.map(a=>'<article><strong>'+esc(a.action)+'</strong><p>実行者：'+esc(a.actor_id||"システム・実行者未記録")+' / 対象：'+esc(a.target_id||"")+'</p><small>'+esc(displayJst(a.created_at))+'</small></article>').join("");
- return page("audit","",200,adminBack+'<p>重要操作の記録（最新200件）。パスワードや招待コードは記録しません。</p>'+(list||"<p>記録はありません。</p>"));
+async function auditPage(db,params){
+ const fields=[["action","操作名","action"],["actor","実行者ID","actor_id"],["target","対象ID","target_id"]],clauses=[],values=[];
+ const form='<form method="get" action="/admin/audit">'+fields.map(([key,label])=>'<label>'+label+'（完全一致）<input name="'+key+'" maxlength="100" value="'+esc((params.get(key)||"").slice(0,100))+'"></label>').join("")+'<button>検索</button> <a href="/admin/audit">条件をクリア</a></form>';
+ for(const [key,label,column] of fields){const value=(params.get(key)||"").trim();if(value.length>100||params.getAll(key).length>1)return page("audit","検索条件が不正です。",400,adminBack+form);if(value){clauses.push(column+"=?");values.push(value);}}
+ const query="SELECT actor_id,action,target_id,created_at FROM audit_log"+(clauses.length?" WHERE "+clauses.join(" AND "):"")+" ORDER BY created_at DESC,id DESC LIMIT 201";
+ const rows=(await (values.length?db.prepare(query).bind(...values):db.prepare(query)).all()).results;
+ const list=rows.slice(0,200).map(a=>'<article><strong>'+esc(a.action)+'</strong><p>実行者：'+esc(a.actor_id||"システム・実行者未記録")+' / 対象：'+esc(a.target_id||"")+'</p><small>'+esc(displayJst(a.created_at))+'</small></article>').join("");
+ return page("audit","",200,adminBack+'<p>重要操作の記録。パスワードや招待コードは検索条件に入力しないでください。</p>'+form+'<p>表示：'+Math.min(rows.length,200)+'件'+(rows.length>200?'（最新200件まで。条件を絞り込んでください）':'')+'</p>'+(list||"<p>記録はありません。</p>"));
 }
 async function audit(db,actor,action,target){
  await db.prepare("INSERT INTO audit_log(id,actor_id,action,target_id) VALUES (?,?,?,?)").bind(crypto.randomUUID(),actor,action,target).run();
@@ -3425,7 +3429,7 @@ async function handleRequest(request,env){
  return path==="/admin/activity-report"?await activityReport(env,url):path==="/admin/tasks"?await tasksPage(env,url):path==="/admin/dossier"?await memberDossier(env,url):path.endsWith("/updates")?await messageUpdates(env,session,url):await messagesPage(env,session,url);
  }
  if(request.method==="GET"&&path==="/admin/notifications"){const session=await readSession(db,cookie(request));if(session?.role!=="admin")return json({error:"Forbidden"},403);return await notificationPage(env);}
- if(request.method==="GET"&&path==="/admin/audit"){const session=await readSession(db,cookie(request));if(session?.role!=="admin")return json({error:"Forbidden"},403);return await auditPage(db);}
+ if(request.method==="GET"&&path==="/admin/audit"){const session=await readSession(db,cookie(request));if(session?.role!=="admin")return json({error:"Forbidden"},403);return await auditPage(db,new URL(request.url).searchParams);}
  if(request.method==="GET"&&path==="/setup"){
   if(!env.BOOTSTRAP_SECRET||await db.prepare("SELECT id FROM accounts WHERE role='admin' LIMIT 1").first())return json({error:"Setup unavailable"},404);
   return page("setup");

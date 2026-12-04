@@ -18,15 +18,17 @@
  const node=(tag,text,cls)=>{const e=document.createElement(tag);if(text)e.textContent=text;if(cls)e.className=cls;return e;};
  const localLink=(path,key,val)=>{const p=new URLSearchParams();if(key)p.set(key,val);if(lang!=="ja")p.set("lang",lang);return path+(p.size?"?"+p.toString():"");};
  const safeHttps=v=>{try{const u=new URL(v);return u.protocol==="https:"&&!u.username&&!u.password?u.href:"";}catch{return "";}};
+ let membersForSchedule=[];
  const scheduleMatches=(s,e)=>{if(s?.published!==true||typeof s.title!=="string"||!/^\d{4}-\d{2}-\d{2}$/.test(s.date)||!/^\d{2}:\d{2}$/.test(s.time))return false;
- const ids=Array.isArray(s.memberIds)?s.memberIds:[s.memberId];const time=Date.parse(s.date+"T"+s.time+":00+09:00");
+ const ids=scheduleParticipants(s,membersForSchedule).filter(p=>!p.guest).map(p=>p.id);const time=Date.parse(s.date+"T"+s.time+":00+09:00");
  return ids.includes(e.memberId)&&Number.isFinite(time)&&time>=Date.parse(e.start)&&time<Date.parse(e.end);};
  try{
  const [events,members,streams]=await Promise.all([get("data/events.json"),get("data/talents.json"),get("data/schedule.json").catch(()=>[])]);
+ membersForSchedule=members;
  const registry=new Map(members.filter(m=>m.published===true).map(m=>[m.id,m]));
  const now=Date.now();
  const valid=events.filter(e=>e.published===true&&registry.has(e.memberId)&&typeof e.title==="string"&&Object.hasOwn(style,e.style)&&Number.isFinite(Date.parse(e.start))&&Number.isFinite(Date.parse(e.end))&&Date.parse(e.start)<Date.parse(e.end)&&!e.cancelled);
- const rank=e=>Date.parse(e.end)<=now?6:(e.style==="serious"?0:e.style==="normal"?2:4)+(Date.parse(e.start)>now?1:0);
+ const rank=e=>Date.parse(e.end)<=now?6:schedule?(Date.parse(e.start)>now?3:0)+(e.style==="serious"?0:e.style==="normal"?1:2):(e.style==="serious"?0:e.style==="normal"?2:4)+(Date.parse(e.start)>now?1:0);
  const rows=valid.filter(e=>home?e.style==="serious"&&Date.parse(e.end)>now:schedule?Date.parse(e.end)>now:e.memberId===id).sort((a,b)=>rank(a)-rank(b)||(rank(a)===6?Date.parse(b.end)-Date.parse(a.end):Date.parse(a.start)-Date.parse(b.start))).slice(0,home?6:50);
  if(!rows.length)return;
  const wrap=node("div","",scope==="member"?"participation-profile-inner":"container"),heading=node("div","","pop-heading");heading.append(node("h2",home?t[0]:schedule?t[2]:t[1]));wrap.append(heading);
@@ -46,12 +48,13 @@
  if(e.result&&ended)card.append(node("p",t[10]+"： "+e.result));
  for(const [k,label] of [["newsId",t[11]],["resultNewsId",t[12]]])if(typeof e[k]==="string"&&/^[A-Za-z0-9_-]+$/.test(e[k])){const l=node("a",label+" →");l.href=localLink("news-detail.html","id",e[k]);card.append(l);}
  const url=safeHttps(e.url);if(url){const link=node("a",t[14]+" ↗");link.href=url;link.rel="noopener noreferrer";link.target="_blank";card.append(link);}
- const related=streams.filter(s=>scheduleMatches(s,e)&&Date.parse(s.date+"T"+s.time+":00+09:00")>=now).sort((a,b)=>(a.date+a.time).localeCompare(b.date+b.time)).slice(0,5);
- if(related.length){const detail=node("details","","participation-streams"),summary=node("summary",t[13]+" ("+related.length+")"),list=node("ul");for(const s of related){const li=node("li",fmt.format(new Date(s.date+"T"+s.time+":00+09:00"))+" "+s.title);list.append(li);}detail.append(summary,list);card.append(detail);}
+ const related=streams.filter(s=>scheduleMatches(s,e)&&Date.parse(s.date+"T"+s.time+":00+09:00")>=now).sort((a,b)=>(a.date+a.time).localeCompare(b.date+b.time));
+ if(related.length){const detail=node("details","","participation-streams"),summary=node("summary",t[13]+" ("+related.length+")"),list=node("ul");for(const s of related.slice(0,5)){const li=node("li"),link=node("a",fmt.format(new Date(s.date+"T"+s.time+":00+09:00"))+" "+s.title);const query=new URLSearchParams({member:e.memberId,day:s.date});if(lang!=="ja")query.set("lang",lang);link.href="schedule.html?"+query.toString()+"#schedule-list";li.append(link);list.append(li);}if(related.length>5){const more=node("a",publicText("配信予定を見る")+" →");more.href=localLink("schedule.html","member",e.memberId)+"#schedule-list";const li=node("li");li.append(more);list.append(li);}detail.append(summary,list);card.append(detail);}
  (ended?history:grid).append(card);}
  if(grid.childElementCount)wrap.append(grid);
  if(history.childElementCount){if(grid.childElementCount)wrap.append(node("h3",historyLabel[lang],"participation-history-title"));wrap.append(history);}
  root.append(wrap);root.hidden=false;
+ if(schedule){const jump=document.getElementById("participation-jump");if(jump){jump.querySelector("a").textContent=t[2]+" ↓";jump.hidden=false;}}
  root.dispatchEvent(new Event("participation-events:ready"));
  }catch{/* Fail closed on missing public registry/event data. */}
 })();
