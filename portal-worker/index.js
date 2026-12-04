@@ -114,7 +114,7 @@ function page(mode,message="",status=200,content="",role=""){
  const heading='<div class="portal-page-heading"><small>'+esc(mode.toUpperCase())+'</small><h1>'+esc(title)+'</h1></div>';
  const notice=message?'<p class="portal-status'+(status>=400?' is-error':'')+'" role="'+(status>=400?'alert':'status')+'">'+esc(message)+'</p>':"";
  const body=header+'<div class="'+(auth?'portal-auth':'portal-shell')+'">'+nav+'<main id="portal-main" tabindex="-1">'+heading+notice+form+'</main></div><footer class="portal-footer">架空事務所 ぽっぽー / POPPŌ CREATOR COMMUNITY</footer>';
- return new Response('<!doctype html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><meta name="theme-color" content="#142f56"><title>'+esc(title)+' | POPPŌ MEMBER PORTAL</title><style nonce="'+nonce+'">'+PORTAL_STYLE+'</style></head><body>'+body.replace(/(<form[^>]*>)/g,'$1<input type="hidden" name="csrf" value="'+csrf+'">')+((mode==="messages"||mode==="adminMessages")?'<script nonce="'+nonce+'">'+CHAT_SCRIPT+'</script>':"")+'</body></html>',{status,headers:{"Content-Type":"text/html; charset=utf-8","Cache-Control":"no-store","X-Robots-Tag":"noindex, nofollow","X-Content-Type-Options":"nosniff","Set-Cookie":"__Host-poppoo_csrf="+csrf+"; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=900","Referrer-Policy":"same-origin","Content-Security-Policy":"default-src 'none'; img-src 'self' https://rinseishirasu.github.io; style-src 'nonce-"+nonce+"'; "+((mode==="messages"||mode==="adminMessages")?"script-src 'nonce-"+nonce+"'; connect-src 'self'; ":"")+"form-action 'self'; frame-ancestors 'none'; base-uri 'none'"}});
+ return new Response('<!doctype html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><meta name="theme-color" content="#142f56"><title>'+esc(title)+' | POPPŌ MEMBER PORTAL</title><style nonce="'+nonce+'">'+PORTAL_STYLE+'</style></head><body>'+body.replace(/(<form\b[^>]*\bmethod="post"[^>]*>)/g,'$1<input type="hidden" name="csrf" value="'+csrf+'">')+((mode==="messages"||mode==="adminMessages")?'<script nonce="'+nonce+'">'+CHAT_SCRIPT+'</script>':"")+'</body></html>',{status,headers:{"Content-Type":"text/html; charset=utf-8","Cache-Control":"no-store","X-Robots-Tag":"noindex, nofollow","X-Content-Type-Options":"nosniff","Set-Cookie":"__Host-poppoo_csrf="+csrf+"; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=900","Referrer-Policy":"same-origin","Content-Security-Policy":"default-src 'none'; img-src 'self' https://rinseishirasu.github.io; style-src 'nonce-"+nonce+"'; "+((mode==="messages"||mode==="adminMessages")?"script-src 'nonce-"+nonce+"'; connect-src 'self'; ":"")+"form-action 'self'; frame-ancestors 'none'; base-uri 'none'"}});
 }
 const esc=value=>String(value??"").replace(/[&<>"']/g,ch=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[ch]));
 async function publishedMembers(env){
@@ -1359,14 +1359,16 @@ async function saveMemberReflection(env,session,request,form){
 }
 async function memberCardPage(env,session){
  if(!memberCardsEnabled(env)||!session)return json({error:"Forbidden"},403);
- const db=env.DB,linked=accountLinkAuthEnabled(env)?await db.prepare("SELECT admin_id,member_id FROM account_links_active WHERE ? IN(admin_id,member_id)").bind(session.id).first():null;
- const ids=linked?[linked.admin_id,linked.member_id]:[session.id];
- const accounts=(await db.prepare("SELECT a.id,a.role,a.member_id,p.display_name FROM accounts a LEFT JOIN administrator_authority p ON p.account_id=a.id WHERE a.id IN ("+ids.map(()=>"?").join(",")+") AND a.status='active'").bind(...ids).all()).results;
- const member=accounts.find(x=>x.role==="member"&&x.member_id),staff=organizationEnabled(env)?(await db.prepare("SELECT s.account_id FROM organization_active_staff s WHERE s.account_id IN ("+ids.map(()=>"?").join(",")+")").bind(...ids).all()).results:[];
+ const db=env.DB,linked=accountLinkAuthEnabled(env),org=organizationEnabled(env);
+ // All identity and qualification data comes from a single statement snapshot.
+ const scope="WITH own AS (SELECT id FROM accounts WHERE id=? AND role=? AND status='active'), ids AS (SELECT id FROM own"+(linked?" UNION SELECT CASE WHEN l.admin_id=o.id THEN l.member_id ELSE l.admin_id END FROM own o JOIN account_links_active l ON o.id IN(l.admin_id,l.member_id)":"")+") ";
+ const accounts=(await db.prepare(scope+"SELECT a.id,a.role,a.member_id,p.display_name"+(org?",s.account_id AS staff_id,v.department_name,v.title":",NULL AS staff_id,NULL AS department_name,NULL AS title")+" FROM ids JOIN accounts a ON a.id=ids.id LEFT JOIN administrator_authority p ON p.account_id=a.id"+(org?" LEFT JOIN organization_active_staff s ON s.account_id=a.id LEFT JOIN organization_active_appointments v ON v.account_id=s.account_id":"")+" WHERE a.status='active' ORDER BY a.id,department_name,title LIMIT 203").bind(session.id,session.role).all()).results;
+ if(accounts.length>202)return json({error:"Organization capacity exceeded"},503);
+ const member=accounts.find(x=>x.role==="member"&&x.member_id),staff=accounts.filter(x=>x.staff_id);
  if(!member&&!staff.length)return json({error:"Forbidden"},403);
- const roles=staff.length?(await db.prepare("SELECT DISTINCT department_name,title FROM organization_active_appointments WHERE account_id IN ("+ids.map(()=>"?").join(",")+") ORDER BY department_name,title LIMIT 201").bind(...ids).all()).results:[];
+ const roles=[...new Map(staff.filter(x=>x.title).map(x=>[JSON.stringify([x.department_name,x.title]),x])).values()];
  if(roles.length>200)return json({error:"Organization capacity exceeded"},503);
- const staffAccount=accounts.find(x=>staff.some(v=>v.account_id===x.id));
+ const staffAccount=staff[0];
  const name=member?.member_id||staffAccount?.display_name||staffAccount?.member_id||"運営メンバー";
  const category=member&&staff.length?"運営メンバー兼所属ライバー":staff.length?"運営メンバー":"所属ライバー";
  const roleText=roles.map(r=>'<p>'+esc(r.department_name)+' / '+esc(r.title)+'</p>').join("")||(staff.length?"<p>役職未設定</p>":"");
@@ -3087,32 +3089,32 @@ async function managementContactPage(env,session,url){
  if(!scope)return json({error:"Not found"},404);
  const manager=session.id===scope.manager_id,offset=Number(url.searchParams.get("offset")||"0");
  if(!Number.isSafeInteger(offset)||offset<0||offset>100000)return json({error:"Invalid page"},400);
- const resultRows=(await db.prepare("SELECT r.id,r.sender_id,r.kind,r.body,r.meeting_at,r.created_at,EXISTS(SELECT 1 FROM management_contact_reads z WHERE z.record_id=r.id) AS seen FROM management_contact_records r JOIN management_active_assignments x ON x.member_id=r.member_id AND x.manager_id=r.manager_id AND x.slot=r.slot AND x.revision=r.assignment_revision WHERE r.member_id=? AND r.manager_id=? AND r.slot=? AND r.assignment_revision=? AND ? IN (x.member_id,x.manager_id) ORDER BY r.created_at DESC,r.id DESC LIMIT 101 OFFSET ?").bind(scope.member_id,scope.manager_id,scope.slot,scope.revision,session.id,offset).all()).results;
+ const withOutcomes=meetingOutcomesEnabled(env);
+ const resultRows=(await db.prepare("SELECT r.id,r.sender_id,r.kind,r.body,r.meeting_at,r.created_at,EXISTS(SELECT 1 FROM management_contact_reads z WHERE z.record_id=r.id) AS seen"+(withOutcomes?",o.state AS outcome_state,o.note AS outcome_note":"")+" FROM management_contact_records r"+(withOutcomes?" LEFT JOIN management_meeting_outcomes o ON o.record_id=r.id":"")+" JOIN management_active_assignments x ON x.member_id=r.member_id AND x.manager_id=r.manager_id AND x.slot=r.slot AND x.revision=r.assignment_revision WHERE r.member_id=? AND r.manager_id=? AND r.slot=? AND r.assignment_revision=? AND ? IN (x.member_id,x.manager_id) ORDER BY r.created_at DESC,r.id DESC LIMIT 101 OFFSET ?").bind(scope.member_id,scope.manager_id,scope.slot,scope.revision,session.id,offset).all()).results;
  const rows=resultRows.slice(0,100).reverse(),baseUrl=managementContactUrl(scope.member_id,scope.manager_id,scope.slot);
  const pagination=(offset?'<a href="'+esc(baseUrl+"&offset="+Math.max(0,offset-100))+'">新しい記録へ</a> ':"")+(resultRows.length>100?'<a href="'+esc(baseUrl+"&offset="+(offset+100))+'">古い記録へ</a>':"");
  const fields=hInput("member",scope.member_id)+hInput("manager",scope.manager_id)+hInput("slot",scope.slot)+hInput("revision",scope.revision);
  const labels={message:"メッセージ",meeting:"面談予定（日本時間）",meeting_record:"共有面談記録"};
  const unread=rows.filter(x=>x.sender_id!==session.id&&!x.seen);
  const readForm=unread.length?'<form method="post" action="/management/contact">'+fields+hInput("kind","read")+unread.map(x=>hInput("record",x.id)).join("")+'<button>表示中の未読 '+unread.length+' 件を確認済みにする</button></form>':"";
- const outcomeRows=meetingOutcomesEnabled(env)?(await db.prepare("SELECT o.record_id,o.state,o.note FROM management_meeting_outcomes o JOIN management_contact_records r ON r.id=o.record_id JOIN management_active_assignments x ON x.member_id=r.member_id AND x.manager_id=r.manager_id AND x.slot=r.slot AND x.revision=r.assignment_revision WHERE r.member_id=? AND r.manager_id=? AND r.slot=? AND r.assignment_revision=? AND ? IN (x.member_id,x.manager_id)").bind(scope.member_id,scope.manager_id,scope.slot,scope.revision,session.id).all()).results:[];
- const outcomes=new Map(outcomeRows.map(x=>[x.record_id,x]));
- const outcomeHtml=x=>{if(!meetingOutcomesEnabled(env)||x.kind!=="meeting")return "";const o=outcomes.get(x.id);if(o)return '<p><strong>'+esc(managementMeetingLabels[o.state])+'</strong>：'+esc(o.note)+'</p>';const status=x.meeting_at<=jstMinute()?"結果未登録":"予定";return '<p>面談状態：'+status+'</p>'+(manager?'<form method="post" action="/management/meeting-outcome">'+fields+hInput("record",x.id)+textField("note","共有結果・中止理由",1000,"")+(x.meeting_at<=jstMinute()?'<button name="state" value="held">実施済みにする</button> ':"")+'<button name="state" value="cancelled">中止する</button></form>':"");};
+ if(!await db.prepare("SELECT 1 FROM management_active_assignments WHERE member_id=? AND manager_id=? AND slot=? AND revision=?").bind(scope.member_id,scope.manager_id,scope.slot,scope.revision).first())return json({error:"Not found"},404);
+ const outcomeHtml=x=>{if(!meetingOutcomesEnabled(env)||x.kind!=="meeting")return "";if(x.outcome_state)return '<p><strong>'+esc(managementMeetingLabels[x.outcome_state])+'</strong>：'+esc(x.outcome_note)+'</p>';const status=x.meeting_at<=jstMinute()?"結果未登録":"予定";return '<p>面談状態：'+status+'</p>'+(manager?'<form method="post" action="/management/meeting-outcome">'+fields+hInput("record",x.id)+textField("note","共有結果・中止理由",1000,"")+(x.meeting_at<=jstMinute()?'<button name="state" value="held">実施済みにする</button> ':"")+'<button name="state" value="cancelled">中止する</button></form>':"");};
  const followupLink=followupsEnabled(env)?'<p><a href="'+esc(followupUrl(scope.member_id,scope.manager_id,scope.slot))+'">定期面談・相談案件</a></p>':"";
  const thread=rows.map(x=>'<article class="chat-bubble '+(x.sender_id===session.id?"chat-own":"chat-incoming")+'"><strong>'+esc(labels[x.kind])+' / '+(x.sender_id===session.id?"自分":"相手")+'</strong>'+(x.meeting_at?'<p>'+esc(x.meeting_at.replace("T"," "))+' JST</p>':"")+'<pre>'+esc(x.body)+'</pre><small>'+esc(displayJst(x.created_at))+'</small>'+outcomeHtml(x)+'</article>').join("");
  const form=(kind,label,extra="")=>'<form method="post" action="/management/contact">'+fields+hInput("kind",kind)+extra+textField("body",label,4000)+'<button>登録</button></form>';
  return page("managementContact","",200,'<p><a href="'+(manager?"/manager":"/my-managers")+'">担当一覧へ戻る</a></p><h2>担当者との個別連絡</h2><p>現在の担当期間の共有記録です。新担当者には自動共有されません。機微な個人情報は記載しないでください。</p><div class="chat-thread">'+(thread||"<p>まだ記録がありません。</p>")+'</div><p>'+pagination+'</p>'+followupLink+readForm+form("message","メッセージ")+(manager?"":'<details id="member-handover" open><summary>引継ぎ事項を共有する</summary><p>過去の記録は自動転送されません。現在の担当者に伝えたい内容だけを記入してください。</p>'+form("message","引継ぎ事項（本人が共有を希望する内容）")+"</details>")+(manager?'<details><summary>面談予定を登録</summary>'+form("meeting","面談の目的",'<label>日時（日本時間）<input type="datetime-local" name="meeting_at" required></label>')+'</details><details><summary>共有面談記録を登録</summary>'+form("meeting_record","メンバーと共有する面談記録")+'</details>':""),session.role);
 }
-async function mutateManagementContact(env,session,form){
+async function mutateManagementContact(env,session,request,form){
  if(!managementEnabled(env)||!productionReady(env)||!session)return json({error:"Forbidden"},403);
  const db=env.DB,scope=await managementContactScope(db,session,form.get("member"),form.get("manager"),form.get("slot"));
  if(!scope)return json({error:"Not found"},404);
  if(String(scope.revision)!==form.get("revision"))return json({error:"Assignment changed"},409);
- const kind=form.get("kind");
+ const kind=form.get("kind"),auth=[session.id,await digest(cookie(request))];
  if(kind==="read"){
   const ids=[...new Set(form.getAll("record"))];
   if(!ids.length||ids.length>100||!ids.every(safeId))return json({error:"Invalid read receipt"},400);
   if(!await limit(db,"management-contact:"+session.id,30))return json({error:"Too many attempts"},429);
-  try{const statements=[];for(let i=0;i<ids.length;i+=50){const chunk=ids.slice(i,i+50);statements.push(db.prepare("INSERT INTO management_contact_reads(record_id,reader_id) SELECT r.id,? FROM management_contact_records r JOIN management_active_assignments x ON x.member_id=r.member_id AND x.manager_id=r.manager_id AND x.slot=r.slot AND x.revision=r.assignment_revision WHERE r.id IN ("+chunk.map(()=>"?").join(",")+") AND r.member_id=? AND r.manager_id=? AND r.slot=? AND r.assignment_revision=? AND r.sender_id<>? AND ? IN (x.member_id,x.manager_id) ON CONFLICT DO NOTHING").bind(session.id,...chunk,scope.member_id,scope.manager_id,scope.slot,scope.revision,session.id,session.id));}await db.batch(statements);}catch{return json({error:"Read receipt rejected"},409);}
+  try{const statements=[];for(let i=0;i<ids.length;i+=50){const chunk=ids.slice(i,i+50);statements.push(db.prepare("INSERT INTO management_contact_reads(record_id,reader_id) SELECT r.id,? FROM management_contact_records r JOIN management_active_assignments x ON x.member_id=r.member_id AND x.manager_id=r.manager_id AND x.slot=r.slot AND x.revision=r.assignment_revision WHERE r.id IN ("+chunk.map(()=>"?").join(",")+") AND r.member_id=? AND r.manager_id=? AND r.slot=? AND r.assignment_revision=? AND r.sender_id<>? AND ? IN (x.member_id,x.manager_id) AND "+projectSessionGuard+" ON CONFLICT DO NOTHING").bind(session.id,...chunk,scope.member_id,scope.manager_id,scope.slot,scope.revision,session.id,session.id,...auth));}await db.batch(statements);}catch{return json({error:"Read receipt rejected"},409);}
   return redirect(managementContactUrl(scope.member_id,scope.manager_id,scope.slot));
  }
  const body=getText(form,"body",4000,true),meetingAt=kind==="meeting"?form.get("meeting_at"):null;
@@ -3120,7 +3122,7 @@ async function mutateManagementContact(env,session,form){
  if(kind==="meeting"&&(typeof meetingAt!=="string"||!/^\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):[0-5]\d$/.test(meetingAt)||!dateValid(meetingAt.slice(0,10))))return json({error:"Invalid meeting date"},400);
  if(!await limit(db,"management-contact:"+session.id,30))return json({error:"Too many attempts"},429);
  try{
- const result=await db.prepare("INSERT INTO management_contact_records(id,member_id,manager_id,slot,assignment_revision,sender_id,kind,body,meeting_at) SELECT ?,?,?,?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM management_active_assignments x WHERE x.member_id=? AND x.manager_id=? AND x.slot=? AND x.revision=? AND ? IN (x.member_id,x.manager_id)) RETURNING 1 AS affected").bind(crypto.randomUUID(),scope.member_id,scope.manager_id,scope.slot,scope.revision,session.id,kind,body,meetingAt,scope.member_id,scope.manager_id,scope.slot,scope.revision,session.id).all();
+ const result=await db.prepare("INSERT INTO management_contact_records(id,member_id,manager_id,slot,assignment_revision,sender_id,kind,body,meeting_at) SELECT ?,?,?,?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM management_active_assignments x WHERE x.member_id=? AND x.manager_id=? AND x.slot=? AND x.revision=? AND ? IN (x.member_id,x.manager_id)) AND "+projectSessionGuard+" RETURNING 1 AS affected").bind(crypto.randomUUID(),scope.member_id,scope.manager_id,scope.slot,scope.revision,session.id,kind,body,meetingAt,scope.member_id,scope.manager_id,scope.slot,scope.revision,session.id,...auth).all();
  if(!oneAffected(result))return json({error:"Assignment changed"},409);
  }catch{return json({error:"Contact record rejected"},409);}
  return redirect(managementContactUrl(scope.member_id,scope.manager_id,scope.slot));
@@ -4095,7 +4097,7 @@ async function handleRequest(request,env){
  if(path==="/management/goals")return mutateManagementGoals(env,await readSession(db,cookie(request)),form);
  if(path==="/management/followups")return await saveManagementFollowup(env,await readSession(db,cookie(request)),request,form);
  if(path==="/management/meeting-outcome")return await saveManagementMeetingOutcome(env,await readSession(db,cookie(request)),request,form);
- if(path==="/management/contact")return mutateManagementContact(env,await readSession(db,cookie(request)),form);
+ if(path==="/management/contact")return mutateManagementContact(env,await readSession(db,cookie(request)),request,form);
  if(path==="/account/link")return activateAccountLink(env,await readSession(db,cookie(request)),request,form);
  if(path==="/account/switch")return switchAccountContext(env,await readSession(db,cookie(request)),request,form);
  if(path==="/admin/account-links/recovery")return await issueAccountRecovery(env,await readSession(db,cookie(request)),request,form);

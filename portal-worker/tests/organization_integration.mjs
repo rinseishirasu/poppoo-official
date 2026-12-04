@@ -363,3 +363,8 @@ r=await view(recoveryCenter,parent,{...reminderEnv,PORTAL_MAINTENANCE:"true",POR
 ok("recovery center cannot mutate",(await normal(recoveryCenter,{action:"recover"},parent,reminderEnv)).status===404);
 r=await view("/admin/diagnostics",parent,reminderEnv);let expandedDiagnostic=await r.text();ok("expanded diagnostics present",r.status===200&&expandedDiagnostic.includes("有効な管理者の権限情報未登録")&&expandedDiagnostic.includes("未確定の個人Discord送信"));
 r=await view(monitor,parent,reminderEnv);monitorHtml=await r.text();ok("account recovery status mapped",r.status===200&&monitorHtml.includes("PORTAL_ACCOUNT_LINK_RECOVERY_ENABLED</td><td>OFF</td><td>停止・未準備"));
+
+r=await view("/communication-center",memberToken,reminderEnv);let csrfHtml=await r.text();
+ok("GET filter forms exclude CSRF token",r.status===200&&[...csrfHtml.matchAll(/<form\b[^>]*method="get"[^>]*>([\s\S]*?)<\/form>/g)].length>0&&[...csrfHtml.matchAll(/<form\b[^>]*method="get"[^>]*>([\s\S]*?)<\/form>/g)].every(m=>!m[1].includes('name="csrf"')));
+ok("POST forms retain CSRF token",[...csrfHtml.matchAll(/<form\b[^>]*method="post"[^>]*>([\s\S]*?)<\/form>/g)].every(m=>m[1].includes('name="csrf"')));
+r=await view("/account/card",memberToken,cardEnv);ok("snapshot card retains own active qualification",r.status===200&&(await r.text()).includes("運営メンバー兼所属ライバー"));
