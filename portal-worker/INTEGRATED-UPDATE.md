@@ -1,0 +1,13 @@
+# POPPŌ SYSTEM integrated update
+Development baseline: MANAGEMENT UPDATE RC1 9fb41f704b5d7f6d36c0bdb9477c1a79f7a82bee; keep PR #5 unchanged. No live D1, Worker, main, or public site changes before separate production approval.
+
+## Organization / STAFF PORTAL
+- Departments and role catalog are independently managed; multiple assignments per account, including cross-department concurrent posts. No hard-coded real names or automatic appointment. No department tree initially; flat departments and role sort order.
+- Organization staff designation is explicit, separate from public profile role text and legacy admin rights. Every active organization staff member must already be explicitly appointed as manager; bind organization designation to the current management_staff revision. A revoked/suspended manager loses staff access immediately; reappointment requires renewed staff designation. Staff-only accounts are not automatically created, and legacy admin roles are not granted by this feature.
+- System administrators manage departments, positions, staff designations and appointments, with password reauthentication, CSRF, optimistic revisions and audit. Department/position leadership is organizational metadata, not permission escalation. Explicit future scoped permissions for tasks/communication.
+- Department and position disabling is blocked while active dependent assignments exist; staff revocation invalidates appointments. No deletion of audit records. Names and labels are escaped at rendering. Existing public profile settings remain authoritative until separate approved publication integration.
+- First implement schema, live views, isolated tests, then admin UI; staff portal and scoped access, dashboard, calendar, operational workflows and analytics follow.
+- Candidate release must reconcile latest main, run regressions and real D1 rehearsal, verify backup/restore and acceptance, and retain original production flags. Do not merge management PR #5 separately.
+
+## Integrated phases
+1 Organization; 2 STAFF PORTAL; 3 dashboards; 4 calendar; 5 operations and partnerships; 6 communications; 7 profile and analytics; 8 hardening and tests; 9 integrated candidate; 10 separately approved deployment.
