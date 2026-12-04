@@ -118,10 +118,16 @@ r=await normal(manage,{action:"assign",id:a,slot:"primary",manager:b,revision:"3
 r=await normal(manage,{action:"assign",id:a,slot:"primary",manager:b,revision:"4",current:pwd},opsToken);ok("supervisor can reassign",r.status===303);
 r=await normal(manage,{action:"supervisor",id:ops,revision:"1",enabled:"0",current:pwd},parent);ok("system revokes supervisor",r.status===303);
 r=await view(manage,opsToken);ok("supervisor access revoked",r.status===403);
+r=await normal(share,{...shareForm,assignment_revision:"5"},memberToken);ok("new scope explicit sharing",r.status===303);
+sql.prepare("UPDATE member_support_goals SET state='archived',revision=revision+1 WHERE id=?").run(goalId);
+sql.prepare("UPDATE member_support_goals SET state='active',revision=revision+1 WHERE id=?").run(goalId);
+r=await view(detail,managerToken);ok("archived and reopened goal requires fresh consent",r.status===200&&!(await r.text()).includes("PRIVATE_GOAL"));
 // 101 records force pagination; old unread records remain reachable.
 const insertRecord=sql.prepare("INSERT INTO management_contact_records(id,member_id,manager_id,slot,assignment_revision,sender_id,kind,body,created_at) VALUES(?,?,?,'primary',5,?,'message',?,?)");
 for(let i=0;i<101;i++)insertRecord.run(uid(1000+i),a,b,a,"PAGE_RECORD_"+i,new Date(Date.UTC(2026,0,1,0,i)).toISOString().replace("T"," ").slice(0,19));
 r=await view(contact+query,managerToken);html=await r.text();ok("contact has older page",r.status===200&&html.includes("古い記録へ")&&!html.includes("PAGE_RECORD_0<"));
 r=await view(contact+query+"&offset=100",managerToken);html=await r.text();ok("older contact reachable",r.status===200&&html.includes("PAGE_RECORD_0")&&html.includes("新しい記録へ"));
 r=await view(contact+query+"&offset=100",outsiderToken);ok("pagination cannot bypass scope",r.status===404);
+const readIds=Array.from({length:100},(_,i)=>uid(1001+i));const readBody=new URLSearchParams({...scope,revision:"5",kind:"read",csrf});for(const id of readIds)readBody.append("record",id);
+r=await req(contact,{method:"POST",headers:{Origin:base,"Sec-Fetch-Site":"same-origin",Cookie:"__Host-poppoo_session="+managerToken+"; __Host-poppoo_csrf="+csrf},body:readBody});ok("100 receipts in bounded batches",r.status===303&&sql.prepare("SELECT count(*) AS n FROM management_contact_reads WHERE reader_id=?").get(b).n===101);
 console.log("MANAGEMENT AND SUPERVISOR INTEGRATION PASS "+count);
