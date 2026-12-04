@@ -100,3 +100,22 @@ r=await view("/manager",managerToken,{...env,PORTAL_MANAGEMENT_ENABLED:"false"})
 ok("no public changes",head===initialHead);
 ok("foreign key check",sql.prepare("PRAGMA foreign_key_check").all().length===0);
 console.log("MANAGEMENT INTEGRATION PASS "+count);
+
+const ops=uid(9),opsToken="9".repeat(64),pwd="Fixture-management-password-2026";
+const mod=await import("data:text/javascript;base64,"+Buffer.from(src).toString("base64"));
+const passwordHash=await mod.hashPassword(pwd,env);
+sql.prepare("UPDATE accounts SET password_hash=? WHERE id=?").run(passwordHash,admin);
+sql.prepare("INSERT INTO accounts(id,email,role,status,password_hash) VALUES(?,?,'admin','active',?)").run(ops,"ops@example.invalid",passwordHash);
+sql.prepare("INSERT INTO administrator_authority(account_id,level,display_name) VALUES(?,'operations','Fixture supervisor')").run(ops);
+sql.prepare("INSERT INTO sessions(token_hash,account_id,expires_at) VALUES(?,?,?)").run(hash(opsToken),ops,expiry);
+const manage="/admin/management";
+r=await view(manage,opsToken);ok("unappointed ops denied",r.status===403);
+r=await normal(manage,{action:"supervisor",id:ops,revision:"0",enabled:"1",current:pwd},parent);ok("system delegates supervisor",r.status===303);
+r=await view(manage,opsToken);html=await r.text();ok("supervisor assignment UI no appointment forms",r.status===200&&html.includes("統括責任者：担当割当のみ操作可能")&&!html.includes("統括責任者に任命"));
+r=await normal(manage,{action:"staff",id:c,revision:"0",enabled:"1",current:pwd},opsToken);ok("supervisor cannot appoint staff",r.status===403);
+r=await normal(manage,{action:"assign",id:a,slot:"primary",manager:"",revision:"3",current:pwd},opsToken);ok("supervisor can unassign",r.status===303);
+r=await normal(manage,{action:"assign",id:a,slot:"primary",manager:b,revision:"3",current:pwd},opsToken);ok("stale admin assignment rejected",r.status===409);
+r=await normal(manage,{action:"assign",id:a,slot:"primary",manager:b,revision:"4",current:pwd},opsToken);ok("supervisor can reassign",r.status===303);
+r=await normal(manage,{action:"supervisor",id:ops,revision:"1",enabled:"0",current:pwd},parent);ok("system revokes supervisor",r.status===303);
+r=await view(manage,opsToken);ok("supervisor access revoked",r.status===403);
+console.log("MANAGEMENT AND SUPERVISOR INTEGRATION PASS "+count);
