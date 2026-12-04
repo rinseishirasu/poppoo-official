@@ -48,7 +48,7 @@ with TemporaryDirectory() as tmp, closing(sqlite3.connect(":memory:")) as db:
     with closing(sqlite3.connect(Path(tmp) / "recovery.sqlite")) as backup:
         db.backup(backup)
         assert signature(backup) == before
-        apply(db, 34, 50)
+        apply(db, 34, 51)
         assert legacy_rows() == rows
         check_integrity(db)
         after = signature(db)
@@ -57,7 +57,7 @@ with TemporaryDirectory() as tmp, closing(sqlite3.connect(":memory:")) as db:
         backup.backup(db)
         assert signature(db) == before
         check_integrity(db)
-        apply(db, 34, 50)
+        apply(db, 34, 51)
         assert signature(db) == after
         check_integrity(db)
-print("PASS SQLite 0033 → 0050, legacy tables preserved, full restore and repeat upgrade")
+print("PASS SQLite 0033 → 0051, legacy tables preserved, full restore and repeat upgrade")

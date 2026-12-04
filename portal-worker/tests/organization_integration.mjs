@@ -329,3 +329,20 @@ ok("admin withdraws notice",(await normal(noticeAdmin,{action:"withdraw",id:depa
 r=await view(noticeStaff,memberToken,noticeEnv);ok("withdrawn notice hidden",r.status===200&&!(await r.text()).includes("DEPT_NOTICE_FIXTURE"));
 ok("staff notice flag off",(await view(noticeStaff,memberToken,resourceEnv)).status===403);
 ok("staff notices foreign keys",sql.prepare("PRAGMA foreign_key_check").all().length===0);
+
+const reminderEnv={...noticeEnv,PORTAL_EXTENDED_REMINDERS_ENABLED:"true"};
+r=await req("/health",{},reminderEnv);ok("missing extended reminder columns",r.status===503&&!(await r.json()).extendedReminderSchemaReady);
+sql.exec(read("migrations/0051_member_reminder_preferences.sql"));
+r=await req("/health",{},reminderEnv);ok("extended reminder schema ready",r.status===200&&(await r.json()).extendedRemindersEnabled);
+const currentNotice={...noticeFixture,id:uid(852),scope:"position:"+desk,title:"RC2_STAFF_NOTICE_PRIVATE"};
+ok("create current staff notice",(await normal(noticeAdmin,currentNotice,parent,reminderEnv)).status===303);
+r=await view("/communication-center?kind=staff_notice",memberToken,reminderEnv);ok("scoped staff notice in communication center",r.status===200&&(await r.text()).includes(currentNotice.title));
+r=await view("/communication-center?kind=staff_notice",memberB,reminderEnv);ok("revoked role excluded from notification center",r.status===200&&!(await r.text()).includes(currentNotice.title));
+const testHook="https://discord.com/api/webhooks/123456789012345678/"+"x".repeat(40),discordSettings={revision:"0",webhook:testHook,confirm:"1",enabled:"1"};
+ok("extended preferences opt in",(await normal("/account/discord/save",{...discordSettings,staff_notice:"1"},memberToken,reminderEnv)).status===303);
+ok("extended preferences persist",sql.prepare("SELECT staff_notice,manager_meeting,staff_deadline FROM member_discord_preferences WHERE account_id=?").get(a).staff_notice===1);
+const rc2sent=[],rc2fetch=globalThis.fetch;globalThis.fetch=async (input,options={})=>{if(String(input).startsWith(testHook)){rc2sent.push(JSON.parse(options.body));return makeJson({id:"fixture"});}return rc2fetch(input,options);};
+const rc2tick=async()=>{const pending=[];await worker.scheduled({},reminderEnv,{waitUntil:p=>pending.push(p)});await Promise.all(pending);};
+await rc2tick();ok("generic staff notice delivered",rc2sent.length===1&&rc2sent[0].content.includes("運営連絡")&&!JSON.stringify(rc2sent).includes(currentNotice.title));
+await rc2tick();ok("staff notice duplicate prevented",rc2sent.length===1);
+globalThis.fetch=rc2fetch;
