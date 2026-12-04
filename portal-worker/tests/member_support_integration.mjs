@@ -215,3 +215,15 @@ r=await view("/account/card",memberToken,reviewEnv);ok("member card displays own
 ok("admin alone has no staff qualification",(await view("/account/card",parent,reviewEnv)).status===403);
 ok("card flag off",(await view("/account/card",memberToken,env)).status===403);
 ok("reflection flag off",(await view(reviewPath,memberToken,env)).status===403);
+
+r=await normal("/admin/notice-target-save",{title:"RC2_URGENT_FIXTURE",body:"重要連絡本文",recipient:a,priority:"urgent",published:"1"},parent);ok("RC2 urgent notice created",r.status===303);
+const urgent=sql.prepare("SELECT id,revision FROM targeted_notices WHERE title='RC2_URGENT_FIXTURE'").get();
+r=await view("/communication-center?view=unread&kind=target",memberToken,reviewEnv);let filteredHtml=await r.text();ok("RC2 filtered target notification",r.status===200&&filteredHtml.includes("RC2_URGENT_FIXTURE")&&!filteredHtml.includes("MS7_SECRET_GOAL"));
+r=await view("/communication-center?view=unread&kind=target",memberB,reviewEnv);ok("RC2 target filter protects recipient",r.status===200&&!(await r.text()).includes("RC2_URGENT_FIXTURE"));
+r=await normal("/communication-center/read",{key:"target:"+urgent.id+":"+urgent.revision},memberToken,reviewEnv);ok("RC2 mark notification seen",r.status===303);
+r=await view("/communication-center?view=seen&kind=target",memberToken,reviewEnv);ok("RC2 seen filter",r.status===200&&(await r.text()).includes("RC2_URGENT_FIXTURE"));
+ok("RC2 notification confirmation is not notice read",!sql.prepare("SELECT 1 FROM targeted_notice_reads WHERE notice_id=?").get(urgent.id));
+r=await view("/",memberToken,reviewEnv);ok("RC2 dashboard priority and service groups",r.status===200&&(await r.text()).includes("確認が必要な項目"));
+ok("RC2 invalid filter",(await view("/communication-center?view=unknown",memberToken,reviewEnv)).status===400);
+ok("RC2 duplicate filter",(await view("/communication-center?view=all&view=seen",memberToken,reviewEnv)).status===400);
+r=await normal("/notices/target-read",{id:urgent.id},memberToken,reviewEnv);ok("RC2 notice body read separately",r.status===303&&!!sql.prepare("SELECT 1 FROM targeted_notice_reads WHERE notice_id=?").get(urgent.id));

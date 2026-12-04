@@ -303,3 +303,5 @@ ok("resource foreign keys",sql.prepare("PRAGMA foreign_key_check").all().length=
 const cardEnv={...resourceEnv,PORTAL_MEMBER_CARDS_ENABLED:"true"};
 r=await view("/account/card",memberB,cardEnv);ok("qualified member dual card",r.status===200&&(await r.text()).includes("運営メンバー兼所属ライバー"));
 r=await view("/account/card",memberToken,cardEnv);ok("own current card",r.status===200&&(await r.text()).includes("member-a"));
+
+r=await view("/staff",memberToken,resourceEnv);ok("RC2 authorized staff sees deadline summary",r.status===200&&(await r.text()).includes("期限が近い部署業務"));

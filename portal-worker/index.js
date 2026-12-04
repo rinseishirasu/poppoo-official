@@ -146,17 +146,19 @@ async function memberDashboard(env,session){
   managerSummary='<section class="portal-tile"><h2>担当マネージャー</h2>'+(contacts||'<p>担当者の設定をお待ちください。</p>')+'<a href="/my-managers">担当者・連絡履歴を確認</a></section>';
   if(await db.prepare("SELECT account_id FROM management_active_staff WHERE account_id=?").bind(session.id).first())managerCenter='<article><h2>MANAGER CENTER</h2><a href="/manager">担当メンバーを確認</a></article>';
  }
- const html='<div class="portal-hero"><small>MEMBER DASHBOARD</small><h2>おかえりなさい'+(member?'、'+esc(member.name)+'さん':'')+'</h2><p>あなたの配信活動を、ひとつの場所から。</p></div><p class="portal-notice">公開機能の利用は運営の案内に従ってください。</p><div class="portal-metrics">'+metrics+'</div><div class="portal-grid"><section class="portal-tile"><h2>マイプロフィール</h2>'+profile+'</section><section class="portal-tile"><h2>プロフィール申請状況</h2><p>審査待ち：'+esc(count("pending"))+'</p><p>差し戻し：'+esc(count("returned"))+'</p><p>下書き：'+esc(count("draft"))+'</p><small>承認されるまで公式サイトに反映されません。</small></section></div>'+managerSummary+'<section class="portal-section"><h2>メンバーメニュー</h2><div class="portal-grid">'+cards+'</div></section><p><a href="'+base+'" target="_blank" rel="noopener noreferrer">ぽっぽー公式サイト</a></p>';
+ const prioritySummary=await memberPrioritySummary(env,session);
+ const html='<div class="portal-hero"><small>MEMBER DASHBOARD</small><h2>おかえりなさい'+(member?'、'+esc(member.name)+'さん':'')+'</h2><p>あなたの配信活動を、ひとつの場所から。</p></div><p class="portal-notice">公開機能の利用は運営の案内に従ってください。</p><div class="portal-metrics">'+metrics+'</div>'+prioritySummary+'<div class="portal-grid"><section class="portal-tile"><h2>マイプロフィール</h2>'+profile+'</section><section class="portal-tile"><h2>プロフィール申請状況</h2><p>審査待ち：'+esc(count("pending"))+'</p><p>差し戻し：'+esc(count("returned"))+'</p><p>下書き：'+esc(count("draft"))+'</p><small>承認されるまで公式サイトに反映されません。</small></section></div>'+managerSummary+'<section class="portal-section"><h2>メンバーメニュー</h2><div class="portal-grid">'+cards+'</div></section><p><a href="'+base+'" target="_blank" rel="noopener noreferrer">ぽっぽー公式サイト</a></p>';
  let surveyLink="";
  if(surveyEnabled(env)){
   const pending=await db.prepare("SELECT COUNT(*) AS total FROM communication_surveys s WHERE s.state='open' AND (s.deadline IS NULL OR s.deadline>unixepoch()) AND (s.recipient_id IS NULL OR s.recipient_id=?) AND NOT EXISTS(SELECT 1 FROM communication_survey_answers r WHERE r.survey_id=s.id AND r.account_id=?)").bind(session.id,session.id).first();
   surveyLink='<article><h2>アンケート</h2><p>未回答：'+esc(pending?.total??0)+'件</p><a href="/surveys">アンケートを開く</a></article>';
  }
  let centerLink="";
- if(communicationCenterEnabled(env)){const events=await communicationEvents(env,session.id);centerLink='<article><h2>通知センター</h2><p>未確認：'+events.filter(e=>!e.seen).length+'件</p><a href="/communication-center">通知を確認</a></article>';}
+ if(communicationCenterEnabled(env)){const events=await communicationEvents(env,session.id);centerLink='<article><h2>通知センター</h2><p>未確認：'+events.filter(e=>!e.seen).length+'件</p><a href="/communication-center?view=unread">未確認通知を確認</a>　<a href="/communication-center">すべての通知</a></article>';}
  const integrationLink=accountLinkAuthEnabled(env)&&productionReady(env)?'<article><h2>POPPŌ ACCOUNT</h2><a href="/account/integration">アカウント統合・ポータル切替</a></article>':"";
  const staffLink=staffPortalEnabled(env)&&productionReady(env)&&await staffIdentity(db,session)?'<article><h2>STAFF PORTAL</h2><a href="/staff">運営メンバー専用ポータルを開く</a></article>':"";
- return page("home","",200,html+(memberCardsEnabled(env)?'<article><h2>デジタルメンバー証</h2><a href="/account/card">自分のIDカードを確認</a></article>':"")+(officialProjectsEnabled(env)?'<article><h2>公式企画</h2><a href="/projects">公式企画の募集・参加申請</a></article>':"")+calendarLink(env,"member")+surveyLink+centerLink+integrationLink+staffLink+managerCenter+(memberSupportEnabled(env)?'<article><h2>活動支援</h2><a href="/member-support">活動支援ダッシュボードを開く</a><p><a href="/activity/summary">月別の活動集計を見る</a></p></article>':"")+(collabBoardEnabled(env)?'<article><h2>コラボ募集</h2><a href="/collab-board?view=open">募集中の企画</a>　<a href="/collab-board?view=mine">自分の募集</a>　<a href="/collab-board?view=joined">参加申請した募集</a></article>':""));
+ const services=(memberCardsEnabled(env)?'<article><h2>デジタルメンバー証</h2><a href="/account/card">自分のIDカードを確認</a></article>':"")+(officialProjectsEnabled(env)?'<article><h2>公式企画</h2><a href="/projects">公式企画の募集・参加申請</a></article>':"")+calendarLink(env,"member")+surveyLink+centerLink+integrationLink+staffLink+managerCenter+(memberSupportEnabled(env)?'<article><h2>活動支援</h2><a href="/member-support">活動支援ダッシュボードを開く</a><p><a href="/activity/summary">月別の活動集計を見る</a></p></article>':"")+(collabBoardEnabled(env)?'<article><h2>コラボ募集</h2><a href="/collab-board?view=open">募集中の企画</a>　<a href="/collab-board?view=mine">自分の募集</a>　<a href="/collab-board?view=joined">参加申請した募集</a></article>':"");
+ return page("home","",200,html+'<section class="portal-section"><h2>活動・連絡・サポート</h2><div class="portal-grid">'+services+'</div></section>');
 }
 // Only these text fields may be requested by members. Identity, roles, publication and images are administrator-controlled.
 const LEGACY_PROFILE_FIELDS=[["catchphrase","キャッチフレーズ",100],["bio","自己紹介",800],["hobbies","趣味",200],["skills","特技",200],["fanName","ファンネーム",60],["oshiMark","推しマーク",60],["streamTag","配信タグ",100],["fanArtTag","ファンアートタグ",100],["message","メッセージ",400],["greeting","挨拶",200],["likes","好きなもの",200],["dislikes","苦手なもの",200],["favoriteFood","好きな食べ物",200],["favoriteWorks","好きな作品",300],["activityGoal","活動目標",400],["regularSchedule","定期配信時間",150],["illustrator","イラストレーター",100],["modeler","モデラー",100],["height","身長",40],["bloodType","血液型",40],["affiliationAgency","所属事務所",150]];
@@ -507,10 +509,30 @@ async function communicationEvents(env,id){
  const seen=new Set((await db.prepare("SELECT event_key FROM member_communication_seen WHERE account_id=?").bind(id).all()).results.map(r=>r.event_key));
  return events.map(e=>({...e,seen:e.seen||seen.has(e.key)})).sort((a,b)=>String(b.created).localeCompare(String(a.created))||a.key.localeCompare(b.key));
 }
-async function communicationCenterPage(env,session){
+async function importantNoticeCounts(db,id){
+ const global=await overviewCount(db,"SELECT COUNT(*) AS n FROM portal_notices n JOIN notice_metadata m ON m.notice_id=n.id WHERE "+noticeVisibility+" AND m.priority IN ('important','urgent') AND NOT EXISTS(SELECT 1 FROM notice_reads r WHERE r.notice_id=n.id AND r.account_id=?)",[id]);
+ const target=await overviewCount(db,"SELECT COUNT(*) AS n FROM targeted_notices n WHERE n.recipient_id=? AND "+targetedVisibility+" AND n.priority IN ('important','urgent') AND NOT EXISTS(SELECT 1 FROM targeted_notice_reads r WHERE r.notice_id=n.id)",[id]);
+ return global===null||target===null?null:global+target;
+}
+async function memberPrioritySummary(env,session){
+ const db=env.DB,tiles=[];
+ if(communicationEnabled(env))tiles.push(["重要・緊急の未読連絡",await importantNoticeCounts(db,session.id),"/notices"]);
+ tiles.push(["差し戻された申請",await overviewCount(db,"SELECT COUNT(*) AS n FROM member_applications WHERE account_id=? AND status='returned'",[session.id]),"/applications?status=returned"]);
+ if(memberSupportEnabled(env))tiles.push(["3日以内に期限を迎える未達成目標",await overviewCount(db,"SELECT COUNT(*) AS n FROM member_support_goals WHERE account_id=? AND state='active' AND current_value<target_value AND deadline BETWEEN ? AND date(?,'+3 days')",[session.id,jstDate(),jstDate()]),"/member-support/goals"]);
+ if(officialProjectsEnabled(env))tiles.push(["参加審査待ちの公式企画",await overviewCount(db,"SELECT COUNT(*) AS n FROM official_project_entries e JOIN official_projects p ON p.id=e.project_id WHERE e.account_id=? AND e.state='pending' AND p.state<>'cancelled'",[session.id]),"/projects"]);
+ return '<section class="portal-section"><h2>確認が必要な項目</h2><div class="portal-metrics">'+tiles.map(([label,n,path])=>'<a class="portal-metric" href="'+path+'"><small>'+esc(label)+'</small><strong>'+esc(n===null?"取得不可":n+"件")+'</strong></a>').join("")+'</div></section>';
+}
+async function communicationCenterPage(env,session,params=new URLSearchParams()){
+ const mode=params.get("view")??"all",kind=params.get("kind")??"all",raw=params.get("offset")??"0";
+ if(!["all","unread","seen"].includes(mode)||!(kind==="all"||Object.hasOwn(centerLabels,kind))||!/^\d{1,6}$/.test(raw)||Number(raw)>100000||["view","kind","offset"].some(k=>params.getAll(k).length>1))return json({error:"Invalid filter"},400);
+ const offset=Number(raw);
  const events=await communicationEvents(env,session.id);
- const items=events.map(e=>'<article><strong>'+esc(centerLabels[e.kind])+'</strong> <span class="portal-tag">'+(e.seen?"確認済み":"未確認")+'</span><p>'+esc(e.title)+'</p><p><a href="'+e.path+'">内容を確認</a></p>'+(!e.seen?'<form method="post" action="/communication-center/read">'+hInput("key",e.key)+'<button>確認済みにする</button></form>':"")+'</article>').join("");
- return page("notices","",200,memberBack+'<h2>通知センター</h2><p>未確認：'+events.filter(e=>!e.seen).length+'件</p><p><a href="/account/discord">個人Discord通知設定（有効時）</a></p>'+ (items||"<p>通知はありません。</p>"));
+ const filtered=events.filter(e=>(kind==="all"||e.kind===kind)&&(mode==="all"||(mode==="seen"?e.seen:!e.seen)));
+ const items=filtered.slice(offset,offset+40).map(e=>'<article><strong>'+esc(centerLabels[e.kind])+'</strong> <span class="portal-tag">'+(e.seen?"確認済み":"未確認")+'</span><p>'+esc(e.title)+'</p><p><a href="'+e.path+'">内容を確認</a></p>'+(!e.seen?'<form method="post" action="/communication-center/read">'+hInput("key",e.key)+'<button>確認済みにする</button></form>':"")+'</article>').join("");
+ const critical=await importantNoticeCounts(env.DB,session.id),base="/communication-center?view="+mode+"&kind="+kind;
+ const select=(name,labels,value)=>'<select name="'+name+'">'+Object.entries(labels).map(([k,v])=>'<option value="'+esc(k)+'"'+(value===k?" selected":"")+'>'+esc(v)+'</option>').join("")+'</select>';
+ const pager=(offset?'<a href="'+esc(base+"&offset="+Math.max(0,offset-40))+'">前の40件</a> ':"")+(filtered.length>offset+40?'<a href="'+esc(base+"&offset="+(offset+40))+'">次の40件</a>':"");
+ return page("notices","",200,memberBack+'<div class="portal-hero"><small>COMMUNICATION CENTER</small><h2>通知センター</h2><p>最新の対象通知から集計しています。</p></div><div class="portal-metrics"><a class="portal-metric" href="/communication-center?view=unread"><small>未確認通知</small><strong>'+events.filter(e=>!e.seen).length+'件</strong></a><a class="portal-metric" href="/notices"><small>重要・緊急の未読連絡</small><strong>'+esc(critical===null?"取得不可":critical+"件")+'</strong></a></div><p>通知の確認済み操作と、お知らせ本文の既読操作は別です。重要連絡は本文を開いて既読にしてください。</p><form method="get" action="/communication-center"><label>表示状態'+select("view",{unread:"未確認",seen:"確認済み",all:"すべて"},mode)+'</label><label>通知の種類'+select("kind",{all:"すべて",...centerLabels},kind)+'</label><button>絞り込む</button></form><p><a href="/account/discord">個人Discord通知設定（有効時）</a></p>'+ (items||"<p>該当する通知はありません。</p>")+'<p>'+pager+'</p>');
 }
 async function markCommunicationSeen(env,session,form){
  const key=form.get("key");
@@ -3510,11 +3532,13 @@ async function staffPortalPage(env,session,chart=false){
  const workLink=workEnabled(env)&&await db.prepare("SELECT 1 FROM department_work_access WHERE account_id=? LIMIT 1").bind(session.id).first()
   ?'<p><a href="/staff/work">部署の業務・営業管理</a>　<a href="/staff/updates">部署からの引継ぎ連絡</a></p>':"";
  const progressHtml=await staffProgressHtml(env,session);
+ const upcomingWork=workEnabled(env)?await overviewCount(db,"SELECT COUNT(*) AS n FROM department_work_items w WHERE w.state NOT IN ('done','cancelled','closed','declined') AND w.due_date BETWEEN ? AND date(?,'+3 days') AND EXISTS(SELECT 1 FROM department_work_access x WHERE x.department_id=w.department_id AND x.kind=w.kind AND x.account_id=?)",[jstDate(),jstDate(),session.id]):null;
+ const deadlineHtml=workEnabled(env)&&await db.prepare("SELECT 1 FROM department_work_access WHERE account_id=? LIMIT 1").bind(session.id).first()?'<p><a href="/staff/work">期限が近い部署業務（本日から3日後まで）：'+esc(upcomingWork===null?"取得不可":upcomingWork+"件")+'</a></p>':"";
  const resourceLink=resourcesEnabled(env)&&await db.prepare("SELECT 1 FROM staff_resource_access WHERE account_id=? LIMIT 1").bind(session.id).first()?'<p><a href="/staff/resources">運営マニュアル・資料共有</a></p>':"";
  const requestLink=requestsEnabled(env)&&await db.prepare("SELECT 1 FROM staff_request_access WHERE account_id=? LIMIT 1").bind(session.id).first()?'<p><a href="/staff/requests">部署間業務依頼・承認</a></p>':"";
  const meetingLink=meetingsEnabled(env)&&await db.prepare("SELECT 1 FROM staff_meeting_access WHERE account_id=? LIMIT 1").bind(session.id).first()?'<p><a href="/staff/meetings">運営会議・議事録</a></p>':"";
  const assigned=roles.map(x=>'<article><strong>'+esc(x.department_name)+'</strong><p>'+esc(x.title)+'</p></article>').join("");
- return page("staffHome","",200,'<div class="portal-hero"><small>STAFF PORTAL</small><h2>'+esc(identity.name)+' / 運営ダッシュボード</h2><p>担当業務とメンバー支援を確認する運営専用ポータルです。</p></div><div class="portal-metrics"><a class="portal-metric" href="/manager"><small>担当メンバー</small><strong>'+esc(stats.total)+'名</strong></a><a class="portal-metric" href="/manager"><small>主担当</small><strong>'+esc(stats.primary_count)+'名</strong></a><a class="portal-metric" href="/manager#manager-contacts"><small>未読担当連絡</small><strong>'+esc(unread.n)+'件</strong></a></div><h2>所属部署・役職</h2>'+(assigned||"<p>役職未設定</p>")+calendarLink(env,"staff")+workLink+meetingLink+requestLink+resourceLink+progressHtml+(memberCardsEnabled(env)?'<p><a href="/account/card">デジタル運営IDカード</a></p>':"")+'<div class="portal-grid"><a class="portal-tile overview-shortcut" href="/staff/organization"><strong>組織図</strong><p>有効な部署・役職・任命を確認</p></a><a class="portal-tile overview-shortcut" href="/manager"><strong>MANAGER CENTER</strong><p>担当者への連絡・面談・活動支援</p></a><a class="portal-tile overview-shortcut" href="/account"><strong>アカウント設定</strong><p>本人の設定</p></a></div><p><a href="'+(session.role==="admin"?"/admin":"/")+'">元のポータルへ戻る</a></p>',session.role);
+ return page("staffHome","",200,'<div class="portal-hero"><small>STAFF PORTAL</small><h2>'+esc(identity.name)+' / 運営ダッシュボード</h2><p>担当業務とメンバー支援を確認する運営専用ポータルです。</p></div><div class="portal-metrics"><a class="portal-metric" href="/manager"><small>担当メンバー</small><strong>'+esc(stats.total)+'名</strong></a><a class="portal-metric" href="/manager"><small>主担当</small><strong>'+esc(stats.primary_count)+'名</strong></a><a class="portal-metric" href="/manager#manager-contacts"><small>未読担当連絡</small><strong>'+esc(unread.n)+'件</strong></a></div><h2>所属部署・役職</h2>'+(assigned||"<p>役職未設定</p>")+calendarLink(env,"staff")+workLink+meetingLink+requestLink+resourceLink+progressHtml+deadlineHtml+(memberCardsEnabled(env)?'<p><a href="/account/card">デジタル運営IDカード</a></p>':"")+'<div class="portal-grid"><a class="portal-tile overview-shortcut" href="/staff/organization"><strong>組織図</strong><p>有効な部署・役職・任命を確認</p></a><a class="portal-tile overview-shortcut" href="/manager"><strong>MANAGER CENTER</strong><p>担当者への連絡・面談・活動支援</p></a><a class="portal-tile overview-shortcut" href="/account"><strong>アカウント設定</strong><p>本人の設定</p></a></div><p><a href="'+(session.role==="admin"?"/admin":"/")+'">元のポータルへ戻る</a></p>',session.role);
 }
 
 async function organizationAdminPage(env,session,params=new URLSearchParams()){
@@ -3817,7 +3841,7 @@ async function handleRequest(request,env){
  if(request.method==="GET"&&path==="/communication-center"){
  const session=await readSession(db,cookie(request));
  if(!communicationCenterEnabled(env)||session?.role!=="member"||!memberModeEnabled(env))return json({error:"Forbidden"},403);
- return await communicationCenterPage(env,session);
+ return await communicationCenterPage(env,session,url.searchParams);
  }
  if(request.method==="GET"&&path==="/account/discord"){
  const session=await readSession(db,cookie(request));
