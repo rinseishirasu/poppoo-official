@@ -137,7 +137,7 @@ async function memberDashboard(env,session){
  const count=state=>requests===null?"取得できません":String(requests.find(x=>x.status===state)?.total||0)+"件";
  const tags=value=>(Array.isArray(value)?value:typeof value==="string"?[value]:[]).filter(v=>typeof v==="string"&&v.trim()).map(v=>'<span class="portal-tag">'+esc(v)+'</span>').join("");
  const profile=member?'<div>'+tags(member.cohort)+tags(member.roles)+'</div><p>'+esc(member.catchphrase||"")+'</p><a class="portal-link" href="'+base+'talent.html?id='+encodeURIComponent(member.id)+'" target="_blank" rel="noopener noreferrer">公式プロフィールを見る</a>':"<p>"+(registryError?"公開プロフィールを取得できません。":"公開プロフィールが見つかりません。")+"</p>";
- const cards=[["プロフィール・アバター","プロフィール変更申請・非公開画像提出"],["配信スケジュール","本人の配信予定の登録・更新"],["活動記録・記念日","活動実績や記念日の管理"],["運営からのお知らせ","メンバー向けの連絡事項"],["各種申請","活動休止・その他の申請"],["アカウント設定","パスワード変更・アカウント設定"]] .map(([title,description],i)=>'<section class="portal-tile"><span class="portal-card-code">'+["PROFILE / AVATAR","SCHEDULE","ACTIVITY","NOTICES","REQUESTS","ACCOUNT"][i]+'</span><h3>'+esc(title)+'</h3><p>'+esc(description)+'</p>'+(i===0?'<a class="portal-link" href="/profile">プロフィールを編集・申請</a><br><a class="portal-link" href="/avatars">アバター・アイコン画像管理</a>':i===1?'<a class="portal-link" href="/schedule">配信予定を管理</a>':i===2?'<a class="portal-link" href="/activity">活動記録・記念日を管理</a>':i===3?'<a class="portal-link" href="/notices">お知らせを確認</a>':i===4?'<a class="portal-link" href="/applications">申請・履歴を確認</a>':'<a class="portal-link" href="/account">パスワードを変更</a>')+'</section>').join("");
+ const cards=[["プロフィール・アバター","プロフィール変更申請・非公開画像提出"],["配信スケジュール","本人の配信予定の登録・更新"],["活動記録・記念日","活動実績や記念日の管理"],["運営からのお知らせ","メンバー向けの連絡事項"],["各種申請","活動休止・その他の申請"],["アカウント設定","パスワード変更・アカウント設定"]] .map(([title,description],i)=>'<section class="portal-tile"><span class="portal-card-code">'+["PROFILE / AVATAR","SCHEDULE","ACTIVITY","NOTICES","REQUESTS","ACCOUNT"][i]+'</span><h3>'+esc(title)+'</h3><p>'+esc(description)+'</p>'+(i===0?'<a class="portal-link" href="/profile">プロフィールを編集・申請</a><br><a class="portal-link" href="/avatars">アバター・アイコン画像管理</a>':i===1?'<a class="portal-link" href="/schedule">配信予定を管理</a>':i===2?'<a class="portal-link" href="/activity">活動記録・記念日を管理</a>':i===3?'<a class="portal-link" href="/notices">お知らせを確認</a>':i===4?'<a class="portal-link" href="/applications">申請・履歴を確認</a><br><a class="portal-link" href="/applications?status=returned">差し戻しを確認</a>':'<a class="portal-link" href="/account">パスワードを変更</a>')+'</section>').join("");
  const metrics=[["プロフィール審査待ち",count("pending"),"/profile"],["未読のお知らせ",unread===null?"取得不可":unread+"件","/notices"],["各種申請の審査待ち",applications===null?"取得不可":applications+"件","/applications"],["未読の個別メッセージ",messageUnread===null?"取得不可":messageUnread+"件","/messages"]].map(([label,value,href])=>'<a class="portal-metric" href="'+href+'"><small>'+esc(label)+'</small><strong>'+esc(value)+'</strong></a>').join("");
  let managerSummary="",managerCenter="";
  if(managementEnabled(env)&&productionReady(env)){
@@ -156,7 +156,7 @@ async function memberDashboard(env,session){
  if(communicationCenterEnabled(env)){const events=await communicationEvents(env,session.id);centerLink='<article><h2>通知センター</h2><p>未確認：'+events.filter(e=>!e.seen).length+'件</p><a href="/communication-center">通知を確認</a></article>';}
  const integrationLink=accountLinkAuthEnabled(env)&&productionReady(env)?'<article><h2>POPPŌ ACCOUNT</h2><a href="/account/integration">アカウント統合・ポータル切替</a></article>':"";
  const staffLink=staffPortalEnabled(env)&&productionReady(env)&&await staffIdentity(db,session)?'<article><h2>STAFF PORTAL</h2><a href="/staff">運営メンバー専用ポータルを開く</a></article>':"";
- return page("home","",200,html+calendarLink(env,"member")+surveyLink+centerLink+integrationLink+staffLink+managerCenter+(memberSupportEnabled(env)?'<article><h2>活動支援</h2><a href="/member-support">活動支援ダッシュボードを開く</a><p><a href="/activity/summary">月別の活動集計を見る</a></p></article>':"")+(collabBoardEnabled(env)?'<article><h2>コラボ募集</h2><a href="/collab-board">募集掲示板を開く</a></article>':""));
+ return page("home","",200,html+calendarLink(env,"member")+surveyLink+centerLink+integrationLink+staffLink+managerCenter+(memberSupportEnabled(env)?'<article><h2>活動支援</h2><a href="/member-support">活動支援ダッシュボードを開く</a><p><a href="/activity/summary">月別の活動集計を見る</a></p></article>':"")+(collabBoardEnabled(env)?'<article><h2>コラボ募集</h2><a href="/collab-board?view=open">募集中の企画</a>　<a href="/collab-board?view=mine">自分の募集</a>　<a href="/collab-board?view=joined">参加申請した募集</a></article>':""));
 }
 // Only these text fields may be requested by members. Identity, roles, publication and images are administrator-controlled.
 const LEGACY_PROFILE_FIELDS=[["catchphrase","キャッチフレーズ",100],["bio","自己紹介",800],["hobbies","趣味",200],["skills","特技",200],["fanName","ファンネーム",60],["oshiMark","推しマーク",60],["streamTag","配信タグ",100],["fanArtTag","ファンアートタグ",100],["message","メッセージ",400],["greeting","挨拶",200],["likes","好きなもの",200],["dislikes","苦手なもの",200],["favoriteFood","好きな食べ物",200],["favoriteWorks","好きな作品",300],["activityGoal","活動目標",400],["regularSchedule","定期配信時間",150],["illustrator","イラストレーター",100],["modeler","モデラー",100],["height","身長",40],["bloodType","血液型",40],["affiliationAgency","所属事務所",150]];
@@ -1536,12 +1536,21 @@ const entryStates={pending:"申請中",accepted:"参加承認",declined:"不承�
 function boardAction(path,id,label,extra={}){
  return '<form method="post" action="'+path+'">'+hInput("id",id)+Object.entries(extra).map(([k,v])=>hInput(k,v)).join("")+'<button>'+esc(label)+'</button></form>';
 }
-async function collabBoardPage(env,session,admin){
- const db=env.DB;
- const posts=(await db.prepare("SELECT p.*,a.member_id AS owner_name,a.status AS owner_status,(SELECT COUNT(*) FROM communication_collab_entries e WHERE e.post_id=p.id AND e.state='accepted') AS accepted FROM communication_collab_posts p JOIN accounts a ON a.id=p.owner_id WHERE "+(admin?"1=1":"(a.status='active' AND p.state='open' AND p.deadline>unixepoch() OR p.owner_id=? OR EXISTS(SELECT 1 FROM communication_collab_entries e WHERE e.post_id=p.id AND e.account_id=?))")+" ORDER BY p.created_at DESC,p.id DESC LIMIT 100") .bind(...(admin?[]:[session.id,session.id])).all()).results;
+async function collabBoardPage(env,session,admin,params=new URLSearchParams()){
+ const db=env.DB,mode=params.get("view")??"all",raw=params.get("offset")??"0";
+ const modes=admin?{all:"すべて",open:"募集中"}:{all:"閲覧可能な募集",open:"募集中",mine:"自分の募集",joined:"参加申請した募集"};
+ if(!Object.hasOwn(modes,mode)||!/^[0-9]{1,6}$/.test(raw)||Number(raw)>100000||["view","offset"].some(k=>params.getAll(k).length>1))return json({error:"Invalid filter"},400);
+ const offset=Number(raw),where=[],args=[];
+ if(!admin){where.push("(a.status='active' AND p.state='open' AND p.deadline>unixepoch() OR p.owner_id=? OR EXISTS(SELECT 1 FROM communication_collab_entries e WHERE e.post_id=p.id AND e.account_id=?))");args.push(session.id,session.id);}
+ if(mode==="open")where.push("a.status='active' AND p.state='open' AND p.deadline>unixepoch()");
+ if(mode==="mine"){where.push("p.owner_id=?");args.push(session.id);}
+ if(mode==="joined"){where.push("EXISTS(SELECT 1 FROM communication_collab_entries e WHERE e.post_id=p.id AND e.account_id=?)");args.push(session.id);}
+ const posts=(await db.prepare("SELECT p.*,a.member_id AS owner_name,a.status AS owner_status,(SELECT COUNT(*) FROM communication_collab_entries e WHERE e.post_id=p.id AND e.state='accepted') AS accepted FROM communication_collab_posts p JOIN accounts a ON a.id=p.owner_id WHERE "+(where.join(" AND ")||"1=1")+" ORDER BY p.created_at DESC,p.id DESC LIMIT 21 OFFSET ?").bind(...args,offset).all()).results;
+ const base=admin?"/admin/collab-board":"/collab-board",filters='<form method="get" action="'+base+'"><label>表示対象<select name="view">'+Object.entries(modes).map(([k,v])=>'<option value="'+k+'"'+(mode===k?" selected":"")+'>'+esc(v)+'</option>').join("")+'</select></label><button>表示</button></form>';
+ const pager=(offset?'<a href="'+base+'?view='+mode+'&amp;offset='+Math.max(0,offset-20)+'">前の20件</a>　':"")+(posts.length>20&&offset<100000?'<a href="'+base+'?view='+mode+'&amp;offset='+(offset+20)+'">次の20件</a>':"");
  const form=admin?"":'<h2>新しいコラボ募集</h2><form method="post" action="/collab-board/create">'+inputField("title","募集タイトル",150)+textField("body","募集内容・希望日時など",2000)+'<label>募集人数（募集者を除く）<input type="number" name="capacity" min="1" max="30" required></label><label>募集期限（日本時間）<input type="datetime-local" name="deadline" required></label><button>募集を開始</button></form>';
  let list="";
- for(const p of posts){
+ for(const p of posts.slice(0,20)){
   const owner=p.owner_id===session.id,live=p.state==="open"&&p.deadline>now()&&p.owner_status==="active";
   const entries=(await db.prepare("SELECT e.*,a.member_id,a.status AS account_status FROM communication_collab_entries e JOIN accounts a ON a.id=e.account_id WHERE e.post_id=?"+(admin||owner?"":" AND e.account_id=?")+" ORDER BY e.created_at,e.account_id").bind(...(admin||owner?[p.id]:[p.id,session.id])).all()).results;
   const mine=entries.find(e=>e.account_id===session.id);
@@ -1558,7 +1567,7 @@ async function collabBoardPage(env,session,admin){
   }
   list+='<article><strong>'+esc(p.title)+'</strong><p>募集者：'+esc(p.owner_name)+' / '+esc(live?boardStates[p.state]:p.state==="open"?"期限終了・受付停止":boardStates[p.state])+'</p><pre>'+esc(p.body)+'</pre><p>承認済み '+esc(p.accepted)+' / '+esc(p.capacity)+'名　期限：'+esc(noticeDateInput(p.deadline).replace("T"," "))+' JST</p>'+actions+'</article>';
  }
- return page(admin?"operations":"notices","",200,(admin?adminBack:memberBack)+'<h2>コラボ募集掲示板</h2><p>メンバー間の募集です。公式HPや配信予定には自動公開されません。</p>'+form+(list||"<p>募集はありません。</p>"));
+ return page(admin?"operations":"notices","",200,(admin?adminBack:memberBack)+'<h2>コラボ募集掲示板</h2><p>メンバー間の募集です。公式HPや配信予定には自動公開されません。</p>'+form+filters+(list||"<p>該当する募集はありません。</p>")+'<p>'+pager+'</p>');
 }
 async function mutateCollabBoard(env,session,form,path){
  const db=env.DB;
@@ -1719,11 +1728,26 @@ async function noticesPage(db,session,enabled=false){
  const targeted=enabled?(await targetedMemberRows(db,session)).map(n=>'<article><strong>'+esc(n.title)+'</strong> <span class="portal-tag">個別 / '+(n.pinned?'固定 / ':'')+esc(noticePriorityLabels[n.priority])+' / '+(n.read_at?'既読':'未読')+'</span><pre>'+esc(n.body)+'</pre>'+(n.read_at?'':'<form method="post" action="/notices/target-read">'+hInput("id",n.id)+'<button>既読にする</button></form>')+'</article>').join(""):"";
  return page("notices","",200,memberBack+(enabled?'<p><a href="/surveys">アンケートを開く（有効時）</a></p>':"")+(enabled?'<h2>あなたへの個別連絡</h2>'+(targeted||'<p>個別連絡はありません。</p>')+'<h2>全体連絡</h2>':'')+'<p>運営からメンバーへの非公開のお知らせです。</p>'+(list||"<p>現在、お知らせはありません。</p>"));
 }
-async function applicationsPage(db,session){
- const rows=(await db.prepare("SELECT a.id,a.kind,a.body,a.status,a.review_note,a.created_at,j.state AS job_state FROM member_applications a LEFT JOIN collab_publication_jobs j ON j.request_id=a.id WHERE a.account_id=? ORDER BY a.created_at DESC,a.id DESC LIMIT 100").bind(session.id).all()).results;
- const list=rows.map(a=>'<article><strong>'+esc(applicationLabel(a))+'</strong> <span class="portal-tag">'+esc(collabStatus(a))+'</span><p><small>'+esc(displayJst(a.created_at))+'</small></p><pre>'+esc(applicationBody(a))+'</pre>'+(a.review_note?'<p>運営コメント：'+esc(a.review_note)+'</p>':"")+(a.status==="pending"&&a.job_state!=="processing"?'<form method="post" action="/applications/withdraw">'+hInput("id",a.id)+'<button>申請を取り下げる</button></form>':"")+'</article>').join("");
- return page("applications","",200,memberBack+'<p class="portal-notice">申請は運営への連絡です。受付だけでアカウントや公開設定が変更されることはありません。コラボ配信の申請は配信予定ページから行えます。</p><h2>新規申請</h2><form method="post" action="/applications/submit"><label>申請種別<select name="kind">'+Object.entries(applicationKinds).map(([k,v])=>'<option value="'+k+'">'+esc(v)+'</option>').join("")+'</select></label>'+textField("body","申請内容（必要な事項のみ）",1000)+'<button>申請する</button></form><h2>申請履歴</h2>'+(list||"<p>申請履歴はありません。</p>"));
+async function applicationsPage(db,session,params=new URLSearchParams()){
+ const status=params.get("status")??"all",kind=params.get("kind")??"all",raw=params.get("offset")??"0";
+ const kinds={all:"すべて",...applicationKinds,other:"その他（コラボ以外）",collab:"コラボ配信申請"};
+ if(!["all",...Object.keys(applicationStatuses)].includes(status)||!Object.hasOwn(kinds,kind)||!/^[0-9]{1,6}$/.test(raw)||Number(raw)>100000||["status","kind","offset"].some(k=>params.getAll(k).length>1))return json({error:"Invalid filter"},400);
+ const offset=Number(raw),conditions=["a.account_id=?"],args=[session.id],collab="(a.kind='other' AND (instr(a.body,?)=1 OR instr(a.body,?)=1))";
+ if(status!=="all"){conditions.push("a.status=?");args.push(status);}
+ if(kind==="collab"){conditions.push(collab);args.push(COLLAB_PREFIX,COLLAB_V2);}
+ else if(kind==="other"){conditions.push("a.kind='other' AND NOT "+collab);args.push(COLLAB_PREFIX,COLLAB_V2);}
+ else if(kind!=="all"){conditions.push("a.kind=?");args.push(kind);}
+ const counts=(await db.prepare("SELECT status,COUNT(*) AS n FROM member_applications WHERE account_id=? GROUP BY status").bind(session.id).all()).results;
+ const rows=(await db.prepare("SELECT a.id,a.kind,a.body,a.status,a.review_note,a.created_at,a.updated_at,j.state AS job_state FROM member_applications a LEFT JOIN collab_publication_jobs j ON j.request_id=a.id WHERE "+conditions.join(" AND ")+" ORDER BY a.created_at DESC,a.id DESC LIMIT 51 OFFSET ?").bind(...args,offset).all()).results;
+ const base="/applications?status="+status+"&kind="+kind;
+ const metrics=Object.entries(applicationStatuses).map(([key,label])=>'<a class="portal-metric" href="/applications?status='+key+'#application-history"><small>'+esc(label)+'</small><strong>'+esc(counts.find(c=>c.status===key)?.n||0)+'件</strong></a>').join("");
+ const options=(labels,selected)=>Object.entries(labels).map(([k,v])=>'<option value="'+esc(k)+'"'+(selected===k?" selected":"")+'>'+esc(v)+'</option>').join("");
+ const filters='<form method="get" action="/applications"><label>状態<select name="status">'+options({all:"すべて",...applicationStatuses},status)+'</select></label><label>申請種別<select name="kind">'+options(kinds,kind)+'</select></label><button>絞り込む</button> <a href="/applications">条件をクリア</a></form>';
+ const list=rows.slice(0,50).map(a=>'<article><strong>'+esc(applicationLabel(a))+'</strong> <span class="portal-tag">'+esc(collabStatus(a))+'</span><p><small>申請：'+esc(displayJst(a.created_at))+' / 更新：'+esc(displayJst(a.updated_at))+'</small></p><pre>'+esc(applicationBody(a))+'</pre>'+(a.review_note?'<p>運営コメント：'+esc(a.review_note)+'</p>':"")+(a.status==="pending"&&a.job_state!=="processing"?'<form method="post" action="/applications/withdraw">'+hInput("id",a.id)+'<button>申請を取り下げる</button></form>':"")+'</article>').join("");
+ const pager=(offset?'<a href="'+esc(base+"&offset="+Math.max(0,offset-50))+'#application-history">前の50件</a>　':"")+(rows.length>50&&offset<100000?'<a href="'+esc(base+"&offset="+(offset+50))+'#application-history">次の50件</a>':"");
+ return page("applications","",200,memberBack+'<div class="portal-hero"><small>REQUESTS</small><h2>各種申請・進捗確認</h2></div><div class="portal-metrics">'+metrics+'</div><p class="portal-notice">申請は運営への連絡です。受付だけでアカウントや公開設定が変更されることはありません。</p><p><a href="/schedule">コラボ配信・配信予定</a>　<a href="/events">参加イベント</a>　<a href="/profile">プロフィール変更</a></p><h2>新規申請</h2><form method="post" action="/applications/submit"><label>申請種別<select name="kind">'+options(applicationKinds,"")+'</select></label>'+textField("body","申請内容（必要な事項のみ）",1000)+'<button>申請する</button></form><h2 id="application-history">申請履歴</h2>'+filters+(list||"<p>該当する申請履歴はありません。</p>")+'<p>'+pager+'</p>');
 }
+
 async function operationsPage(env){
  const db=env.DB;
  const [n,a]=await Promise.all([db.prepare(communicationEnabled(env)?"SELECT n.id,n.title,n.body,n.created_at,COALESCE(m.window_published,n.published) AS published,m.priority,m.pinned,m.starts_at,m.ends_at,COALESCE(m.revision,0) AS revision,(SELECT COUNT(*) FROM accounts WHERE role=\'member\' AND status=\'active\') AS recipient_count,(SELECT COUNT(*) FROM notice_reads r JOIN accounts a ON a.id=r.account_id WHERE r.notice_id=n.id AND a.role=\'member\' AND a.status=\'active\') AS read_count FROM portal_notices n LEFT JOIN notice_metadata m ON m.notice_id=n.id ORDER BY n.created_at DESC,n.id DESC LIMIT 100":"SELECT id,title,body,published,created_at FROM portal_notices ORDER BY created_at DESC,id DESC LIMIT 100").all(),db.prepare("SELECT a.id,a.kind,a.body,a.status,a.review_note,a.created_at,m.member_id,j.state AS job_state,j.commit_sha FROM member_applications a JOIN accounts m ON m.id=a.account_id LEFT JOIN collab_publication_jobs j ON j.request_id=a.id ORDER BY (a.status='pending') DESC,a.created_at DESC,a.id DESC LIMIT 100").all()]);
@@ -3721,7 +3745,7 @@ async function handleRequest(request,env){
  if(request.method==="GET"&&["/collab-board","/admin/collab-board"].includes(path)){
  const session=await readSession(db,cookie(request)),admin=path.startsWith("/admin/");
  if(!collabBoardEnabled(env)||!session||session.role!==(admin?"admin":"member")||(!admin&&!memberModeEnabled(env)))return json({error:"Forbidden"},403);
- return await collabBoardPage(env,session,admin);
+ return await collabBoardPage(env,session,admin,url.searchParams);
  }
  if(request.method==="GET"&&["/surveys","/admin/surveys","/admin/surveys/csv"].includes(path)){
  const session=await readSession(db,cookie(request)),admin=path.startsWith("/admin/");
@@ -3730,7 +3754,7 @@ async function handleRequest(request,env){
  }
  if(request.method==="GET"&&["/activity","/notices","/applications"].includes(path)){
  const session=await readSession(db,cookie(request));if(!session)return redirect("/");if(session.role!=="member"||!memberModeEnabled(env))return json({error:"Forbidden"},403);
- return path==="/activity"?await activityPage(env,session):path==="/notices"?await noticesPage(db,session,communicationEnabled(env)):await applicationsPage(db,session);
+ return path==="/activity"?await activityPage(env,session):path==="/notices"?await noticesPage(db,session,communicationEnabled(env)):await applicationsPage(db,session,url.searchParams);
  }
  if(request.method==="GET"&&path==="/admin/github-diagnostic"){
  step="github-diagnostic";
