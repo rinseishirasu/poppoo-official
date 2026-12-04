@@ -40,3 +40,5 @@ jobs:
       - run: python3 portal-worker/tests/account_link_core_sqlite.py
 
       - run: python3 portal-worker/tests/account_link_security_sqlite.py
+
+      - run: node --experimental-sqlite portal-worker/tests/account_link_integration.mjs
