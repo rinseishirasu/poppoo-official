@@ -21,3 +21,11 @@ CREATE VIEW management_shared_goals AS
  FROM management_goal_shares s JOIN management_active_assignments x ON x.member_id=s.member_id AND x.manager_id=s.manager_id AND x.slot=s.slot AND x.revision=s.assignment_revision
  JOIN member_support_goals g ON g.id=s.goal_id AND g.account_id=s.member_id
  WHERE s.enabled=1 AND g.state<>'archived';
+
+-- Archiving withdraws current sharing consent; reopening never silently re-shares.
+CREATE TRIGGER management_goal_archive_unshare AFTER UPDATE OF state ON member_support_goals
+ WHEN NEW.state='archived' AND OLD.state<>'archived' BEGIN
+ UPDATE management_goal_shares SET enabled=0,revision=revision+1,updated_at=CURRENT_TIMESTAMP
+ WHERE goal_id=NEW.id AND member_id=NEW.account_id AND enabled=1
+ AND EXISTS(SELECT 1 FROM management_active_assignments x WHERE x.member_id=management_goal_shares.member_id AND x.manager_id=management_goal_shares.manager_id AND x.slot=management_goal_shares.slot AND x.revision=management_goal_shares.assignment_revision);
+END;
