@@ -14,3 +14,9 @@ Development baseline: MANAGEMENT UPDATE RC1 9fb41f704b5d7f6d36c0bdb9477c1a79f7a8
 
 ## Account integration (priority before dashboard rollout)
 Existing dual admin/member accounts require one login, separate scoped role contexts and preservation of existing account IDs and data. Implement secure approved linking and lifecycle/session handling before integrated candidate; see ACCOUNT-INTEGRATION-UPDATE.md. No live account consolidation or automatic matches.
+
+## Public calendar and upgrade rehearsal
+
+With `PORTAL_CALENDAR_ENABLED=true`, each portal links to its monthly calendar. ADMIN CENTER and STAFF PORTAL show all public members, MANAGER CENTER shows current assignments, and MEMBER PORTAL shows the signed-in member. The calendar uses JST and includes participation events that overlap the selected month. It reads the public site and does not publish changes. The flag is off by default.
+
+The integrated workflow rehearses migrations 0034–0041 against a synthetic SQLite database at revision 0033, compares all pre-existing table rows, restores its pre-upgrade snapshot, and repeats the upgrade. A separate isolated Cloudflare D1 rehearsal and recovery-point verification are still required before production.

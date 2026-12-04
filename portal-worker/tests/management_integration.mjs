@@ -139,3 +139,53 @@ r=await view(contact+query+"&offset=100",outsiderToken);ok("pagination cannot by
 const readIds=Array.from({length:100},(_,i)=>uid(1001+i));const readBody=new URLSearchParams({...scope,revision:"5",kind:"read",csrf});for(const id of readIds)readBody.append("record",id);
 r=await req(contact,{method:"POST",headers:{Origin:base,"Sec-Fetch-Site":"same-origin",Cookie:"__Host-poppoo_session="+managerToken+"; __Host-poppoo_csrf="+csrf},body:readBody});ok("100 receipts in bounded batches",r.status===303&&sql.prepare("SELECT count(*) AS n FROM management_contact_reads WHERE reader_id=?").get(b).n===101);
 console.log("MANAGEMENT AND SUPERVISOR INTEGRATION PASS "+count);
+
+// The portal calendar reads only the three public datasets.
+sql.exec(read("migrations/0038_organization_core.sql"));
+sql.prepare("INSERT INTO organization_staff(account_id,manager_revision,actor_id) VALUES(?,1,?)").run(b,admin);
+const calendarEnv={...env,PORTAL_CALENDAR_ENABLED:"true",PORTAL_STAFF_ENABLED:"true",PORTAL_ORGANIZATION_ENABLED:"true"};
+const plans=[
+ {memberIds:["member-a","member-c"],published:true,date:"2027-01-07",time:"18:00",title:"JOINT_SHOW"},
+ {memberId:"member-c",published:true,date:"2027-01-03",time:"10:00",title:"C_ONLY"},
+ {talent:"A",published:true,date:"2027-01-05",title:"LEGACY_SHOW"},
+ {memberId:"member-a",published:false,date:"2027-01-06",title:"DRAFT_SHOW"}
+];
+const event={masterId:"winter",published:true,title:"WINTER_EVENT",start:"2026-12-31T12:00:00Z",end:"2026-12-31T15:00:00Z"};
+const calendarEvents=[{...event,memberId:"member-a"},{...event,memberId:"member-c"},{...event,published:false,memberId:"member-a",title:"HIDDEN_EVENT"}];
+let sourceDown=false,unassignDuringRead=false;
+const originalFetch=globalThis.fetch;
+globalThis.fetch=async url=>{
+ const data=new URL(url);
+ assert.equal(data.origin,"https://rinseishirasu.github.io");
+ if(unassignDuringRead){
+  unassignDuringRead=false;
+  sql.prepare("UPDATE management_assignments SET manager_id=NULL,actor_id=?,revision=revision+1 WHERE manager_id=? AND member_id=?").run(admin,b,a);
+ }
+ if(data.pathname.endsWith("/talents.json"))return makeJson(talents);
+ if(data.pathname.endsWith("/schedule.json"))return makeJson(plans);
+ assert.ok(data.pathname.endsWith("/events.json"));
+ return sourceDown?makeJson({},503):makeJson(calendarEvents);
+};
+const calendar=(mode,token,month="2027-01",settings=calendarEnv)=>view("/"+mode+"/calendar?month="+month,token,settings);
+const calendarHtml=async(mode,token)=>{const result=await calendar(mode,token);assert.equal(result.status,200);return result.text();};
+for(const [mode,token] of [["admin",parent],["staff",managerToken]]){
+ const body=await calendarHtml(mode,token);
+ ok(mode+" calendar shows all public plans once per collaboration",body.includes("C_ONLY")&&body.split("JOINT_SHOW").length===2&&!body.includes("DRAFT_SHOW"));
+ ok(mode+" calendar groups events and includes JST month overlap",body.split("WINTER_EVENT").length===2&&body.includes("2026-12-31 ～ 2027-01-01")&&!body.includes("HIDDEN_EVENT"));
+}
+const assignedCalendar=await calendarHtml("manager",managerToken);
+ok("manager calendar restricted to assigned public IDs",assignedCalendar.includes("JOINT_SHOW")&&!assignedCalendar.includes("C_ONLY")&&!assignedCalendar.includes("LEGACY_SHOW"));
+const myCalendar=await calendarHtml("member",memberToken);
+ok("member calendar includes unambiguous legacy plans and JST month navigation",myCalendar.includes("LEGACY_SHOW")&&!myCalendar.includes("C_ONLY")&&myCalendar.includes("?month=2026-12")&&myCalendar.includes("?month=2027-02"));
+ok("staff qualification required",(await calendar("staff",memberToken)).status===403);
+ok("manager mode requires appointment",(await calendar("manager",outsiderToken)).status===403);
+ok("admin calendar denies member mode",(await calendar("admin",memberToken)).status===403);
+ok("calendar rejects invalid month",(await calendar("member",memberToken,"2027-13")).status===400);
+ok("calendar off by default",(await calendar("member",memberToken,"2027-01",env)).status===403);
+sourceDown=true;
+ok("unavailable source distinct from empty schedule",(await calendar("member",memberToken)).status===503);
+sourceDown=false;
+unassignDuringRead=true;
+ok("revocation during public fetch removes calendar entries",!(await calendarHtml("manager",managerToken)).includes("JOINT_SHOW"));
+globalThis.fetch=originalFetch;
+console.log("MANAGEMENT AND CALENDAR INTEGRATION PASS "+count);

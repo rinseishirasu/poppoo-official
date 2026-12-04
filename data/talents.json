@@ -663,5 +663,41 @@
     "links": [],
     "profileFormat": 2,
     "isManagement": false
+  },
+  {
+    "id": "shiki",
+    "published": true,
+    "name": "詩姫",
+    "imageColor": "",
+    "cohort": [
+      "2期生"
+    ],
+    "memberDisplayOrder": "",
+    "hideNewMemberBadge": false,
+    "isRetired": false,
+    "isManagement": false,
+    "managementSortOrder": "",
+    "roles": [],
+    "affiliationAgency": "",
+    "iconImage": "",
+    "avatarImages": [],
+    "catchphrase": "",
+    "bio": "",
+    "achievements": [],
+    "hiddenSections": [],
+    "birthday": "",
+    "debutDate": "",
+    "joinDate": "",
+    "anniversaries": [],
+    "activityStatus": "活動中",
+    "regularSchedule": "",
+    "fanName": "",
+    "oshiMark": "",
+    "streamTag": "",
+    "fanArtTag": "",
+    "likes": "",
+    "tags": [],
+    "links": [],
+    "profileFormat": 2
   }
 ]

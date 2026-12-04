@@ -73,9 +73,9 @@ const PORTAL_NAV={
  member:[["home","/","HOME","ダッシュボード"],["profile","/profile","PROFILE","プロフィール"],["avatars","/avatars","AVATAR","画像管理"],["schedule","/schedule","SCHEDULE","配信予定"],["events","/events","EVENTS","参加イベント"],["activity","/activity","ACTIVITY","活動・記念日"],["notices","/notices","NOTICES","お知らせ"],["messages","/messages","MESSAGES","個別メッセージ"],["applications","/applications","REQUESTS","各種申請"],["account","/account","ACCOUNT","アカウント設定"]],
  admin:[["admin","/admin","DASHBOARD","運営ダッシュボード"],["adminAccounts","/admin/accounts","ACCOUNTS","アカウント管理"],["reviews","/admin/reviews","REVIEWS","プロフィール・画像審査"],["operations","/admin/operations","OPERATIONS","運営連絡・申請管理"],["adminEvents","/admin/events","EVENTS","参加イベント管理"],["notificationLog","/admin/notifications","DISCORD","通知履歴"],["adminMessages","/admin/messages","MESSAGES","個別メッセージ"],["activityReport","/admin/activity-report","REPORT","活動状況集計"],["tasks","/admin/tasks","TASKS","運営タスク"],["dossier","/admin/dossier","MEMBERS","メンバーカルテ"],["audit","/admin/audit","AUDIT","監査履歴"],["account","/account","ACCOUNT","アカウント設定"]]
 };
-const PORTAL_TITLES={accountIntegration:"アカウント統合・モード切替",staffHome:"STAFF PORTAL",staffOrganization:"運営組織図",managementContact:"担当者との個別連絡・面談",managerCenter:"MANAGER CENTER",myManagers:"担当マネージャー",managementHistory:"担当変更履歴",events:"参加イベント",adminEvents:"参加イベント管理",accountDelete:"アカウント削除確認",administrators:"運営管理者管理",csrf:"操作画面の再読み込み",setup:"初期管理者登録",login:"ログイン",activate:"初回パスワード設定",home:"ダッシュボード",admin:"運営ダッシュボード",adminAccounts:"アカウント管理",profile:"プロフィール変更申請",avatars:"アバター画像管理",schedule:"配信スケジュール",activity:"活動記録・記念日",notices:"運営からのお知らせ",applications:"各種申請",operations:"運営連絡・申請管理",reviews:"プロフィール・画像審査",account:"アカウント設定",audit:"監査履歴",notificationLog:"Discord通知履歴",messages:"個別メッセージ",adminMessages:"個別メッセージ",activityReport:"活動状況集計",tasks:"運営タスク管理",dossier:"メンバーカルテ"};
+const PORTAL_TITLES={portalCalendar:"配信・参加イベントカレンダー",accountIntegration:"アカウント統合・モード切替",staffHome:"STAFF PORTAL",staffOrganization:"運営組織図",managementContact:"担当者との個別連絡・面談",managerCenter:"MANAGER CENTER",myManagers:"担当マネージャー",managementHistory:"担当変更履歴",events:"参加イベント",adminEvents:"参加イベント管理",accountDelete:"アカウント削除確認",administrators:"運営管理者管理",csrf:"操作画面の再読み込み",setup:"初期管理者登録",login:"ログイン",activate:"初回パスワード設定",home:"ダッシュボード",admin:"運営ダッシュボード",adminAccounts:"アカウント管理",profile:"プロフィール変更申請",avatars:"アバター画像管理",schedule:"配信スケジュール",activity:"活動記録・記念日",notices:"運営からのお知らせ",applications:"各種申請",operations:"運営連絡・申請管理",reviews:"プロフィール・画像審査",account:"アカウント設定",audit:"監査履歴",notificationLog:"Discord通知履歴",messages:"個別メッセージ",adminMessages:"個別メッセージ",activityReport:"活動状況集計",tasks:"運営タスク管理",dossier:"メンバーカルテ"};
 function portalRole(mode,role){
- if(mode==="staffHome"||mode==="staffOrganization"||mode==="managementContact"||mode==="managerCenter")return ["admin","member"].includes(role)?role:"";
+ if(mode==="portalCalendar"||mode==="staffHome"||mode==="staffOrganization"||mode==="managementContact"||mode==="managerCenter")return ["admin","member"].includes(role)?role:"";
  if(mode==="myManagers")return "member";
  if(mode==="managementHistory")return "admin";
  if(mode==="accountIntegration"||mode==="account")return ["admin","member"].includes(role)?role:"";
@@ -155,7 +155,7 @@ async function memberDashboard(env,session){
  if(communicationCenterEnabled(env)){const events=await communicationEvents(env,session.id);centerLink='<article><h2>通知センター</h2><p>未確認：'+events.filter(e=>!e.seen).length+'件</p><a href="/communication-center">通知を確認</a></article>';}
  const integrationLink=accountLinkAuthEnabled(env)&&productionReady(env)?'<article><h2>POPPŌ ACCOUNT</h2><a href="/account/integration">アカウント統合・ポータル切替</a></article>':"";
  const staffLink=staffPortalEnabled(env)&&productionReady(env)&&await staffIdentity(db,session)?'<article><h2>STAFF PORTAL</h2><a href="/staff">運営メンバー専用ポータルを開く</a></article>':"";
- return page("home","",200,html+surveyLink+centerLink+integrationLink+staffLink+managerCenter+(memberSupportEnabled(env)?'<article><h2>活動支援</h2><a href="/member-support">活動支援ダッシュボードを開く</a></article>':"")+(collabBoardEnabled(env)?'<article><h2>コラボ募集</h2><a href="/collab-board">募集掲示板を開く</a></article>':""));
+ return page("home","",200,html+calendarLink(env,"member")+surveyLink+centerLink+integrationLink+staffLink+managerCenter+(memberSupportEnabled(env)?'<article><h2>活動支援</h2><a href="/member-support">活動支援ダッシュボードを開く</a></article>':"")+(collabBoardEnabled(env)?'<article><h2>コラボ募集</h2><a href="/collab-board">募集掲示板を開く</a></article>':""));
 }
 // Only these text fields may be requested by members. Identity, roles, publication and images are administrator-controlled.
 const LEGACY_PROFILE_FIELDS=[["catchphrase","キャッチフレーズ",100],["bio","自己紹介",800],["hobbies","趣味",200],["skills","特技",200],["fanName","ファンネーム",60],["oshiMark","推しマーク",60],["streamTag","配信タグ",100],["fanArtTag","ファンアートタグ",100],["message","メッセージ",400],["greeting","挨拶",200],["likes","好きなもの",200],["dislikes","苦手なもの",200],["favoriteFood","好きな食べ物",200],["favoriteWorks","好きな作品",300],["activityGoal","活動目標",400],["regularSchedule","定期配信時間",150],["illustrator","イラストレーター",100],["modeler","モデラー",100],["height","身長",40],["bloodType","血液型",40],["affiliationAgency","所属事務所",150]];
@@ -893,6 +893,7 @@ async function adminOverview(env,session){
  if(staffPortalEnabled(env)&&productionReady(env)&&await staffIdentity(db,session))links.push(["STAFF PORTAL","運営専用ポータル","/staff"]);
  if(accountLinkEnabled(env)&&productionReady(env)&&await systemAdmin(db,session))links.push(["アカウント統合","統合対象の事前承認","/admin/account-links"]);
  if(accountLinkAuthEnabled(env)&&productionReady(env))links.push(["POPPŌ ACCOUNT","本人確認・ポータル切替","/account/integration"]);
+ if(calendarEnabled(env))links.push(["配信・参加イベントカレンダー","全メンバーの公開予定","/admin/calendar"]);
  const shortcuts=links.map(([title,desc,href])=>'<a class="portal-tile overview-shortcut" href="'+href+'"><strong>'+esc(title)+'</strong><p>'+esc(desc)+'</p><small>開く →</small></a>').join("");
  const maintenance=env.PORTAL_MAINTENANCE==="true";
  return page("admin","",200,'<div class="portal-hero"><small>OPERATIONS DASHBOARD / '+esc(today)+' JST</small><h2>ぽっぽー運営ダッシュボード</h2><p>審査・連絡・運営タスクを、ひとつの場所から。</p></div>'+(maintenance?'<p class="portal-notice">メンテナンス中です。一部の操作・画面は利用できません。</p>':"")+'<p class="overview-status">ポータル：'+(productionReady(env)?"正式運用":"正式運用停止中")+' / Discord通知設定：'+(notificationEnabled(env)?"有効":"停止中・未設定")+' / 公開連携設定：'+(publicationReady(env)?"有効":"停止中・未設定")+'</p><h2>対応が必要な項目</h2><div class="portal-metrics overview-metrics">'+metric("未審査・未処理",pending,"/admin/reviews",true)+metric("未読メッセージ",unread,"/admin/messages",true)+metric("未完了タスク",open,"/admin/tasks")+metric("期限超過",overdue,"/admin/tasks?status=active",true)+metric("本日期限",dueToday,"/admin/tasks?status=active",true)+metric("自分の担当タスク",assigned,"/admin/tasks")+metric("Discord要確認",failed,"/admin/notifications",true)+unassignedMetric+'</div><div class="portal-grid"><section class="portal-tile"><h2>審査内訳</h2><div class="overview-breakdown">'+metric("プロフィール・活動記録",profile,"/admin/reviews")+metric("画像審査",image,"/admin/reviews")+metric("コラボ配信申請",collab,"/admin/operations")+metric("その他の申請",applications===null||collab===null?null:Math.max(0,applications-collab),"/admin/operations")+'</div><p><a href="/admin/operations">各種申請管理へ</a></p></section><section class="portal-tile"><h2>期限が迫るタスク</h2>'+urgentHtml+'<p><a href="/admin/tasks?status=active">未完了タスク一覧へ</a></p></section></div><h2>メンバーアカウント状況</h2><div class="portal-metrics">'+metric("有効",active,"/admin/accounts",false,"名")+metric("初回設定待ち",invited,"/admin/accounts",false,"名")+metric("利用停止",suspended,"/admin/accounts",false,"名")+'</div><h2>運営メニュー</h2><div class="overview-shortcuts">'+shortcuts+'</div><p class="overview-status">表示時点の集計です。取得不可は0件を意味しません。設定の有効表示は外部サービスへの接続成功を保証するものではありません。</p>');
@@ -2779,6 +2780,94 @@ async function mutateManagementGoals(env,session,form){
  try{const result=await q.run();if(result.meta?.changes!==1)return json({error:"Share changed"},409);}catch{return json({error:"Share unavailable"},409);}
  return redirect(managementGoalsUrl(scope.manager_id,scope.slot));
 }
+const calendarEnabled=env=>productionReady(env)&&env.PORTAL_CALENDAR_ENABLED==="true";
+const calendarHomes={admin:"/admin",staff:"/staff",manager:"/manager",member:"/"};
+function calendarLink(env,mode){
+ return calendarEnabled(env)?'<p><a href="/'+mode+'/calendar">配信・参加イベントカレンダー</a></p>':"";
+}
+
+async function publicPortalDataset(name){
+ const response=await fetch("https://rinseishirasu.github.io/poppoo-official/data/"+name+".json",{cache:"no-store"});
+ if(!response.ok)throw Error("Public dataset unavailable");
+ const data=await response.json();
+ if(!Array.isArray(data))throw Error("Invalid public dataset");
+ return data;
+}
+
+function calendarEventDate(value){
+ if(typeof value!=="string")return "";
+ if(dateValid(value))return value;
+ if(!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,3})?)?(Z|[+-]\d{2}:\d{2})$/.test(value)||!dateValid(value.slice(0,10)))return "";
+ const instant=Date.parse(value);
+ return Number.isFinite(instant)?new Date(instant+9*3600000).toISOString().slice(0,10):"";
+}
+
+function calendarRows(talents,plans,events,scope,month,allowLegacy){
+ const names=new Map(talents.filter(t=>t?.published===true&&typeof t.name==="string"&&typeof t.id==="string"&&(!scope||scope.has(t.id))).map(t=>[t.id,t.name]));
+ const legacyNames=new Map();
+ if(allowLegacy){
+  for(const t of talents){
+   if(t?.published===true&&typeof t.name==="string"&&t.name)legacyNames.set(t.name,legacyNames.has(t.name)?null:t.id);
+  }
+ }
+ const rows=[];
+ for(const plan of plans){
+  if(plan?.published!==true||typeof plan.date!=="string"||!dateValid(plan.date)||!plan.date.startsWith(month+"-"))continue;
+  const ids=scheduleParticipantIds(plan);
+  if(!Array.isArray(plan.memberIds)&&!plan.memberId&&legacyNames.get(plan.talent))ids.push(legacyNames.get(plan.talent));
+  const participants=ids.filter(id=>names.has(id));
+  if(participants.length)rows.push({day:plan.date,when:plan.time||"時刻未定",title:plan.title,kind:"配信",people:participants.map(id=>names.get(id))});
+ }
+ const grouped=new Map();
+ for(const event of events){
+  if(event?.published!==true||!names.has(event.memberId))continue;
+  const start=calendarEventDate(event.start),end=calendarEventDate(event.end);
+  if(!start||!end||start>end||end.slice(0,7)<month||start.slice(0,7)>month)continue;
+  const key=JSON.stringify([event.masterId||event.id||event.memberId,start,end,event.title]);
+  if(!grouped.has(key))grouped.set(key,{day:start.slice(0,7)<month?month+"-01":start,when:start===end?start:start+" ～ "+end,title:event.title,kind:"参加イベント",ids:new Set()});
+  grouped.get(key).ids.add(event.memberId);
+ }
+ for(const e of grouped.values())rows.push({...e,people:Array.from(e.ids,id=>names.get(id))});
+ return rows.sort((a,b)=>a.day.localeCompare(b.day)||a.when.localeCompare(b.when)||String(a.title).localeCompare(String(b.title),"ja"));
+}
+
+async function portalCalendar(env,request,url,mode){
+ if(!calendarEnabled(env))return json({error:"Forbidden"},403);
+ const db=env.DB,token=cookie(request);
+ const allowed=async session=>{
+  if(!session)return false;
+  if(mode==="member"||mode==="admin")return session.role===mode;
+  if(mode==="staff")return staffPortalEnabled(env)&&!!await staffIdentity(db,session);
+  return managementEnabled(env)&&!!await db.prepare("SELECT 1 FROM management_active_staff WHERE account_id=?").bind(session.id).first();
+ };
+ const session=await readSession(db,token);
+ if(!await allowed(session))return json({error:"Forbidden"},403);
+ const month=url.searchParams.get("month")??jstDate().slice(0,7);
+ if(!/^(19|[2-9]\d)\d{2}-(0[1-9]|1[0-2])$/.test(month))return json({error:"Invalid month"},400);
+ const move=offset=>{const d=new Date(month+"-01T00:00:00Z");d.setUTCMonth(d.getUTCMonth()+offset);return d.getUTCFullYear()>=1900&&d.getUTCFullYear()<=9999?d.toISOString().slice(0,7):"";};
+ const monthLink=(m,label)=>m?'<a href="?month='+m+'">'+label+'</a>':"";
+ const nav='<p><a href="'+calendarHomes[mode]+'">ポータルへ戻る</a></p><nav aria-label="表示月">'+monthLink(move(-1),"前月")+'　'+monthLink(jstDate().slice(0,7),"今月")+'　'+monthLink(move(1),"翌月")+'</nav>';
+ let datasets;
+ try{datasets=await Promise.all(["talents","schedule","events"].map(publicPortalDataset));}
+ catch{return page("portalCalendar","公開予定を取得できません。時間をおいて再度お試しください。",503,nav,session.role);}
+ const live=await readSession(db,token);
+ if(!await allowed(live)||live.id!==session.id)return json({error:"Forbidden"},403);
+ let scope=null;
+ if(mode==="member")scope=new Set([live.member_id]);
+ if(mode==="manager"){
+  const assignments=await db.prepare("SELECT DISTINCT a.member_id FROM management_active_assignments x JOIN accounts a ON a.id=x.member_id WHERE x.manager_id=?").bind(live.id).all();
+  scope=new Set(assignments.results.map(row=>row.member_id));
+ }
+ const rows=calendarRows(...datasets,scope,month,mode!=="manager");
+ let previous="",list="";
+ for(const row of rows){
+  if(row.day!==previous){list+='<h3>'+esc(row.day)+'</h3>';previous=row.day;}
+  list+='<article><small>'+row.kind+'　'+esc(row.when)+'</small><h4>'+esc(row.title)+'</h4><p>'+row.people.map(esc).join("、")+'</p></article>';
+ }
+ const label=mode==="manager"?"担当メンバー":mode==="member"?"自分":"全メンバー";
+ return page("portalCalendar","",200,nav+'<h2>'+month.replace("-","年")+"月"+'</h2><p>'+label+'の公開予定（日本時間）</p>'+(list||"<p>今月の公開予定はありません。</p>"),live.role);
+}
+
 async function managementDetailPage(env,session,url){
  if(!managementEnabled(env)||!productionReady(env)||!session)return json({error:"Forbidden"},403);
  const db=env.DB,scope=await managementContactScope(db,session,url.searchParams.get("member"),session.id,url.searchParams.get("slot"));
@@ -2787,9 +2876,7 @@ async function managementDetailPage(env,session,url){
  if(!identity)return json({error:"Not found"},404);
  let name=identity.public_id,schedule="<p>取得できません。</p>",events=schedule;
  try{
- const base="https://rinseishirasu.github.io/poppoo-official/data/";
- const load=async k=>{const r=await fetch(base+k+".json",{cache:"no-store"});if(!r.ok)throw Error("Unavailable");const d=await r.json();if(!Array.isArray(d))throw Error("Invalid dataset");return d;};
- const [talents,plans,participations]=await Promise.all([load("talents"),load("schedule"),load("events")]);
+ const [talents,plans,participations]=await Promise.all(["talents","schedule","events"].map(publicPortalDataset));
  const m=talents.find(t=>t?.published===true&&t.id===identity.public_id);
  if(m){
  name=typeof m.name==="string"?m.name:name;
@@ -2812,7 +2899,7 @@ async function managerCenterPage(env,session){
  const rows=(await db.prepare("SELECT a.member_id AS public_id,x.member_id,x.manager_id,x.slot,(SELECT COUNT(*) FROM management_contact_records r WHERE r.member_id=x.member_id AND r.manager_id=x.manager_id AND r.slot=x.slot AND r.assignment_revision=x.revision AND r.sender_id<>? AND NOT EXISTS(SELECT 1 FROM management_contact_reads z WHERE z.record_id=r.id)) AS unread FROM management_active_assignments x JOIN accounts a ON a.id=x.member_id WHERE x.manager_id=? ORDER BY unread DESC,a.member_id,x.slot LIMIT 501").bind(session.id,session.id).all()).results;
  if(rows.length>500)return json({error:"Management capacity exceeded"},503);
  const cards=rows.map(x=>'<article><h3>'+esc(x.public_id)+'</h3><p><a href="'+esc(managementDetailUrl(x.member_id,x.slot))+'">担当メンバー詳細</a></p><p>'+ (x.slot==="primary"?"主担当":"副担当")+'</p><a href="'+esc(managementContactUrl(x.member_id,x.manager_id,x.slot))+'">個別連絡・面談</a><p>未読：'+esc(x.unread)+'件</p></article>').join("");
- return page("managerCenter","",200,'<div class="portal-hero"><small>MANAGER CENTER</small><h2>担当メンバー</h2><p>担当中 '+rows.length+' 名 ／ 主担当 '+rows.filter(x=>x.slot==="primary").length+' 名 ／ 未読連絡 '+rows.reduce((total,x)=>total+x.unread,0)+' 件</p></div><h2 id="manager-contacts">担当別の連絡</h2>'+ (cards||'<p>担当メンバーはまだ設定されていません。</p>'),session.role);
+ return page("managerCenter","",200,'<div class="portal-hero"><small>MANAGER CENTER</small><h2>担当メンバー</h2><p>担当中 '+rows.length+' 名 ／ 主担当 '+rows.filter(x=>x.slot==="primary").length+' 名 ／ 未読連絡 '+rows.reduce((total,x)=>total+x.unread,0)+' 件</p></div><h2 id="manager-contacts">担当別の連絡</h2>'+calendarLink(env,"manager")+ (cards||'<p>担当メンバーはまだ設定されていません。</p>'),session.role);
 }
 async function managersForMember(db,memberId){
  return (await db.prepare("SELECT x.member_id,x.manager_id,x.slot,COALESCE(p.display_name,a.member_id,'運営マネージャー') AS label,(SELECT COUNT(*) FROM management_contact_records r WHERE r.member_id=x.member_id AND r.manager_id=x.manager_id AND r.slot=x.slot AND r.assignment_revision=x.revision AND r.sender_id<>? AND NOT EXISTS(SELECT 1 FROM management_contact_reads z WHERE z.record_id=r.id)) AS unread FROM management_active_assignments x JOIN accounts a ON a.id=x.manager_id LEFT JOIN administrator_authority p ON p.account_id=a.id WHERE x.member_id=? ORDER BY CASE x.slot WHEN 'primary' THEN 0 ELSE 1 END").bind(memberId,memberId).all()).results;
@@ -2897,7 +2984,7 @@ async function staffPortalPage(env,session,chart=false){
  const unread=await db.prepare("SELECT COUNT(*) AS n FROM management_contact_records r JOIN management_active_assignments x ON x.member_id=r.member_id AND x.manager_id=r.manager_id AND x.slot=r.slot AND x.revision=r.assignment_revision WHERE x.manager_id=? AND r.sender_id<>? AND NOT EXISTS(SELECT 1 FROM management_contact_reads z WHERE z.record_id=r.id)").bind(session.id,session.id).first();
  if(!await staffIdentity(db,session))return json({error:"Forbidden"},403);
  const assigned=roles.map(x=>'<article><strong>'+esc(x.department_name)+'</strong><p>'+esc(x.title)+'</p></article>').join("");
- return page("staffHome","",200,'<div class="portal-hero"><small>STAFF PORTAL</small><h2>'+esc(identity.name)+' / 運営ダッシュボード</h2><p>担当業務とメンバー支援を確認する運営専用ポータルです。</p></div><div class="portal-metrics"><a class="portal-metric" href="/manager"><small>担当メンバー</small><strong>'+esc(stats.total)+'名</strong></a><a class="portal-metric" href="/manager"><small>主担当</small><strong>'+esc(stats.primary_count)+'名</strong></a><a class="portal-metric" href="/manager#manager-contacts"><small>未読担当連絡</small><strong>'+esc(unread.n)+'件</strong></a></div><h2>所属部署・役職</h2>'+(assigned||"<p>役職未設定</p>")+'<div class="portal-grid"><a class="portal-tile overview-shortcut" href="/staff/organization"><strong>組織図</strong><p>有効な部署・役職・任命を確認</p></a><a class="portal-tile overview-shortcut" href="/manager"><strong>MANAGER CENTER</strong><p>担当者への連絡・面談・活動支援</p></a><a class="portal-tile overview-shortcut" href="/account"><strong>アカウント設定</strong><p>本人の設定</p></a></div><p><a href="'+(session.role==="admin"?"/admin":"/")+'">元のポータルへ戻る</a></p>',session.role);
+ return page("staffHome","",200,'<div class="portal-hero"><small>STAFF PORTAL</small><h2>'+esc(identity.name)+' / 運営ダッシュボード</h2><p>担当業務とメンバー支援を確認する運営専用ポータルです。</p></div><div class="portal-metrics"><a class="portal-metric" href="/manager"><small>担当メンバー</small><strong>'+esc(stats.total)+'名</strong></a><a class="portal-metric" href="/manager"><small>主担当</small><strong>'+esc(stats.primary_count)+'名</strong></a><a class="portal-metric" href="/manager#manager-contacts"><small>未読担当連絡</small><strong>'+esc(unread.n)+'件</strong></a></div><h2>所属部署・役職</h2>'+(assigned||"<p>役職未設定</p>")+calendarLink(env,"staff")+'<div class="portal-grid"><a class="portal-tile overview-shortcut" href="/staff/organization"><strong>組織図</strong><p>有効な部署・役職・任命を確認</p></a><a class="portal-tile overview-shortcut" href="/manager"><strong>MANAGER CENTER</strong><p>担当者への連絡・面談・活動支援</p></a><a class="portal-tile overview-shortcut" href="/account"><strong>アカウント設定</strong><p>本人の設定</p></a></div><p><a href="'+(session.role==="admin"?"/admin":"/")+'">元のポータルへ戻る</a></p>',session.role);
 }
 
 async function organizationAdminPage(env,session){
@@ -3129,7 +3216,7 @@ async function handleRequest(request,env){
  const recoveryTriggers=["account_links_no_delete","account_link_recovery_issue_guard","account_link_recovery_issue","account_link_recovery_issue_update","account_link_recovery_issue_no_delete","account_link_recovery_account_change","account_link_recovery_authority_change","account_link_recovery_authority_removed","account_link_release_guard","account_link_release","account_link_release_no_update","account_link_release_no_delete"];
  const recoverySchemaReady=recoveryTables.every(name=>found.some(x=>x.name===name&&x.type==="table"))&&recoveryTriggers.every(name=>found.some(x=>x.name===name&&x.type==="trigger"))&&found.some(x=>x.name==="account_link_redeemable_codes"&&x.type==="view");
  const schemaReady=(!accountRecoveryEnabled(env)||recoverySchemaReady)&&(!accountLinkAuthEnabled(env)||accountLinkAuthSchemaReady)&&(!accountLinkEnabled(env)||accountLinkSchemaReady)&&(!organizationEnabled(env)||organizationSchemaReady)&&(!managementEnabled(env)||managementSchemaReady)&&(!memberSupportEnabled(env)||(["member_support_goals","member_support_event_links","member_support_requests","member_support_request_messages","member_support_resources","member_support_assignments"].every(t=>found.some(x=>x.name===t&&x.type==="table"))&&["member_support_goal_insert_guard","member_support_goal_update_guard","member_support_event_link_insert_guard","member_support_event_link_update_guard","member_support_event_link_category_guard","member_support_request_insert_guard","member_support_request_update_guard","member_support_message_insert_guard","member_support_message_no_update","member_support_resource_insert_guard","member_support_resource_update_guard","member_support_resource_audit_insert","member_support_resource_audit_update","member_support_assignment_insert_guard","member_support_assignment_update_guard","member_support_assignment_audit_insert","member_support_assignment_audit_update"].every(t=>found.some(x=>x.name===t&&x.type==="trigger"))))&&(!(communicationEnabled(env)&&env.PORTAL_COMMUNICATION_SHARED_DISCORD_ENABLED==="true")||found.some(x=>x.name==="communication_shared_deliveries"&&x.type==="table"))&&(!communicationCenterEnabled(env)||(["member_communication_deliveries","member_communication_seen"].every(t=>found.some(x=>x.name===t&&x.type==="table"))&&found.some(x=>x.name==="collab_entry_notification_version"&&x.type==="trigger")))&&(!personalDiscordConfigured(env)||(found.some(x=>x.name==="member_discord_preferences"&&x.type==="table")&&["communication_disable_discord_on_inactive","communication_erase_discord_on_delete"].every(t=>found.some(x=>x.name===t&&x.type==="trigger"))))&&(!collabBoardEnabled(env)||(["communication_collab_posts","communication_collab_entries"].every(t=>found.some(x=>x.name===t&&x.type==="table"))&&["collab_board_entry_guard","collab_board_capacity_guard","collab_board_edit_guard"].every(t=>found.some(x=>x.name===t&&x.type==="trigger"))))&&(!surveyEnabled(env)||(["communication_surveys","communication_survey_answers"].every(t=>found.some(x=>x.name===t&&x.type==="table"))&&["survey_answer_insert_guard","survey_answer_update_guard","survey_create_audit"].every(t=>found.some(x=>x.name===t&&x.type==="trigger"))))&&(!communicationEnabled(env)||(["notice_metadata","targeted_notices","targeted_notice_reads","notice_deletion_requests"].every(t=>found.some(x=>x.name===t&&x.type==="table"))&&["audit_notice_metadata_insert","audit_notice_metadata_update","audit_targeted_notice_update","guard_scheduled_notice_legacy_publish","guard_notice_deletion","execute_notice_deletion","reset_global_notice_reads","reset_targeted_notice_reads"].every(t=>found.some(x=>x.name===t&&x.type==="trigger"))))&&found.some(x=>x.name==="account_deletion_candidates"&&x.type==="view")&&tables.every(t=>found.some(x=>x.name===t&&x.type==="table"))&&triggers.every(t=>found.some(x=>x.name===t&&x.type==="trigger"));
- return json({ok:schemaReady,stage:productionReady(env)?"production":"release-validation",authenticationEnabled:true,revision:"management-update-rc1",schemaReady,passwordPepperConfigured:pepperReady(env),passwordKdfIterations:configuredIterations(env),passwordKdfConfigValid:kdfConfigValid(env),passwordKdfProductionReady:false,csrfPolicy:"stable-browser-token-v1",adminSessionMaxSeconds:ADMIN_SESSION_SECONDS,memberSessionMaxSeconds:MEMBER_SESSION_SECONDS,authIpLimitPer15Minutes:AUTH_IP_LIMIT,authEmailLimitPer15Minutes:AUTH_EMAIL_LIMIT,productionEnabled:schemaReady&&productionReady(env),memberModeEnabled:schemaReady&&memberModeEnabled(env),testModeEnabled:env.PORTAL_TEST_MODE==="true",maintenanceEnabled:env.PORTAL_MAINTENANCE==="true",reconciliationEnabled:reconciliationReady(env),publicationEnabled:publicationReady(env),discordEnabled:notificationEnabled(env),discordWebhookConfigured:discordWebhookValid(env.DISCORD_WEBHOOK_URL),directMessagesEnabled:schemaReady&&memberModeEnabled(env),activityReportEnabled:schemaReady,messageDiscordEnabled:schemaReady&&notificationEnabled(env),operationsTasksEnabled:schemaReady,memberDossierEnabled:schemaReady,adminDashboardEnabled:schemaReady,administratorManagementEnabled:schemaReady,memberEmailChangeEnabled:schemaReady&&productionReady(env),accountDeletionEnabled:schemaReady&&productionReady(env),communicationEnabled:schemaReady&&communicationEnabled(env),surveyEnabled:schemaReady&&surveyEnabled(env),collabBoardEnabled:schemaReady&&collabBoardEnabled(env),memberSupportEnabled:schemaReady&&memberSupportEnabled(env),communicationSharedDiscordEnabled:schemaReady&&sharedCommunicationEnabled(env),communicationCenterEnabled:schemaReady&&communicationCenterEnabled(env),memberDiscordConfigured:personalDiscordConfigured(env),memberDiscordKeyReady:personalDiscordKeyReady(env),memberDiscordSettingsEnabled:schemaReady&&personalDiscordReady(env),cmsEventsEnabled:schemaReady&&cmsEventsEnabled(env),managementSchemaReady,managementEnabled:schemaReady&&managementEnabled(env),accountRecoveryEnabled:schemaReady&&accountRecoveryEnabled(env),accountLinkAuthSchemaReady,accountLinkAuthEnabled:schemaReady&&accountLinkAuthEnabled(env),accountLinkSchemaReady,accountLinkEnabled:schemaReady&&accountLinkEnabled(env),organizationSchemaReady,organizationEnabled:schemaReady&&organizationEnabled(env),staffPortalEnabled:schemaReady&&staffPortalEnabled(env)},schemaReady?200:503);
+ return json({ok:schemaReady,stage:productionReady(env)?"production":"release-validation",authenticationEnabled:true,revision:"management-update-rc1",schemaReady,passwordPepperConfigured:pepperReady(env),passwordKdfIterations:configuredIterations(env),passwordKdfConfigValid:kdfConfigValid(env),passwordKdfProductionReady:false,csrfPolicy:"stable-browser-token-v1",adminSessionMaxSeconds:ADMIN_SESSION_SECONDS,memberSessionMaxSeconds:MEMBER_SESSION_SECONDS,authIpLimitPer15Minutes:AUTH_IP_LIMIT,authEmailLimitPer15Minutes:AUTH_EMAIL_LIMIT,productionEnabled:schemaReady&&productionReady(env),memberModeEnabled:schemaReady&&memberModeEnabled(env),testModeEnabled:env.PORTAL_TEST_MODE==="true",maintenanceEnabled:env.PORTAL_MAINTENANCE==="true",reconciliationEnabled:reconciliationReady(env),publicationEnabled:publicationReady(env),discordEnabled:notificationEnabled(env),discordWebhookConfigured:discordWebhookValid(env.DISCORD_WEBHOOK_URL),directMessagesEnabled:schemaReady&&memberModeEnabled(env),activityReportEnabled:schemaReady,messageDiscordEnabled:schemaReady&&notificationEnabled(env),operationsTasksEnabled:schemaReady,memberDossierEnabled:schemaReady,adminDashboardEnabled:schemaReady,administratorManagementEnabled:schemaReady,memberEmailChangeEnabled:schemaReady&&productionReady(env),accountDeletionEnabled:schemaReady&&productionReady(env),communicationEnabled:schemaReady&&communicationEnabled(env),surveyEnabled:schemaReady&&surveyEnabled(env),collabBoardEnabled:schemaReady&&collabBoardEnabled(env),memberSupportEnabled:schemaReady&&memberSupportEnabled(env),communicationSharedDiscordEnabled:schemaReady&&sharedCommunicationEnabled(env),communicationCenterEnabled:schemaReady&&communicationCenterEnabled(env),memberDiscordConfigured:personalDiscordConfigured(env),memberDiscordKeyReady:personalDiscordKeyReady(env),memberDiscordSettingsEnabled:schemaReady&&personalDiscordReady(env),cmsEventsEnabled:schemaReady&&cmsEventsEnabled(env),managementSchemaReady,managementEnabled:schemaReady&&managementEnabled(env),calendarEnabled:schemaReady&&calendarEnabled(env),accountRecoveryEnabled:schemaReady&&accountRecoveryEnabled(env),accountLinkAuthSchemaReady,accountLinkAuthEnabled:schemaReady&&accountLinkAuthEnabled(env),accountLinkSchemaReady,accountLinkEnabled:schemaReady&&accountLinkEnabled(env),organizationSchemaReady,organizationEnabled:schemaReady&&organizationEnabled(env),staffPortalEnabled:schemaReady&&staffPortalEnabled(env)},schemaReady?200:503);
  }
  if(env.PORTAL_MAINTENANCE==="true"&&!(request.method==="GET"&&["/","/admin","/admin/accounts","/admin/reviews","/admin/operations","/admin/audit","/account","/admin/events"].includes(path))&&!(request.method==="POST"&&["/login","/logout","/admin/reconcile","/admin/collab-reconcile","/admin/events/reconcile","/admin/events/master-reconcile","/admin/events/master-recover"].includes(path)))return json({error:"Maintenance mode"},503);
  if(request.method==="GET"&&["/events","/admin/events","/events/image","/admin/events/image","/admin/events/master-image"].includes(path)){const session=await readSession(db,cookie(request)),admin=path.startsWith("/admin/");if(!session||session.role!==(admin?"admin":"member")||(!admin&&!memberModeEnabled(env)))return json({error:"Forbidden"},403);return path==="/admin/events/master-image"?await previewMasterImage(db,url):path.endsWith("/image")?await eventImage(db,session,admin,url):await eventsPage(env,session,admin,url);}
@@ -3208,6 +3295,7 @@ async function handleRequest(request,env){
  if(request.method==="GET"&&path==="/manager/detail")return managementDetailPage(env,await readSession(db,cookie(request)),url);
  if(request.method==="GET"&&path==="/management/goals")return managementGoalsPage(env,await readSession(db,cookie(request)),url);
  if(request.method==="GET"&&path==="/manager")return managerCenterPage(env,await readSession(db,cookie(request)));
+ if(request.method==="GET"&&["/member/calendar","/admin/calendar","/manager/calendar","/staff/calendar"].includes(path))return await portalCalendar(env,request,url,path.split("/")[1]);
  if(request.method==="GET"&&path==="/my-managers")return myManagersPage(env,await readSession(db,cookie(request)));
  if(request.method==="GET"&&path==="/admin/management/history")return managementHistoryPage(env,await readSession(db,cookie(request)));
  if(request.method==="GET"&&["/staff","/staff/organization"].includes(path))return staffPortalPage(env,await readSession(db,cookie(request)),path.endsWith("/organization"));
