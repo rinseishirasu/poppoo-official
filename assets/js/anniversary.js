@@ -28,9 +28,8 @@ if([...kind.options].some(o=>o.value===params.get("kind")))kind.value=params.get
 let year=thisYear,month=thisMonth;
 const dateParam=params.get("month");if(/^\d{4}-(0[1-9]|1[0-2])$/.test(dateParam||"")){const [y,m]=dateParam.split("-").map(Number);if(y>=1900&&y<=9998){year=y;month=m}}
 const overview = $("anniversary-overview");
-const wideScreen = matchMedia("(min-width: 800px)");
-overview.open = wideScreen.matches;
-wideScreen.addEventListener("change", event => { overview.open = event.matches });
+// Keep the month grid available on mobile; respect the visitor’s own collapse choice.
+overview.open = true;
 
 const dateKey = day => [year, String(month).padStart(2, "0"), String(day).padStart(2, "0")].join("-");
 const dateFormat = options => new Intl.DateTimeFormat(publicLanguage, {
@@ -136,6 +135,9 @@ function monthGrid(groups) {
       }
       if (events) {
         number.type = "button";
+        const count = make("span", "anniversary-day-count", events.length);
+        count.setAttribute("aria-hidden", "true");
+        number.append(count);
         number.setAttribute("aria-label", publicDateLabel(key, true) + " · " + events.map(publicAnniversaryTitle).join(" / "));
         number.addEventListener("click", () => focusDate(key));
       }

@@ -711,7 +711,7 @@ function scheduleCalendarCounts(rows){const counts=new Map();for(const row of ro
 function isManagementMember(member){return member?.isManagement===true;}
 function managementMembers(talents){
  const order=t=>/^[1-9][0-9]{0,3}$/.test(String(t.managementSortOrder??""))?Number(t.managementSortOrder):Infinity;
- return (Array.isArray(talents)?talents:[]).filter(t=>t?.published===true&&isManagementMember(t)&&typeof t.id==="string"&&/^[A-Za-z0-9_-]+$/.test(t.id)&&typeof t.name==="string"&&t.name.trim()).sort((a,b)=>order(a)-order(b)||0);
+ return (Array.isArray(talents)?talents:[]).filter(t=>t?.published===true&&t.isRetired!==true&&isManagementMember(t)&&typeof t.id==="string"&&/^[A-Za-z0-9_-]+$/.test(t.id)&&typeof t.name==="string"&&t.name.trim()).sort((a,b)=>order(a)-order(b)||0);
 }
 // Member palette: retain the exact registered color for decoration; derive readable text.
 function memberPalette(value){

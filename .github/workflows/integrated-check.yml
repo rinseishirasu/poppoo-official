@@ -1,7 +1,7 @@
 name: Integrated update isolated validation
 on:
   push:
-    branches: ['development/integrated-update']
+    branches: ['development/integrated-update', 'development/integrated-update-rc2']
   workflow_dispatch:
 permissions:
   contents: read
@@ -43,3 +43,7 @@ jobs:
 
       - run: node --experimental-sqlite portal-worker/tests/account_link_integration.mjs
       - run: python3 portal-worker/tests/integrated_migration_rehearsal.py
+      - run: node --check assets/js/management.js
+      - run: node --check assets/js/anniversary.js
+      - run: node scripts/check-public-rc2.mjs
+      - run: node scripts/check-i18n.mjs
