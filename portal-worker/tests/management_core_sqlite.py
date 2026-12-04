@@ -63,3 +63,19 @@ reject("DELETE FROM management_assignments WHERE member_id='a'")
 assert count("SELECT count(*) FROM management_history")>=10
 assert not run("PRAGMA foreign_key_check").fetchall()
 print("MANAGEMENT CORE PASS: authorization, uniqueness, revision, revocation, suspension, history and FK")
+
+# Supervisor is delegated only by system administrators, never self-appointed.
+reject("INSERT INTO management_supervisors(account_id,enabled,actor_id) VALUES('ops',1,'ops')")
+run("INSERT INTO management_supervisors(account_id,enabled,actor_id) VALUES('ops',1,'sys')")
+assert count("SELECT count(*) FROM management_assignment_actors WHERE id='ops'")==1
+reject(staff,"b","ops")
+run("UPDATE accounts SET status='active' WHERE id='a'")
+run("UPDATE management_assignments SET manager_id='m2',actor_id='ops',revision=3 WHERE member_id='a' AND slot='primary'")
+assert count("SELECT count(*) FROM management_active_assignments WHERE member_id='a' AND manager_id='m2'")==1
+run("UPDATE accounts SET status='suspended' WHERE id='ops'")
+assert count("SELECT count(*) FROM management_assignment_actors WHERE id='ops'")==0
+run("UPDATE accounts SET status='active' WHERE id='ops'")
+assert count("SELECT count(*) FROM management_assignment_actors WHERE id='ops'")==0
+reject("UPDATE management_assignments SET manager_id=NULL,actor_id='ops',revision=4 WHERE member_id='a' AND slot='primary'")
+assert not run("PRAGMA foreign_key_check").fetchall()
+print("MANAGEMENT SUPERVISOR PASS")
