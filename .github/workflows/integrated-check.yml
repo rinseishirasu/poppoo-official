@@ -1,7 +1,7 @@
 name: Integrated update isolated validation
 on:
   push:
-    branches: ['development/integrated-update', 'development/integrated-update-rc2']
+    branches: ['development/integrated-update', 'development/integrated-update-rc2', 'development/integrated-update-rc3']
   workflow_dispatch:
 permissions:
   contents: read

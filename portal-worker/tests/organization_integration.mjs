@@ -348,7 +348,7 @@ await rc2tick();ok("staff notice duplicate prevented",rc2sent.length===1);
 globalThis.fetch=rc2fetch;
 
 const monitor="/admin/system-monitor";
-r=await view(monitor,parent,reminderEnv);let monitorHtml=await r.text();ok("system monitor available",r.status===200&&monitorHtml.includes("SYSTEM MONITOR")&&monitorHtml.includes("integrated-update-rc2"));
+r=await view(monitor,parent,reminderEnv);let monitorHtml=await r.text();ok("system monitor available",r.status===200&&monitorHtml.includes("SYSTEM MONITOR")&&monitorHtml.includes("integrated-update-rc3"));
 ok("monitor shows configuration names and no webhook or key values",monitorHtml.includes("PORTAL_EXTENDED_REMINDERS_ENABLED")&&!monitorHtml.includes(reminderEnv.MEMBER_DISCORD_ENCRYPTION_KEY)&&!monitorHtml.includes(testHook));
 ok("monitor member denied",(await view(monitor,memberToken,reminderEnv)).status===403);
 ok("monitor anonymous denied",(await req(monitor,{},reminderEnv)).status===403);
@@ -368,3 +368,13 @@ r=await view("/communication-center",memberToken,reminderEnv);let csrfHtml=await
 ok("GET filter forms exclude CSRF token",r.status===200&&[...csrfHtml.matchAll(/<form\b[^>]*method="get"[^>]*>([\s\S]*?)<\/form>/g)].length>0&&[...csrfHtml.matchAll(/<form\b[^>]*method="get"[^>]*>([\s\S]*?)<\/form>/g)].every(m=>!m[1].includes('name="csrf"')));
 ok("POST forms retain CSRF token",[...csrfHtml.matchAll(/<form\b[^>]*method="post"[^>]*>([\s\S]*?)<\/form>/g)].every(m=>m[1].includes('name="csrf"')));
 r=await view("/account/card",memberToken,cardEnv);ok("snapshot card retains own active qualification",r.status===200&&(await r.text()).includes("運営メンバー兼所属ライバー"));
+
+const lifecycleEnv={...env,PORTAL_LIFECYCLE_ENABLED:"true"};
+r=await view("/admin/lifecycle",parent,lifecycleEnv);let lifecycleHtml=await r.text();ok("RC3 lifecycle admin roster",r.status===200&&lifecycleHtml.includes("member-a")&&lifecycleHtml.includes("member-b")&&lifecycleHtml.includes("規約確認・初期案内"));
+r=await view("/lifecycle",memberToken,lifecycleEnv);lifecycleHtml=await r.text();ok("RC3 own lifecycle only",r.status===200&&lifecycleHtml.includes("member-a")&&!lifecycleHtml.includes("member-b"));
+ok("RC3 member cannot access admin lifecycle",(await view("/admin/lifecycle",memberToken,lifecycleEnv)).status===403);
+ok("RC3 anonymous denied",(await req("/lifecycle",{},lifecycleEnv)).status===403);
+ok("RC3 flag off",(await view("/lifecycle",memberToken,env)).status===403);
+ok("RC3 invalid filter",(await view("/admin/lifecycle?status=unknown",parent,lifecycleEnv)).status===400);
+ok("RC3 no lifecycle mutation",(await normal("/admin/lifecycle",{action:"leave"},parent,lifecycleEnv)).status===404);
+r=await view("/admin/lifecycle?status=invited",parent,lifecycleEnv);ok("RC3 roster filters by account state",r.status===200&&!(await r.text()).includes("member-a"));
