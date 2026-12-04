@@ -131,9 +131,11 @@ ok("original member identity preserved",sql.prepare("SELECT member_id FROM accou
 const historyBefore=sql.prepare("SELECT * FROM account_link_lifecycle ORDER BY id").all();
 env.PORTAL_ACCOUNT_LINK_RECOVERY_ENABLED="true";
 ok("missing recovery migration gates health",(await req("/health")).status===503);
+ok("missing recovery schema explicitly reported",(await (await req("/health")).json()).recoverySchemaReady===false);
 sql.exec(read("migrations/0041_account_link_recovery.sql"));
 assert.deepEqual(sql.prepare("SELECT * FROM account_link_lifecycle ORDER BY id").all(),historyBefore);
 ok("recovery schema ready",(await (await req("/health")).json()).accountRecoveryEnabled);
+ok("recovery schema visible with flag disabled",(await (await req("/health",{}, {...env,PORTAL_ACCOUNT_LINK_RECOVERY_ENABLED:"false"})).json()).recoverySchemaReady===true);
 const path="/admin/account-links/recovery",password="New-independent-member-password-2026";
 const issue=(revision,last_issue="",t=parent,overrides={})=>normal(path,{id:q.id,revision,last_issue,current:pwd,confirm:"yes",...overrides},t);
 const redeem=token=>normal("/activate",{token,password,confirm:password},"");
