@@ -2723,7 +2723,7 @@ async function mutateManagementContact(env,session,form){
  }
  const body=getText(form,"body",4000,true),meetingAt=kind==="meeting"?form.get("meeting_at"):null;
  if(!body||!["message","meeting","meeting_record"].includes(kind)||(kind!=="message"&&session.id!==scope.manager_id))return json({error:"Invalid contact record"},400);
- if(kind==="meeting"&&(typeof meetingAt!=="string"||!/^\\d{4}-\\d{2}-\\d{2}T(?:[01]\\d|2[0-3]):[0-5]\\d$/.test(meetingAt)||!dateValid(meetingAt.slice(0,10))))return json({error:"Invalid meeting date"},400);
+ if(kind==="meeting"&&(typeof meetingAt!=="string"||!/^\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):[0-5]\d$/.test(meetingAt)||!dateValid(meetingAt.slice(0,10))))return json({error:"Invalid meeting date"},400);
  if(!await limit(db,"management-contact:"+session.id,30))return json({error:"Too many attempts"},429);
  try{
  const result=await db.prepare("INSERT INTO management_contact_records(id,member_id,manager_id,slot,assignment_revision,sender_id,kind,body,meeting_at) SELECT ?,?,?,?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM management_active_assignments x WHERE x.member_id=? AND x.manager_id=? AND x.slot=? AND x.revision=? AND ? IN (x.member_id,x.manager_id))").bind(crypto.randomUUID(),scope.member_id,scope.manager_id,scope.slot,scope.revision,session.id,kind,body,meetingAt,scope.member_id,scope.manager_id,scope.slot,scope.revision,session.id).run();
@@ -2749,7 +2749,7 @@ async function mutateManagementGoals(env,session,form){
  if(!scope)return json({error:"Not found"},404);
  const goal=form.get("goal"),rev=form.get("revision"),enabled=form.get("enabled");
  if(String(scope.revision)!==form.get("assignment_revision"))return json({error:"Assignment changed"},409);
- if(!safeId(goal)||!/^\\d{1,9}$/.test(rev||"")||!["0","1"].includes(enabled)||(rev==="0"&&enabled==="0"))return json({error:"Invalid share"},400);
+ if(!safeId(goal)||!/^\d{1,9}$/.test(rev||"")||!["0","1"].includes(enabled)||(rev==="0"&&enabled==="0"))return json({error:"Invalid share"},400);
  const args=[goal,session.id,scope.manager_id,scope.slot,scope.revision];
  const q=rev==="0"?db.prepare("INSERT INTO management_goal_shares(goal_id,member_id,manager_id,slot,assignment_revision,enabled) VALUES(?,?,?,?,?,1) ON CONFLICT DO NOTHING").bind(...args):db.prepare("UPDATE management_goal_shares SET enabled=?,revision=revision+1,updated_at=CURRENT_TIMESTAMP WHERE goal_id=? AND member_id=? AND manager_id=? AND slot=? AND assignment_revision=? AND revision=?").bind(Number(enabled),...args,Number(rev));
  try{const result=await q.run();if(result.meta?.changes!==1)return json({error:"Share changed"},409);}catch{return json({error:"Share unavailable"},409);}
@@ -2822,7 +2822,7 @@ async function mutateManagement(env,session,form){
  const db=env.DB;
  if(!managementEnabled(env)||!productionReady(env)||!await systemAdmin(db,session))return json({error:"Forbidden"},403);
  const id=form.get("id"),action=form.get("action"),raw=form.get("revision"),current=form.get("current");
- if(!safeId(id)||!["staff","assign"].includes(action)||!/^\\d{1,9}$/.test(raw||"")||typeof current!=="string"||encoder.encode(current).length>1024)return json({error:"Invalid management operation"},400);
+ if(!safeId(id)||!["staff","assign"].includes(action)||!/^\d{1,9}$/.test(raw||"")||typeof current!=="string"||encoder.encode(current).length>1024)return json({error:"Invalid management operation"},400);
  const rev=Number(raw);
  if(!await limit(db,"management-admin:"+session.id,10))return json({error:"Too many attempts"},429);
  const actor=await db.prepare("SELECT password_hash FROM accounts WHERE id=? AND EXISTS(SELECT 1 FROM management_system_actors WHERE id=?)").bind(session.id,session.id).first();
