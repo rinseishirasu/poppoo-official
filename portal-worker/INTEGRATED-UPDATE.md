@@ -19,4 +19,10 @@ Existing dual admin/member accounts require one login, separate scoped role cont
 
 With `PORTAL_CALENDAR_ENABLED=true`, each portal links to its monthly calendar. ADMIN CENTER and STAFF PORTAL show all public members, MANAGER CENTER shows current assignments, and MEMBER PORTAL shows the signed-in member. The calendar uses JST and includes participation events that overlap the selected month. It reads the public site and does not publish changes. The flag is off by default.
 
-The integrated workflow rehearses migrations 0034–0041 against a synthetic SQLite database at revision 0033, compares all pre-existing table rows, restores its pre-upgrade snapshot, and repeats the upgrade. A separate isolated Cloudflare D1 rehearsal and recovery-point verification are still required before production.
+The integrated workflow rehearses migrations 0034–0042 against a synthetic SQLite database at revision 0033, compares all pre-existing table rows, restores its pre-upgrade snapshot, and repeats the upgrade. A separate isolated Cloudflare D1 rehearsal and recovery-point verification are still required before production.
+
+## Department tasks, partnership cases and handover
+
+Migration 0042 adds empty case, permission and note tables. Enable `PORTAL_DEPARTMENT_WORK_ENABLED` in a validation environment with the existing management, organization and staff flags. In ORGANIZATION CENTER a system administrator can explicitly grant or revoke 部署タスク and 営業案件 separately per position after reauthentication. Existing ADMIN CENTER tasks keep their scope. No real staff or grants are seeded.
+
+Qualified staff open 部署の業務・営業管理 in STAFF PORTAL. Each department and work type has its own list and eligible assignees. The list supports deadlines, next actions, progress, closure, reopening and reassignment. Partnership records include a counterparty. Case members with current department/type access can append and read handover notes, including notes written before their appointment. Notes remain on the case and have no external notifications. Permission and case changes record the actor and target in the existing audit log.
