@@ -16,3 +16,11 @@ A1: authorization/pending link ledger and audit, database-level state constraint
 A2: owner proof, approval UI, safe context switching and session model; update all account lifecycle paths, tests for bypass/races/rollback.
 A3: scoped organization integration and duplicate-person reconciliation, migration/restore rehearsal and user acceptance.
 A4: integrated candidate; separate production approval. No automatic linking or changes to actual accounts.
+
+## Reviewed recovery in the development candidate
+
+Apply migration 0041 after 0040. It preserves existing lifecycle event IDs and their timestamps, including events for blocked links. The recovery UI and redemption require both account link flags plus `PORTAL_ACCOUNT_LINK_RECOVERY_ENABLED=true`. Configuration defaults to off.
+
+In ADMIN CENTER → アカウント統合, a system administrator independent of the linked pair confirms the accounts and reauthenticates. Issuing a one-hour code blocks switching and revokes both sessions. Give the displayed code to the verified member privately. Reissuing replaces the previous code. Changes to either identity's security settings or the issuing administrator's credentials/authority invalidate outstanding codes.
+
+The member enters the code and a new password at `/activate`. Redemption unlinks the pair, revokes sessions again, and restores member sign-in in one database transaction. The operations account retains its own credentials and status. Previously suspended staff appointments are not restored. The approval and unlink history are retained. A subsequent link needs a new system-admin approval and owner proof for both accounts.

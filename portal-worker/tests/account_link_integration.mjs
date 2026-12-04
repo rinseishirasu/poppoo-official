@@ -7,7 +7,7 @@ const root=new URL("../",import.meta.url),read=p=>readFileSync(new URL(p,root),"
 sql.exec("PRAGMA foreign_keys=ON;");sql.exec(read("install-v1.sql"));
 for(const name of readdirSync(new URL("migrations/",root)).filter(n=>/^(001[0-9]|002[0-9]|003[0-9]|0040)_.*\.sql$/.test(n)).sort())sql.exec(read("migrations/"+name));
 class Statement{constructor(q,params=[]){this.q=q;this.params=params;}bind(...p){return new Statement(this.q,p);}async first(col){const r=sql.prepare(this.q).get(...this.params);return col?r?.[col]??null:r??null;}async all(){return {success:true,results:sql.prepare(this.q).all(...this.params)};}async run(){const x=sql.prepare(this.q).run(...this.params);return {success:true,meta:{changes:Number(x.changes)}};}}
-const DB={prepare:q=>new Statement(q),async batch(xs){sql.exec("BEGIN");try{const out=[];for(const x of xs)out.push(/\bRETURNING\b/i.test(x.q)||/^\s*SELECT/i.test(x.q)?await x.all():await x.run());sql.exec("COMMIT");return out;}catch(e){sql.exec("ROLLBACK");throw e;}}};
+const DB={prepare:q=>new Statement(q),async batch(xs){sql.exec("SAVEPOINT d1_batch");try{const out=[];for(const x of xs)out.push(/\bRETURNING\b/i.test(x.q)||/^\s*SELECT/i.test(x.q)?await x.all():await x.run());sql.exec("RELEASE d1_batch");return out;}catch(e){sql.exec("ROLLBACK TO d1_batch; RELEASE d1_batch");throw e;}}};
 if(!crypto.subtle.timingSafeEqual)Object.defineProperty(crypto.subtle,"timingSafeEqual",{value:(a,b)=>timingSafeEqual(Buffer.from(a),Buffer.from(b))});
 const hash=t=>createHash("sha256").update(t).digest("hex"),sha=t=>createHash("sha1").update(t).digest("hex"),uid=n=>String(n).padStart(8,"0")+"-0000-4000-8000-000000000000";
 const admin=uid(1),a=uid(2),b=uid(3),c=uid(4),parent="a".repeat(64),memberToken="b".repeat(64),csrf="c".repeat(64);
@@ -76,7 +76,7 @@ const proof={id:q.id,revision:"1",admin_password:pwd,member_password:memberPwd,c
 sql.prepare("INSERT INTO management_staff(account_id,enabled,actor_id) VALUES(?,1,?)").run(ops,admin);
 sql.prepare("INSERT INTO management_staff(account_id,enabled,actor_id) VALUES(?,1,?)").run(a,admin);
 r=await normal("/account/link",proof,opsToken);ok("dual manager qualification requires reconciliation",r.status===409);
-sql.prepare("UPDATE management_staff SET enabled=0,revision=2,actor_id=? WHERE account_id=?").run(a,admin);
+sql.prepare("UPDATE management_staff SET enabled=0,revision=2,actor_id=? WHERE account_id=?").run(admin,a);
 sql.prepare("INSERT INTO organization_staff(account_id,manager_revision,actor_id) VALUES(?,1,?)").run(ops,admin);
 
 r=await normal("/account/link",proof,parent);ok("other admin cannot activate",r.status===409);
@@ -89,6 +89,10 @@ r=await normal("/login",{email:"ops@example.invalid",password:pwd},"");ok("canon
 const takeToken=res=>res.headers.get("Set-Cookie")?.match(/__Host-poppoo_session=([a-f0-9]{64})/)?.[1];
 let t=takeToken(r);ok("canonical session issued",!!t);
 r=await view("/account/integration",t);let nav=await r.text();ok("operational portals available in designated admin context",r.status===200&&nav.includes('href="/staff"')&&nav.includes('href="/manager"'));
+for (const path of ["/staff", "/manager"]) {
+  const response = await view(path, t);
+  ok("appointed operator opens " + path, response.status === 200);
+}
 r=await view("/admin/account-links",parent);ok("completed link displayed",r.status===200&&(await r.text()).includes("統合済"));
 r=await normal("/account/switch",{target:"member",revision:"1"},t);ok("switch to member",r.status===303);
 let m=takeToken(r);ok("rotated member session",!!m&&m!==t);
@@ -103,11 +107,90 @@ r=await normal("/account/switch",{target:"admin",revision:"1",current:"incorrect
 r=await normal("/account/switch",{target:"admin",revision:"1",current:pwd},m);ok("admin context restored with proof",r.status===303);
 let t2=takeToken(r);ok("admin token rotated",!!t2&&t2!==m);
 r=await view("/account/integration",m);ok("old member token revoked",r.status===403);
+// Move the operational appointment to the other principal while the link is active.
+const setManager = sql.prepare("UPDATE management_staff SET enabled=?, revision=revision+1, actor_id=? WHERE account_id=?");
+setManager.run(0, admin, ops);
+setManager.run(1, admin, a);
+sql.prepare("INSERT INTO organization_staff(account_id,manager_revision,actor_id) VALUES(?,3,?)").run(a, admin);
+const adminNavigation = await (await view("/account/integration", t2)).text();
+ok("admin directed to appointed member mode", adminNavigation.includes("（所属ライバーモード）") && !adminNavigation.includes('href="/staff"') && !adminNavigation.includes('href="/manager"'));
+for (const path of ["/staff", "/manager"]) {
+  ok("former appointment loses " + path, (await view(path, t2)).status === 403);
+}
 r=await normal("/account/switch",{target:"member",revision:"1"},t2);ok("second member switch",r.status===303);
 m=takeToken(r);
+const memberNavigation = await (await view("/account/integration", m)).text();
+for (const path of ["/staff", "/manager"]) {
+  ok("appointed member can navigate to " + path, memberNavigation.includes('href="' + path + '"') && (await view(path, m)).status === 200);
+}
+ok("operational appointment preserves member role", (await view("/admin", m)).status === 403);
 sql.prepare("UPDATE accounts SET password_hash=? WHERE id=?").run(await mod.hashPassword("New-primary-password-2026",env),ops);
 r=await view("/account/integration",m);ok("credential change revokes linked context",r.status===403);
 ok("original member identity preserved",sql.prepare("SELECT member_id FROM accounts WHERE id=?").get(a).member_id==="member-a");
+// Apply the migration to a database with real link history, as in an upgrade.
+const historyBefore=sql.prepare("SELECT * FROM account_link_lifecycle ORDER BY id").all();
+env.PORTAL_ACCOUNT_LINK_RECOVERY_ENABLED="true";
+ok("missing recovery migration gates health",(await req("/health")).status===503);
+sql.exec(read("migrations/0041_account_link_recovery.sql"));
+assert.deepEqual(sql.prepare("SELECT * FROM account_link_lifecycle ORDER BY id").all(),historyBefore);
+ok("recovery schema ready",(await (await req("/health")).json()).accountRecoveryEnabled);
+const path="/admin/account-links/recovery",password="New-independent-member-password-2026";
+const issue=(revision,last_issue="",t=parent,overrides={})=>normal(path,{id:q.id,revision,last_issue,current:pwd,confirm:"yes",...overrides},t);
+const redeem=token=>normal("/activate",{token,password,confirm:password},"");
+const readCode=async response=>{
+  assert.equal(response.status,200);
+  assert.match(response.headers.get("Cache-Control"),/no-store/);
+  return (await response.text()).match(/<code>([a-f0-9]{64})<\/code>/)[1];
+};
+for(const suspended of [false,true]){
+  sql.exec("SAVEPOINT recovery_case");
+  if(suspended)sql.prepare("UPDATE accounts SET status='suspended' WHERE id=?").run(a);
+  const revision=suspended?"2":"1";
+  ok("ordinary member cannot issue recovery",(await issue(revision,"",memberB)).status===403);
+  ok("wrong administrator password rejected",(await issue(revision,"",parent,{current:"incorrect"})).status===403);
+  const beforeRecovery=await normal("/login",{email:"ops@example.invalid",password:"New-primary-password-2026"},"");
+  const primaryToken=takeToken(beforeRecovery);
+  assert.ok(primaryToken);
+  ok("feature off rejects issuance",(await normal(path,{id:q.id,revision,last_issue:"",current:pwd,confirm:"yes"},parent,{...env,PORTAL_ACCOUNT_LINK_RECOVERY_ENABLED:"false"})).status===403);
+  const code1=await readCode(await issue(revision));
+  ok("issuing code revokes existing admin session",(await view("/account/integration",primaryToken)).status===403);
+  ok("recovery disabled rejects redemption",(await normal("/activate",{token:code1,password,confirm:password},"",{...env,PORTAL_ACCOUNT_LINK_RECOVERY_ENABLED:"false"})).status===400);
+  ok("stale recovery form rejected",(await issue(revision)).status===409);
+  const first=sql.prepare("SELECT id,token_hash FROM account_link_recovery_issues WHERE link_id=?").get(q.id);
+  assert.equal(first.token_hash,hash(code1));
+  const code2=await readCode(await issue("2",first.id));
+  ok("replaced code rejected",(await redeem(code1)).status===400);
+  // Time-dependent view also rejects a cryptographically valid but expired code.
+  sql.function("unixepoch",()=>expiry+7200);
+  ok("expired code rejected",(await redeem(code2)).status===400);
+  sql.function("unixepoch",()=>Math.floor(Date.now()/1000));
+  sql.exec("SAVEPOINT subsequent_change");
+  sql.prepare("UPDATE accounts SET email=? WHERE id=?").run("changed@example.invalid",a);
+  ok("post-issue account change invalidates code",(await redeem(code2)).status===400);
+  sql.exec("ROLLBACK TO subsequent_change; RELEASE subsequent_change");
+  sql.exec("SAVEPOINT failed_update");
+  sql.exec("CREATE TRIGGER fixture_fail_recovery BEFORE UPDATE OF password_hash ON accounts BEGIN SELECT RAISE(ABORT,'fixture failure'); END");
+  assert.equal((await redeem(code2)).status,503);
+  ok("failed credential write rolls back unlink",!!getRow("account_links",q.id)&&!sql.prepare("SELECT 1 FROM account_link_releases").get());
+  sql.exec("ROLLBACK TO failed_update; RELEASE failed_update");
+  const before=sql.prepare("SELECT enabled FROM management_staff WHERE account_id=?").get(a).enabled;
+  ok("member redeems fresh code",(await redeem(code2)).status===303);
+  ok("second redemption denied",(await redeem(code2)).status===400);
+  assert.equal(getRow("accounts",a).status,"active");
+  assert.equal(getRow("accounts",a).member_id,"member-a");
+  assert.equal(sql.prepare("SELECT enabled FROM management_staff WHERE account_id=?").get(a).enabled,before);
+  assert.equal(sql.prepare("SELECT new_state FROM account_link_lifecycle WHERE link_id=? ORDER BY id DESC LIMIT 1").get(q.id).new_state,"released");
+  const ledger=await (await view("/admin/account-links",parent)).text();
+  ok("admin ledger records completed unlink",ledger.includes("統合解除済"));
+  ok("old member password stays invalid",(await normal("/login",{email:a+"@example.invalid",password:memberPwd},"")).status===401);
+  const login=await normal("/login",{email:a+"@example.invalid",password},"");
+  ok("independent member login succeeds",login.status===303&&!!takeToken(login));
+  ok("recovered member cannot enter ADMIN CENTER",(await view("/admin",takeToken(login))).status===403);
+  ok("new link requires fresh approval",(await normal("/admin/account-links",approval,parent)).status===303);
+  ok("new approval does not restore old link",!getRow("account_links",q.id));
+  assert.equal(sql.prepare("PRAGMA foreign_key_check").all().length,0);
+  sql.exec("ROLLBACK TO recovery_case; RELEASE recovery_case");
+}
 ok("no public writes",head===initialHead);
 ok("foreign keys",sql.prepare("PRAGMA foreign_key_check").all().length===0);
 console.log("ACCOUNT LINK AUTH INTEGRATION PASS "+count);
