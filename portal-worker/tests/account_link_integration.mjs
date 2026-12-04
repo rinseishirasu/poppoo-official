@@ -73,6 +73,12 @@ r=await normal("/admin/account-links",approval,parent);ok("independent approval"
 const q=sql.prepare("SELECT * FROM account_link_requests").get();
 r=await view("/account/integration",opsToken);ok("owner proof page",r.status===200&&(await r.text()).includes("本人確認して統合"));
 const proof={id:q.id,revision:"1",admin_password:pwd,member_password:memberPwd,confirm:"yes"};
+sql.prepare("INSERT INTO management_staff(account_id,enabled,actor_id) VALUES(?,1,?)").run(ops,admin);
+sql.prepare("INSERT INTO management_staff(account_id,enabled,actor_id) VALUES(?,1,?)").run(a,admin);
+r=await normal("/account/link",proof,opsToken);ok("dual manager qualification requires reconciliation",r.status===409);
+sql.prepare("UPDATE management_staff SET enabled=0,revision=2,actor_id=? WHERE account_id=?").run(a,admin);
+sql.prepare("INSERT INTO organization_staff(account_id,manager_revision,actor_id) VALUES(?,1,?)").run(ops,admin);
+
 r=await normal("/account/link",proof,parent);ok("other admin cannot activate",r.status===409);
 r=await normal("/account/link",{...proof,member_password:"incorrect"},opsToken);ok("both passwords required",r.status===403);
 r=await normal("/account/link",proof,opsToken);ok("owner proof activates",r.status===303);
@@ -82,9 +88,14 @@ r=await normal("/login",{email:a+"@example.invalid",password:memberPwd},"");ok("
 r=await normal("/login",{email:"ops@example.invalid",password:pwd},"");ok("canonical login",r.status===303);
 const takeToken=res=>res.headers.get("Set-Cookie")?.match(/__Host-poppoo_session=([a-f0-9]{64})/)?.[1];
 let t=takeToken(r);ok("canonical session issued",!!t);
+r=await view("/account/integration",t);let nav=await r.text();ok("operational portals available in designated admin context",r.status===200&&nav.includes('href="/staff"')&&nav.includes('href="/manager"'));
+r=await view("/admin/account-links",parent);ok("completed link displayed",r.status===200&&(await r.text()).includes("統合済"));
 r=await normal("/account/switch",{target:"member",revision:"1"},t);ok("switch to member",r.status===303);
 let m=takeToken(r);ok("rotated member session",!!m&&m!==t);
 r=await view("/admin",m);ok("member context cannot use admin",r.status===403);
+r=await view("/staff",m);ok("member context does not inherit staff access",r.status===403);
+r=await view("/manager",m);ok("member context does not inherit manager access",r.status===403);
+r=await view("/account/integration",m);ok("guidance to operational context",r.status===200&&(await r.text()).includes("上のモード切替後に利用できます"));
 r=await view("/account/integration",m);ok("member sees canonical login",r.status===200&&(await r.text()).includes("ops@example.invalid"));
 r=await view("/account/integration",t);ok("old admin token revoked",r.status===403);
 r=await normal("/account/password",{current:memberPwd,password:"New-fixture-password-2026",confirm:"New-fixture-password-2026"},m);ok("secondary password change blocked",r.status===403);
