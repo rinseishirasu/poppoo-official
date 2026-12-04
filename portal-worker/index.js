@@ -2745,11 +2745,23 @@ const managementAssignmentActor=async(db,session)=>session?.role==="admin"&&!!aw
 
 async function managementArchivePage(env,session,url){
  if(!managementEnabled(env)||!productionReady(env)||session?.role!=="member")return json({error:"Forbidden"},403);
- const db=env.DB,offset=Number(url.searchParams.get("offset")||"0");
- if(!Number.isSafeInteger(offset)||offset<0||offset>100000)return json({error:"Invalid page"},400);
- const rows=(await db.prepare("SELECT r.sender_id,r.manager_id,r.slot,r.assignment_revision,r.kind,r.body,r.meeting_at,r.created_at FROM management_contact_records r JOIN accounts a ON a.id=r.member_id AND a.status='active' AND a.role='member' WHERE r.member_id=? ORDER BY r.created_at DESC,r.id DESC LIMIT 101 OFFSET ?").bind(session.id,offset).all()).results;
- const cards=rows.slice(0,100).map(x=>'<article><strong>'+esc({message:"メッセージ",meeting:"面談予定",meeting_record:"共有面談記録"}[x.kind])+' / '+(x.sender_id===session.id?"自分":"当時の担当者")+'</strong><p>'+esc(x.slot==="primary"?"主担当":"副担当")+' / 担当期間 '+esc(x.assignment_revision)+'</p>'+(x.meeting_at?'<p>'+esc(x.meeting_at)+' JST</p>':"")+'<pre>'+esc(x.body)+'</pre><small>'+esc(displayJst(x.created_at))+'</small></article>').join("");
- return page("myManagers","",200,'<p><a href="/my-managers">担当者一覧へ戻る</a></p><h2>自分の連絡・面談履歴</h2><p>担当終了後も本人のみ確認できます。新担当者に自動共有されません。</p>'+ (cards||"<p>記録はありません。</p>")+(offset?'<a href="/management/archive?offset='+Math.max(0,offset-100)+'">前のページ</a> ':"")+(rows.length>100?'<a href="/management/archive?offset='+(offset+100)+'">次のページ</a>':""),"member");
+ const db=env.DB,raw=url.searchParams.get("offset")??"0",tab=url.searchParams.get("tab")??"contact";
+ if(!/^[0-9]{1,6}$/.test(raw)||Number(raw)>100000||!["contact","cases"].includes(tab)||["offset","tab"].some(k=>url.searchParams.getAll(k).length>1))return json({error:"Invalid page"},400);
+ if(tab==="cases"&&!followupsEnabled(env))return json({error:"Forbidden"},403);
+ const offset=Number(raw),base="/management/archive?tab="+tab,caseMode=tab==="cases",withOutcome=meetingOutcomesEnabled(env);
+ const current=await managersForMember(db,session.id);
+ const handover=current.map(x=>'<a href="'+esc(managementContactUrl(session.id,x.manager_id,x.slot)+"#member-handover")+'">'+esc(x.slot==="primary"?"主担当":"副担当")+'へ引継ぎ事項を送る</a>').join("　");
+ const tabs=followupsEnabled(env)?'<p><a href="/management/archive?tab=contact">連絡・面談履歴</a>　<a href="/management/archive?tab=cases">相談案件履歴</a></p>':"";
+ let rows,cards;
+ if(caseMode){
+ rows=(await db.prepare("SELECT c.slot,c.assignment_revision,c.title,c.body,c.state,c.note,c.updated_at FROM management_cases c JOIN accounts a ON a.id=c.member_id AND a.status='active' AND a.role='member' WHERE c.member_id=? ORDER BY c.updated_at DESC,c.id DESC LIMIT 101 OFFSET ?").bind(session.id,offset).all()).results;
+ cards=rows.slice(0,100).map(c=>'<article><strong>'+esc(c.title)+'</strong><p>'+esc(c.slot==="primary"?"主担当":"副担当")+' / 担当期間 '+esc(c.assignment_revision)+' / '+esc(managementCaseStates[c.state])+'</p><pre>'+esc(c.body)+'</pre>'+(c.note?'<p>最終対応メモ：'+esc(c.note)+'</p>':"")+'<small>'+esc(displayJst(c.updated_at))+'</small></article>').join("");
+ }else{
+ rows=(await db.prepare("SELECT r.sender_id,r.manager_id,r.slot,r.assignment_revision,r.kind,r.body,r.meeting_at,r.created_at"+(withOutcome?",o.state AS outcome_state,o.note AS outcome_note":"")+" FROM management_contact_records r JOIN accounts a ON a.id=r.member_id AND a.status='active' AND a.role='member'"+(withOutcome?" LEFT JOIN management_meeting_outcomes o ON o.record_id=r.id":"")+" WHERE r.member_id=? ORDER BY r.created_at DESC,r.id DESC LIMIT 101 OFFSET ?").bind(session.id,offset).all()).results;
+ cards=rows.slice(0,100).map(x=>'<article><strong>'+esc({message:"メッセージ",meeting:"面談予定",meeting_record:"共有面談記録"}[x.kind])+' / '+(x.sender_id===session.id?"自分":"当時の担当者")+'</strong><p>'+esc(x.slot==="primary"?"主担当":"副担当")+' / 担当期間 '+esc(x.assignment_revision)+'</p>'+(x.meeting_at?'<p>'+esc(x.meeting_at)+' JST</p>':"")+'<pre>'+esc(x.body)+'</pre>'+(x.outcome_state?'<p>'+esc(managementMeetingLabels[x.outcome_state])+'：'+esc(x.outcome_note)+'</p>':"")+'<small>'+esc(displayJst(x.created_at))+'</small></article>').join("");
+ }
+ const pager=(offset?'<a href="'+esc(base+"&offset="+Math.max(0,offset-100))+'">前のページ</a> ':"")+(rows.length>100&&offset<100000?'<a href="'+esc(base+"&offset="+(offset+100))+'">次のページ</a>':"");
+ return page("myManagers","",200,'<p><a href="/my-managers">担当者一覧へ戻る</a></p><h2>'+ (caseMode?"自分の相談案件履歴":"自分の連絡・面談履歴")+'</h2><p>担当終了後も本人のみ確認できます。新担当者に自動共有されません。</p>'+tabs+'<section><h3>引継ぎ事項</h3><p>必要な内容だけを自分で選び、現在の担当者へ送信できます。過去の記録は自動転送されません。</p><p>'+(handover||"現在の担当者が未設定です。")+'</p></section>'+ (cards||"<p>記録はありません。</p>")+pager,"member");
 }
 
 async function managementContactScope(db,session,member,manager,slot){
@@ -2833,7 +2845,7 @@ async function managementContactPage(env,session,url){
  const followupLink=followupsEnabled(env)?'<p><a href="'+esc(followupUrl(scope.member_id,scope.manager_id,scope.slot))+'">定期面談・相談案件</a></p>':"";
  const thread=rows.map(x=>'<article class="chat-bubble '+(x.sender_id===session.id?"chat-own":"chat-incoming")+'"><strong>'+esc(labels[x.kind])+' / '+(x.sender_id===session.id?"自分":"相手")+'</strong>'+(x.meeting_at?'<p>'+esc(x.meeting_at.replace("T"," "))+' JST</p>':"")+'<pre>'+esc(x.body)+'</pre><small>'+esc(displayJst(x.created_at))+'</small>'+outcomeHtml(x)+'</article>').join("");
  const form=(kind,label,extra="")=>'<form method="post" action="/management/contact">'+fields+hInput("kind",kind)+extra+textField("body",label,4000)+'<button>登録</button></form>';
- return page("managementContact","",200,'<p><a href="'+(manager?"/manager":"/my-managers")+'">担当一覧へ戻る</a></p><h2>担当者との個別連絡</h2><p>現在の担当期間の共有記録です。新担当者には自動共有されません。機微な個人情報は記載しないでください。</p><div class="chat-thread">'+(thread||"<p>まだ記録がありません。</p>")+'</div><p>'+pagination+'</p>'+followupLink+readForm+form("message","メッセージ")+(manager?"":'<details><summary>引継ぎ事項を共有する</summary><p>過去の記録は自動転送されません。現在の担当者に伝えたい内容だけを記入してください。</p>'+form("message","引継ぎ事項（本人が共有を希望する内容）")+"</details>")+(manager?'<details><summary>面談予定を登録</summary>'+form("meeting","面談の目的",'<label>日時（日本時間）<input type="datetime-local" name="meeting_at" required></label>')+'</details><details><summary>共有面談記録を登録</summary>'+form("meeting_record","メンバーと共有する面談記録")+'</details>':""),session.role);
+ return page("managementContact","",200,'<p><a href="'+(manager?"/manager":"/my-managers")+'">担当一覧へ戻る</a></p><h2>担当者との個別連絡</h2><p>現在の担当期間の共有記録です。新担当者には自動共有されません。機微な個人情報は記載しないでください。</p><div class="chat-thread">'+(thread||"<p>まだ記録がありません。</p>")+'</div><p>'+pagination+'</p>'+followupLink+readForm+form("message","メッセージ")+(manager?"":'<details id="member-handover" open><summary>引継ぎ事項を共有する</summary><p>過去の記録は自動転送されません。現在の担当者に伝えたい内容だけを記入してください。</p>'+form("message","引継ぎ事項（本人が共有を希望する内容）")+"</details>")+(manager?'<details><summary>面談予定を登録</summary>'+form("meeting","面談の目的",'<label>日時（日本時間）<input type="datetime-local" name="meeting_at" required></label>')+'</details><details><summary>共有面談記録を登録</summary>'+form("meeting_record","メンバーと共有する面談記録")+'</details>':""),session.role);
 }
 async function mutateManagementContact(env,session,form){
  if(!managementEnabled(env)||!productionReady(env)||!session)return json({error:"Forbidden"},403);
@@ -3016,8 +3028,8 @@ async function managersForMember(db,memberId){
 async function myManagersPage(env,session){
  if(!managementEnabled(env)||!productionReady(env)||session?.role!=="member")return json({error:"Forbidden"},403);
  const rows=await managersForMember(env.DB,session.id);
- const cards=rows.map(x=>'<article><h3>'+ (x.slot==="primary"?"主担当":"副担当")+'</h3><p>'+esc(x.label)+'</p>'+(memberSupportEnabled(env)?'<p><a href="'+esc(managementGoalsUrl(x.manager_id,x.slot))+'">活動目標の共有設定</a></p>':"")+'<a href="'+esc(managementContactUrl(x.member_id,x.manager_id,x.slot))+'">個別連絡・面談</a><p>未読：'+esc(x.unread)+'件</p></article>').join("");
- return page("myManagers","",200,memberBack+'<p><a href="/management/archive">過去の連絡・面談履歴</a></p><h2>あなたの担当マネージャー</h2>'+ (cards||'<p>担当者の設定をお待ちください。通常のポータル機能は引き続き利用できます。</p>'),"member");
+ const cards=rows.map(x=>'<article><h3>'+ (x.slot==="primary"?"主担当":"副担当")+'</h3><p>'+esc(x.label)+'</p>'+(memberSupportEnabled(env)?'<p><a href="'+esc(managementGoalsUrl(x.manager_id,x.slot))+'">活動目標の共有設定</a></p>':"")+'<a href="'+esc(managementContactUrl(x.member_id,x.manager_id,x.slot))+'">個別連絡・面談</a><p>未読：'+esc(x.unread)+'件</p>'+(followupsEnabled(env)?'<p><a href="'+esc(followupUrl(x.member_id,x.manager_id,x.slot))+'">定期面談・相談案件</a></p>':"")+'</article>').join("");
+ return page("myManagers","",200,memberBack+'<p><a href="/management/archive">過去の連絡・面談履歴</a></p>'+(followupsEnabled(env)?'<p><a href="/management/archive?tab=cases">自分の相談案件履歴</a></p>':"")+'<h2>あなたの担当マネージャー</h2>'+ (cards||'<p>担当者の設定をお待ちください。通常のポータル機能は引き続き利用できます。</p>'),"member");
 }
 async function managementHistoryPage(env,session){
  if(!managementEnabled(env)||!productionReady(env)||!await managementAssignmentActor(env.DB,session))return json({error:"Forbidden"},403);
@@ -3041,9 +3053,14 @@ async function managementAdminPage(env,session){
  members.sort((a,b)=>Number(primaryMembers.has(a.id))-Number(primaryMembers.has(b.id)));
  const roster=system?staff.map(x=>'<article><strong>'+esc(label(x))+'</strong><p>'+esc(x.email)+' / '+(x.enabled?"任命済":"未任命")+'</p>'+(x.id===session.id?'<p>自身の資格は変更できません。</p>':form("staff",x.id,x.revision,hInput("enabled",x.enabled?"0":"1"),x.enabled?"資格解除":"任命"))+'</article>').join(""):"";
  const supervisors=system?staff.filter(x=>x.role==="admin"&&x.level==="operations").map(x=>'<article><strong>'+esc(label(x))+'</strong><p>'+(x.supervisor?"統括責任者":"未任命")+'</p>'+form("supervisor",x.id,x.supervisor_revision,hInput("enabled",x.supervisor?"0":"1"),x.supervisor?"統括権限解除":"統括責任者に任命")+'</article>').join(""):"";
- const workload=active.map(x=>'<li>'+esc(label(x))+'：主担当 '+assignments.filter(a=>a.manager_id===x.id&&a.slot==="primary").length+'名 / 副担当 '+assignments.filter(a=>a.manager_id===x.id&&a.slot==="deputy").length+'名</li>').join("");
+ const workloadRows=(await db.prepare("SELECT x.manager_id,SUM(CASE WHEN x.slot='primary' THEN 1 ELSE 0 END) AS primary_n,SUM(CASE WHEN x.slot='deputy' THEN 1 ELSE 0 END) AS deputy_n FROM management_active_assignments x GROUP BY x.manager_id").all()).results;
+ const workMap=new Map(workloadRows.map(x=>[x.manager_id,x]));
+ const caseMap=new Map(followupsEnabled(env)?(await db.prepare("SELECT x.manager_id,COUNT(*) AS n FROM management_active_assignments x JOIN management_cases c ON c.member_id=x.member_id AND c.manager_id=x.manager_id AND c.slot=x.slot AND c.assignment_revision=x.revision WHERE c.state<>'closed' GROUP BY x.manager_id").all()).results.map(x=>[x.manager_id,x.n]):[]);
+ const meetingMap=new Map(meetingOutcomesEnabled(env)?(await db.prepare("SELECT x.manager_id,SUM(CASE WHEN r.meeting_at>? THEN 1 ELSE 0 END) AS upcoming,SUM(CASE WHEN r.meeting_at<=? THEN 1 ELSE 0 END) AS overdue FROM management_active_assignments x JOIN management_contact_records r ON r.member_id=x.member_id AND r.manager_id=x.manager_id AND r.slot=x.slot AND r.assignment_revision=x.revision LEFT JOIN management_meeting_outcomes o ON o.record_id=r.id WHERE r.kind='meeting' AND o.record_id IS NULL GROUP BY x.manager_id").bind(jstMinute(),jstMinute()).all()).results.map(x=>[x.manager_id,x]):[]);
+ const workload=active.map(x=>{const w=workMap.get(x.id),m=meetingMap.get(x.id);return '<li>'+esc(label(x))+'：主担当 '+(w?.primary_n||0)+'名 / 副担当 '+(w?.deputy_n||0)+'名'+(followupsEnabled(env)?' / 未完了相談 '+(caseMap.get(x.id)||0)+'件':"")+(meetingOutcomesEnabled(env)?' / 面談予定 '+(m?.upcoming||0)+'件 / 結果未登録 '+(m?.overdue||0)+'件':"")+'</li>';}).join("");
+ if(!await managementAssignmentActor(db,session))return json({error:"Forbidden"},403);
  const cards=members.map(m=>'<article><h3>'+esc(label(m))+'</h3>'+row(m,"primary")+row(m,"deputy")+'</article>').join("");
- return page("admin","",200,adminBack+'<p><a href="/admin/management/history">担当変更履歴</a></p><h2>担当マネージャー管理</h2><p>主担当割当 '+covered+' / '+members.length+' 名 / 未割当 '+(members.length-covered)+' 名</p>'+(system?'<details><summary>運営スタッフ任命</summary>'+roster+'</details><details><summary>統括責任者管理</summary>'+supervisors+'</details>':'<p>統括責任者：担当割当のみ操作可能</p>')+'<h2>担当負荷</h2><ul>'+workload+'</ul><h2 id="assignments">担当割当</h2>'+cards);
+ return page("admin","",200,adminBack+'<p><a href="/admin/management/history">担当変更履歴</a></p><h2>担当マネージャー管理</h2><p>主担当割当 '+covered+' / '+members.length+' 名 / 未割当 '+(members.length-covered)+' 名</p>'+(system?'<details><summary>運営スタッフ任命</summary>'+roster+'</details><details><summary>統括責任者管理</summary>'+supervisors+'</details>':'<p>統括責任者：担当割当のみ操作可能</p>')+'<h2>担当負荷</h2><p>現在の担当期間の件数のみ。相談内容・面談結果は表示しません。件数は負担の目安であり、評価ではありません。</p><ul>'+workload+'</ul><h2 id="assignments">担当割当</h2>'+cards);
 }
 async function mutateManagement(env,session,form,request){
  const db=env.DB;
