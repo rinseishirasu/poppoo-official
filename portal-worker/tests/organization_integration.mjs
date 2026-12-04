@@ -75,6 +75,18 @@ ok("audit filter escaped",auditResponse.status===200&&!auditHtml.includes("<scri
 r=await view(path,memberToken);ok("member denied",r.status===403);
 r=await view(path,parent,{...env,PORTAL_ORGANIZATION_ENABLED:"false"});ok("flag disabled",r.status===403);
 r=await view(path,parent);ok("organization dashboard",r.status===200&&(await r.text()).includes("ORGANIZATION CENTER"));
+let diagnostic=await view("/admin/diagnostics",parent),diagnosticHtml=await diagnostic.text();
+ok("system diagnostics page",diagnostic.status===200&&diagnosticHtml.includes("SYSTEM DIAGNOSTICS")&&diagnosticHtml.includes("主担当マネージャー未割当"));
+ok("diagnostics anonymous denied",(await req("/admin/diagnostics")).status===403);
+ok("diagnostics member denied",(await view("/admin/diagnostics",memberToken)).status===403);
+diagnostic=await view("/admin/diagnostics",parent,{...env,PORTAL_MANAGEMENT_ENABLED:"false",PORTAL_ORGANIZATION_ENABLED:"false"});
+ok("disabled diagnostics explicitly shown",diagnostic.status===200&&(await diagnostic.text()).includes("対象機能無効"));
+diagnostic=await view("/admin/diagnostics",parent,{...env,PORTAL_MAINTENANCE:"true"});
+ok("diagnostics readable during maintenance",diagnostic.status===200);
+r=await view(path+"?staff=pending",parent);
+ok("staff pending filter",r.status===200&&(await r.text()).includes('value="pending" selected'));
+r=await view(path+"?staff=unknown",parent);ok("invalid staff filter rejected",r.status===400);
+r=await view(path+"?staff=all&staff=active",parent);ok("duplicate staff filter rejected",r.status===400);
 const dep={kind:"department",id:"",revision:"0",enabled:"1",sort:"1",name:"広報"};
 r=await post(dep,memberB);ok("manager cannot create department",r.status===403);
 r=await normal(path,{...dep,current:"wrong"});ok("password reauthentication",r.status===403);
