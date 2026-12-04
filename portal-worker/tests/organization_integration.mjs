@@ -40,7 +40,7 @@ globalThis.fetch=async (input,options={})=>{
  throw Error("Unexpected Git operation "+method+" "+p);
 };
 const src=read("index.js"),worker=(await import("data:text/javascript;base64,"+Buffer.from(src).toString("base64"))).default;
-const env={DB,PORTAL_ORGANIZATION_ENABLED:"true",PORTAL_MANAGEMENT_ENABLED:"true",PORTAL_COMMUNICATION_ENABLED:"true",PORTAL_SURVEYS_ENABLED:"true",PORTAL_COLLAB_BOARD_ENABLED:"true",PORTAL_COMMUNICATION_CENTER_ENABLED:"true",PORTAL_MEMBER_SUPPORT_ENABLED:"true",PORTAL_MEMBER_DISCORD_ENABLED:"true",MEMBER_DISCORD_ENCRYPTION_KEY:"a".repeat(64),PASSWORD_PEPPER:"d".repeat(64),PORTAL_PRODUCTION_ENABLED:"true",PORTAL_CMS_EVENTS_ENABLED:"true",PORTAL_PUBLICATION_ENABLED:"true",GITHUB_PUBLISH_TOKEN:"test_fixture"};
+const env={DB,PORTAL_STAFF_ENABLED:"true",PORTAL_ORGANIZATION_ENABLED:"true",PORTAL_MANAGEMENT_ENABLED:"true",PORTAL_COMMUNICATION_ENABLED:"true",PORTAL_SURVEYS_ENABLED:"true",PORTAL_COLLAB_BOARD_ENABLED:"true",PORTAL_COMMUNICATION_CENTER_ENABLED:"true",PORTAL_MEMBER_SUPPORT_ENABLED:"true",PORTAL_MEMBER_DISCORD_ENABLED:"true",MEMBER_DISCORD_ENCRYPTION_KEY:"a".repeat(64),PASSWORD_PEPPER:"d".repeat(64),PORTAL_PRODUCTION_ENABLED:"true",PORTAL_CMS_EVENTS_ENABLED:"true",PORTAL_PUBLICATION_ENABLED:"true",GITHUB_PUBLISH_TOKEN:"test_fixture"};
 const base="https://portal.example.invalid",site="https://rinseishirasu.github.io",headers=t=>({Origin:site,Authorization:"Bearer "+t});
 const req=(path,options={},e=env)=>worker.fetch(new Request(base+path,options),e);
 const normal=(path,form,t=parent,e=env)=>req(path,{method:"POST",headers:{Origin:base,"Sec-Fetch-Site":"same-origin",Cookie:"__Host-poppoo_session="+t+"; __Host-poppoo_csrf="+csrf},body:new URLSearchParams({...form,csrf})},e);
@@ -83,3 +83,19 @@ r=await view(path,parent);ok("audit and organization rendered",r.status===200&&(
 ok("no public writes",head===initialHead);
 ok("foreign keys",sql.prepare("PRAGMA foreign_key_check").all().length===0);
 console.log("ORGANIZATION INTEGRATION PASS "+count);
+
+r=await req("/health");ok("staff flag health",r.status===200&&(await r.json()).staffPortalEnabled);
+r=await view("/staff",memberToken);ok("ordinary member staff denied",r.status===403);
+r=await view("/staff",parent);ok("admin without staff designation denied",r.status===403);
+r=await view("/staff",memberB);ok("appointed member staff portal",r.status===200&&(await r.text()).includes("STAFF PORTAL"));
+r=await view("/staff/organization",memberB);ok("staff organization chart",r.status===200&&(await r.text()).includes("広報"));
+r=await view("/staff/organization",memberToken);ok("direct chart access denied",r.status===403);
+r=await view("/staff",memberB,{...env,PORTAL_STAFF_ENABLED:"false"});ok("staff flag disabled",r.status===403);
+sql.prepare("UPDATE management_staff SET enabled=0,revision=2,actor_id=? WHERE account_id=?").run(admin,b);
+r=await view("/staff",memberB);ok("manager revocation removes staff portal",r.status===403);
+r=await view("/staff/organization",memberB);ok("manager revocation removes organization chart",r.status===403);
+sql.prepare("UPDATE management_staff SET enabled=1,revision=3,actor_id=? WHERE account_id=?").run(admin,b);
+r=await view("/staff",memberB);ok("manager reappointment does not silently restore staff",r.status===403);
+sql.prepare("UPDATE organization_staff SET manager_revision=3,revision=2,actor_id=? WHERE account_id=?").run(admin,b);
+r=await view("/staff",memberB);ok("explicit staff renewal restores access",r.status===200);
+console.log("ORGANIZATION AND STAFF INTEGRATION PASS "+count);
