@@ -305,3 +305,27 @@ r=await view("/account/card",memberB,cardEnv);ok("qualified member dual card",r.
 r=await view("/account/card",memberToken,cardEnv);ok("own current card",r.status===200&&(await r.text()).includes("member-a"));
 
 r=await view("/staff",memberToken,resourceEnv);ok("RC2 authorized staff sees deadline summary",r.status===200&&(await r.text()).includes("期限が近い部署業務"));
+
+const noticeEnv={...resourceEnv,PORTAL_STAFF_NOTICES_ENABLED:"true"},noticeAdmin="/admin/staff-notices",noticeStaff="/staff/notices";
+r=await req("/health",{},noticeEnv);ok("missing staff notice schema",r.status===503&&!(await r.json()).staffNoticeSchemaReady);
+sql.exec(read("migrations/0050_staff_notices.sql"));
+r=await req("/health",{},noticeEnv);ok("staff notice schema ready",r.status===200&&(await r.json()).staffNoticesEnabled);
+const noticeFixture={action:"publish",id:uid(850),scope:"position:"+readPos,title:"ROLE_NOTICE_FIXTURE",body:"役職限定 <本文>",priority:"urgent"};
+ok("staff cannot publish",(await normal(noticeAdmin,noticeFixture,memberB,noticeEnv)).status===403);
+ok("admin publishes role notice",(await normal(noticeAdmin,noticeFixture,parent,noticeEnv)).status===303);
+ok("role notice snapshot exact",sql.prepare("SELECT COUNT(*) AS n FROM staff_notice_recipients WHERE notice_id=?").get(noticeFixture.id).n===1);
+r=await view(noticeStaff,memberB,noticeEnv);ok("recipient sees escaped role notice",r.status===200&&(await r.text()).includes("役職限定 &lt;本文&gt;"));
+r=await view(noticeStaff,memberToken,noticeEnv);ok("other role cannot see notice",r.status===200&&!(await r.text()).includes("ROLE_NOTICE_FIXTURE"));
+ok("other role cannot acknowledge",(await normal(noticeStaff,{action:"ack",id:noticeFixture.id},memberToken,noticeEnv)).status===409);
+ok("recipient acknowledges",(await normal(noticeStaff,{action:"ack",id:noticeFixture.id},memberB,noticeEnv)).status===303);
+ok("duplicate ack blocked",(await normal(noticeStaff,{action:"ack",id:noticeFixture.id},memberB,noticeEnv)).status===409);
+r=await view(noticeAdmin+"?id="+noticeFixture.id,parent,noticeEnv);ok("admin sees acknowledgement",r.status===200&&(await r.text()).includes("確認済み 1名"));
+const departmentNotice={...noticeFixture,id:uid(851),scope:"department:"+d.id,title:"DEPT_NOTICE_FIXTURE"};
+ok("admin publishes department",(await normal(noticeAdmin,departmentNotice,parent,noticeEnv)).status===303);
+ok("department deduped snapshot",sql.prepare("SELECT COUNT(*) AS n FROM staff_notice_recipients WHERE notice_id=?").get(departmentNotice.id).n===2);
+sql.prepare("UPDATE organization_appointments SET revision=2,enabled=0,actor_id=? WHERE account_id=? AND position_id=?").run(admin,b,readPos);
+r=await view(noticeStaff,memberB,noticeEnv);ok("revoked appointment loses notice access",r.status===200&&!(await r.text()).includes("ROLE_NOTICE_FIXTURE"));
+ok("admin withdraws notice",(await normal(noticeAdmin,{action:"withdraw",id:departmentNotice.id,revision:"1"},parent,noticeEnv)).status===303);
+r=await view(noticeStaff,memberToken,noticeEnv);ok("withdrawn notice hidden",r.status===200&&!(await r.text()).includes("DEPT_NOTICE_FIXTURE"));
+ok("staff notice flag off",(await view(noticeStaff,memberToken,resourceEnv)).status===403);
+ok("staff notices foreign keys",sql.prepare("PRAGMA foreign_key_check").all().length===0);
