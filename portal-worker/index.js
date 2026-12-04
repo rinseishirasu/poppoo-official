@@ -925,7 +925,7 @@ async function adminOverview(env,session){
  try{urgent=(await db.prepare("SELECT title,priority,due_date,status,member_account_id FROM operations_tasks WHERE status IN ('open','doing') AND due_date<>'' AND due_date<=? ORDER BY due_date,CASE priority WHEN 'high' THEN 0 WHEN 'normal' THEN 1 ELSE 2 END,id LIMIT 8").bind(today).all()).results;}catch{}
  const urgentHtml=urgent===null?"<p>期限のあるタスクを取得できません。</p>":urgent.length?urgent.map(r=>'<div class="overview-task"><strong>'+esc(r.title)+'</strong><small>'+esc(r.due_date)+' / '+esc(taskStatuses[r.status])+' / 優先度 '+esc(taskPriorities[r.priority])+'</small><span class="portal-tag">'+(r.due_date<today?"期限超過":"本日期限")+'</span></div>').join(""):"<p>本日期限・期限超過の未完了タスクはありません。</p>";
  const links=[["プロフィール・画像審査","申請の確認・公開反映","/admin/reviews"],["運営連絡・申請管理","お知らせ・活動休止・コラボ申請","/admin/operations"],["個別メッセージ","運営共通の受信箱","/admin/messages"],["運営タスク管理","担当者・期限・進捗管理","/admin/tasks"],["メンバーカルテ","メンバーごとの情報・連絡履歴","/admin/dossier"],["活動状況集計","月別・メンバー別の活動状況","/admin/activity-report"],["アカウント管理","アカウント発行・再設定・停止","/admin/accounts"],["Discord通知履歴","通知確認・再送","/admin/notifications"],["監査履歴","操作履歴を確認","/admin/audit"]];
- if(await systemAdmin(db,session)){links.push(["運営管理者管理","管理者の招待・権限・停止","/admin/administrators"]);links.push(["データ整合性診断","割当・組織・公開処理の確認","/admin/diagnostics"]);links.push(["SYSTEM MONITOR","システム状態・機能設定の確認","/admin/system-monitor"]);}
+ if(await systemAdmin(db,session)){links.push(["運営管理者管理","管理者の招待・権限・停止","/admin/administrators"]);links.push(["データ整合性診断","割当・組織・公開処理の確認","/admin/diagnostics"]);links.push(["SYSTEM MONITOR","システム状態・機能設定の確認","/admin/system-monitor"]);links.push(["RECOVERY CENTER","公開処理の保留状況・復旧手順","/admin/recovery-center"]);}
  let unassignedMetric="";
  if(managementEnabled(env)&&productionReady(env)&&await managementAssignmentActor(db,session)){
   const unassigned=await count("SELECT COUNT(*) AS n FROM accounts a WHERE a.role='member' AND a.status='active' AND NOT EXISTS(SELECT 1 FROM management_active_assignments x WHERE x.member_id=a.id AND x.slot='primary')");
@@ -2350,7 +2350,7 @@ async function adminSystemMonitor(env,session){
  ["デジタルID","PORTAL_MEMBER_CARDS_ENABLED","memberCardsEnabled"],
  ["アカウント統合","PORTAL_ACCOUNT_LINK_ENABLED","accountLinkEnabled"],
  ["統合ログイン","PORTAL_ACCOUNT_LINK_AUTH_ENABLED","accountLinkAuthEnabled"],
- ["統合アカウント復旧","PORTAL_ACCOUNT_LINK_RECOVERY_ENABLED","recoveryEnabled"],
+ ["統合アカウント復旧","PORTAL_ACCOUNT_LINK_RECOVERY_ENABLED","accountRecoveryEnabled"],
  ["カレンダー","PORTAL_CALENDAR_ENABLED","calendarEnabled"],
  ["活動支援","PORTAL_MEMBER_SUPPORT_ENABLED","memberSupportEnabled"],
  ["コミュニケーション","PORTAL_COMMUNICATION_ENABLED","communicationEnabled"],
@@ -2361,7 +2361,30 @@ async function adminSystemMonitor(env,session){
  const metrics=[["DBスキーマ",status(h?.schemaReady,"必要構成あり","要確認")],["正式運用",status(h?.productionEnabled)],["メンテナンス",env.PORTAL_MAINTENANCE==="true"?"実施中":"未実施"],["復旧モード",env.PORTAL_RECOVERY_ENABLED==="true"?"設定ON":"設定OFF"],["パスワード設定",status(h?.passwordKdfConfigValid,"設定値有効","設定値不正")],["KDF本番準備判定",status(h?.passwordKdfProductionReady,"準備済み","要確認")]];
  const metricHtml=metrics.map(([label,value])=>'<div class="portal-metric"><small>'+esc(label)+'</small><strong>'+esc(value)+'</strong></div>').join("");
  if(!await systemAdmin(db,session))return json({error:"Forbidden"},403);
- return page("admin","",200,adminBack+'<div class="portal-hero"><small>SYSTEM MONITOR / FEATURE CONTROL</small><h2>システム監視・機能設定</h2><p>Revision: '+esc(PORTAL_REVISION)+' / '+esc(displayJst(new Date().toISOString()))+' JST</p></div><div class="portal-metrics">'+metricHtml+'</div><p>読み取り専用の現在状態です。実際の操作・外部通信・定期処理の成功は保証しません。利用可能判定には有効化条件を含みます。</p><h2>機能設定一覧</h2><table><thead><tr><th>機能</th><th>環境変数名</th><th>設定</th><th>起動条件判定</th></tr></thead><tbody>'+rows+'</tbody></table><h2>保守・復旧</h2><p>機能設定はCloudflareの既存デプロイ手順で変更してください。公開処理の不明状態を再実行せず、バックアップを確保してから既存の照合・復旧手順を使います。この画面では設定変更やデータ修復を行いません。</p><p><a href="/admin/diagnostics">DB整合性診断</a>　<a href="/admin/reviews">プロフィール・画像審査</a>　<a href="/admin/events">イベント管理</a>　<a href="/admin/operations">申請管理</a></p><p><a href="/admin/system-monitor">再確認する</a></p>',session.role);
+ return page("admin","",200,adminBack+'<div class="portal-hero"><small>SYSTEM MONITOR / FEATURE CONTROL</small><h2>システム監視・機能設定</h2><p>Revision: '+esc(PORTAL_REVISION)+' / '+esc(displayJst(new Date().toISOString()))+' JST</p></div><div class="portal-metrics">'+metricHtml+'</div><p>読み取り専用の現在状態です。実際の操作・外部通信・定期処理の成功は保証しません。利用可能判定には有効化条件を含みます。</p><h2>機能設定一覧</h2><table><thead><tr><th>機能</th><th>環境変数名</th><th>設定</th><th>起動条件判定</th></tr></thead><tbody>'+rows+'</tbody></table><h2>保守・復旧</h2><p>機能設定はCloudflareの既存デプロイ手順で変更してください。公開処理の不明状態を再実行せず、バックアップを確保してから既存の照合・復旧手順を使います。この画面では設定変更やデータ修復を行いません。</p><p><a href="/admin/diagnostics">DB整合性診断</a>　<a href="/admin/recovery-center">RECOVERY CENTER</a>　<a href="/admin/reviews">プロフィール・画像審査</a>　<a href="/admin/events">イベント管理</a>　<a href="/admin/operations">申請管理</a></p><p><a href="/admin/system-monitor">再確認する</a></p>',session.role);
+}
+async function adminRecoveryCenter(env,session){
+ const db=env.DB;
+ if(!await systemAdmin(db,session))return json({error:"Forbidden"},403);
+ const groups=[
+ ["プロフィール・画像","publication_jobs","state='processing'","/admin/reviews"],
+ ["コラボ配信","collab_publication_jobs","state='processing'","/admin/operations"],
+ ["参加イベント","participation_events","state='publishing'","/admin/events"],
+ ["イベントマスター","event_master_jobs","state IN ('prepared','ready','applying')","/admin/events"]
+ ];
+ const results=await Promise.all(groups.map(async ([label,table,where,href])=>{
+ let data=null;
+ try{data=await db.prepare("SELECT COUNT(*) AS total,COALESCE(SUM(CASE WHEN length(commit_sha)=40 AND lower(commit_sha) NOT GLOB '*[^0-9a-f]*' THEN 1 ELSE 0 END),0) AS candidates,COALESCE(SUM(CASE WHEN commit_sha IS NULL OR commit_sha='' THEN 1 ELSE 0 END),0) AS missing FROM "+table+" WHERE "+where).first();}catch{}
+ return {label,href,data};
+ }));
+ const available=reconciliationReady(env);
+ const checkText=(value)=>value===null?"取得不可":value+"件";
+ const cards=results.map(({label,href,data})=>'<article><h3>'+esc(label)+'</h3><p>未完了：'+esc(checkText(data?.total??null))+' / コミット記録あり（形式のみ確認）：'+esc(checkText(data?.candidates??null))+' / 未記録：'+esc(checkText(data?.missing??null))+' / 形式不正：'+esc(checkText(data?data.total-data.candidates-data.missing:null))+'</p><a href="'+href+'">既存の管理・照合画面へ</a></article>').join("");
+ const stale=await overviewCount(db,"SELECT COUNT(*) AS n FROM event_master_jobs WHERE state IN ('prepared','ready') AND created_at<=datetime('now','-15 minutes')");
+ const applying=await overviewCount(db,"SELECT COUNT(*) AS n FROM event_master_jobs WHERE state='applying'");
+ const authCount=await overviewCount(db,"SELECT COUNT(*) AS n FROM administrator_authority p JOIN accounts a ON a.id=p.account_id WHERE p.level='system' AND a.role='admin' AND a.status='active'");
+ if(!await systemAdmin(db,session))return json({error:"Forbidden"},403);
+ return page("admin","",200,adminBack+'<div class="portal-hero"><small>RECOVERY CENTER</small><h2>障害時復旧支援</h2><p>読み取り専用・実行前確認</p></div><p class="portal-notice">この画面は復旧の実行やバックアップ取得を行いません。コミット形式が正しくても公式HPへの反映は未確認です。</p><h2>復旧モードの起動条件</h2><p>メンテナンス：'+(env.PORTAL_MAINTENANCE==="true"?"ON":"OFF")+' / 公開連携設定：'+(env.PORTAL_PUBLICATION_ENABLED==="true"?"ON":"OFF")+' / 復旧設定：'+(env.PORTAL_RECOVERY_ENABLED==="true"?"ON":"OFF")+' / 照合起動条件：'+(available?"充足":"未充足")+'</p><h2>公開処理の保留状況</h2>'+cards+'<p>イベントマスターの15分以上経過した準備・反映待ち：'+esc(checkText(stale))+' / 適用中：'+esc(checkText(applying))+'</p><h2>アカウント復旧の前提</h2><p>有効なシステム管理者：'+esc(checkText(authCount))+'。統合アカウントの復旧は既存の独立管理者による承認手順を使用します。人数だけでは独立性を保証しません。</p><p><a href="/admin/administrators">管理者管理</a></p><h2>復旧手順</h2><ol><li>公開処理を追加実行せず、障害時点のWorker revision・設定・D1復元点を記録する。</li><li>保守モードを設定し、公開連携を停止する。進行中リクエストの終了を確認する。</li><li>既存の照合手順で対象コミットとmainの関係を確認する。未確認・未記録のジョブはロックを保持する。</li><li>イベントマスターの復旧操作は既存の復旧条件・明示確認に従う。適用中のジョブを手動取消ししない。</li><li>診断結果・復元点・公開データを確認してから、承認済み設定で再開する。</li></ol><p>データベースだけを過去に戻すとGitHub公開内容との不整合が生じる場合があります。自動復元・再試行は行いません。</p><p><a href="/admin/system-monitor">SYSTEM MONITOR</a>　<a href="/admin/diagnostics">DB整合性診断</a></p>',session.role);
 }
 async function adminDiagnosticsPage(env,session){
  const db=env.DB;
@@ -2371,16 +2394,23 @@ async function adminDiagnosticsPage(env,session){
  ["コラボ公開の処理中ジョブ","SELECT COUNT(*) AS n FROM collab_publication_jobs WHERE state='processing'","/admin/operations",true],
  ["参加イベントの公開処理中","SELECT COUNT(*) AS n FROM participation_events WHERE state='publishing'","/admin/events",true],
  ["イベントマスターの適用中ジョブ","SELECT COUNT(*) AS n FROM event_master_jobs WHERE state='applying'","/admin/events",true],
+ ["イベントマスターの準備・反映待ち","SELECT COUNT(*) AS n FROM event_master_jobs WHERE state IN ('prepared','ready')","/admin/events",true],
+ ["有効な管理者の権限情報未登録","SELECT COUNT(*) AS n FROM accounts a WHERE a.role='admin' AND a.status='active' AND NOT EXISTS(SELECT 1 FROM administrator_authority p WHERE p.account_id=a.id)","/admin/administrators",true],
+ ["プロフィール公開ジョブの申請参照不一致","SELECT COUNT(*) AS n FROM publication_jobs j WHERE j.state='processing' AND NOT EXISTS(SELECT 1 FROM profile_requests p WHERE p.id=j.request_id) AND NOT EXISTS(SELECT 1 FROM avatar_requests v WHERE v.id=j.request_id)","/admin/reviews",true],
+ ["コラボ公開ジョブの申請参照不一致","SELECT COUNT(*) AS n FROM collab_publication_jobs j WHERE j.state='processing' AND NOT EXISTS(SELECT 1 FROM member_applications a WHERE a.id=j.request_id)","/admin/operations",true],
+ ["未確定の個人Discord送信","SELECT COUNT(*) AS n FROM member_communication_deliveries WHERE state IN ('failed','uncertain') OR (state='sending' AND claimed_at<unixepoch()-120)","/admin/system-monitor",communicationCenterEnabled(env)],
+ ["担当資格を失った未完了部署業務","SELECT COUNT(*) AS n FROM department_work_items w WHERE w.state NOT IN ('done','cancelled','closed','declined') AND w.assignee_id IS NOT NULL AND NOT EXISTS(SELECT 1 FROM department_work_access x WHERE x.account_id=w.assignee_id AND x.department_id=w.department_id AND x.kind=w.kind)","/admin/organization",env.PORTAL_DEPARTMENT_WORK_ENABLED==="true"&&organizationEnabled(env)],
  ["主担当マネージャー未割当","SELECT COUNT(*) AS n FROM accounts a WHERE a.role='member' AND a.status='active' AND NOT EXISTS(SELECT 1 FROM management_active_assignments x WHERE x.member_id=a.id AND x.slot='primary')","/admin/management#assignments",managementEnabled(env)],
  ["役職未設定の有効運営メンバー","SELECT COUNT(*) AS n FROM organization_active_staff s WHERE NOT EXISTS(SELECT 1 FROM organization_active_appointments a WHERE a.account_id=s.account_id)","/admin/organization?staff=unassigned",organizationEnabled(env)],
  ["運営資格未設定の有効マネージャー","SELECT COUNT(*) AS n FROM management_active_staff s WHERE NOT EXISTS(SELECT 1 FROM organization_active_staff o WHERE o.account_id=s.account_id)","/admin/organization?staff=pending",organizationEnabled(env)]
  ];
  const values=await Promise.all(checks.map(x=>x[3]?overviewCount(db,x[1]):Promise.resolve(null)));
+ if(!await systemAdmin(db,session))return json({error:"Forbidden"},403);
  const cards=checks.map(([label,query,href,enabled],i)=>{
  const n=values[i],status=!enabled?"対象機能無効":n===null?"取得不可":n===0?"0 件":n+" 件（要確認）";
  return '<article><h3>'+esc(label)+'</h3><strong>'+esc(status)+'</strong>'+(enabled?'<p><a href="'+href+'">管理画面を開く →</a></p>':"")+'</article>';
  }).join("");
- return page("admin","",200,adminBack+'<div class="portal-hero"><small>SYSTEM DIAGNOSTICS</small><h2>データ整合性診断</h2><p>確認日時（JST）：'+esc(displayJst(new Date().toISOString()))+'</p></div><p>読み取り専用の件数診断です。処理中・未割当は直ちに障害を意味しません。取得不可は正常と判定しません。外部公開情報との照合やDB全体の整合性検査は対象外です。</p>'+cards+'<p><a href="/admin/diagnostics">再確認する</a>　<a href="/admin/system-monitor">システム監視・機能設定</a></p>');
+ return page("admin","",200,adminBack+'<div class="portal-hero"><small>SYSTEM DIAGNOSTICS</small><h2>データ整合性診断</h2><p>確認日時（JST）：'+esc(displayJst(new Date().toISOString()))+'</p></div><p>読み取り専用の件数診断です。処理中・未割当は直ちに障害を意味しません。取得不可は正常と判定しません。外部公開情報との照合やDB全体の整合性検査は対象外です。</p>'+cards+'<p><a href="/admin/diagnostics">再確認する</a>　<a href="/admin/system-monitor">システム監視・機能設定</a>　<a href="/admin/recovery-center">障害時復旧支援</a></p>');
 }
 async function auditPage(db,params){
  const fields=[["action","操作名","action"],["actor","実行者ID","actor_id"],["target","対象ID","target_id"]],clauses=[],values=[];
@@ -3946,7 +3976,7 @@ async function handleRequest(request,env){
  const state=await portalHealth(env);
  return json(state,state.schemaReady?200:503);
  }
- if(env.PORTAL_MAINTENANCE==="true"&&!(request.method==="GET"&&["/","/admin","/admin/accounts","/admin/reviews","/admin/operations","/admin/audit","/admin/diagnostics","/admin/system-monitor","/account","/admin/events"].includes(path))&&!(request.method==="POST"&&["/login","/logout","/admin/reconcile","/admin/collab-reconcile","/admin/events/reconcile","/admin/events/master-reconcile","/admin/events/master-recover"].includes(path)))return json({error:"Maintenance mode"},503);
+ if(env.PORTAL_MAINTENANCE==="true"&&!(request.method==="GET"&&["/","/admin","/admin/accounts","/admin/reviews","/admin/operations","/admin/audit","/admin/diagnostics","/admin/system-monitor","/admin/recovery-center","/account","/admin/events"].includes(path))&&!(request.method==="POST"&&["/login","/logout","/admin/reconcile","/admin/collab-reconcile","/admin/events/reconcile","/admin/events/master-reconcile","/admin/events/master-recover"].includes(path)))return json({error:"Maintenance mode"},503);
  if(request.method==="GET"&&["/events","/admin/events","/events/image","/admin/events/image","/admin/events/master-image"].includes(path)){const session=await readSession(db,cookie(request)),admin=path.startsWith("/admin/");if(!session||session.role!==(admin?"admin":"member")||(!admin&&!memberModeEnabled(env)))return json({error:"Forbidden"},403);return path==="/admin/events/master-image"?await previewMasterImage(db,url):path.endsWith("/image")?await eventImage(db,session,admin,url):await eventsPage(env,session,admin,url);}
  if(request.method==="GET"&&["/member-support/resources","/admin/member-support/resources"].includes(path)){
  const session=await readSession(db,cookie(request)),admin=path.startsWith("/admin/");
@@ -4041,6 +4071,7 @@ async function handleRequest(request,env){
  if(request.method==="GET"&&path==="/account/integration")return accountIntegrationPage(env,await readSession(db,cookie(request)));
  if(request.method==="GET"&&path==="/admin/account-links")return accountLinkAdminPage(env,await readSession(db,cookie(request)));
  if(request.method==="GET"&&path==="/admin/organization")return organizationAdminPage(env,await readSession(db,cookie(request)),new URL(request.url).searchParams);
+ if(request.method==="GET"&&path==="/admin/recovery-center")return await adminRecoveryCenter(env,await readSession(db,cookie(request)));
  if(request.method==="GET"&&path==="/admin/system-monitor")return await adminSystemMonitor(env,await readSession(db,cookie(request)));
  if(request.method==="GET"&&path==="/admin/diagnostics")return adminDiagnosticsPage(env,await readSession(db,cookie(request)));
  if(request.method==="GET"&&path==="/admin/management")return managementAdminPage(env,await readSession(db,cookie(request)));

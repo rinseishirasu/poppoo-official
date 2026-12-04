@@ -354,3 +354,12 @@ ok("monitor member denied",(await view(monitor,memberToken,reminderEnv)).status=
 ok("monitor anonymous denied",(await req(monitor,{},reminderEnv)).status===403);
 r=await view(monitor,parent,{...reminderEnv,PORTAL_MAINTENANCE:"true"});ok("monitor available in maintenance",r.status===200&&(await r.text()).includes("実施中"));
 ok("monitor mutation not available",(await normal(monitor,{action:"enable"},parent,reminderEnv)).status===404);
+
+const recoveryCenter="/admin/recovery-center";
+r=await view(recoveryCenter,parent,reminderEnv);let recoveryHtml=await r.text();ok("recovery center available",r.status===200&&recoveryHtml.includes("RECOVERY CENTER")&&recoveryHtml.includes("照合起動条件：未充足")&&recoveryHtml.includes("未完了：0件"));
+ok("recovery center member denied",(await view(recoveryCenter,memberToken,reminderEnv)).status===403);
+ok("recovery center anonymous denied",(await req(recoveryCenter,{},reminderEnv)).status===403);
+r=await view(recoveryCenter,parent,{...reminderEnv,PORTAL_MAINTENANCE:"true",PORTAL_PUBLICATION_ENABLED:"false",PORTAL_RECOVERY_ENABLED:"true"});ok("recovery conditions in maintenance",r.status===200&&(await r.text()).includes("照合起動条件：充足"));
+ok("recovery center cannot mutate",(await normal(recoveryCenter,{action:"recover"},parent,reminderEnv)).status===404);
+r=await view("/admin/diagnostics",parent,reminderEnv);let expandedDiagnostic=await r.text();ok("expanded diagnostics present",r.status===200&&expandedDiagnostic.includes("有効な管理者の権限情報未登録")&&expandedDiagnostic.includes("未確定の個人Discord送信"));
+r=await view(monitor,parent,reminderEnv);monitorHtml=await r.text();ok("account recovery status mapped",r.status===200&&monitorHtml.includes("PORTAL_ACCOUNT_LINK_RECOVERY_ENABLED</td><td>OFF</td><td>停止・未準備"));
