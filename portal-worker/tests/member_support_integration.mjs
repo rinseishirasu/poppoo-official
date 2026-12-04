@@ -197,3 +197,21 @@ const before=sent.length;await tick({...env,PORTAL_MEMBER_SUPPORT_ENABLED:"false
 ok("MS7 no public changes",head===initialHead);
 ok("MS7 foreign keys",sql.prepare("PRAGMA foreign_key_check").all().length===0);
 console.log("MEMBER SUPPORT MS7 PASS "+count);
+
+const reviewEnv={...env,PORTAL_MEMBER_REFLECTIONS_ENABLED:"true",PORTAL_MEMBER_CARDS_ENABLED:"true"},reviewPath="/member-support/reflections",reviewMonth="2026-01";
+r=await req("/health",{},reviewEnv);ok("missing reflection schema",r.status===503&&!(await r.json()).reflectionSchemaReady);
+sql.exec(read("migrations/0049_member_reflections.sql"));
+r=await req("/health",{},reviewEnv);ok("reflection schema ready",r.status===200&&(await r.json()).memberReflectionsEnabled);
+const reflection={month:reviewMonth,revision:"0",achievements:"PRIVATE_REVIEW <本文>",improvements:"改善",next_steps:"次回"};
+ok("admin cannot read private review",(await view(reviewPath,parent,reviewEnv)).status===403);
+ok("member writes reflection",(await normal(reviewPath,reflection,memberToken,reviewEnv)).status===303);
+ok("duplicate reflection denied",(await normal(reviewPath,reflection,memberToken,reviewEnv)).status===409);
+r=await view(reviewPath+"?month="+reviewMonth,memberToken,reviewEnv);ok("own reflection escaped",r.status===200&&(await r.text()).includes("PRIVATE_REVIEW &lt;本文&gt;"));
+r=await view(reviewPath+"?month="+reviewMonth,memberB,reviewEnv);ok("other reflection private",r.status===200&&!(await r.text()).includes("PRIVATE_REVIEW"));
+ok("future reflection rejected",(await normal(reviewPath,{...reflection,month:"2099-12"},memberToken,reviewEnv)).status===400);
+ok("member clears review",(await normal(reviewPath,{...reflection,revision:"1",achievements:"",improvements:"",next_steps:""},memberToken,reviewEnv)).status===303);
+ok("reflection clear persisted",sql.prepare("SELECT achievements FROM member_monthly_reflections WHERE account_id=? AND month=?").get(a,reviewMonth).achievements==="");
+r=await view("/account/card",memberToken,reviewEnv);ok("member card displays own ID",r.status===200&&(await r.text()).includes("member-a"));
+ok("admin alone has no staff qualification",(await view("/account/card",parent,reviewEnv)).status===403);
+ok("card flag off",(await view("/account/card",memberToken,env)).status===403);
+ok("reflection flag off",(await view(reviewPath,memberToken,env)).status===403);

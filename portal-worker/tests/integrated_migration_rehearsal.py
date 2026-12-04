@@ -48,16 +48,16 @@ with TemporaryDirectory() as tmp, closing(sqlite3.connect(":memory:")) as db:
     with closing(sqlite3.connect(Path(tmp) / "recovery.sqlite")) as backup:
         db.backup(backup)
         assert signature(backup) == before
-        apply(db, 34, 48)
+        apply(db, 34, 49)
         assert legacy_rows() == rows
         check_integrity(db)
         after = signature(db)
-        for table in ["account_links", "organization_staff", "management_assignments", "account_link_recovery_issues", "department_work_permissions", "department_work_items", "department_work_notes", "staff_meeting_permissions", "staff_meeting_records", "staff_request_permissions", "staff_department_requests", "staff_resource_permissions", "staff_resources", "management_meeting_outcomes", "management_review_cycles", "management_cases", "official_projects", "official_project_entries"]:
+        for table in ["account_links", "organization_staff", "management_assignments", "account_link_recovery_issues", "department_work_permissions", "department_work_items", "department_work_notes", "staff_meeting_permissions", "staff_meeting_records", "staff_request_permissions", "staff_department_requests", "staff_resource_permissions", "staff_resources", "management_meeting_outcomes", "management_review_cycles", "management_cases", "official_projects", "official_project_entries", "member_monthly_reflections"]:
             assert db.execute(f"SELECT count(*) FROM {table}").fetchone() == (0,)
         backup.backup(db)
         assert signature(db) == before
         check_integrity(db)
-        apply(db, 34, 48)
+        apply(db, 34, 49)
         assert signature(db) == after
         check_integrity(db)
-print("PASS SQLite 0033 → 0048, legacy tables preserved, full restore and repeat upgrade")
+print("PASS SQLite 0033 → 0049, legacy tables preserved, full restore and repeat upgrade")
