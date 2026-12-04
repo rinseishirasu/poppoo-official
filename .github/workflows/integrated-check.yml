@@ -34,3 +34,5 @@ jobs:
       - run: node --experimental-sqlite portal-worker/tests/management_integration.mjs
 
       - run: python3 portal-worker/tests/organization_core_sqlite.py
+
+      - run: node --experimental-sqlite portal-worker/tests/organization_integration.mjs
