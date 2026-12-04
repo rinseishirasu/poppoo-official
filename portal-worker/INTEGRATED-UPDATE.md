@@ -11,3 +11,6 @@ Development baseline: MANAGEMENT UPDATE RC1 9fb41f704b5d7f6d36c0bdb9477c1a79f7a8
 
 ## Integrated phases
 1 Organization; 2 STAFF PORTAL; 3 dashboards; 4 calendar; 5 operations and partnerships; 6 communications; 7 profile and analytics; 8 hardening and tests; 9 integrated candidate; 10 separately approved deployment.
+
+## Account integration (priority before dashboard rollout)
+Existing dual admin/member accounts require one login, separate scoped role contexts and preservation of existing account IDs and data. Implement secure approved linking and lifecycle/session handling before integrated candidate; see ACCOUNT-INTEGRATION-UPDATE.md. No live account consolidation or automatic matches.
