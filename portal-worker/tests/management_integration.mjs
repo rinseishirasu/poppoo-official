@@ -118,4 +118,10 @@ r=await normal(manage,{action:"assign",id:a,slot:"primary",manager:b,revision:"3
 r=await normal(manage,{action:"assign",id:a,slot:"primary",manager:b,revision:"4",current:pwd},opsToken);ok("supervisor can reassign",r.status===303);
 r=await normal(manage,{action:"supervisor",id:ops,revision:"1",enabled:"0",current:pwd},parent);ok("system revokes supervisor",r.status===303);
 r=await view(manage,opsToken);ok("supervisor access revoked",r.status===403);
+// 101 records force pagination; old unread records remain reachable.
+const insertRecord=sql.prepare("INSERT INTO management_contact_records(id,member_id,manager_id,slot,assignment_revision,sender_id,kind,body,created_at) VALUES(?,?,?,'primary',5,?,'message',?,?)");
+for(let i=0;i<101;i++)insertRecord.run(uid(1000+i),a,b,a,"PAGE_RECORD_"+i,new Date(Date.UTC(2026,0,1,0,i)).toISOString().replace("T"," ").slice(0,19));
+r=await view(contact+query,managerToken);html=await r.text();ok("contact has older page",r.status===200&&html.includes("古い記録へ")&&!html.includes("PAGE_RECORD_0<"));
+r=await view(contact+query+"&offset=100",managerToken);html=await r.text();ok("older contact reachable",r.status===200&&html.includes("PAGE_RECORD_0")&&html.includes("新しい記録へ"));
+r=await view(contact+query+"&offset=100",outsiderToken);ok("pagination cannot bypass scope",r.status===404);
 console.log("MANAGEMENT AND SUPERVISOR INTEGRATION PASS "+count);
