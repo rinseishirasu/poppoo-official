@@ -37,6 +37,7 @@ CREATE TRIGGER account_links_insert_guard BEFORE INSERT ON account_links BEGIN
  SELECT CASE WHEN NEW.state<>'active' OR NEW.revision<>1
  OR NOT EXISTS(SELECT 1 FROM account_link_pending p WHERE p.id=NEW.id AND p.admin_id=NEW.admin_id AND p.member_id=NEW.member_id AND p.revision=NEW.request_revision)
  OR EXISTS(SELECT 1 FROM management_active_assignments x WHERE x.member_id=NEW.member_id AND x.manager_id=NEW.admin_id)
+ OR (EXISTS(SELECT 1 FROM management_active_staff WHERE account_id=NEW.admin_id) AND EXISTS(SELECT 1 FROM management_active_staff WHERE account_id=NEW.member_id))
  THEN RAISE(ABORT,'account link activation unavailable') END;
 END;
 CREATE TRIGGER account_links_update_guard BEFORE UPDATE ON account_links BEGIN
@@ -119,3 +120,14 @@ CREATE TRIGGER account_link_no_self_assignment_insert BEFORE INSERT ON managemen
 CREATE TRIGGER account_link_no_self_assignment_update BEFORE UPDATE ON management_assignments
  WHEN EXISTS(SELECT 1 FROM account_links l WHERE l.admin_id=NEW.manager_id AND l.member_id=NEW.member_id)
  BEGIN SELECT RAISE(ABORT,'same person assignment unavailable'); END;
+
+-- A person must have only one operational principal. Never silently combine qualifications.
+CREATE TRIGGER account_link_staff_insert_guard BEFORE INSERT ON management_staff
+ WHEN NEW.enabled=1 AND EXISTS(SELECT 1 FROM account_links l JOIN management_active_staff s ON s.account_id=CASE WHEN l.admin_id=NEW.account_id THEN l.member_id ELSE l.admin_id END WHERE NEW.account_id IN(l.admin_id,l.member_id))
+ BEGIN SELECT RAISE(ABORT,'linked person already appointed'); END;
+CREATE TRIGGER account_link_staff_update_guard BEFORE UPDATE ON management_staff
+ WHEN NEW.enabled=1 AND EXISTS(SELECT 1 FROM account_links l JOIN management_active_staff s ON s.account_id=CASE WHEN l.admin_id=NEW.account_id THEN l.member_id ELSE l.admin_id END WHERE NEW.account_id IN(l.admin_id,l.member_id))
+ BEGIN SELECT RAISE(ABORT,'linked person already appointed'); END;
+CREATE TRIGGER account_link_duplicate_request_guard BEFORE INSERT ON account_link_requests
+ WHEN EXISTS(SELECT 1 FROM account_links l WHERE l.admin_id=NEW.admin_id OR l.member_id=NEW.member_id)
+ BEGIN SELECT RAISE(ABORT,'account already linked'); END;
