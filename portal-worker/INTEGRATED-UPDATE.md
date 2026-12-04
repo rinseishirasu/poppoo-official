@@ -28,3 +28,9 @@ Migration 0042 adds empty case, permission and note tables. Enable `PORTAL_DEPAR
 Qualified staff open 部署の業務・営業管理 in STAFF PORTAL. Each department and work type has its own list and eligible assignees. The list supports deadlines, next actions, progress, closure, reopening and reassignment. Partnership records include a counterparty. Case members with current department/type access can append and read handover notes, including notes written before their appointment. Notes remain on the case and have no external notifications. Permission and case changes record the actor and target in the existing audit log.
 
 The staff handover feed at `/staff/updates` shows other contributors’ case notes across the viewer’s currently permitted departments and work types, newest first. The private member report at `/activity/summary` counts activity entries and distinct activity dates for six JST calendar months through today, excluding anniversaries and future dates. Both reuse existing data and feature settings.
+
+## Integrated RC1 acceptance
+
+Identify the Worker candidate by `integrated-update-rc1` on the health endpoint. Freeze the exact passing development commit when preparing the isolated Cloudflare rehearsal. The management-only runbook covers 0034–0037; this integrated candidate additionally requires 0038–0042 in order. Keep the existing production feature settings and record binding identifiers and rollback version before release.
+
+The remaining acceptance evidence is a restore in an isolated D1 database, application of the nine migrations there, and browser login, role switching, revocation and recovery with test accounts. Confirm active-account counts, foreign-key integrity, recovery of the original snapshot and preservation of previously published data. Live cutover is a separate approval.
