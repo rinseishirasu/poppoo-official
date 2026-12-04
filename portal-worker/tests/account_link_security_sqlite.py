@@ -43,7 +43,12 @@ run(staff,"ops","sys")
 run(assign,"m1","primary","ops","sys")
 reject(link,"l1","ops","m1",1)
 run("UPDATE management_assignments SET manager_id=NULL,actor_id='sys',revision=2 WHERE member_id='m1' AND slot='primary'")
+run(staff,"m1","sys")
+reject(link,"l1","ops","m1",1)
+run("UPDATE management_staff SET enabled=0,revision=2,actor_id='sys' WHERE account_id='m1'")
 run(link,"l1","ops","m1",1)
+reject("UPDATE management_staff SET enabled=1,revision=3,actor_id='sys' WHERE account_id='m1'")
+reject(q,"l2","ops","m2","sys","sys")
 assert count("SELECT count(*) FROM account_links_active")==1
 assert count("SELECT count(*) FROM accounts WHERE id='m1' AND password_hash='linked-secondary-disabled-v1'")==1
 assert count("SELECT count(*) FROM sessions")==0
