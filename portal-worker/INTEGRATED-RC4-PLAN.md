@@ -51,3 +51,6 @@ CI 47498454038 (#89) passed the isolated integrated suite. CMS review now checks
 
 ## Phase 5-A — scoped export first increment
 Implement member-only download of own activity records (bounded CSV, no private notes, no account identifiers, explicit request, no background export). Use existing session and feature gates; spreadsheet formula protection, standard CSV escaping, no-store, bounded rows and explicit truncation handling. Other export categories require separate field/authorization reviews; no broad admin export or deletion automation. Retention and production measurements remain separate tasks.
+
+## Phase 5-D — query performance
+CI #115 inventoried existing indexes; #116 verified three candidate plans in disposable SQLite. Migration 0070 adds activity ordering, retention history ordering and actor/action audit lookup indexes. Existing monthly plan and operations task indexes remain unchanged. No existing indexes dropped; no data changes. Rehearsal compares pre/post query results, installed plans, legacy rows and backup/restore through 0070. Synthetic SQLite evidence only; populated workload, D1 compatibility and production resource measurements remain release gates. No deployment.
