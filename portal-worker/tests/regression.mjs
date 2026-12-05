@@ -153,8 +153,14 @@ async function runRegression(source,sql,site,admin,migrations){
  check("review fallback network read-only",network.length===2&&network.every(x=>x.method==="GET"));
  registryMode="error";const offline=await call("/admin/reviews","GET",enabled);
  check("review remains readable when both registries fail",offline.status===200&&offline.body.includes("new bio")&&offline.body.includes("現在の情報を取得できません")&&!offline.body.includes('value="approve"'));
- registryMode="ok";gitRegistryMode="ok";const online=await call("/admin/reviews","GET",enabled);
+ registryMode="ok";gitRegistryMode="ok";reviewRows[0].base_revision=await api.profileRevisionV3({id:"m",name:"Member",published:true});const online=await call("/admin/reviews","GET",enabled);
  check("healthy GitHub review retains revision-bound approval",online.status===200&&online.body.includes('value="approve"')&&online.body.includes('name="revision" value="'+"a".repeat(40)+'"'));
+ const validRevision=reviewRows[0].base_revision;
+ reviewRows[0].base_revision="invalid";const stale=await call("/admin/reviews","GET",enabled);
+ check("stale CMS preview blocks approval but allows return",stale.status===200&&!stale.body.includes('value="approve"')&&stale.body.includes('value="return"')&&stale.body.includes("整合性を確認できません"));
+ reviewRows[0].base_revision=validRevision;reviewRows[0].publication_state="processing";const busyReview=await call("/admin/reviews","GET",enabled);
+ check("processing CMS preview blocks actions independently of history",busyReview.status===200&&!busyReview.body.includes('value="approve"')&&!busyReview.body.includes('value="return"'));
+ delete reviewRows[0].publication_state;
  const disabled=await call("/admin/reviews","GET",{...enabled,PORTAL_PUBLICATION_ENABLED:"false"});
  check("publication disabled review permits return only",disabled.status===200&&!disabled.body.includes('value="approve"')&&disabled.body.includes('value="return"'));
  const maint=await call("/admin/reviews","GET",maintenance);
