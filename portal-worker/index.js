@@ -1284,6 +1284,21 @@ async function changeMemberEmail(env,session,form){
 function accountDeleteLink(a,enabled){
  return enabled&&a.status==="suspended"&&!a.archived?'<p><a href="/admin/account-delete?id='+encodeURIComponent(a.id)+'">アカウント削除の確認 →</a></p>':"";
 }
+const deletionImpactEnabled=env=>productionReady(env)&&env.PORTAL_DELETION_IMPACT_ENABLED==="true";
+async function accountDeletionImpact(db,id){
+ // Fixed allowlist only; absent optional modules are explicitly identified.
+ const specs=[
+ ["認証","セッション","sessions","account_id"],["認証","招待コード","activation_tokens","account_id"],
+ ["活動","活動記録","member_activity","account_id"],["活動","活動目標","member_support_goals","account_id"],["活動","月間活動計画","member_monthly_plans","account_id"],["活動","参加イベント","participation_events","account_id"],["活動","記念バッジ","achievement_badge_claims","account_id"],
+ ["審査","プロフィール申請","profile_requests","account_id"],["審査","アバター申請","avatar_requests","account_id"],["審査","各種申請","member_applications","account_id"],["審査","公開ジョブ","publication_jobs","account_id"],
+ ["運営","個別メッセージ","direct_messages","member_account_id"],["運営","相談・問い合わせ","member_support_requests","account_id"],["運営","監査ログ（操作主体）","audit_log","actor_id"],["運営","監査ログ（対象）","audit_log","target_id"]
+ ];
+ const available=new Set((await db.prepare("SELECT name FROM sqlite_master WHERE type='table'").all()).results.map(r=>r.name));
+ const present=specs.filter(x=>available.has(x[2]));
+ const results=present.length?await db.batch(present.map(x=>db.prepare("SELECT COUNT(*) AS n FROM "+x[2]+" WHERE "+x[3]+"=?").bind(id))):[];
+ const counts=new Map(present.map((x,i)=>[x[1],results[i]?.results?.[0]?.n??null]));
+ return '<section><h3>削除前の関連データ確認</h3><p>主要な関連データの現在件数です。全参照・削除予定件数を網羅するものではありません。削除方式は既存のDB判定に従います。</p>'+specs.map(([group,label])=>'<p>'+esc(group)+' / '+esc(label)+'：'+(counts.get(label)==null?"未確認・未導入":esc(counts.get(label))+"件")+'</p>').join("")+'<p>公式HP・Git履歴・外部サービスの情報はこの処理では削除しません。保存期間に基づく自動削除は行いません。</p></section>';
+}
 async function accountDeletePage(env,session,id){
  const db=env.DB;
  if(!productionReady(env)||!await systemAdmin(db,session))return json({error:"Forbidden"},403);
@@ -1292,7 +1307,8 @@ async function accountDeletePage(env,session,id){
  if(!a)return page("accountDelete","利用停止済みで削除可能なアカウントが見つかりません。",409,adminBack,"admin");
  const mode=a.mode==="purge"?"完全削除（関連履歴なし）":"履歴保持削除（ログイン情報のみ削除）";
  const back=a.role==="admin"?"/admin/administrators":"/admin/accounts";
- return page("accountDelete","",200,'<p><a href="'+back+'">一覧へ戻る</a></p><article><h2>アカウント削除の確認</h2><p>対象：'+esc(a.email)+' / '+esc(a.role==="admin"?"管理者":a.member_id)+'</p><p>処理方式：'+esc(mode)+'</p><p>削除後は元に戻せません。メールアドレスは再利用できます。公式HPは変更しません。履歴保持削除の場合、メンバーIDは履歴との紐づけのため保持され、同一IDの再発行はできません。</p><form method="post" action="/admin/account-delete">'+hInput("id",a.id)+hInput("expected_email",a.email)+hInput("expected_role",a.role)+hInput("expected_mode",a.mode)+'<label>現在の自分のパスワード<input name="current" type="password" autocomplete="current-password" maxlength="1024" required></label><label><input type="checkbox" name="confirm" value="yes" required>対象・削除方式を確認し、削除に同意します</label><button>アカウントを削除する</button></form></article>',"admin");
+ let impact="";if(deletionImpactEnabled(env)){try{impact=await accountDeletionImpact(db,id);}catch{return page("accountDelete","関連データを確認できません。削除操作を中断しました。",503,adminBack,"admin");}if(!await systemAdmin(db,session))return json({error:"Forbidden"},403);}
+ return page("accountDelete","",200,'<p><a href="'+back+'">一覧へ戻る</a></p><article><h2>アカウント削除の確認</h2><p>対象：'+esc(a.email)+' / '+esc(a.role==="admin"?"管理者":a.member_id)+'</p><p>処理方式：'+esc(mode)+'</p><p>削除後は元に戻せません。メールアドレスは再利用できます。公式HPは変更しません。履歴保持削除の場合、メンバーIDは履歴との紐づけのため保持され、同一IDの再発行はできません。</p>'+impact+'<form method="post" action="/admin/account-delete">'+hInput("id",a.id)+hInput("expected_email",a.email)+hInput("expected_role",a.role)+hInput("expected_mode",a.mode)+'<label>現在の自分のパスワード<input name="current" type="password" autocomplete="current-password" maxlength="1024" required></label><label><input type="checkbox" name="confirm" value="yes" required>対象・削除方式を確認し、削除に同意します</label><button>アカウントを削除する</button></form></article>',"admin");
 }
 async function deleteStoppedAccount(env,session,form){
  const db=env.DB;
