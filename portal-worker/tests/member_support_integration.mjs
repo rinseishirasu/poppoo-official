@@ -122,6 +122,26 @@ let rev=sql.prepare("SELECT revision FROM member_support_goals WHERE id=?").get(
 r=await normal(link,{id:eg.id,revision:String(rev),event_id:""},memberToken);ok("unlink allowed",r.status===303&&!sql.prepare("SELECT * FROM member_support_event_links WHERE goal_id=?").get(eg.id));
 ok("event state unchanged",getRow("participation_events",eventA).state==="private");
 ok("no public event changes",head===initialHead);
+{
+ const e={...env,PORTAL_ACTIVITY_EXPORT_ENABLED:"true",PORTAL_EXTENDED_EXPORT_ENABLED:"true"};
+ for(const path of ["/member-support/goals/export","/events/export"]){
+  ok("extended export disabled "+path,(await view(path,memberToken,{...e,PORTAL_EXTENDED_EXPORT_ENABLED:"false"})).status===403);
+  ok("extended export parent gate "+path,(await view(path,memberToken,{...e,PORTAL_ACTIVITY_EXPORT_ENABLED:"false"})).status===403);
+  ok("anonymous extended export denied "+path,(await req(path,{},e)).status===403);
+  ok("admin extended export denied "+path,(await view(path,parent,e)).status===403);
+ }
+ r=await view("/member-support/goals/export",memberToken,e);const csv=await r.text();
+ ok("goal CSV scoped fields",r.status===200&&csv.includes(goal.title)&&csv.includes("目標値")&&!csv.includes("private goal")&&!csv.includes(a)&&!csv.includes(g.id));
+ r=await view("/member-support/goals/export?account_id="+a,memberB,e);ok("foreign goal CSV denied by scope",r.status===200&&!(await r.text()).includes(goal.title));
+ ok("goal source feature gate",(await view("/member-support/goals/export",memberToken,{...e,PORTAL_MEMBER_SUPPORT_ENABLED:"false"})).status===403);
+ r=await view("/events/export",memberToken,e);const eventsCsv=await r.text();
+ ok("event CSV own records only",r.status===200&&eventsCsv.includes("MY_PRIVATE_EVENT")&&eventsCsv.includes("CANCELLED_EVENT")&&!eventsCsv.includes("OTHER_PRIVATE_EVENT")&&!eventsCsv.includes(eventA));
+ ok("event export no-store",r.headers.get("Cache-Control").includes("no-store"));
+ r=await view("/events/export?account_id="+a,memberB,e);const otherCsv=await r.text();
+ ok("foreign event scope cannot be overridden",r.status===200&&otherCsv.includes("OTHER_PRIVATE_EVENT")&&!otherCsv.includes("MY_PRIVATE_EVENT"));
+ ok("plan source feature gate",(await view("/member-support/plan/export",memberToken,e)).status===403);
+}
+
 ok("MS3 foreign keys",sql.prepare("PRAGMA foreign_key_check").all().length===0);
 console.log("MEMBER SUPPORT MS3 PASS "+count);
 
