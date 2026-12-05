@@ -230,6 +230,36 @@ globalThis.fetch=async url=>{
  assert.ok(data.pathname.endsWith("/events.json"));
  return sourceDown?makeJson({},503):makeJson(calendarEvents);
 };
+// RC4 shared layout regression: use authorized fixtures before assignment revocation.
+{
+ const uiCases=[
+ ["/",memberToken,"MEMBER PORTAL","よく使う機能","/schedule"],
+ ["/admin",parent,"ADMIN CENTER","審査・承認業務","/admin/reviews"],
+ ["/staff",managerToken,"STAFF PORTAL","所属部署・役職","/staff/organization"],
+ ["/manager",managerToken,"MANAGER CENTER","担当別の連絡","/manager"]
+ ];
+ for(const [path,token,name,section,link] of uiCases){
+  const response=await view(path,token,calendarEnv),html=await response.text();
+  ok(name+" UI response",response.status===200);
+  ok(name+" UI branding",html.includes(" | POPPŌ "+name+"</title>")&&html.includes("<small>"+name+"</small>"));
+  ok(name+" UI navigation",html.includes('class="portal-menu-toggle"')&&html.includes('class="portal-desktop-menu"')&&html.includes('href="'+link+'"'));
+  ok(name+" UI landmarks",html.includes('id="portal-page-title"')&&html.includes('aria-labelledby="portal-page-title"')&&html.includes('href="#portal-main"')&&html.includes('role="group" aria-label='));
+  ok(name+" UI section",html.includes(section));
+  ok(name+" UI security headers",response.headers.get("Cache-Control")==="no-store"&&response.headers.get("Content-Security-Policy").includes("frame-ancestors 'none'"));
+  ok(name+" UI responsive CSS",html.includes("@media(max-width:360px)")&&html.includes("@media(forced-colors:active)")&&html.includes("@media(prefers-reduced-motion:reduce)"));
+ }
+ ok("UI staff qualification required",(await view("/staff",memberToken,calendarEnv)).status===403);
+ ok("UI manager qualification required",(await view("/manager",outsiderToken,calendarEnv)).status===403);
+ ok("UI staff feature disabled",(await view("/staff",managerToken,{...calendarEnv,PORTAL_STAFF_ENABLED:"false"})).status===403);
+ ok("UI manager feature disabled",(await view("/manager",managerToken,{...calendarEnv,PORTAL_MANAGEMENT_ENABLED:"false"})).status===403);
+ const adminHtml=await (await view("/admin",parent,calendarEnv)).text();
+ ok("UI retention link disabled",!adminHtml.includes('href="/admin/retention"'));
+ const opsHtml=await (await view("/admin",opsToken,calendarEnv)).text();
+ ok("UI operations administrator cannot see system governance links",!opsHtml.includes('href="/admin/retention"')&&!opsHtml.includes('href="/admin/administrators"')&&!opsHtml.includes('href="/admin/system-monitor"'));
+ const memberHtml=await (await view("/",memberToken,calendarEnv)).text();
+ ok("UI ordinary member cannot see staff or manager dashboard links",!memberHtml.includes('href="/staff"')&&!memberHtml.includes('href="/manager"'));
+ console.log("RC4 UI REGRESSION PASS "+count);
+}
 const calendar=(mode,token,month="2027-01",settings=calendarEnv)=>view("/"+mode+"/calendar?month="+month,token,settings);
 const calendarHtml=async(mode,token)=>{const result=await calendar(mode,token);assert.equal(result.status,200);return result.text();};
 for(const [mode,token] of [["admin",parent],["staff",managerToken]]){
