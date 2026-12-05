@@ -1523,6 +1523,11 @@ function recordPublication(row){
 function publicationRecordPatch(patch){
  if(!patch||typeof patch!=="object"||Array.isArray(patch)||!Object.hasOwn(patch,"recordPublication"))return null;
  const r=patch.recordPublication;
+ if(r?.operation==="remove-badge"){
+ const normalized=recordPublication({kind:r.kind,event_date:r.date,title:r.title,description:r.description});
+ if(normalized.kind!=="activity"||!normalized.title.startsWith("【記念バッジ】")||normalized.description!==""||!safeId(r.claimId)||Object.keys(patch).length!==1||JSON.stringify({...normalized,operation:"remove-badge",claimId:r.claimId})!==JSON.stringify(r))throw Error("Invalid badge removal");
+ return r;
+ }
  if(Object.keys(patch).length!==1||!r||typeof r!=="object"||Array.isArray(r))throw Error("Invalid record patch");
  const normalized=recordPublication({kind:r.kind,event_date:r.date,title:r.title,description:r.description});
  if(JSON.stringify(normalized)!==JSON.stringify(r))throw Error("Invalid record fields");
@@ -1533,6 +1538,15 @@ function annualDateKey(v){
  return m?Number(m[2])+"-"+Number(m[3]):"";
 }
 function recordPublicationBase(member,record){
+ if(record.operation==="remove-badge"){
+ const rows=member.achievements;
+ if(!Array.isArray(rows)||rows.length>500)throw Error("Invalid published achievements");
+ const indexes=rows.map((x,i)=>x&&x.date===record.date&&x.title===record.title?i:-1).filter(i=>i>=0);
+ if(indexes.length!==1)throw Error("Badge missing or ambiguous");
+ const item=rows[indexes[0]];
+ if(item.description!==""||Object.keys(item).some(k=>!["date","title","description"].includes(k)))throw Error("Badge record modified");
+ return {key:"achievements",rows,removeIndex:indexes[0]};
+ }
  const hidden=Array.isArray(member.hiddenSections)?member.hiddenSections:[];
  if(hidden.includes(record.kind==="activity"?"achievements":"facts"))throw Error("Section hidden");
  const key=record.kind==="activity"?"achievements":"anniversaries";
@@ -1549,7 +1563,7 @@ async function recordRevision(member,record){
  return digest(JSON.stringify([member.id,key,rows]));
 }
 function recordPatchDetail(record){
- return '<p><strong>'+esc(record.kind==="activity"?"活動実績の追加":"その他の記念日の追加")+'</strong></p><p>'+esc(record.date)+' / '+esc(record.title)+'</p>'+(record.kind==="activity"?'<pre>'+esc(record.description)+'</pre>':'<p>毎年の記念日として日付と名称を掲載します。非公開メモは掲載しません。</p>');
+ return '<p><strong>'+esc(record.operation==="remove-badge"?"記念バッジの掲載削除":record.kind==="activity"?"活動実績の追加":"その他の記念日の追加")+'</strong></p><p>'+esc(record.date)+' / '+esc(record.title)+'</p>'+(record.kind==="activity"?'<pre>'+esc(record.description)+'</pre>':'<p>毎年の記念日として日付と名称を掲載します。非公開メモは掲載しません。</p>');
 }
 async function submitActivityPublication(env,session,form){
  const id=form.get("id"),version=form.get("version");
@@ -1791,6 +1805,7 @@ const supportDelegationEnabled=env=>supportDeskEnabled(env)&&staffPortalEnabled(
 const achievementBadgesEnabled=env=>productionReady(env)&&memberSupportEnabled(env)&&env.PORTAL_ACHIEVEMENT_BADGES_ENABLED==="true";
 const badgeEvidenceKinds={activity:"活動記録",anniversary:"記念日",goal:"達成済み目標"};
 const badgeStates={pending:"審査待ち",awarded:"獲得",declined:"見送り",withdrawn:"取下げ",revoked:"付与取り消し"};
+const badgeRemovalEnabled=env=>achievementBadgesEnabled(env)&&env.PORTAL_BADGE_REMOVAL_ENABLED==="true";
 const badgeRevocationEnabled=env=>achievementBadgesEnabled(env)&&env.PORTAL_BADGE_REVOCATION_ENABLED==="true";
 async function badgeRevocationSchema(db){const rows=(await db.prepare("SELECT name,type FROM sqlite_master WHERE name IN ('achievement_badge_revocations','achievement_badge_effective','achievement_revocation_insert','achievement_revocation_immutable','achievement_revocation_audit')").all()).results;return [["achievement_badge_revocations","table"],["achievement_badge_effective","view"],["achievement_revocation_insert","trigger"],["achievement_revocation_immutable","trigger"],["achievement_revocation_audit","trigger"]].every(([name,type])=>rows.some(r=>r.name===name&&r.type===type));}
 // RC4: built-in decorative marks, never external images or member-uploaded URLs.
@@ -1812,8 +1827,9 @@ async function achievementBadgesPage(env,session,url,admin){
  const fields=hInput("id",c.id)+hInput("revision",c.revision);
  const revoked=!!c.revoked_at;
  const revokeForm=admin&&badgeRevocationEnabled(env)&&c.state==="awarded"&&!revoked?'<form method="post" action="'+base+'">'+fields+hInput("action","revoke")+textField("reason","取り消し理由（本人に表示）",500)+'<label><input type="checkbox" name="confirm" value="yes" required>獲得資格を取り消すことを確認しました。公開済み掲載は別途対応します。</label><button>付与取り消し</button></form>':"";
+ const removeForm=!admin&&badgeRemovalEnabled(env)&&c.state==="awarded"?'<form method="post" action="'+base+'">'+fields+hInput("action","remove-publication")+'<label><input type="checkbox" name="confirm" value="yes" required>公式プロフィールから掲載を削除します（獲得履歴は保持）</label><button>掲載削除を申請</button></form>':"";
  const action=revoked?"":c.state==="pending"?(admin?'<form method="post" action="'+base+'">'+fields+hInput("action","decide")+'<label>審査結果<select name="state"><option value="awarded">付与</option><option value="declined">見送り</option></select></label>'+textField("decision","本人に伝える審査結果",500)+'<button>審査確定</button></form>':'<form method="post" action="'+base+'">'+fields+hInput("action","withdraw")+'<button>申請取下げ</button></form>'):(!admin&&c.state==="awarded"?'<form method="post" action="'+base+'">'+fields+hInput("action","publish")+'<p>公開申請内容：'+esc(c.awarded_date+" / 【記念バッジ】"+c.title)+'</p><label><input type="checkbox" name="confirm" value="yes" required>公式プロフィールへの掲載を希望します</label><button>公開審査を申請</button></form>':"");
- return '<article><h3>'+badgeVisualHtml(c.evidence_kind)+esc(c.title)+'</h3><p>'+esc(badgeStates[revoked?"revoked":c.state])+(admin?' / '+esc(c.member_id):"")+'</p><p>根拠：'+esc(c.source_title)+'</p><p>'+esc(c.decision)+'</p>'+(revoked?'<p>取り消し理由：'+esc(c.revocation_reason)+'</p><p>取り消し日時：'+esc(c.revoked_at)+' UTC</p>':"")+action+revokeForm+'</article>';
+ return '<article><h3>'+badgeVisualHtml(c.evidence_kind)+esc(c.title)+'</h3><p>'+esc(badgeStates[revoked?"revoked":c.state])+(admin?' / '+esc(c.member_id):"")+'</p><p>根拠：'+esc(c.source_title)+'</p><p>'+esc(c.decision)+'</p>'+(revoked?'<p>取り消し理由：'+esc(c.revocation_reason)+'</p><p>取り消し日時：'+esc(c.revoked_at)+' UTC</p>':"")+action+revokeForm+removeForm+'</article>';
  }).join("");
  const newForm=admin?'<details><summary>バッジマスター登録</summary><form method="post" action="'+base+'">'+hInput("action","master-create")+inputField("title","バッジ名",100)+textField("criteria","獲得条件",500)+'<label>根拠の種類<select name="kind">'+Object.entries(badgeEvidenceKinds).map(([k,v])=>taskOption(k,v,"")).join("")+'</select></label><button>登録</button></form></details>':"";
  const nav=n=>base+"?offset="+n;
@@ -1848,6 +1864,18 @@ async function saveAchievementBadge(env,session,request,form,admin){
  const reason=getText(form,"reason",500,true);if(!reason||form.get("confirm")!=="yes")return json({error:"Reason and confirmation required"},400);
  if(!await badgeRevocationSchema(db))return json({error:"Badge revocation schema unavailable"},503);
  try{q=db.prepare("INSERT INTO achievement_badge_revocations(claim_id,claim_revision,reason,actor_id) SELECT c.id,c.revision,?,? FROM achievement_badge_claims c WHERE c.id=? AND c.revision=? AND c.state='awarded' AND "+guard+" AND NOT EXISTS(SELECT 1 FROM achievement_badge_revocations WHERE claim_id=c.id) AND NOT EXISTS(SELECT 1 FROM profile_requests WHERE account_id=c.account_id AND status IN ('draft','pending')) AND NOT EXISTS(SELECT 1 FROM publication_jobs WHERE account_id=c.account_id AND state='processing') RETURNING 1 AS affected").bind(reason,actor,id,Number(rev),...auth);return oneAffected(await q.all())?redirect(base):json({error:"Badge changed or publication pending"},409);}catch{return json({error:"Badge revocation unavailable"},409);}
+ }else if(action==="remove-publication"&&!admin){
+ if(!badgeRemovalEnabled(env))return json({error:"Forbidden"},403);
+ if(form.get("confirm")!=="yes")return json({error:"Confirmation required"},400);
+ const claim=await db.prepare("SELECT c.awarded_date,m.title FROM achievement_badge_claims c JOIN achievement_badge_master m ON m.id=c.master_id WHERE c.id=? AND c.revision=? AND c.account_id=? AND c.state='awarded'").bind(id,Number(rev),actor).first();
+ if(!claim)return json({error:"Badge unavailable"},409);
+ const member=(await publishedMembers(env)).find(x=>x.id===session.member_id);
+ if(!member)return json({error:"Profile unavailable"},404);
+ let record,revision;
+ try{record={...recordPublication({kind:"activity",event_date:claim.awarded_date,title:"【記念バッジ】"+claim.title,description:""}),operation:"remove-badge",claimId:id};revision=await recordRevision(member,record);}catch{return json({error:"Published badge unavailable or ambiguous"},409);}
+ q=db.prepare("INSERT INTO profile_requests(id,account_id,base_revision,patch_json,status) SELECT ?,?,?,?,'pending' WHERE "+guard+" AND EXISTS(SELECT 1 FROM achievement_badge_claims WHERE id=? AND revision=? AND account_id=? AND state='awarded') AND NOT EXISTS(SELECT 1 FROM profile_requests WHERE account_id=? AND status IN ('draft','pending')) RETURNING 1 AS affected").bind(crypto.randomUUID(),actor,revision,JSON.stringify({recordPublication:record}),...auth,id,Number(rev),actor,actor);
+ if(!oneAffected(await q.all()))return json({error:"Badge changed or profile request already pending"},409);
+ return redirect("/profile");
  }else if(action==="publish"&&!admin){
  if(form.get("confirm")!=="yes")return json({error:"Confirmation required"},400);
  const revocationReady=await badgeRevocationSchema(db);if(badgeRevocationEnabled(env)&&!revocationReady)return json({error:"Badge revocation schema unavailable"},503);
@@ -2759,7 +2787,9 @@ async function reviewPage(env){
  const m=member(row.member_id),patch=JSON.parse(row.patch_json);
  const record=publicationRecordPatch(patch);
  const changes=record?recordPatchDetail(record):profileHistoryFields.filter(([k])=>Object.hasOwn(patch,k)).map(([k,label])=>'<p><strong>'+esc(label)+'</strong></p><small>現在</small><pre>'+esc(m?profilePatchText(k,Object.hasOwn(profileValues(m),k)?profileValues(m)[k]:m[k]):"（現在の情報を取得できません）")+'</pre><small>申請内容</small><pre>'+esc(profilePatchText(k,patch[k]))+'</pre>').join("")+(Object.hasOwn(patch,"links")?'<h3>公式リンク</h3><small>現在</small>'+(m?profileLinksDetail(profileLinkBase(m)):'<p>現在の情報を取得できません。</p>')+'<small>申請内容</small>'+profileLinksDetail(patch.links):"")+(Object.hasOwn(patch,"lookbook")?'<h3>LOOKBOOK（衣装情報）</h3><small>現在</small>'+(m?lookbookDetail(lookbookBase(m)):'<p>現在の情報を取得できません。</p>')+'<small>申請内容</small>'+lookbookDetail(patch.lookbook?.entries):"");
- const revisionMatches=m?(record?await recordRevision(m,record)===row.base_revision:await profilePatchRevisionMatches(m,patch,row.base_revision)):false;
+ let revisionMatches=false;
+ try{revisionMatches=m?(record?await recordRevision(m,record)===row.base_revision:await profilePatchRevisionMatches(m,patch,row.base_revision)):false;}catch{}
+ if(record?.operation==="remove-badge"&&!badgeRemovalEnabled(env))revisionMatches=false;
  return '<article><h3>'+esc(m?.name||row.member_id)+'</h3><details open><summary>変更差分</summary>'+changes+'</details>'+(!revisionMatches?'<p role="status">申請時の公開内容との整合性を確認できません。承認前に再申請または最新情報の確認が必要です。</p>':"")+form(row,"profile",revisionMatches)+'</article>';
  }))).join("");
  const a=avatars.results.map(row=>'<article><h3>'+esc(member(row.member_id)?.name||row.member_id)+' / '+esc(AVATAR_SLOTS.find(([k])=>k===row.slot)?.[1]||row.slot)+'</h3><img class="avatar-preview" src="/admin/review-image?id='+encodeURIComponent(row.id)+'" alt="審査対象画像">'+form(row,"avatar")+'</article>').join("");
@@ -2802,8 +2832,13 @@ async function reviewSubmission(env,session,form){
  const record=publicationRecordPatch(patch);
  if(record){
  if(await recordRevision(member,record)!==row.base_revision)throw Error("Published records changed");
- const {key,rows}=recordPublicationBase(member,record);
- updated[key]=[...rows,record.kind==="activity"?{date:record.date,title:record.title,description:record.description}:{date:record.date,title:record.title}];
+ const {key,rows,removeIndex}=recordPublicationBase(member,record);
+ if(record.operation==="remove-badge"){
+ if(!badgeRemovalEnabled(env))throw Error("Badge removal disabled");
+ const claim=await db.prepare("SELECT c.id FROM achievement_badge_claims c JOIN achievement_badge_master m ON m.id=c.master_id WHERE c.id=? AND c.account_id=? AND c.state='awarded' AND c.awarded_date=? AND '【記念バッジ】'||m.title=?").bind(record.claimId,row.account_id,record.date,record.title).first();
+ if(!claim)throw Error("Badge ownership changed");
+ updated[key]=rows.filter((_,i)=>i!==removeIndex);
+ }else updated[key]=[...rows,record.kind==="activity"?{date:record.date,title:record.title,description:record.description}:{date:record.date,title:record.title}];
  }else{
  if(!await profilePatchRevisionMatches(member,patch,row.base_revision))throw Error("Profile base changed");
  updated=applyProfilePatch(member,patch,await profileRevisionV3(member)!==row.base_revision);
