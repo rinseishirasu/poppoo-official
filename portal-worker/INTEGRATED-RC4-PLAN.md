@@ -1,0 +1,24 @@
+# POPPŌ SYSTEM — INTEGRATED UPDATE RC4
+Status: candidate scope and development plan, not feature implementation. Baseline RC3 258f943ff883ec2d0f32aacf8372071366a4999c, integrated isolated CI 47466705210 succeeded. Preserve RC1–RC3 branches and existing PRs. RC4 extends RC3; only a single combined production release after all release gates and explicit final approval. No production or main mutations during development.
+
+## Constraints
+Existing Cloudflare Worker/D1 and GitHub Pages; no new paid service assumption. Prefer additive migrations starting 0062, default-off feature flags, existing authentication, CSRF, revision, audit and publication safeguards. Scope every read/write by current identity, assignment and appointment, and never introduce new implicit privileges. No automatic external notifications or public data changes in development. Measure D1 query/row/storage usage and real free-tier capacity before release; no unverified free-tier guarantees.
+
+## Candidate workstreams
+| Phase | Item | Scope and overlap | Acceptance |
+|---|---|---|---|
+| 1 | Unified dashboard | Reuse existing member/admin/staff overview, queues and deadlines; role-specific actionable summary | Counts and links reflect current permissions, no private content leakage |
+| 1 | Approval center | Index existing review queues, not a second approval store | Current authorization per queue, link to original approvals; no bulk bypass |
+| 2 | Handover | Extend existing manager assignments, offboarding and work notes | Explicit limited handover, no automatic access to former assignee private messages |
+| 2 | Organization permissions | Review department hierarchy, role visibility, time-bound delegation | No inherited permissions by default; expiry and revocation checked on every operation |
+| 2 | Recurring operations | Reuse department and operations tasks; templates, cadence, idempotent occurrence generation | JST, bounded occurrences, no surprise duplicates, no external send |
+| 3 | Member activity plan | Reuse goals, reflections and calendar, explicitly shared monthly plan | Owner-only by default, current-assignment consent |
+| 3 | Unified search | Search authorized datasets only; bounded results and query length | No broad private data index, hidden/draft rows scoped |
+| 4 | Public CMS | Reuse publication queue, preview/diff/history | No extra publish path; stale revision protections, no secret-bearing data |
+| 4 | Localization | Expand UI dictionaries and missing-translation visibility | Japanese fallback, preserve stored content, no machine translation of private content |
+| 4 | Achievements | Extend RC3 label badges with optional visual assets, controlled revocation and removal request | No silent public mutation; explicit consent and publication approval, retained audit |
+| 5 | Data governance | Scoped exports, retention policy review and account deletion safeguards | No automatic irreversible deletion; export formula-injection protection; explicit retention decisions |
+| 5 | UX and performance | Mobile, accessibility, pagination, D1 query bounds and measurements | Regression checks and documented measurements; no unverified optimization claims |
+| 6 | Integrated release preparation | RC1–RC4 flag inventory, migrations, release notes, backup/restore and rollback | Isolated CI green, D1 compatibility, production readiness and final approval |
+
+Implement incrementally on RC4 branch; candidate items may be narrowed based on actual dependencies and security requirements. All remaining limitations must be recorded explicitly. Phase 6 release gate must cover outstanding RC3 release-preparation items, not waive them.
