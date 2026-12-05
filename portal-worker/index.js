@@ -1,5 +1,5 @@
 // Portal authentication: initial administrator and login.
-const PORTAL_REVISION="integrated-update-rc4";
+const PORTAL_REVISION="integrated-update-rc4-hotfix1";
 const encoder = new TextEncoder();
 const ITERATIONS = 100000; // Compatibility test only; review before production.
 const STRONG_ITERATIONS=600000;
@@ -60,10 +60,18 @@ function json(body,status=200){return new Response(JSON.stringify(body),{status,
 const now=()=>Math.floor(Date.now()/1000);
 const validEmail=e=>typeof e==="string"&&e.length<=254&&/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e);
 const cookie=request=>(request.headers.get("Cookie")||"").match(/(?:^|;\s*)__Host-poppoo_session=([a-f0-9]{64})(?:;|$)/)?.[1]||"";
-async function limit(db,key,max){
+async function rateLimitState(db,key,max){
  const hash=await digest(key),t=now();
- const row=await db.prepare("INSERT INTO login_limits(bucket_hash,attempts,window_until) VALUES (?,1,?) ON CONFLICT(bucket_hash) DO UPDATE SET attempts=CASE WHEN window_until<=? THEN 1 ELSE MIN(attempts+1,1000000) END, window_until=CASE WHEN window_until<=? THEN excluded.window_until ELSE window_until END RETURNING attempts").bind(hash,t+900,t,t).first();
- return row.attempts<=max;
+ const row=await db.prepare("INSERT INTO login_limits(bucket_hash,attempts,window_until) VALUES (?,1,?) ON CONFLICT(bucket_hash) DO UPDATE SET attempts=CASE WHEN window_until<=? THEN 1 ELSE MIN(attempts+1,1000000) END, window_until=CASE WHEN window_until<=? THEN excluded.window_until ELSE window_until END RETURNING attempts,window_until").bind(hash,t+900,t,t).first();
+ return {allowed:row.attempts<=max,retryAfter:Math.max(1,Math.min(900,row.window_until-t))};
+}
+async function limit(db,key,max){return (await rateLimitState(db,key,max)).allowed;}
+async function administrativeThrottle(db,key,max,back){
+ const state=await rateLimitState(db,key,max);
+ if(state.allowed)return null;
+ const response=page("admin","操作回数の上限に達しました。あと約"+state.retryAfter+"秒後に再度お試しください。",429,'<p>操作は登録されていません。</p><p><a href="'+back+'">管理画面へ戻る</a></p>',"admin");
+ response.headers.set("Retry-After",String(state.retryAfter));
+ return response;
 }
 async function equalSecret(a,b){
  if(typeof a!=="string"||typeof b!=="string"||b.length<32||a.length>1024)return false;
@@ -4304,7 +4312,7 @@ async function mutateManagement(env,session,form,request){
  const rev=Number(raw),system=await systemAdmin(db,session);
  if(action!=="assign"&&!system)return json({error:"Forbidden"},403);
  const authority=action==="assign"?"management_assignment_actors":"management_system_actors";
- if(!await limit(db,"management-admin:"+session.id,10))return json({error:"Too many attempts"},429);
+ const throttled=await administrativeThrottle(db,"management-admin:"+session.id,100,"/admin/management");if(throttled)return throttled;
  const actor=await db.prepare("SELECT password_hash FROM accounts WHERE id=? AND EXISTS(SELECT 1 FROM "+authority+" WHERE id=?)").bind(session.id,session.id).first();
  if(!actor||!await verifyPassword(current,actor.password_hash,env))return json({error:"Current password incorrect"},403);
  const guard="EXISTS(SELECT 1 FROM "+authority+" v JOIN accounts a ON a.id=v.id JOIN sessions s ON s.account_id=v.id WHERE v.id=? AND a.password_hash=? AND s.token_hash=? AND s.expires_at>unixepoch() AND s.created_at>datetime('now','-1 hour'))";
@@ -4731,7 +4739,7 @@ async function saveHierarchy(env,session,request,form){
  if(!organizationAdvanceEnabled(env)||!await systemAdmin(env.DB,session))return json({error:"Forbidden"},403);
  const db=env.DB,id=form.get("id"),parent=form.get("parent")||null,rev=form.get("revision"),current=form.get("current");
  if(!safeId(id)||(parent&&!safeId(parent))||parent===id||!/^\d{1,9}$/.test(rev||"")||typeof current!=="string"||encoder.encode(current).length>1024)return json({error:"Invalid hierarchy"},400);
- if(!await limit(db,"hierarchy-admin:"+session.id,15))return json({error:"Too many attempts"},429);
+ const throttled=await administrativeThrottle(db,"hierarchy-admin:"+session.id,100,"/admin/organization/hierarchy");if(throttled)return throttled;
  const actor=await db.prepare("SELECT password_hash FROM accounts WHERE id=? AND "+ADMIN_GUARD).bind(session.id,session.id).first();
  if(!actor||!await verifyPassword(current,actor.password_hash,env))return json({error:"Current password incorrect"},403);
  const guard=projectSessionGuard+" AND "+ADMIN_GUARD+" AND EXISTS(SELECT 1 FROM accounts WHERE id=? AND password_hash=?)",auth=[session.id,await digest(cookie(request)),session.id,session.id,actor.password_hash];
@@ -4830,7 +4838,7 @@ async function mutateOrganization(env,session,form,request){
  if(kind==="meetingPermission"&&!meetingsEnabled(env))return json({error:"Forbidden"},403);
  const rev=Number(raw),on=Number(enabled);
  if((rev===0&&on!==1)||((kind==="department"||kind==="position")?(rev===0?id!=="":!safeId(id)):!safeId(id)))return json({error:"Invalid identifier"},400);
- if(!await limit(db,"organization-admin:"+session.id,15))return json({error:"Too many attempts"},429);
+ const throttled=await administrativeThrottle(db,"organization-admin:"+session.id,150,"/admin/organization");if(throttled)return throttled;
  const actor=await db.prepare("SELECT password_hash FROM accounts WHERE id=? AND EXISTS(SELECT 1 FROM management_system_actors WHERE id=?)").bind(session.id,session.id).first();
  if(!actor||!await verifyPassword(current,actor.password_hash,env))return json({error:"Current password incorrect"},403);
  const guard=`EXISTS(SELECT 1 FROM management_system_actors v JOIN accounts a ON a.id=v.id JOIN sessions s ON s.account_id=v.id

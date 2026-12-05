@@ -663,3 +663,15 @@ ok("unified search read only",(await normal("/search",{q:"test"},memberToken,e))
  ok("release no public changes",head===initialHead);
  console.log("PASS RC4 release role isolation matrix");
 }
+
+{
+ // Hotfix 1: exercise exact operational boundaries without repeated expensive password hashing.
+ const key=hash("organization-admin:"+admin),t=Math.floor(Date.now()/1000);
+ const seed=n=>sql.prepare("INSERT INTO login_limits(bucket_hash,attempts,window_until) VALUES(?,?,?) ON CONFLICT(bucket_hash) DO UPDATE SET attempts=excluded.attempts,window_until=excluded.window_until").run(key,n,t+600);
+ const valid={kind:"department",id:"",revision:"0",enabled:"1",sort:"1",name:"Hotfix limit fixture",current:"wrong"};
+ seed(149);let response=await normal("/admin/organization",valid);ok("hotfix organization attempt 150 still requires password",response.status===403);
+ response=await normal("/admin/organization",valid);const retry=Number(response.headers.get("Retry-After"));ok("hotfix organization attempt 151 blocked",response.status===429&&retry>0&&retry<=600&&(await response.text()).includes("操作回数の上限"));
+ ok("hotfix no unauthorized department",!sql.prepare("SELECT 1 FROM organization_departments WHERE name=?").get(valid.name));
+ sql.prepare("UPDATE login_limits SET window_until=? WHERE bucket_hash=?").run(t-1,key);
+ response=await normal("/admin/organization",valid);ok("hotfix expired window resets without bypassing password",response.status===403&&sql.prepare("SELECT attempts FROM login_limits WHERE bucket_hash=?").get(key).attempts===1);
+}
