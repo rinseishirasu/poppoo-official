@@ -490,3 +490,31 @@ ok("partner disabled endpoint",(await view(partnerPath,memberB,workEnv)).status=
 ok("partner no public changes",head===initialHead);
 ok("partner foreign keys",sql.prepare("PRAGMA foreign_key_check").all().length===0);
 }
+
+{
+const incEnv={...env,PORTAL_INCIDENT_CENTER_ENABLED:"true"};
+r=await req("/health",{},incEnv);ok("incident missing schema",r.status===503);
+sql.exec(read("migrations/0060_system_incidents.sql"));
+r=await req("/health",{},incEnv);ok("incident schema ready",r.status===200&&(await r.json()).incidentCenterEnabled);
+const path="/admin/incidents",form={revision:"0",title:"RC3 INCIDENT FIXTURE",service:"portal",severity:"major",note:"Fixture impact"};
+ok("incident member denied",(await view(path,memberToken,incEnv)).status===403);
+ok("incident disabled denied",(await view(path,parent,env)).status===403);
+ok("incident member create denied",(await normal(path,form,memberToken,incEnv)).status===403);
+r=await normal(path,form,parent,incEnv);ok("incident created",r.status===303);
+const id=sql.prepare("SELECT id FROM system_incidents WHERE title=?").get(form.title).id;
+const update=(revision,state,followup="",e=incEnv)=>normal(path,{id,revision,state,severity:"major",note:"Fixture update "+state,followup},parent,e);
+ok("incident cannot skip investigation",(await update("1","closed","fixture")).status===409);
+ok("incident investigating",(await update("1","investigating")).status===303);
+ok("incident stale rejected",(await update("1","investigating")).status===409);
+const maintenance={...incEnv,PORTAL_MAINTENANCE:"true"};
+ok("incident readable in maintenance",(await view(path+"?id="+id,parent,maintenance)).status===200);
+ok("incident mitigation recorded in maintenance",(await update("2","mitigated","",maintenance)).status===303);
+ok("incident resolved",(await update("3","resolved")).status===303);
+ok("incident close requires followup",(await update("4","closed")).status===400);
+ok("incident closed",(await update("4","closed","Fixture recurrence prevention")).status===303);
+ok("closed immutable",(await update("5","investigating")).status===409);
+r=await view(path+"?id="+id,parent,incEnv);const html=await r.text();ok("incident history visible",r.status===200&&html.includes("Fixture impact")&&html.includes("Fixture recurrence prevention"));
+ok("incident timeline retained",sql.prepare("SELECT COUNT(*) AS n FROM system_incident_history WHERE incident_id=?").get(id).n===5);
+ok("incident no public changes",head===initialHead);
+ok("incident foreign keys",sql.prepare("PRAGMA foreign_key_check").all().length===0);
+}
