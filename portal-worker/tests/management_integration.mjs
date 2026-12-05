@@ -343,3 +343,42 @@ const e={...calendarEnv,PORTAL_UNIFIED_SEARCH_ENABLED:"true"};
 const r=await view("/manager/search?q=PRIVATE_GOAL",managerToken,e),h=await r.text();
 ok("unified manager search only current shares",r.status===200&&!h.includes('href="/manager/detail?member='));
 }
+
+{
+ const e={...env,PORTAL_RETENTION_POLICY_ENABLED:"true",PORTAL_DELETION_IMPACT_ENABLED:"true",PORTAL_DELETION_CONFIRM_ENABLED:"true",PORTAL_INACTIVE_GOVERNANCE_ENABLED:"true"};
+ const path="/admin/retention";
+ ok("retention schema required",(await req("/health",{},e)).status===503);
+ sql.exec(read("migrations/0069_data_retention_policies.sql"));
+ ok("retention schema ready",(await req("/health",{},e)).status===200);
+ ok("retention flag off",(await view(path,parent,env)).status===403);
+ ok("retention member denied",(await view(path,memberToken,e)).status===403);
+ ok("retention operations admin denied",(await view(path,opsToken,e)).status===403);
+ const f={category:"activity",policy:"review_after_days",days:"365",revision:"0",reason:"Fixture review <policy>",confirm:"yes"};
+ ok("retention explicit confirmation",(await normal(path,{...f,confirm:""},parent,e)).status===400);
+ ok("retention invalid days",(await normal(path,{...f,days:"3651"},parent,e)).status===400);
+ ok("retention member mutation denied",(await normal(path,f,memberToken,e)).status===403);
+ ok("retention create",(await normal(path,f,parent,e)).status===303);
+ ok("retention duplicate rejected",(await normal(path,f,parent,e)).status===409);
+ ok("retention update",(await normal(path,{...f,revision:"1",policy:"retain_until_review"},parent,e)).status===303);
+ ok("retention history preserved",sql.prepare("SELECT COUNT(*) AS n FROM data_retention_policy_history WHERE category='activity'").get().n===2);
+ ok("retention audit recorded",sql.prepare("SELECT COUNT(*) AS n FROM audit_log WHERE target_id='activity' AND action LIKE 'retention.policy.%'").get().n===2);
+ r=await view(path,parent,e);ok("retention escaped display",r.status===200&&(await r.text()).includes("Fixture review &lt;policy&gt;"));
+ const target=uid(99991),mail="governance-fixture@example.invalid";
+ sql.prepare("INSERT INTO accounts(id,email,role,status,password_hash,member_id) VALUES(?,?,'member','suspended','fixture','governance-fixture')").run(target,mail);
+ const list="/admin/inactive-governance",del="/admin/account-delete";
+ r=await view(list+"?state=suspended",parent,e);ok("suspended member listed",r.status===200&&(await r.text()).includes("governance-fixture"));
+ r=await view(list+"?state=archived",parent,e);ok("unarchived member excluded",r.status===200&&!(await r.text()).includes("governance-fixture"));
+ ok("inactive governance member denied",(await view(list,memberToken,e)).status===403);
+ ok("inactive governance invalid filter",(await view(list+"?state=invalid",parent,e)).status===400);
+ r=await view(del+"?id="+target,parent,e);const html=await r.text();
+ ok("deletion impact displayed",r.status===200&&html.includes("削除前の関連データ確認")&&html.includes("impact_proof"));
+ const field=name=>html.match(new RegExp('name="'+name+'" value="([^"]*)"'))?.[1];
+ const deletion={id:target,expected_email:mail,expected_role:"member",expected_mode:field("expected_mode"),current:pwd,confirm:"yes",impact_email:mail,impact_expiry:field("impact_expiry"),impact_proof:field("impact_proof")};
+ ok("deletion missing proof rejected",(await normal(del,{...deletion,impact_proof:""},parent,e)).status===409);
+ ok("deletion typed email mismatch rejected",(await normal(del,{...deletion,impact_email:"wrong@example.invalid"},parent,e)).status===409);
+ ok("deletion expired proof rejected",(await normal(del,{...deletion,impact_expiry:"1000000000"},parent,e)).status===409);
+ ok("deletion altered proof rejected",(await normal(del,{...deletion,impact_proof:"0".repeat(64)},parent,e)).status===409);
+ ok("rejected deletion leaves account intact",!!sql.prepare("SELECT id FROM accounts WHERE id=?").get(target));
+ ok("governance no public writes",head===initialHead);
+ ok("governance foreign keys",sql.prepare("PRAGMA foreign_key_check").all().length===0);
+}
