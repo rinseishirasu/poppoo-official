@@ -41,7 +41,7 @@ CREATE TRIGGER achievement_claim_update BEFORE UPDATE ON achievement_badge_claim
  WHEN NEW.id<>OLD.id OR NEW.master_id<>OLD.master_id OR NEW.account_id<>OLD.account_id OR NEW.source_id<>OLD.source_id OR NEW.source_title<>OLD.source_title OR NEW.revision<>OLD.revision+1 OR OLD.state<>'pending'
  OR NOT EXISTS(SELECT 1 FROM accounts a WHERE a.id=NEW.actor_id AND a.status='active' AND (
  (a.role='member' AND a.id=OLD.account_id AND NEW.state='withdrawn' AND NEW.decision='' AND NEW.awarded_date='') OR
- (a.role='admin' AND NEW.state IN ('awarded','declined') AND length(trim(NEW.decision))>0 AND ((NEW.state='declined' AND NEW.awarded_date='') OR (NEW.state='awarded' AND NEW.awarded_date=date('now','+9 hours') AND EXISTS(SELECT 1 FROM accounts b WHERE b.id=OLD.account_id AND b.role='member' AND b.status='active')))))))
+ (a.role='admin' AND NEW.state IN ('awarded','declined') AND length(trim(NEW.decision))>0 AND ((NEW.state='declined' AND NEW.awarded_date='') OR (NEW.state='awarded' AND NEW.awarded_date=date('now','+9 hours') AND EXISTS(SELECT 1 FROM accounts b WHERE b.id=OLD.account_id AND b.role='member' AND b.status='active'))))))
  BEGIN SELECT RAISE(ABORT,'Badge decision unavailable'); END;
 CREATE TRIGGER achievement_master_added AFTER INSERT ON achievement_badge_master BEGIN
  INSERT INTO audit_log(actor_id,action,target_id) VALUES(NEW.actor_id,'badge.master.create',NEW.id);
