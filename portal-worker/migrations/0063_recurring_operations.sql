@@ -5,7 +5,7 @@ CREATE TABLE operations_recurring_templates (
  priority TEXT NOT NULL CHECK(priority IN ('low','normal','high')),
  cadence TEXT NOT NULL CHECK(cadence IN ('daily','weekly','monthly')),
  anchor_date TEXT NOT NULL CHECK(date(anchor_date,'+0 days') IS anchor_date),
- assignee_id TEXT REFERENCES accounts(id) ON DELETE SET NULL,
+ assignee_id TEXT,
  enabled INTEGER NOT NULL DEFAULT 1 CHECK(enabled IN (0,1)),
  revision INTEGER NOT NULL DEFAULT 1 CHECK(revision>0),
  actor_id TEXT NOT NULL,

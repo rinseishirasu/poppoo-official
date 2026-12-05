@@ -31,3 +31,5 @@ Migration 0062 introduces explicit member-authored handover checklist items to o
 
 ## Phase 2 — recurring operations
 Migration 0063, default-off PORTAL_RECURRING_OPERATIONS_ENABLED: system-admin-only immutable template definitions with enable/disable. Daily, weekly anchor weekday and monthly anchor day (clamp to last day); explicitly generate one occurrence at a time within +/-31 days of current JST date. Unique template/date, atomic trigger inserts ordinary operations task and audit, no scheduled generation, external messages or duplicate tasks. Completion tracked in existing operations tasks. Template cap 100, recent 100 occurrences shown. Department-specific recurrence and automatic scheduler not included. Organization permission improvements remain pending.
+
+Recurring templates retain an immutable assignee identifier without a cascading foreign key: account deletion is not blocked, and generation is denied if the referenced administrator is no longer active. Handover reads recheck the assignment revision before returning private content.
