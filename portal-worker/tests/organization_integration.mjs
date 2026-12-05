@@ -467,3 +467,26 @@ ok("delegation no publication",head===initialHead);
 ok("delegation foreign keys",sql.prepare("PRAGMA foreign_key_check").all().length===0);
 
 }
+
+{
+const partnerEnv={...workEnv,PORTAL_PARTNERSHIP_CENTER_ENABLED:"true"};
+r=await req("/health",{},partnerEnv);ok("partner missing schema",r.status===503);
+sql.exec(read("migrations/0056_partnership_directory.sql"));
+r=await req("/health",{},partnerEnv);ok("partner schema ready",r.status===200&&(await r.json()).partnershipCenterEnabled);
+sql.prepare("UPDATE department_work_permissions SET enabled=1,revision=revision+1,actor_id=? WHERE position_id=? AND kind='partnership'").run(admin,salesPos);
+const partnerPath="/staff/partners",partnerId=uid(956),record={action:"save",department:sales,id:partnerId,revision:"0",name:"RC3 partner fixture",kind:"agency",contact:"RC3 private business contact",state:"active"};
+ok("partner create",(await normal(partnerPath,record,memberB,partnerEnv)).status===303);
+ok("partner duplicate",(await normal(partnerPath,{...record,id:uid(957)},memberB,partnerEnv)).status===409);
+r=await view(partnerPath+"?department="+sales,memberB,partnerEnv);ok("partner contact scoped",r.status===200&&(await r.text()).includes(record.contact));
+ok("partner admin has no implicit permission",(await view(partnerPath,parent,partnerEnv)).status===403);
+ok("partner other department denied",(await view(partnerPath+"?department="+d.id,memberB,partnerEnv)).status===404);
+const link={action:"link",department:sales,id:item.id,revision:"0",case_revision:String(getRow("department_work_items",item.id).revision),partner:partnerId};
+ok("link existing case",(await normal(partnerPath,link,memberB,partnerEnv)).status===303);
+ok("link stale denied",(await normal(partnerPath,link,memberB,partnerEnv)).status===409);
+ok("archive partner",(await normal(partnerPath,{...record,revision:"1",state:"archived"},memberB,partnerEnv)).status===303);
+ok("archived partner remains linked",sql.prepare("SELECT partner_id FROM partnership_case_links WHERE item_id=?").get(item.id).partner_id===partnerId);
+ok("unlink archived partner",(await normal(partnerPath,{...link,revision:"1",partner:""},memberB,partnerEnv)).status===303);
+ok("partner disabled endpoint",(await view(partnerPath,memberB,workEnv)).status===403);
+ok("partner no public changes",head===initialHead);
+ok("partner foreign keys",sql.prepare("PRAGMA foreign_key_check").all().length===0);
+}
