@@ -49,3 +49,12 @@ assert.equal(read(new URL('https://example.invalid/poppoo/news.html'), storage, 
 assert.equal(read(base, {getItem(){throw Error()},setItem(){throw Error()}}, true), 'en');
 assert.equal(read(new URL('https://example.invalid/poppoo/news.html?lang=invalid'), storage, true), 'en');
 console.log('Language navigation checks passed');
+
+assert.equal(resolve('EN-us','ja'),'en');
+assert.equal(resolve('zh-TW','ja'),'zh-Hant');
+assert.equal(resolve('zh-cn','ja'),'zh-Hans');
+assert.equal(resolve('ko-KR','ja'),'ko');
+assert.equal(resolve('fr-FR','th'),'th');
+assert.equal(resolve('zh-Hant','ja',false),'ja');
+assert.equal(read(new URL('https://example.invalid/poppoo/news.html?lang=en-US'),storage,true),'en');
+assert.equal(storage.value,'en');

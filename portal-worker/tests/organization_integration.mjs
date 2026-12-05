@@ -518,3 +518,24 @@ ok("incident timeline retained",sql.prepare("SELECT COUNT(*) AS n FROM system_in
 ok("incident no public changes",head===initialHead);
 ok("incident foreign keys",sql.prepare("PRAGMA foreign_key_check").all().length===0);
 }
+
+{
+const cfg={...env,PORTAL_INCIDENT_CENTER_ENABLED:"true",PORTAL_CONFIG_HISTORY_ENABLED:"true",PASSWORD_PEPPER:"d".repeat(64),GITHUB_PUBLISH_TOKEN:"SECRET_FIXTURE"};
+r=await req("/health",{},cfg);ok("config missing schema",r.status===503);
+sql.exec(read("migrations/0061_config_history.sql"));
+r=await req("/health",{},cfg);ok("config schema ready",r.status===200&&(await r.json()).configHistoryEnabled);
+const path="/admin/config-history";
+ok("config history member denied",(await view(path,memberToken,cfg)).status===403);
+ok("config history disabled",(await view(path,parent,env)).status===403);
+ok("config snapshot recorded",(await normal(path,{note:"Initial fixture"},parent,cfg)).status===303);
+const cfg2={...cfg,PORTAL_MAINTENANCE:"true"};
+ok("config maintenance snapshot",(await normal(path,{note:"Maintenance fixture"},parent,cfg2)).status===303);
+const snapshots=sql.prepare("SELECT flags_json FROM system_config_snapshots ORDER BY rowid").all();
+ok("snapshot flags only",snapshots.length===2&&!JSON.stringify(snapshots).includes("SECRET_FIXTURE")&&!JSON.stringify(snapshots).includes("PASSWORD_PEPPER")&&JSON.parse(snapshots[1].flags_json).PORTAL_MAINTENANCE===true);
+r=await view(path,parent,cfg2);ok("snapshot difference displayed",r.status===200&&(await r.text()).includes("PORTAL_MAINTENANCE ON"));
+ok("snapshot note required",(await normal(path,{note:""},parent,cfg)).status===400);
+r=await view(noticeStaff+"?priority=urgent",memberToken,noticeEnv);ok("notice priority filter accessible",r.status===200&&(await r.text()).includes('value="urgent" selected'));
+ok("notice invalid priority rejected",(await view(noticeStaff+"?priority=invalid",memberToken,noticeEnv)).status===400);
+ok("notice duplicate priority rejected",(await view(noticeStaff+"?priority=urgent&priority=normal",memberToken,noticeEnv)).status===400);
+ok("config no public changes",head===initialHead);
+}
