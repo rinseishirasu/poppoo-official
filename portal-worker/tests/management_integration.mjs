@@ -379,6 +379,19 @@ ok("unified manager search only current shares",r.status===200&&!h.includes('hre
  ok("deletion expired proof rejected",(await normal(del,{...deletion,impact_expiry:"1000000000"},parent,e)).status===409);
  ok("deletion altered proof rejected",(await normal(del,{...deletion,impact_proof:"0".repeat(64)},parent,e)).status===409);
  ok("rejected deletion leaves account intact",!!sql.prepare("SELECT id FROM accounts WHERE id=?").get(target));
+ const fixtureSession="7".repeat(64);
+ sql.prepare("INSERT INTO sessions(token_hash,account_id,expires_at) VALUES(?,?,?)").run(hash(fixtureSession),target,expiry);
+ ok("changed deletion impact rejected",(await normal(del,deletion,parent,e)).status===409);
+ sql.prepare("DELETE FROM sessions WHERE token_hash=?").run(hash(fixtureSession));
+ r=await view(del+"?id="+target,parent,e);const freshHtml=await r.text();
+ const fresh=name=>freshHtml.match(new RegExp('name="'+name+'" value="([^"]*)"'))?.[1];
+ const confirmed={...deletion,expected_mode:fresh("expected_mode"),impact_expiry:fresh("impact_expiry"),impact_proof:fresh("impact_proof")};
+ ok("wrong deletion password rejected",(await normal(del,{...confirmed,current:"wrong-password"},parent,e)).status===403);
+ r=await normal(del,confirmed,parent,e);
+ ok("confirmed deletion completed "+r.status,r.status===303);
+ ok("deleted account no longer eligible",!sql.prepare("SELECT id FROM account_deletion_candidates WHERE id=?").get(target));
+ ok("deletion replay denied",(await normal(del,confirmed,parent,e)).status===409);
+
  ok("governance no public writes",head===initialHead);
  ok("governance foreign keys",sql.prepare("PRAGMA foreign_key_check").all().length===0);
 }
