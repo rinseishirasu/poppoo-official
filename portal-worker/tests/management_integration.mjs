@@ -314,7 +314,11 @@ ok("new handover created",(await normal(hPath,{...create,title:"RC4 REVOCATION F
  const exportPath="/member-support/plan/export";
  r=await view(exportPath,memberToken,exportEnv);const csv=await r.text();
  ok("monthly plan export limited to month and target",r.status===200&&csv.includes(month)&&csv.includes('"12"')&&!csv.includes("RC4 PLAN REVISED")&&!csv.includes(a));
- ok("monthly plan manager export denied even with sharing",(await view(exportPath,managerToken,exportEnv)).status===403);
+ r=await view(exportPath+"?account_id="+a,managerToken,exportEnv);
+ const managerCsv=await r.text();
+ ok("manager cannot export assigned member plan",r.status===200&&!managerCsv.includes('"12"')&&!managerCsv.includes(month)&&!managerCsv.includes("RC4 PLAN REVISED"));
+ ok("admin cannot export member plan",(await view(exportPath,parent,exportEnv)).status===403);
+ r=await view(exportPath,memberToken,exportEnv);
  ok("monthly plan export disabled without source flag",(await view(exportPath,memberToken,{...exportEnv,PORTAL_MONTHLY_PLAN_ENABLED:"false"})).status===403);
  ok("monthly plan export no-store",r.headers.get("Cache-Control").includes("no-store"));
  ok("monthly plan no publication",head===initialHead);
