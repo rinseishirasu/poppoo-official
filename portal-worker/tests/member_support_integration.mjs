@@ -64,6 +64,27 @@ r=await view("/member-support",memberToken,{...env,PORTAL_MEMBER_SUPPORT_ENABLED
 sql.prepare("UPDATE accounts SET status='suspended' WHERE id=?").run(a);
 r=await view("/member-support",memberToken);ok("suspended member denied",r.status===403);
 console.log("MEMBER SUPPORT MS1 PASS "+count);
+{
+const exportEnv={...env,PORTAL_ACTIVITY_EXPORT_ENABLED:"true"};
+const exportPath="/activity/export";
+ok("activity export disabled by default",(await view(exportPath,memberToken,env)).status===403);
+ok("anonymous export denied",(await req(exportPath,{},exportEnv)).status===403);
+ok("admin export denied",(await view(exportPath,parent,exportEnv)).status===403);
+ok("suspended owner export denied",(await view(exportPath,memberToken,exportEnv)).status===403);
+sql.prepare("UPDATE accounts SET status='active' WHERE id=?").run(a);
+const formulaId=uid(981);
+sql.prepare("INSERT INTO member_activity(id,account_id,kind,event_date,title,description) VALUES(?,?,'activity','2026-12-03',?,?)").run(formulaId,a,'  ＝SUM(1,2)','RC4_PRIVATE_EXPORT_NOTE');
+r=await view(exportPath,memberToken,exportEnv);
+const csv=await r.text();
+ok("owner export downloaded",r.status===200&&r.headers.get("Content-Type").startsWith("text/csv")&&r.headers.get("Content-Disposition").includes("attachment"));
+ok("private export not cached",r.headers.get("Cache-Control").includes("no-store"));
+ok("activity export fields scoped",csv.includes("MS1_PRIVATE_FIXTURE")&&!csv.includes("private body")&&!csv.includes("RC4_PRIVATE_EXPORT_NOTE")&&!csv.includes(a));
+ok("formula neutralized",csv.includes('"\'  ＝SUM(1,2)"'));
+r=await view(exportPath+"?account_id="+a,memberB,exportEnv);ok("foreign records excluded",r.status===200&&!(await r.text()).includes("MS1_PRIVATE_FIXTURE"));
+sql.prepare("DELETE FROM member_activity WHERE id=?").run(formulaId);
+sql.prepare("UPDATE accounts SET status='suspended' WHERE id=?").run(a);
+}
+
 
 sql.prepare("UPDATE accounts SET status='active' WHERE id=?").run(a);
 const goal={title:"MS2_PRIVATE_GOAL",description:"private goal",category:"stream",unit:"回",target_value:"10",current_value:"0",deadline:"2099-12-31"};
