@@ -326,3 +326,9 @@ r=await view("/management/handover"+q,memberToken,hEnv);ok("member retains own h
 {
  const e={...calendarEnv,PORTAL_MONTHLY_PLAN_ENABLED:"true"};ok("monthly plan revoked assignment denied",(await view("/manager/plan?month=2026-12&member="+a+"&slot=primary",managerToken,e)).status===404);
 }
+
+{
+const e={...calendarEnv,PORTAL_UNIFIED_SEARCH_ENABLED:"true"};
+const r=await view("/manager/search?q=PRIVATE_GOAL",managerToken,e),h=await r.text();
+ok("unified manager search only current shares",r.status===200&&!h.includes('href="/manager/detail?member='));
+}

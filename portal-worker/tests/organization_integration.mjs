@@ -619,3 +619,20 @@ ok("expired delegation denies reply",(await normal("/staff/support-desk",{id:tic
 ok("expired delegation remains denied when feature flag off",(await view(access,memberB,{...e,PORTAL_DELEGATION_EXPIRY_ENABLED:"false"})).status===404);
 ok("timed delegation no publication",head===initialHead);
 }
+
+{
+const e={...env,PORTAL_UNIFIED_SEARCH_ENABLED:"true",PORTAL_DEPARTMENT_WORK_ENABLED:"true",PORTAL_STAFF_RESOURCES_ENABLED:"true",PORTAL_SUPPORT_DESK_ENABLED:"true",PORTAL_SUPPORT_DELEGATION_ENABLED:"true"};
+const query=(path,q)=>path+"?q="+encodeURIComponent(q);
+ok("unified search disabled",(await view(query("/search","RC3"),memberToken,env)).status===403);
+ok("unified search anonymous denied",(await req(query("/search","RC3"),{},e)).status===403);
+ok("unified search admin denied member",(await view(query("/admin/search","RC3"),memberToken,e)).status===403);
+r=await view(query("/search","RC3_DELEGATION_FIXTURE"),memberToken,e);let h=await r.text();ok("unified search own ticket",r.status===200&&h.includes("RC3_DELEGATION_FIXTURE")&&!h.includes("RC3 confidential ticket"));
+r=await view(query("/search","RC3_DELEGATION_FIXTURE"),memberB,e);h=await r.text();ok("unified search other ticket hidden",r.status===200&&!h.includes('href="/member-support/requests?id='));
+r=await view(query("/staff/search","RC3_DELEGATION_FIXTURE"),memberB,e);h=await r.text();ok("unified search expired delegate hidden",r.status===200&&!h.includes('href="/staff/support-desk?id='));
+r=await view(query("/admin/search","RC3_DELEGATION_FIXTURE"),parent,e);h=await r.text();ok("unified admin authorized ticket",r.status===200&&h.includes('href="/admin/member-support/requests?id=')&&!h.includes("RC3 confidential ticket"));
+r=await view(query("/staff/search","Fixture handbook"),memberB,e);h=await r.text();ok("unified archived resource hidden",r.status===200&&!h.includes('href="/staff/resources?department='));
+ok("unified search duplicate filter",(await view("/search?q=a&q=b",memberToken,e)).status===400);
+ok("unified search bounded query",(await view(query("/search","x".repeat(81)),memberToken,e)).status===400);
+r=await view(query("/search","<script>"),memberToken,e);h=await r.text();ok("unified search query escaped",r.status===200&&h.includes("&lt;script&gt;")&&!h.includes("<script>"));
+ok("unified search read only",(await normal("/search",{q:"test"},memberToken,e)).status===404&&head===initialHead);
+}
