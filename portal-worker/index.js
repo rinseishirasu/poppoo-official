@@ -1791,6 +1791,10 @@ const supportDelegationEnabled=env=>supportDeskEnabled(env)&&staffPortalEnabled(
 const achievementBadgesEnabled=env=>productionReady(env)&&memberSupportEnabled(env)&&env.PORTAL_ACHIEVEMENT_BADGES_ENABLED==="true";
 const badgeEvidenceKinds={activity:"活動記録",anniversary:"記念日",goal:"達成済み目標"};
 const badgeStates={pending:"審査待ち",awarded:"獲得",declined:"見送り",withdrawn:"取下げ"};
+// RC4: built-in decorative marks, never external images or member-uploaded URLs.
+function badgeVisual(kind){return ({activity:"★",anniversary:"✿",goal:"◆"})[kind]||"◇"}
+function badgeVisualHtml(kind){return '<span class="achievement-badge-mark" aria-hidden="true">'+badgeVisual(kind)+'</span> '}
+
 async function achievementBadgesPage(env,session,url,admin){
  if(!achievementBadgesEnabled(env)||session?.role!==(admin?"admin":"member")||(!admin&&!memberModeEnabled(env)))return json({error:"Forbidden"},403);
  const db=env.DB,base=admin?"/admin/achievements":"/achievements",offset=url.searchParams.get("offset")??"0";
@@ -1799,15 +1803,15 @@ async function achievementBadgesPage(env,session,url,admin){
  const claims=(await db.prepare("SELECT c.*,m.title,m.criteria,m.evidence_kind,a.member_id FROM achievement_badge_claims c JOIN achievement_badge_master m ON m.id=c.master_id JOIN accounts a ON a.id=c.account_id "+(admin?"":"WHERE c.account_id=? ")+"ORDER BY (c.state='pending') DESC,c.created_at DESC,c.id LIMIT 26 OFFSET ?").bind(...(admin?[]:[session.id]),Number(offset)).all()).results;
  const evidence=admin?[]:(await db.prepare("SELECT id,kind,title FROM achievement_badge_evidence WHERE account_id=? ORDER BY title,id LIMIT 600").bind(session.id).all()).results;
  const claimForm=m=>'<form method="post" action="'+base+'">'+hInput("action","claim")+hInput("master",m.id)+'<label>根拠として共有する記録<select name="source">'+evidence.filter(x=>x.kind===m.evidence_kind).map(x=>taskOption(x.id,x.title,"")).join("")+'</select></label><label><input type="checkbox" name="confirm" value="yes" required>選択した記録の名称を運営の審査に共有します</label><button>獲得申請</button></form>';
- const catalog=masters.map(m=>'<article><h3>'+esc(m.title)+'</h3><p>'+esc(m.criteria)+' / '+esc(badgeEvidenceKinds[m.evidence_kind])+'</p>'+(admin?'<form method="post" action="'+base+'">'+hInput("action","master-state")+hInput("id",m.id)+hInput("revision",m.revision)+hInput("enabled",m.enabled?0:1)+'<button>'+(m.enabled?"新規受付停止":"新規受付再開")+'</button></form>':evidence.some(x=>x.kind===m.evidence_kind)?claimForm(m):"<p>対象となる記録がありません。</p>")+'</article>').join("");
+ const catalog=masters.map(m=>'<article><h3>'+badgeVisualHtml(m.evidence_kind)+esc(m.title)+'</h3><p>'+esc(m.criteria)+' / '+esc(badgeEvidenceKinds[m.evidence_kind])+'</p>'+(admin?'<form method="post" action="'+base+'">'+hInput("action","master-state")+hInput("id",m.id)+hInput("revision",m.revision)+hInput("enabled",m.enabled?0:1)+'<button>'+(m.enabled?"新規受付停止":"新規受付再開")+'</button></form>':evidence.some(x=>x.kind===m.evidence_kind)?claimForm(m):"<p>対象となる記録がありません。</p>")+'</article>').join("");
  const cards=claims.slice(0,25).map(c=>{
  const fields=hInput("id",c.id)+hInput("revision",c.revision);
  const action=c.state==="pending"?(admin?'<form method="post" action="'+base+'">'+fields+hInput("action","decide")+'<label>審査結果<select name="state"><option value="awarded">付与</option><option value="declined">見送り</option></select></label>'+textField("decision","本人に伝える審査結果",500)+'<button>審査確定</button></form>':'<form method="post" action="'+base+'">'+fields+hInput("action","withdraw")+'<button>申請取下げ</button></form>'):(!admin&&c.state==="awarded"?'<form method="post" action="'+base+'">'+fields+hInput("action","publish")+'<p>公開申請内容：'+esc(c.awarded_date+" / 【記念バッジ】"+c.title)+'</p><label><input type="checkbox" name="confirm" value="yes" required>公式プロフィールへの掲載を希望します</label><button>公開審査を申請</button></form>':"");
- return '<article><h3>'+esc(c.title)+'</h3><p>'+esc(badgeStates[c.state])+(admin?' / '+esc(c.member_id):"")+'</p><p>根拠：'+esc(c.source_title)+'</p><p>'+esc(c.decision)+'</p>'+action+'</article>';
+ return '<article><h3>'+badgeVisualHtml(c.evidence_kind)+esc(c.title)+'</h3><p>'+esc(badgeStates[c.state])+(admin?' / '+esc(c.member_id):"")+'</p><p>根拠：'+esc(c.source_title)+'</p><p>'+esc(c.decision)+'</p>'+action+'</article>';
  }).join("");
  const newForm=admin?'<details><summary>バッジマスター登録</summary><form method="post" action="'+base+'">'+hInput("action","master-create")+inputField("title","バッジ名",100)+textField("criteria","獲得条件",500)+'<label>根拠の種類<select name="kind">'+Object.entries(badgeEvidenceKinds).map(([k,v])=>taskOption(k,v,"")).join("")+'</select></label><button>登録</button></form></details>':"";
  const nav=n=>base+"?offset="+n;
- return page(admin?"operations":"activity","",200,(admin?adminBack:memberBack)+'<h2>活動実績・記念バッジ</h2><p>運営の審査により付与します。バッジは初期状態では非公開です。</p>'+newForm+'<h3>バッジ一覧</h3>'+catalog+'<h3>申請・獲得状況</h3>'+(cards||"<p>該当する記録はありません。</p>")+'<p>'+(Number(offset)?'<a href="'+nav(Math.max(0,Number(offset)-25))+'">前の25件</a>　':"")+(claims.length>25?'<a href="'+nav(Number(offset)+25)+'">次の25件</a>':"")+'</p>');
+ return page(admin?"operations":"activity","",200,(admin?adminBack:memberBack)+'<h2>活動実績・記念バッジ</h2><p>運営の審査により付与します。バッジは初期状態では非公開です。</p><p>記号は獲得条件の種類を示します。公式プロフィールへの公開は別途審査が必要です。掲載済みバッジの削除や付与内容の訂正は運営へご相談ください。</p>'+newForm+'<h3>バッジ一覧</h3>'+catalog+'<h3>申請・獲得状況</h3>'+(cards||"<p>該当する記録はありません。</p>")+'<p>'+(Number(offset)?'<a href="'+nav(Math.max(0,Number(offset)-25))+'">前の25件</a>　':"")+(claims.length>25?'<a href="'+nav(Number(offset)+25)+'">次の25件</a>':"")+'</p>');
 }
 async function saveAchievementBadge(env,session,request,form,admin){
  if(!achievementBadgesEnabled(env)||session?.role!==(admin?"admin":"member")||(!admin&&!memberModeEnabled(env)))return json({error:"Forbidden"},403);
