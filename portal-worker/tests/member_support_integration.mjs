@@ -271,7 +271,7 @@ r=await view(requestBase+"?id="+techId,memberB,deskEnv);ok("other member desk de
 r=await view(adminBase+"?route=technical",parent,deskEnv);ok("technical queue filter",r.status===200&&(await r.text()).includes(tech.title));
 r=await view(adminBase+"?route=operations",parent,deskEnv);ok("other queue excludes tech",r.status===200&&!(await r.text()).includes(tech.title));
 const routeForm={id:techId,revision:"1",route_revision:"1",route:"operations"};
-r=await normal(requestBase+"/route",routeForm,memberToken,deskEnv);ok("member cannot reroute",r.status===403);
+r=await normal(requestBase+"/route",routeForm,memberToken,deskEnv);ok("member cannot reroute",r.status===404);
 r=await normal(adminBase+"/route",routeForm,parent,deskEnv);ok("admin reroutes",r.status===303&&deskRoute().route==="operations");
 r=await normal(adminBase+"/route",{...routeForm,route:"activity"},parent,deskEnv);ok("stale route rejected",r.status===409);
 r=await normal(adminBase+"/route",{...routeForm,route_revision:"2",route:"activity"},parent,env);ok("disabled route rejected",r.status===403);
