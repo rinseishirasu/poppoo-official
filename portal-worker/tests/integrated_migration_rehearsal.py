@@ -98,3 +98,51 @@ with TemporaryDirectory() as tmp, closing(sqlite3.connect(":memory:")) as db:
         assert signature(db) == after
         check_integrity(db)
 print("PASS SQLite 0033 → 0070, legacy tables preserved, full restore and repeat upgrade")
+
+# Separate populated workload: timings are informational, not flaky CI gates.
+from time import perf_counter
+from statistics import median
+
+with closing(sqlite3.connect(":memory:")) as perf:
+    perf.executescript((ROOT / "install-v1.sql").read_text(encoding="utf-8"))
+    apply(perf, 10, 69)
+    perf.execute("INSERT INTO accounts(id,email,role,status,password_hash) VALUES('perf-admin','perf-admin@example.invalid','admin','active','fixture')")
+    perf.executemany("INSERT INTO accounts(id,email,role,status,member_id,password_hash) VALUES(?,?,'member','active',?,'fixture')",
+        [(f"perf-{i}", f"perf-{i}@example.invalid", f"public-perf-{i}") for i in range(24)])
+    perf.executemany("INSERT INTO member_activity(id,account_id,kind,event_date,title) VALUES(?,?,'activity',?,?)",
+        [(f"a{i:06}", f"perf-{i%24}", f"2026-11-{1+(i//24)%28:02}", f"fixture {i}") for i in range(24000)])
+    perf.executemany("INSERT INTO audit_log(id,actor_id,action,created_at) VALUES(?,?,?,?)",
+        [(f"l{i:06}", f"perf-{i%24}", "login" if (i//24)%3==0 else "update", f"2026-11-{1+(i//24)%28:02} 12:{(i//24)%60:02}:00") for i in range(48000)])
+    for category in ("activity","plans","events","support","messages","applications","audit","credentials"):
+        perf.execute("INSERT INTO data_retention_policies(category,policy,reason,actor_id) VALUES(?,'retain_until_review','fixture','perf-admin')", (category,))
+        for revision in range(2,126):
+            perf.execute("UPDATE data_retention_policies SET revision=?,reason=? WHERE category=?", (revision, f"fixture {revision}", category))
+    perf.commit()
+    queries = [
+        ("activity", "SELECT id,kind,event_date,title FROM member_activity WHERE account_id=? ORDER BY event_date DESC,id LIMIT 100", ("perf-0",), "member_activity_owner_order"),
+        ("retention", "SELECT category,revision FROM data_retention_policy_history ORDER BY created_at DESC,category,revision DESC LIMIT 50", (), "data_retention_policy_history_order"),
+        ("audit", "SELECT MAX(created_at) FROM audit_log WHERE actor_id=? AND action='login'", ("perf-0",), "audit_log_actor_action_created"),
+    ]
+    def measure(query, args):
+        perf.execute(query,args).fetchall()
+        samples = []
+        for _ in range(7):
+            start = perf_counter()
+            for _ in range(20):
+                perf.execute(query,args).fetchall()
+            samples.append((perf_counter()-start)*1000/20)
+        return median(samples)
+    expected = [perf.execute(q,a).fetchall() for _,q,a,_ in queries]
+    baseline = [measure(q,a) for _,q,a,_ in queries]
+    pages_before = perf.execute("PRAGMA page_count").fetchone()[0]
+    apply(perf,70,70)
+    for (label,q,a,index), rows_before, before_ms in zip(queries,expected,baseline):
+        assert rows_before and perf.execute(q,a).fetchall()==rows_before, label
+        plan = [row[3] for row in perf.execute("EXPLAIN QUERY PLAN "+q,a)]
+        assert any(index in detail for detail in plan), plan
+        assert not any("TEMP B-TREE" in detail for detail in plan), plan
+        print(f"RC4 POPULATED {label}: before_ms={before_ms:.4f} after_ms={measure(q,a):.4f} plan={plan}")
+    print("RC4 POPULATED storage page delta", perf.execute("PRAGMA page_count").fetchone()[0]-pages_before,
+          "page bytes",perf.execute("PRAGMA page_size").fetchone()[0])
+    check_integrity(perf)
+    print("PASS RC4 populated workload: 24 members, 24000 activities, 48000 synthetic audit rows plus policy audit, 1000 policy history rows")
