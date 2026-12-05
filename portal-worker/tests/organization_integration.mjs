@@ -636,3 +636,30 @@ ok("unified search bounded query",(await view(query("/search","x".repeat(81)),me
 r=await view(query("/search","<script>"),memberToken,e);h=await r.text();ok("unified search query escaped",r.status===200&&h.includes("&lt;script&gt;")&&!h.includes("<script>"));
 ok("unified search read only",(await normal("/search",{q:"test"},memberToken,e)).status===404&&head===initialHead);
 }
+
+{
+ // RC4 release gate: legacy operations administrator is not a system administrator.
+ sql.exec(read("migrations/0069_data_retention_policies.sql"));
+ const operator=uid(9901),token="f".repeat(64);
+ sql.prepare("INSERT INTO accounts(id,email,role,status,password_hash) VALUES(?,?,'admin','active','fixture')").run(operator,"operations-fixture@example.invalid");
+ sql.prepare("INSERT INTO administrator_authority(account_id,level,display_name) VALUES(?,'operations','Fixture operations')").run(operator);
+ sql.prepare("INSERT INTO sessions(token_hash,account_id,expires_at) VALUES(?,?,?)").run(hash(token),operator,expiry);
+ const e={...env,PORTAL_RETENTION_POLICY_ENABLED:"true",PORTAL_RECURRING_OPERATIONS_ENABLED:"true",PORTAL_INCIDENT_CENTER_ENABLED:"true",PORTAL_CONFIG_HISTORY_ENABLED:"true"};
+ const auditBefore=sql.prepare("SELECT COUNT(*) AS n FROM audit_log").get().n;
+ for(const route of ["/admin/organization","/admin/recurring","/admin/retention","/admin/incidents","/admin/config-history","/admin/system-monitor","/admin/recovery-center"]){
+   ok("release system access "+route,(await view(route,parent,e)).status===200);
+   ok("release operations denied "+route,(await view(route,token,e)).status===403);
+   ok("release member denied "+route,(await view(route,memberToken,e)).status===403);
+   ok("release anonymous denied "+route,(await req(route,{},e)).status===403);
+ }
+ for(const route of ["/admin/recurring","/admin/retention","/admin/incidents","/admin/config-history"]){
+   ok("release operations POST denied "+route,(await normal(route,{},token,e)).status===403);
+ }
+ ok("release parent flag off denies config history",(await view("/admin/config-history",parent,{...e,PORTAL_INCIDENT_CENTER_ENABLED:"false"})).status===403);
+ ok("release parent flag off denies organization",(await view("/admin/organization",parent,{...e,PORTAL_MANAGEMENT_ENABLED:"false"})).status===403);
+ ok("release maintenance denies retention",(await view("/admin/retention",parent,{...e,PORTAL_MAINTENANCE:"true"})).status===503);
+ ok("release maintenance permits monitor",(await view("/admin/system-monitor",parent,{...e,PORTAL_MAINTENANCE:"true"})).status===200);
+ ok("release denied operations no audit mutations",sql.prepare("SELECT COUNT(*) AS n FROM audit_log").get().n===auditBefore);
+ ok("release no public changes",head===initialHead);
+ console.log("PASS RC4 release role isolation matrix");
+}
