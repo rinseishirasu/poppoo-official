@@ -437,6 +437,7 @@ ok("offboarding repeat rejected",(await lifecycleSave(offboard)).status===409);
 r=await lifecycleView();detailHtml=await r.text();ok("own timeline and offboarding visible",r.status===200&&detailHtml.includes("活動状態：退所")&&detailHtml.includes("引継ぎ：完了")&&detailHtml.includes("活動中")&&detailHtml.includes("休止中")&&!detailHtml.includes("PRIVATE_LIFECYCLE_FIXTURE"));
 ok("leave preserves active login and publication",getRow("accounts",a).status==="active"&&publicData("talents").find(x=>x.id==="member-a").published===true);
 
+{
 sql.exec(read("migrations/0054_support_desk_routes.sql"));
 const delegateEnv={...env,PORTAL_SUPPORT_DESK_ENABLED:"true",PORTAL_SUPPORT_DELEGATION_ENABLED:"true"};
 r=await req("/health",{},delegateEnv);ok("delegation missing migration",r.status===503);
@@ -464,3 +465,5 @@ r=await view("/member-support/requests?id="+ticketId,memberToken,delegateEnv);ok
 ok("grant audit",sql.prepare("SELECT COUNT(*) AS n FROM audit_log WHERE target_id=? AND action LIKE 'support.delegate.%'").get(ticketId).n===4);
 ok("delegation no publication",head===initialHead);
 ok("delegation foreign keys",sql.prepare("PRAGMA foreign_key_check").all().length===0);
+
+}
