@@ -227,3 +227,26 @@ r=await view("/",memberToken,reviewEnv);ok("RC2 dashboard priority and service g
 ok("RC2 invalid filter",(await view("/communication-center?view=unknown",memberToken,reviewEnv)).status===400);
 ok("RC2 duplicate filter",(await view("/communication-center?view=all&view=seen",memberToken,reviewEnv)).status===400);
 r=await normal("/notices/target-read",{id:urgent.id},memberToken,reviewEnv);ok("RC2 notice body read separately",r.status===303&&!!sql.prepare("SELECT 1 FROM targeted_notice_reads WHERE notice_id=?").get(urgent.id));
+
+const analyticsEnv={...reviewEnv,PORTAL_ACTIVITY_ANALYTICS_ENABLED:"true"};
+const summaryPath="/activity/summary",historical=summaryPath+"?month=2024-03";
+const logEntry=sql.prepare("INSERT INTO member_activity(id,account_id,kind,event_date,title) VALUES(?,?,?,?,'PRIVATE_ANALYTICS_LOG')");
+for(const [n,owner,kind,date] of [[1101,a,"activity","2024-02-29"],[1102,a,"activity","2024-02-29"],[1103,a,"activity","2023-10-01"],[1104,a,"activity","2023-09-30"],[1105,b,"activity","2024-02-28"],[1106,a,"anniversary","2024-02-28"],[1107,a,"activity","2024-04-01"]])logEntry.run(uid(n),owner,kind,date);
+const createGoal=sql.prepare("INSERT INTO member_support_goals(id,account_id,title,category,unit,target_value,state,created_at) VALUES(?,?,'PRIVATE_ANALYTICS_GOAL','event','回',1,?,?)");
+for(const [n,owner,state,date] of [[1110,a,"archived","2024-02-29 15:00:00"],[1111,a,"active","2024-02-29 14:59:59"],[1112,b,"active","2024-02-28 09:00:00"]])createGoal.run(uid(n),owner,state,date);
+const eventRow=sql.prepare("INSERT INTO participation_events(id,account_id,member_id,payload,state,actor_id) VALUES(?,?,?,?,?,?)");
+for(const [n,owner,start,state] of [[1120,a,"2024-02-29T15:00:00Z","private"],[1121,a,"2024-02-29","private"],[1122,a,"2024-02-29T23:59:00+09:00","returned"],[1123,a,"2024-03-02","cancelled"],[1124,b,"2024-02-29","private"],[1125,a,"invalid","private"],[1126,a,"2024-04-01","private"]]){
+ eventRow.run(uid(n),owner,owner===a?"member-a":"member-b",JSON.stringify({start,title:"PRIVATE_ANALYTICS_EVENT"}),state,owner);
+}
+r=await view(historical,memberToken,analyticsEnv);const trendHtml=await r.text();
+const monthCells=(month,entries,days,goals,events)=>'<th scope="row">'+month+'</th><td>'+entries+'件</td><td>'+days+'日</td><td>'+goals+'件</td><td>'+events+'件</td>';
+ok("six-month period and zero months",r.status===200&&trendHtml.includes("2023-10 ～ 2024-03（2024-03-31まで）")&&trendHtml.includes(monthCells("2024-01",0,0,0,0)));
+ok("leap day, unique dates, eligible events and JST goal cutoff",trendHtml.includes(monthCells("2024-02",2,1,1,2))&&trendHtml.includes(monthCells("2024-03",0,0,1,1)));
+ok("window totals exclude other owners, future months and anniversaries",trendHtml.includes(monthCells("合計",3,2,2,3)));
+ok("analytics exposes counts only",!trendHtml.includes("PRIVATE_ANALYTICS")&&trendHtml.includes('href="/member-support/reflections?month=2024-03"'));
+r=await view(historical+"&member="+a,memberB,analyticsEnv);ok("member URL cannot select another account",(await r.text()).includes(monthCells("合計",1,1,1,1)));
+for(const query of ["month=2024-13","month=2024-1","month=2024-01&month=2024-02","month=2999-01"])ok("invalid analytics month "+query,(await view(summaryPath+"?"+query,memberToken,analyticsEnv)).status===400);
+ok("personal analytics denied to administrator and anonymous",(await view(historical,parent,analyticsEnv)).status===403&&(await req(historical,{},analyticsEnv)).status===403);
+r=await view(historical,memberToken,env);ok("flag off retains original overview",r.status===200&&(await r.text()).includes("<h2>月別の活動集計</h2>"));
+r=await view("/",memberToken,analyticsEnv);ok("analytics reachable from member home",(await r.text()).includes('href="/activity/summary">ライバー活動分析'));
+r=await req("/health",{},analyticsEnv);ok("analytics readiness uses existing schema",r.status===200&&(await r.json()).activityAnalyticsEnabled===true);

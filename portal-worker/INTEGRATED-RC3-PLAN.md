@@ -33,4 +33,7 @@ Open an existing project in the system administrator portal to track preparation
 
 Migration `0053_official_project_items.sql` attaches items to the existing project ID. The new `PORTAL_PROJECT_OPERATIONS_ENABLED` switch defaults off and requires official projects to be enabled. It leaves event masters, participant approval, public publishing, and notifications on their existing paths. Health reports `projectOperationsSchemaReady`; the integrated migration rehearsal now covers 0033 through 0053.
 
-The remaining Phase 2 workstream is talent activity analytics. Phases 3–7 remain open.
+## Phase 2 — talent activity analytics
+The member's existing monthly summary accepts an end month and shows six months of their activity records, distinct activity dates, newly created goals and registered events by start date. Totals include zero months, exclude cancelled events, and stop at the current JST date. The manager detail shows current active/completed counts for goals the member explicitly shared with this manager under the current assignment revision. Revoking a share or changing the assignment revokes the associated metrics. No text, private activity totals, rankings or REALITY platform metrics are added to shared data.
+
+Enable `PORTAL_ACTIVITY_ANALYTICS_ENABLED` with member support for the expanded summary. The flag defaults off and requires no new migration. The existing monthly report remains available with its original behavior when disabled. Phase 2 implementation is complete on the development branch. Phase 3 covers inquiry routing and knowledge search.
