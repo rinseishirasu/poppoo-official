@@ -368,6 +368,25 @@ function publicDateLabel(value,short=false){
 for(const [lang,entries] of Object.entries({"en":{"メンバー区分":"Member category","すべてのメンバー区分":"All member categories","運営メンバー兼所属ライバー":"Staff & affiliated streamer","所属ライバー":"Affiliated streamer"},"ko":{"メンバー区分":"멤버 구분","すべてのメンバー区分":"모든 멤버 구분","運営メンバー兼所属ライバー":"운영진 겸 소속 스트리머","所属ライバー":"소속 스트리머"},"zh-Hant":{"メンバー区分":"成員類別","すべてのメンバー区分":"所有成員類別","運営メンバー兼所属ライバー":"營運成員兼所屬直播主","所属ライバー":"所屬直播主"},"zh-Hans":{"メンバー区分":"成员类别","すべてのメンバー区分":"所有成员类别","運営メンバー兼所属ライバー":"运营成员兼所属主播","所属ライバー":"所属主播"},"id":{"メンバー区分":"Kategori anggota","すべてのメンバー区分":"Semua kategori anggota","運営メンバー兼所属ライバー":"Staf & streamer anggota","所属ライバー":"Streamer anggota"},"th":{"メンバー区分":"ประเภทสมาชิก","すべてのメンバー区分":"ทุกประเภทสมาชิก","運営メンバー兼所属ライバー":"ทีมงานและสตรีมเมอร์ในสังกัด","所属ライバー":"สตรีมเมอร์ในสังกัด"}}))Object.assign(lang==="en"?PUBLIC_EN_TEXT:PUBLIC_OTHER_TEXT[lang],entries);
 for(const [lang,entries] of Object.entries({"en":{"運営設定順":"Editorial order","新メンバー":"New member","活動中":"Active","活動休止中":"On hiatus","休止中":"On hiatus","準備中":"Preparing","活動準備中":"Preparing","不定期活動":"Occasional activity"},"ko":{"運営設定順":"운영 설정 순서","新メンバー":"신규 멤버","活動中":"활동 중","活動休止中":"활동 휴식 중","休止中":"휴식 중","準備中":"준비 중","活動準備中":"활동 준비 중","不定期活動":"비정기 활동"},"zh-Hant":{"運営設定順":"營運設定順序","新メンバー":"新成員","活動中":"活動中","活動休止中":"活動暫停中","休止中":"暫停中","準備中":"準備中","活動準備中":"活動準備中","不定期活動":"不定期活動"},"zh-Hans":{"運営設定順":"运营设置顺序","新メンバー":"新成员","活動中":"活动中","活動休止中":"活动暂停中","休止中":"暂停中","準備中":"准备中","活動準備中":"活动准备中","不定期活動":"不定期活动"},"id":{"運営設定順":"Urutan pengelola","新メンバー":"Anggota baru","活動中":"Aktif","活動休止中":"Hiatus","休止中":"Hiatus","準備中":"Persiapan","活動準備中":"Persiapan aktivitas","不定期活動":"Aktivitas tidak tetap"},"th":{"運営設定順":"ลำดับที่ทีมงานกำหนด","新メンバー":"สมาชิกใหม่","活動中":"กำลังทำกิจกรรม","活動休止中":"พักกิจกรรม","休止中":"พักกิจกรรม","準備中":"กำลังเตรียมตัว","活動準備中":"กำลังเตรียมกิจกรรม","不定期活動":"ทำกิจกรรมไม่ประจำ"}}))Object.assign(lang==="en"?PUBLIC_EN_TEXT:PUBLIC_OTHER_TEXT[lang],entries);
 for(const [lang,entries] of Object.entries({"en":{"表示形式":"View","一覧表示":"List","週間カレンダー":"Week","月間カレンダー":"Month","前の期間":"Previous period","次の期間":"Next period","今日へ":"Go to today","日付を選択すると配信予定を表示します。":"Select a date to see its streams.","選択日の配信予定":"Streams on selected date","選択日に該当する配信予定はありません。":"No matching streams on this date.","配信予定をカレンダーや一覧でご案内します。":"Browse upcoming streams in calendar or list view."},"ko":{"表示形式":"보기 형식","一覧表示":"목록","週間カレンダー":"주간 달력","月間カレンダー":"월간 달력","前の期間":"이전 기간","次の期間":"다음 기간","今日へ":"오늘로","日付を選択すると配信予定を表示します。":"날짜를 선택하면 방송 일정이 표시됩니다.","選択日の配信予定":"선택한 날짜의 방송 일정","選択日に該当する配信予定はありません。":"선택한 날짜에 해당하는 방송 일정이 없습니다.","配信予定をカレンダーや一覧でご案内します。":"방송 일정을 달력 또는 목록으로 안내합니다."},"zh-Hant":{"表示形式":"顯示方式","一覧表示":"列表","週間カレンダー":"週行事曆","月間カレンダー":"月行事曆","前の期間":"上一期間","次の期間":"下一期間","今日へ":"回到今天","日付を選択すると配信予定を表示します。":"選擇日期即可查看直播行程。","選択日の配信予定":"所選日期的直播行程","選択日に該当する配信予定はありません。":"所選日期沒有符合條件的直播行程。","配信予定をカレンダーや一覧でご案内します。":"以行事曆或列表查看直播行程。"},"zh-Hans":{"表示形式":"显示方式","一覧表示":"列表","週間カレンダー":"周日历","月間カレンダー":"月日历","前の期間":"上一时段","次の期間":"下一时段","今日へ":"返回今天","日付を選択すると配信予定を表示します。":"选择日期即可查看直播日程。","選択日の配信予定":"所选日期的直播日程","選択日に該当する配信予定はありません。":"所选日期没有符合条件的直播日程。","配信予定をカレンダーや一覧でご案内します。":"通过日历或列表查看直播日程。"},"id":{"表示形式":"Tampilan","一覧表示":"Daftar","週間カレンダー":"Kalender mingguan","月間カレンダー":"Kalender bulanan","前の期間":"Periode sebelumnya","次の期間":"Periode berikutnya","今日へ":"Ke hari ini","日付を選択すると配信予定を表示します。":"Pilih tanggal untuk melihat jadwal siaran.","選択日の配信予定":"Jadwal pada tanggal pilihan","選択日に該当する配信予定はありません。":"Tidak ada jadwal yang cocok pada tanggal ini.","配信予定をカレンダーや一覧でご案内します。":"Lihat jadwal siaran melalui kalender atau daftar."},"th":{"表示形式":"รูปแบบการแสดง","一覧表示":"รายการ","週間カレンダー":"ปฏิทินรายสัปดาห์","月間カレンダー":"ปฏิทินรายเดือน","前の期間":"ช่วงก่อนหน้า","次の期間":"ช่วงถัดไป","今日へ":"ไปวันนี้","日付を選択すると配信予定を表示します。":"เลือกวันที่เพื่อดูตารางสตรีม","選択日の配信予定":"ตารางสตรีมวันที่เลือก","選択日に該当する配信予定はありません。":"ไม่มีตารางสตรีมที่ตรงกับวันที่เลือก","配信予定をカレンダーや一覧でご案内します。":"ดูตารางสตรีมผ่านปฏิทินหรือรายการ"}}))Object.assign(lang==="en"?PUBLIC_EN_TEXT:PUBLIC_OTHER_TEXT[lang],entries);
+// RC4: explain the language boundary without inspecting private or authored content.
+const PUBLIC_LANGUAGE_NOTICE={
+ ja:"翻訳がないコンテンツは日本語で表示します。メンバー専用画面は日本語です。",
+ en:"Content without a translation is shown in Japanese. Member-only pages are in Japanese.",
+ ko:"번역이 없는 콘텐츠는 일본어로 표시됩니다. 멤버 전용 화면은 일본어입니다.",
+ "zh-Hant":"尚未翻譯的內容會以日文顯示。成員專用頁面使用日文。",
+ "zh-Hans":"尚未翻译的内容将以日语显示。成员专用页面使用日语。",
+ id:"Konten tanpa terjemahan ditampilkan dalam bahasa Jepang. Halaman khusus anggota menggunakan bahasa Jepang.",
+ th:"เนื้อหาที่ยังไม่มีคำแปลจะแสดงเป็นภาษาญี่ปุ่น หน้าสำหรับสมาชิกใช้ภาษาญี่ปุ่น"
+};
+function publicLanguageNotice(lang){return PUBLIC_LANGUAGE_NOTICE[lang]||PUBLIC_LANGUAGE_NOTICE.ja}
+function publicDictionaryCoverage(){
+ const keys=Object.keys(PUBLIC_EN_TEXT);
+ return Object.fromEntries(Object.keys(PUBLIC_LANGUAGES).filter(lang=>lang!=="ja").map(lang=>{
+ const dict=lang==="en"?PUBLIC_EN_TEXT:PUBLIC_OTHER_TEXT[lang]||{};
+ const missing=keys.filter(key=>!Object.hasOwn(dict,key)||typeof dict[key]!=="string"||!dict[key].trim());
+ return [lang,{total:keys.length,missing}];
+ }));
+}
 function translateStaticPublic(root){
  if(publicLanguage==="ja"||!root)return;
  const walker=document.createTreeWalker(root,NodeFilter.SHOW_TEXT);let node;
@@ -379,6 +398,7 @@ const navCurrent = ({ "talent.html":"talents.html", "news-detail.html":"news.htm
 const sharedStyle=document.createElement("link");sharedStyle.rel="stylesheet";sharedStyle.href="assets/css/shared-renewal.css";document.head.append(sharedStyle);
 const mainContent=document.querySelector("main");
 if(publicLanguageEnabled||verifiedLanguagePreview){if(mainContent)mainContent.dataset.publicLanguage=publicLanguage;translateStaticPublic(mainContent)}
+if(mainContent&&publicLanguageEnabled&&publicLanguage!=="ja"&&current!=="admin.html"){const notice=document.createElement("p");notice.className="container public-language-notice";notice.lang=publicLanguage;notice.textContent=publicLanguageNotice(publicLanguage);mainContent.prepend(notice)}
 if(current!=="admin.html"){const theme=document.querySelector('meta[name="theme-color"]');if(theme)theme.content="#f6f6f6";}
 if(mainContent){
  if(!mainContent.id)mainContent.id="main-content";
