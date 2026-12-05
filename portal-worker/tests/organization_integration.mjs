@@ -554,3 +554,26 @@ ok("RC4 invalid filter",(await view("/action-center?view=all&view=attention",mem
 ok("RC4 no write endpoint",(await normal("/admin/approval-center",{action:"approve"},parent,navEnv)).status===404);
 ok("RC4 read only audit and public data",sql.prepare("SELECT COUNT(*) AS n FROM audit_log").get().n===snapshot&&head===initialHead);
 }
+
+{
+const renv={...env,PORTAL_RECURRING_OPERATIONS_ENABLED:"true"};
+r=await req("/health",{},renv);ok("recurring schema missing",r.status===503);
+sql.exec(read("migrations/0063_recurring_operations.sql"));
+r=await req("/health",{},renv);ok("recurring schema ready",r.status===200&&(await r.json()).recurringOperationsEnabled);
+const path="/admin/recurring",today=new Date(Date.now()+9*3600000).toISOString().slice(0,10),create={action:"create",title:"RC4 RECURRING FIXTURE",body:"fixture",priority:"normal",cadence:"daily",anchor_date:today,assignee:admin};
+ok("recurring member denied",(await view(path,memberToken,renv)).status===403);
+ok("recurring flag disabled",(await view(path,parent,env)).status===403);
+ok("recurring create",(await normal(path,create,parent,renv)).status===303);
+const id=sql.prepare("SELECT id FROM operations_recurring_templates WHERE title=?").get(create.title).id;
+const gen={action:"generate",id,revision:"1",day:today};
+ok("recurring generate task",(await normal(path,gen,parent,renv)).status===303);
+ok("recurring duplicate rejected",(await normal(path,gen,parent,renv)).status===409);
+const record=sql.prepare("SELECT o.task_id,k.status,k.due_date,k.assignee_id FROM operations_recurring_occurrences o JOIN operations_tasks k ON k.id=o.task_id WHERE o.template_id=?").get(id);
+ok("recurring uses existing task",record.status==="open"&&record.due_date===today&&record.assignee_id===admin);
+ok("recurring outside window rejected",(await normal(path,{...gen,day:"2099-01-01"},parent,renv)).status===409);
+ok("recurring toggle",(await normal(path,{action:"toggle",id,revision:"1",enabled:"0"},parent,renv)).status===303);
+ok("recurring disabled cannot generate",(await normal(path,{...gen,revision:"2"},parent,renv)).status===409);
+r=await view(path,parent,renv);ok("recurring history shown",r.status===200&&(await r.text()).includes(create.title));
+ok("recurring no public writes",head===initialHead);
+ok("recurring foreign keys",sql.prepare("PRAGMA foreign_key_check").all().length===0);
+}
