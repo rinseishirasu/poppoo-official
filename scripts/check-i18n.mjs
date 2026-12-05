@@ -58,3 +58,14 @@ assert.equal(resolve('fr-FR','th'),'th');
 assert.equal(resolve('zh-Hant','ja',false),'ja');
 assert.equal(read(new URL('https://example.invalid/poppoo/news.html?lang=en-US'),storage,true),'en');
 assert.equal(storage.value,'en');
+
+const coverage = vm.runInContext('publicDictionaryCoverage()', context);
+const notice = vm.runInContext('publicLanguageNotice', context);
+for (const lang of Object.keys(languages)) {
+  assert.ok(typeof notice(lang)==='string' && notice(lang).trim());
+  if(lang!=='ja') { assert.ok(coverage[lang].total>0); assert.equal(coverage[lang].missing.length,0); }
+}
+assert.equal(notice('unsupported'),notice('ja'));
+vm.runInContext('delete PUBLIC_OTHER_TEXT.ko["メンバー区分"]',context);
+assert.ok(vm.runInContext('publicDictionaryCoverage().ko.missing.includes("メンバー区分")',context));
+console.log('Language fallback notice and missing dictionary coverage checks passed');
