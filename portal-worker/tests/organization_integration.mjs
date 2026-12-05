@@ -539,3 +539,18 @@ ok("notice invalid priority rejected",(await view(noticeStaff+"?priority=invalid
 ok("notice duplicate priority rejected",(await view(noticeStaff+"?priority=urgent&priority=normal",memberToken,noticeEnv)).status===400);
 ok("config no public changes",head===initialHead);
 }
+
+{
+const navEnv={...noticeEnv,PORTAL_BUSINESS_NAVIGATION_ENABLED:"true"};
+const snapshot=sql.prepare("SELECT COUNT(*) AS n FROM audit_log").get().n;
+r=await req("/health",{},navEnv);ok("RC4 navigation flag enabled",r.status===200&&(await r.json()).businessNavigationEnabled);
+ok("RC4 navigation disabled by default",(await view("/action-center",memberToken,env)).status===403);
+ok("RC4 anonymous denied",(await req("/action-center",{},navEnv)).status===403);
+ok("RC4 member cannot open admin approvals",(await view("/admin/approval-center",memberToken,navEnv)).status===403);
+r=await view("/admin/approval-center?view=all",parent,navEnv);let html=await r.text();ok("RC4 admin review categories",r.status===200&&html.includes("プロフィール・活動実績の審査")&&html.includes("参加イベントの審査")&&!html.includes("運営共通の未読メッセージ"));
+r=await view("/action-center?view=all",memberToken,navEnv);html=await r.text();ok("RC4 personal categories",r.status===200&&html.includes("差し戻されたプロフィール申請")&&!html.includes("プロフィール・活動実績の審査")&&!html.includes("運営共通の未読メッセージ"));
+r=await view("/staff/action-center?view=all",memberToken,navEnv);html=await r.text();ok("RC4 scoped staff dashboard",r.status===200&&html.includes("未確認の運営連絡")&&!html.includes("運営共通の未読メッセージ"));
+ok("RC4 invalid filter",(await view("/action-center?view=all&view=attention",memberToken,navEnv)).status===400);
+ok("RC4 no write endpoint",(await normal("/admin/approval-center",{action:"approve"},parent,navEnv)).status===404);
+ok("RC4 read only audit and public data",sql.prepare("SELECT COUNT(*) AS n FROM audit_log").get().n===snapshot&&head===initialHead);
+}
