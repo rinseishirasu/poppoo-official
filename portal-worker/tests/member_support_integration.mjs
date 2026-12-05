@@ -278,3 +278,28 @@ r=await normal(adminBase+"/route",{...routeForm,route_revision:"2",route:"activi
 ok("route audit retained",sql.prepare("SELECT COUNT(*) AS n FROM audit_log WHERE target_id=? AND action LIKE 'support.route.%'").get(techId).n===2);
 ok("desk no public writes",head===initialHead);
 ok("desk foreign keys",sql.prepare("PRAGMA foreign_key_check").all().length===0);
+
+{
+const assetEnv={...env,PORTAL_CREATIVE_ASSETS_ENABLED:"true"};
+r=await req("/health",{},assetEnv);ok("asset missing schema",r.status===503);
+sql.exec(read("migrations/0057_creative_asset_versions.sql"));
+r=await req("/health",{},assetEnv);ok("asset schema ready",r.status===200&&(await r.json()).creativeAssetsEnabled);
+const asset={title:"RC3_OFFICIAL_ASSET",description:"Fixture usage terms",category:"asset",url:"https://example.org/assets/logo.png"};
+r=await normal(resourceAdmin+"/save",{...asset,url:asset.url+"?token=fixture"},parent,assetEnv);ok("query-bearing asset URL rejected",r.status===400);
+r=await normal(resourceAdmin+"/save",{...asset,url:asset.url+"#secret"},parent,assetEnv);ok("fragment asset URL rejected",r.status===400);
+r=await normal(resourceAdmin+"/save",asset,parent,assetEnv);ok("asset draft created",r.status===303);
+const assetId=sql.prepare("SELECT id FROM member_support_resources WHERE title=?").get(asset.title).id;
+const historyUrl=resourceAdmin+"?history="+assetId;
+r=await view(resources+"?category=asset",memberToken,assetEnv);ok("draft asset hidden",r.status===200&&!(await r.text()).includes(asset.title));
+r=await normal(resourceAdmin+"/state",{id:assetId,revision:"1",state:"published"},parent,assetEnv);ok("asset published",r.status===303);
+r=await view(resources+"?category=asset",memberToken,assetEnv);ok("published asset current revision",r.status===200&&(await r.text()).includes("Rev 2"));
+r=await view(historyUrl,parent,assetEnv);ok("admin sees approved version metadata",r.status===200&&(await r.text()).includes("Rev 2"));
+ok("member denied asset history",(await view(resources+"?history="+assetId,memberToken,assetEnv)).status===403);
+r=await normal(resourceAdmin+"/save",{...asset,id:assetId,revision:"2",title:"RC3_OFFICIAL_ASSET_V2"},parent,assetEnv);ok("asset edit returns to draft",r.status===303);
+r=await normal(resourceAdmin+"/state",{id:assetId,revision:"3",state:"published"},parent,assetEnv);ok("new asset revision published",r.status===303);
+ok("approved revision history preserved",sql.prepare("SELECT revision FROM creative_asset_versions WHERE resource_id=? ORDER BY revision").all(assetId).map(x=>x.revision).join(",")==="2,4");
+r=await normal(resourceAdmin+"/state",{id:assetId,revision:"4",state:"archived"},parent,assetEnv);ok("asset archived",r.status===303);
+r=await view(resources+"?category=asset",memberToken,assetEnv);ok("archived asset hidden",r.status===200&&!(await r.text()).includes("RC3_OFFICIAL_ASSET"));
+ok("asset no public changes",head===initialHead);
+ok("asset foreign keys",sql.prepare("PRAGMA foreign_key_check").all().length===0);
+}
