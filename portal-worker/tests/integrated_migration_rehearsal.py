@@ -69,6 +69,31 @@ with TemporaryDirectory() as tmp, closing(sqlite3.connect(":memory:")) as db:
             print("RC4 QUERY PLAN", table, plan)
             if table in ("member_monthly_plans", "member_activity"):
                 assert any("SEARCH" in detail and "INDEX" in detail for detail in plan), plan
+        # Test candidate indexes on the disposable rehearsal database only.
+        # Roll back all candidate DDL before checking the restored schema.
+        db.execute("SAVEPOINT rc4_index_candidates")
+        try:
+            candidates = [
+                ("rc4_activity_order_candidate", "member_activity(account_id,event_date DESC,id ASC)",
+                 "SELECT id,kind,event_date,title FROM member_activity WHERE account_id=? ORDER BY event_date DESC,id LIMIT 100", ("member",)),
+                ("rc4_retention_order_candidate", "data_retention_policy_history(created_at DESC,category ASC,revision DESC)",
+                 "SELECT category,revision FROM data_retention_policy_history ORDER BY created_at DESC,category,revision DESC LIMIT 50", ()),
+                ("rc4_audit_login_candidate", "audit_log(actor_id,action,created_at DESC)",
+                 "SELECT MAX(created_at) FROM audit_log WHERE actor_id=? AND action='login'", ("member",)),
+            ]
+            for name, definition, query, args in candidates:
+                expected = db.execute(query, args).fetchall()
+                db.execute(f"CREATE INDEX {name} ON {definition}")
+                actual = db.execute(query, args).fetchall()
+                assert actual == expected, (name, actual, expected)
+                plan = [row[3] for row in db.execute("EXPLAIN QUERY PLAN " + query, args)]
+                print("RC4 CANDIDATE PLAN", name, plan)
+                assert any(name in detail for detail in plan), plan
+                assert not any("TEMP B-TREE" in detail for detail in plan), plan
+        finally:
+            db.execute("ROLLBACK TO rc4_index_candidates")
+            db.execute("RELEASE rc4_index_candidates")
+        check_integrity(db)
         after = signature(db)
         for table in ["account_links", "organization_staff", "management_assignments", "account_link_recovery_issues", "department_work_permissions", "department_work_items", "department_work_notes", "staff_meeting_permissions", "staff_meeting_records", "staff_request_permissions", "staff_department_requests", "staff_resource_permissions", "staff_resources", "management_meeting_outcomes", "management_review_cycles", "management_cases", "official_projects", "official_project_entries", "member_monthly_reflections", "staff_notices", "staff_notice_recipients", "member_onboarding_items", "member_lifecycle_history", "member_offboarding_checks", "official_project_items", "support_desk_routes", "support_desk_delegations", "partnership_directory", "partnership_case_links", "creative_asset_versions", "member_voice_proposals", "member_voice_history", "achievement_badge_master", "achievement_badge_claims", "system_incidents", "system_incident_history", "system_config_snapshots", "management_handover_items", "operations_recurring_templates", "operations_recurring_occurrences", "organization_department_hierarchy", "organization_hierarchy_history", "support_desk_delegation_history", "member_monthly_plans", "member_plan_shares", "achievement_badge_revocations", "achievement_badge_images", "data_retention_policies", "data_retention_policy_history"]:
             assert db.execute(f"SELECT count(*) FROM {table}").fetchone() == (0,)
