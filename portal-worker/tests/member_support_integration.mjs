@@ -303,3 +303,32 @@ r=await view(resources+"?category=asset",memberToken,assetEnv);ok("archived asse
 ok("asset no public changes",head===initialHead);
 ok("asset foreign keys",sql.prepare("PRAGMA foreign_key_check").all().length===0);
 }
+
+{
+const voiceEnv={...env,PORTAL_MEMBER_VOICE_ENABLED:"true"};
+r=await req("/health",{},voiceEnv);ok("voice missing schema",r.status===503);
+sql.exec(read("migrations/0058_member_voice.sql"));
+r=await req("/health",{},voiceEnv);ok("voice schema ready",r.status===200&&(await r.json()).memberVoiceEnabled);
+const proposalTitle="RC3_PRIVATE_PROPOSAL";
+r=await normal(requestBase+"/create",{title:proposalTitle,category:"feedback",body:"fixture proposal"},memberToken,voiceEnv);ok("feedback ticket created",r.status===303);
+const id=sql.prepare("SELECT id FROM member_support_requests WHERE title=?").get(proposalTitle).id;
+const submit={id,revision:"0",state:"submitted",confirm:"yes"};
+ok("no automatic proposal",!sql.prepare("SELECT 1 FROM member_voice_proposals WHERE request_id=?").get(id));
+ok("foreign proposal denied",(await normal("/member-voice",submit,memberB,voiceEnv)).status===409);
+ok("confirmation required",(await normal("/member-voice",{...submit,confirm:""},memberToken,voiceEnv)).status===400);
+ok("member submits",(await normal("/member-voice",submit,memberToken,voiceEnv)).status===303);
+ok("duplicate submission denied",(await normal("/member-voice",submit,memberToken,voiceEnv)).status===409);
+r=await view("/member-voice",memberB,voiceEnv);ok("foreign proposal hidden",r.status===200&&!(await r.text()).includes(proposalTitle));
+const decision=(revision,state,note="fixture decision")=>normal("/admin/member-voice",{id,revision,state,note},parent,voiceEnv);
+ok("cannot skip review",(await decision("1","accepted")).status===409);
+ok("review",(await decision("1","reviewing")).status===303);
+ok("stale decision",(await decision("1","declined")).status===409);
+ok("accept",(await decision("2","accepted")).status===303);
+ok("member cannot self approve",(await normal("/member-voice",{id,revision:"3",state:"completed"},memberToken,voiceEnv)).status===409);
+ok("implement",(await decision("3","implementing")).status===303);
+ok("complete",(await decision("4","completed","RC3 completed note")).status===303);
+r=await view(requestBase+"?id="+id,memberToken,voiceEnv);ok("member sees decision history",r.status===200&&(await r.text()).includes("RC3 completed note"));
+ok("voice history retained",sql.prepare("SELECT COUNT(*) AS n FROM member_voice_history WHERE request_id=?").get(id).n===5);
+ok("voice no public writes",head===initialHead);
+ok("voice foreign keys",sql.prepare("PRAGMA foreign_key_check").all().length===0);
+}
