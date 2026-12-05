@@ -1712,6 +1712,14 @@ async function memberActivitySummary(env,session,url){
  return page("activity","",200,memberBack+'<h2>ライバー活動分析</h2><p>自分がポータルに登録した活動を月ごとに振り返れます。</p>'+filter+table+'<p>活動日数は、活動記録がある日を1日ずつ数えます。新規目標は作成月、参加イベントは開催開始月に集計します。取り消したイベントは集計から除きます。日付は日本時間です。</p><p>'+links.join("　")+'</p>',session.role);
 }
 
+const activityExportEnabled=env=>productionReady(env)&&memberModeEnabled(env)&&env.PORTAL_ACTIVITY_EXPORT_ENABLED==="true";
+async function exportMemberActivity(env,session){
+ if(!activityExportEnabled(env)||session?.role!=="member")return json({error:"Forbidden"},403);
+ const rows=(await env.DB.prepare("SELECT m.kind,m.event_date,m.title FROM member_activity m JOIN accounts a ON a.id=m.account_id WHERE m.account_id=? AND a.status='active' AND a.role='member' ORDER BY m.event_date DESC,m.id LIMIT 501").bind(session.id).all()).results;
+ if(rows.length>500)return json({error:"Export limit exceeded; contact support"},409);
+ const csv=[["種類","日付","タイトル"],...rows.map(r=>[r.kind==="anniversary"?"記念日":"活動記録",r.event_date,r.title])].map(row=>row.map(surveyCsvCell).join(",")).join("\r\n");
+ return new Response("\uFEFF"+csv+"\r\n",{headers:{"Content-Type":"text/csv; charset=utf-8","Content-Disposition":'attachment; filename="poppoo-activity.csv"',"Cache-Control":"private, no-store","X-Content-Type-Options":"nosniff","Referrer-Policy":"no-referrer"}});
+}
 async function activityPage(env,session){
  const db=env.DB;
  const rows=(await db.prepare("SELECT id,kind,event_date,title,description FROM member_activity WHERE account_id=? ORDER BY event_date DESC,id LIMIT 100").bind(session.id).all()).results;
@@ -1719,7 +1727,7 @@ async function activityPage(env,session){
  const dates=member?[["誕生日",member.birthday],["REALITYデビュー日",member.debutDate],["ぽっぽー加入日",member.joinDate],...(Array.isArray(member.anniversaries)?member.anniversaries.filter(x=>x&&typeof x==="object").map(x=>[x.title,x.date]):[["活動記念日",member.anniversary]])].filter(([,date])=>typeof date==="string"&&date):[];
  const official=dates.map(([label,date])=>'<p>'+esc(label||"記念日")+'：'+esc(date)+'</p>').join("")||"<p>公開記念日は未登録です。</p>";
  const list=(await Promise.all(rows.map(async row=>'<article><strong>'+esc(row.event_date)+' '+esc(row.title)+'</strong><p>'+ (row.kind==="anniversary"?"記念日":"活動記録")+'</p><pre>'+esc(row.description)+'</pre><details><summary>編集する</summary><form method="post" action="/activity/save">'+hInput("id",row.id)+activityFields(row)+'<button>更新</button></form></details><form method="post" action="/activity/delete">'+hInput("id",row.id)+confirmDelete+'<button>削除</button></form>'+(member?'<form method="post" action="/activity/publish">'+hInput("id",row.id)+hInput("version",await digest(JSON.stringify([row.kind,row.event_date,row.title,row.description])))+'<p>'+(row.kind==="activity"?"日付・タイトル・詳細を公開申請します。":"日付・タイトルのみ公開申請します。詳細メモは非公開のままです。")+'</p><label><input type="checkbox" name="confirm" value="yes" required>公開内容を確認しました</label><button>公式サイトへの掲載を申請</button></form>':"")+'</article>'))).join("");
- return page("activity","",200,memberBack+(memberSupportEnabled(env)?'<p><a href="/activity/summary">'+(activityAnalyticsEnabled(env)?"ライバー活動分析":"月別の活動集計を見る")+'</a></p>':"")+'<p class="portal-notice">個人用の記録です。掲載を申請した項目だけ運営が審査します。記録の編集・削除は申請済みの内容や公開情報には影響しません。申請状況はプロフィール変更申請で確認できます。</p><h2>公式プロフィールの記念日</h2>'+official+'<h2>新規登録</h2><form method="post" action="/activity/save">'+activityFields()+'<button>保存</button></form><h2>登録済み記録（最大100件表示）</h2>'+(list||"<p>記録はありません。</p>"));
+ return page("activity","",200,memberBack+(activityExportEnabled(env)?'<p><a href="/activity/export">自分の活動記録をCSVで保存</a>（種類・日付・タイトルのみ、最大500件。詳細メモは含まれません。）</p>':"")+(memberSupportEnabled(env)?'<p><a href="/activity/summary">'+(activityAnalyticsEnabled(env)?"ライバー活動分析":"月別の活動集計を見る")+'</a></p>':"")+'<p class="portal-notice">個人用の記録です。掲載を申請した項目だけ運営が審査します。記録の編集・削除は申請済みの内容や公開情報には影響しません。申請状況はプロフィール変更申請で確認できます。</p><h2>公式プロフィールの記念日</h2>'+official+'<h2>新規登録</h2><form method="post" action="/activity/save">'+activityFields()+'<button>保存</button></form><h2>登録済み記録（最大100件表示）</h2>'+(list||"<p>記録はありません。</p>"));
 }
 async function mutateActivity(db,session,form,path){
  const id=form.get("id")||"";
@@ -4944,6 +4952,7 @@ async function handleRequest(request,env){
  if(!surveyEnabled(env)||!session||session.role!==(admin?"admin":"member")||(!admin&&!memberModeEnabled(env)))return json({error:"Forbidden"},403);
  return path==="/admin/surveys/csv"?await surveyCsv(db,new URL(request.url).searchParams.get("id")):await surveyPage(env,session,admin);
  }
+ if(request.method==="GET"&&path==="/activity/export")return await exportMemberActivity(env,await readSession(db,cookie(request)));
  if(request.method==="GET"&&["/activity","/notices","/applications"].includes(path)){
  const session=await readSession(db,cookie(request));if(!session)return redirect("/");if(session.role!=="member"||!memberModeEnabled(env))return json({error:"Forbidden"},403);
  return path==="/activity"?await activityPage(env,session):path==="/notices"?await noticesPage(db,session,communicationEnabled(env)):await applicationsPage(db,session,url.searchParams);
