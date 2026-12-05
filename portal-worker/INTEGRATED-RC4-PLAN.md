@@ -39,3 +39,6 @@ Migration 0064 introduces presentation-only parent department metadata and audit
 
 ## Phase 2 — limited support delegation
 Migration 0065 extends existing ticket-level read/reply delegations with 1, 3, 7, 14 or 30-day validity from grant time. Default-off PORTAL_DELEGATION_EXPIRY_ENABLED controls new timed grants; migrated access view always enforces non-null expiry, including if the flag is switched off. Existing grants without expiry remain unchanged. No implicit cross-department permissions, role inheritance or general administrator delegation. New grant/revoke revisions retain metadata-only history; previous grants are not retroactively reconstructed. Expired grants require explicit regrant with the feature enabled; existing authorization and publication guards remain intact.
+
+## Phase 3 — monthly activity plan
+Migration 0066: member-only monthly text and activity-day target, compare with own activity logs and deadline-month goals, links to previous private reflection and public calendar when enabled. Separate per-manager/slot consent bound to current assignment revision and plan revision; editing the plan revokes visibility until explicitly re-shared. Manager sees only shared plan text and target, not actual logs or private reflections. Max 240 monthly plans per member. Default-off PORTAL_MONTHLY_PLAN_ENABLED. No automated planning or publication.

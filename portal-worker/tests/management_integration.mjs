@@ -289,6 +289,29 @@ ok("handover consent withdrawal",(await change("withdraw","3",memberToken)).stat
 r=await view(hPath+hQuery,managerToken,hEnv);ok("withdrawn handover hidden",r.status===200&&!(await r.text()).includes("RC4 HANDOVER FIXTURE"));
 ok("new handover created",(await normal(hPath,{...create,title:"RC4 REVOCATION FIXTURE"},memberToken,hEnv)).status===303);
 }
+{
+ const e={...calendarEnv,PORTAL_MONTHLY_PLAN_ENABLED:"true"},month="2026-12",path="/member-support/plan",url=path+"?month="+month,managerUrl="/manager/plan?month="+month+"&member="+a+"&slot=primary";
+ r=await req("/health",{},e);ok("monthly plan migration required",r.status===503);
+ sql.exec(read("migrations/0066_monthly_plan.sql"));
+ r=await req("/health",{},e);ok("monthly plan schema ready",r.status===200&&(await r.json()).monthlyPlanEnabled);
+ const f={action:"save",month,revision:"0",body:"RC4 PLAN PRIVATE <body>",target_days:"12"};
+ ok("monthly plan flag off",(await view(url,memberToken,calendarEnv)).status===403);
+ ok("monthly plan invalid target",(await normal(path,{...f,month:"2027-02",target_days:"29"},memberToken,e)).status===400);
+ ok("monthly plan created",(await normal(path,f,memberToken,e)).status===303);
+ r=await view(url,memberToken,e);ok("monthly plan own content",r.status===200&&(await r.text()).includes("RC4 PLAN PRIVATE &lt;body&gt;"));
+ r=await view(managerUrl,managerToken,e);ok("monthly plan private by default",r.status===200&&!(await r.text()).includes("RC4 PLAN PRIVATE"));
+ ok("monthly plan unrelated manager denied",(await view(managerUrl,outsiderToken,e)).status===404);
+ const ar=sql.prepare("SELECT revision FROM management_active_assignments WHERE member_id=? AND manager_id=? AND slot='primary'").get(a,b).revision;
+ const share={action:"share",month,revision:"1",manager:b,slot:"primary",assignment_revision:String(ar),share_revision:"0",enabled:"1",confirm:"yes"};
+ ok("monthly plan consent required",(await normal(path,{...share,confirm:""},memberToken,e)).status===400);
+ ok("monthly plan explicitly shared",(await normal(path,share,memberToken,e)).status===303);
+ r=await view(managerUrl,managerToken,e);ok("monthly plan visible after consent",r.status===200&&(await r.text()).includes("RC4 PLAN PRIVATE &lt;body&gt;"));
+ ok("monthly plan edited",(await normal(path,{...f,revision:"1",body:"RC4 PLAN REVISED"},memberToken,e)).status===303);
+ r=await view(managerUrl,managerToken,e);ok("monthly plan edit revokes share",r.status===200&&!(await r.text()).includes("RC4 PLAN REVISED"));
+ ok("monthly plan stale consent rejected",(await normal(path,{...share,share_revision:"1"},memberToken,e)).status===409);
+ ok("monthly plan fresh consent",(await normal(path,{...share,revision:"2",share_revision:"1"},memberToken,e)).status===303);
+ ok("monthly plan no publication",head===initialHead);
+}
 unassignDuringRead=true;
 ok("revocation during public fetch removes calendar entries",!(await calendarHtml("manager",managerToken)).includes("JOINT_SHOW"));
 globalThis.fetch=originalFetch;
@@ -298,4 +321,8 @@ console.log("MANAGEMENT AND CALENDAR INTEGRATION PASS "+count);
 const hEnv={...calendarEnv,PORTAL_HANDOVER_ENABLED:"true"},q="?"+new URLSearchParams({member:a,manager:b,slot:"primary"});
 ok("former manager denied handover",(await view("/management/handover"+q,managerToken,hEnv)).status===404);
 r=await view("/management/handover"+q,memberToken,hEnv);ok("member retains own handover history",r.status===200&&(await r.text()).includes("RC4 REVOCATION FIXTURE"));
+}
+
+{
+ const e={...calendarEnv,PORTAL_MONTHLY_PLAN_ENABLED:"true"};ok("monthly plan revoked assignment denied",(await view("/manager/plan?month=2026-12&member="+a+"&slot=primary",managerToken,e)).status===404);
 }
