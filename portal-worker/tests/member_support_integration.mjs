@@ -255,3 +255,26 @@ ok("personal analytics denied to administrator and anonymous",(await view(histor
 r=await view(historical,memberToken,env);ok("flag off retains original overview",r.status===200&&(await r.text()).includes("<h2>月別の活動集計</h2>"));
 r=await view("/",memberToken,analyticsEnv);ok("analytics reachable from member home",(await r.text()).includes('href="/activity/summary">ライバー活動分析'));
 r=await req("/health",{},analyticsEnv);ok("analytics readiness uses existing schema",r.status===200&&(await r.json()).activityAnalyticsEnabled===true);
+
+const deskEnv={...env,PORTAL_SUPPORT_DESK_ENABLED:"true"};
+r=await req("/health",{},deskEnv);ok("desk missing migration",r.status===503);
+sql.exec(read("migrations/0054_support_desk_routes.sql"));
+r=await req("/health",{},deskEnv);ok("desk health",r.status===200&&(await r.json()).supportDeskEnabled);
+const tech={title:"RC3_TECH_TICKET",body:"private technical issue",category:"other",route:"technical"};
+r=await normal(requestBase+"/create",{...tech,route:"invalid"},memberToken,deskEnv);ok("invalid desk route denied",r.status===400);
+r=await normal(requestBase+"/create",tech,memberToken,deskEnv);ok("technical inquiry created",r.status===303);
+const techId=sql.prepare("SELECT id FROM member_support_requests WHERE title=?").get(tech.title).id;
+const deskRoute=()=>sql.prepare("SELECT * FROM support_desk_routes WHERE request_id=?").get(techId);
+ok("technical route persisted",deskRoute().route==="technical");
+r=await view(requestBase+"?id="+techId,memberToken,deskEnv);ok("owner sees full ticket ID",r.status===200&&(await r.text()).includes("POP-TKT-"+techId));
+r=await view(requestBase+"?id="+techId,memberB,deskEnv);ok("other member desk denied",r.status===404);
+r=await view(adminBase+"?route=technical",parent,deskEnv);ok("technical queue filter",r.status===200&&(await r.text()).includes(tech.title));
+r=await view(adminBase+"?route=operations",parent,deskEnv);ok("other queue excludes tech",r.status===200&&!(await r.text()).includes(tech.title));
+const routeForm={id:techId,revision:"1",route_revision:"1",route:"operations"};
+r=await normal(requestBase+"/route",routeForm,memberToken,deskEnv);ok("member cannot reroute",r.status===403);
+r=await normal(adminBase+"/route",routeForm,parent,deskEnv);ok("admin reroutes",r.status===303&&deskRoute().route==="operations");
+r=await normal(adminBase+"/route",{...routeForm,route:"activity"},parent,deskEnv);ok("stale route rejected",r.status===409);
+r=await normal(adminBase+"/route",{...routeForm,route_revision:"2",route:"activity"},parent,env);ok("disabled route rejected",r.status===403);
+ok("route audit retained",sql.prepare("SELECT COUNT(*) AS n FROM audit_log WHERE target_id=? AND action LIKE 'support.route.%'").get(techId).n===2);
+ok("desk no public writes",head===initialHead);
+ok("desk foreign keys",sql.prepare("PRAGMA foreign_key_check").all().length===0);
