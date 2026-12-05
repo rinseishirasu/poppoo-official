@@ -594,3 +594,28 @@ ok("hierarchy no new department permissions",sql.prepare("SELECT COUNT(*) AS n F
 ok("hierarchy detach",(await normal(path,{...fields,parent:"",revision:"1"},parent,hEnv)).status===303);
 ok("hierarchy history",sql.prepare("SELECT COUNT(*) AS n FROM organization_hierarchy_history WHERE department_id=?").get(sales).n===2);
 }
+
+{
+const e={...env,PORTAL_SUPPORT_DESK_ENABLED:"true",PORTAL_SUPPORT_DELEGATION_ENABLED:"true",PORTAL_DELEGATION_EXPIRY_ENABLED:"true"};
+r=await req("/health",{},e);ok("timed delegation schema missing",r.status===503);
+sql.exec(read("migrations/0065_delegation_expiry.sql"));
+r=await req("/health",{},e);ok("timed delegation schema ready",r.status===200&&(await r.json()).delegationExpiryEnabled);
+const ticket=sql.prepare("SELECT id,revision FROM member_support_requests WHERE title='RC3_DELEGATION_FIXTURE'").get(),old=sql.prepare("SELECT revision FROM support_desk_delegations WHERE request_id=?").get(ticket.id);
+const eligible=sql.prepare("SELECT * FROM support_desk_eligible WHERE request_id=? AND account_id=? AND position_id=?").get(ticket.id,b,salesPos);
+const path="/admin/member-support/delegate",target=b+"|"+salesPos+"|"+eligible.appointment_revision+"|"+eligible.route_revision;
+const fields={id:ticket.id,revision:String(old.revision),request_revision:String(ticket.revision),mode:"reply",target,duration:"7"};
+ok("timed delegation invalid duration",(await normal(path,{...fields,duration:"31"},parent,e)).status===400);
+ok("timed delegation grant",(await normal(path,fields,parent,e)).status===303);
+const access="/staff/support-desk?id="+ticket.id;
+ok("timed delegation active",(await view(access,memberB,e)).status===200);
+const grant=sql.prepare("SELECT * FROM support_desk_delegations WHERE request_id=?").get(ticket.id);
+ok("timed delegation expiry recorded",grant.expires_at>Math.floor(Date.now()/1000)+6*86400);
+ok("timed delegation history recorded",sql.prepare("SELECT expires_at FROM support_desk_delegation_history WHERE request_id=? AND revision=?").get(ticket.id,grant.revision).expires_at===grant.expires_at);
+// Evaluate an expired fixture through the same SQL access view; override guard only in isolated fixture.
+sql.exec("DROP TRIGGER support_desk_expiry_update");
+sql.prepare("UPDATE support_desk_delegations SET expires_at=unixepoch()-1,revision=revision+1,actor_id=? WHERE request_id=?").run(admin,ticket.id);
+ok("expired delegation denies read",(await view(access,memberB,e)).status===404);
+ok("expired delegation denies reply",(await normal("/staff/support-desk",{id:ticket.id,revision:String(ticket.revision),grant_revision:String(grant.revision+1),body:"must not send"},memberB,e)).status===403);
+ok("expired delegation remains denied when feature flag off",(await view(access,memberB,{...e,PORTAL_DELEGATION_EXPIRY_ENABLED:"false"})).status===404);
+ok("timed delegation no publication",head===initialHead);
+}

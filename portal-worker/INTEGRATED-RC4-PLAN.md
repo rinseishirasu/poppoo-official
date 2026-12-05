@@ -36,3 +36,6 @@ Recurring templates retain an immutable assignee identifier without a cascading 
 
 ## Phase 2 — organization hierarchy
 Migration 0064 introduces presentation-only parent department metadata and audited revisions. System administrators reauthenticate to edit; cycle prevention at DB level. Staff with current qualification can view nested department names; existing role/permission charts remain separate. No inherited authority. Disabled parents' active children appear at root. Default-off PORTAL_ORGANIZATION_ADVANCE_ENABLED. Time-limited support delegation follows separately.
+
+## Phase 2 — limited support delegation
+Migration 0065 extends existing ticket-level read/reply delegations with 1, 3, 7, 14 or 30-day validity from grant time. Default-off PORTAL_DELEGATION_EXPIRY_ENABLED controls new timed grants; migrated access view always enforces non-null expiry, including if the flag is switched off. Existing grants without expiry remain unchanged. No implicit cross-department permissions, role inheritance or general administrator delegation. New grant/revoke revisions retain metadata-only history; previous grants are not retroactively reconstructed. Expired grants require explicit regrant with the feature enabled; existing authorization and publication guards remain intact.
