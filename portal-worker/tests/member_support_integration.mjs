@@ -332,3 +332,36 @@ ok("voice history retained",sql.prepare("SELECT COUNT(*) AS n FROM member_voice_
 ok("voice no public writes",head===initialHead);
 ok("voice foreign keys",sql.prepare("PRAGMA foreign_key_check").all().length===0);
 }
+
+{
+const badgeEnv={...env,PORTAL_ACHIEVEMENT_BADGES_ENABLED:"true"};
+r=await req("/health",{},badgeEnv);ok("badge missing schema",r.status===503);
+sql.exec(read("migrations/0059_achievement_badges.sql"));
+r=await req("/health",{},badgeEnv);ok("badge schema ready",r.status===200&&(await r.json()).achievementBadgesEnabled);
+const adminPath="/admin/achievements",memberPath="/achievements",master={action:"master-create",title:"RC3_BADGE",criteria:"Activity evidence",kind:"activity"};
+ok("member cannot create master",(await normal(adminPath,master,memberToken,badgeEnv)).status===403);
+ok("master created",(await normal(adminPath,master,parent,badgeEnv)).status===303);
+ok("duplicate master denied",(await normal(adminPath,master,parent,badgeEnv)).status===409);
+const masterId=sql.prepare("SELECT id FROM achievement_badge_master WHERE title=?").get(master.title).id,source=uid(980);
+sql.prepare("INSERT INTO member_activity(id,account_id,kind,event_date,title,description) VALUES(?,?,'activity','2026-01-01','RC3_SHARED_EVIDENCE','RC3_SECRET_DETAIL')").run(source,a);
+const claim={action:"claim",master:masterId,source,confirm:"yes"};
+ok("foreign evidence rejected",(await normal(memberPath,claim,memberB,badgeEnv)).status===409);
+ok("explicit evidence consent required",(await normal(memberPath,{...claim,confirm:""},memberToken,badgeEnv)).status===400);
+ok("member claims",(await normal(memberPath,claim,memberToken,badgeEnv)).status===303);
+ok("duplicate claim rejected",(await normal(memberPath,claim,memberToken,badgeEnv)).status===409);
+const id=sql.prepare("SELECT id FROM achievement_badge_claims WHERE master_id=? AND account_id=?").get(masterId,a).id;
+r=await view(adminPath,parent,badgeEnv);const html=await r.text();ok("admin sees consented title only",r.status===200&&html.includes("RC3_SHARED_EVIDENCE")&&!html.includes("RC3_SECRET_DETAIL"));
+r=await view(memberPath,memberB,badgeEnv);ok("foreign claim hidden",r.status===200&&!(await r.text()).includes("RC3_SHARED_EVIDENCE"));
+const publish={action:"publish",id,revision:"2",confirm:"yes"};
+ok("pending award cannot publish",(await normal(memberPath,{...publish,revision:"1"},memberToken,badgeEnv)).status===409);
+ok("admin awards",(await normal(adminPath,{action:"decide",id,revision:"1",state:"awarded",decision:"Confirmed fixture"},parent,badgeEnv)).status===303);
+ok("foreign award cannot publish",(await normal(memberPath,publish,memberB,badgeEnv)).status===409);
+ok("no automatic profile request",!sql.prepare("SELECT 1 FROM profile_requests WHERE account_id=?").get(a));
+ok("member explicit publication consent",(await normal(memberPath,{...publish,confirm:""},memberToken,badgeEnv)).status===400);
+ok("member submits badge publication",(await normal(memberPath,publish,memberToken,badgeEnv)).status===303);
+const patch=JSON.parse(sql.prepare("SELECT patch_json FROM profile_requests WHERE account_id=? AND status='pending'").get(a).patch_json);
+ok("public payload contains only badge name and date",patch.recordPublication.title==="【記念バッジ】RC3_BADGE"&&patch.recordPublication.description===""&&!JSON.stringify(patch).includes("RC3_SHARED_EVIDENCE"));
+ok("duplicate pending publication denied",(await normal(memberPath,publish,memberToken,badgeEnv)).status===409);
+ok("badge no public writes",head===initialHead);
+ok("badge foreign keys",sql.prepare("PRAGMA foreign_key_check").all().length===0);
+}
