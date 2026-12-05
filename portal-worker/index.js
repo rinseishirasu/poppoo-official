@@ -2133,7 +2133,7 @@ function surveySummary(s,answers){
  return '<p>回答数：'+answers.length+'件</p>'+counts.map(x=>'<p>'+esc(x.label)+'：'+x.count+'件</p>').join("");
 }
 function surveyCsvCell(value){
- const raw=String(value??""),safe=/^[\s]*[=+\-@\t\r\n]/.test(raw)?"'"+raw:raw;
+ const raw=String(value??""),probe=raw.normalize("NFKC").replace(/^[\s\p{Cc}\p{Cf}]+/u,""),safe=/^[=+\-@]/.test(probe)||/^[\s\p{Cf}]*[\t\r\n]/u.test(raw)?"'"+raw:raw;
  return '"'+safe.replace(/"/g,'""')+'"';
 }
 async function surveyCsv(db,id){
@@ -2715,7 +2715,7 @@ async function portalHealth(env){
  const achievementBadgeSchemaReady=["achievement_badge_master","achievement_badge_claims"].every(n=>found.some(x=>x.name===n&&x.type==="table"))&&found.some(x=>x.name==="achievement_badge_evidence"&&x.type==="view")&&["achievement_master_insert","achievement_master_update","achievement_claim_insert","achievement_claim_update","achievement_master_added","achievement_master_changed","achievement_claim_added","achievement_claim_changed"].every(n=>found.some(x=>x.name===n&&x.type==="trigger"));
  const incidentSchemaReady=["system_incidents","system_incident_history"].every(n=>found.some(x=>x.name===n&&x.type==="table"))&&["system_incident_insert","system_incident_update","system_incident_added","system_incident_changed","system_incident_no_delete","system_incident_history_no_update","system_incident_history_no_delete"].every(n=>found.some(x=>x.name===n&&x.type==="trigger"));
  const schemaReady=(!incidentCenterEnabled(env)||incidentSchemaReady)&&(!achievementBadgesEnabled(env)||achievementBadgeSchemaReady)&&(!memberVoiceEnabled(env)||memberVoiceSchemaReady)&&(!creativeAssetsEnabled(env)||creativeAssetsSchemaReady)&&(!partnershipCenterEnabled(env)||partnershipSchemaReady)&&(!supportDelegationEnabled(env)||supportDelegationSchemaReady)&&(!supportDeskEnabled(env)||supportDeskSchemaReady)&&(!projectOperationsEnabled(env)||projectOperationsSchemaReady)&&(!lifecycleEnabled(env)||lifecycleSchemaReady)&&(!extendedRemindersEnabled(env)||extendedReminderSchemaReady)&&(!staffNoticesEnabled(env)||staffNoticeSchemaReady)&&(!reflectionsEnabled(env)||reflectionSchemaReady)&&(!officialProjectsEnabled(env)||officialProjectSchemaReady)&&(!followupsEnabled(env)||followupSchemaReady)&&(!meetingOutcomesEnabled(env)||meetingOutcomeSchemaReady)&&(!resourcesEnabled(env)||staffResourceSchemaReady)&&(!requestsEnabled(env)||requestSchemaReady)&&(!meetingsEnabled(env)||meetingSchemaReady)&&(!workEnabled(env)||workSchemaReady)&&(!accountRecoveryEnabled(env)||recoverySchemaReady)&&(!accountLinkAuthEnabled(env)||accountLinkAuthSchemaReady)&&(!accountLinkEnabled(env)||accountLinkSchemaReady)&&(!organizationEnabled(env)||organizationSchemaReady)&&(!managementEnabled(env)||managementSchemaReady)&&(!memberSupportEnabled(env)||(["member_support_goals","member_support_event_links","member_support_requests","member_support_request_messages","member_support_resources","member_support_assignments"].every(t=>found.some(x=>x.name===t&&x.type==="table"))&&["member_support_goal_insert_guard","member_support_goal_update_guard","member_support_event_link_insert_guard","member_support_event_link_update_guard","member_support_event_link_category_guard","member_support_request_insert_guard","member_support_request_update_guard","member_support_message_insert_guard","member_support_message_no_update","member_support_resource_insert_guard","member_support_resource_update_guard","member_support_resource_audit_insert","member_support_resource_audit_update","member_support_assignment_insert_guard","member_support_assignment_update_guard","member_support_assignment_audit_insert","member_support_assignment_audit_update"].every(t=>found.some(x=>x.name===t&&x.type==="trigger"))))&&(!(communicationEnabled(env)&&env.PORTAL_COMMUNICATION_SHARED_DISCORD_ENABLED==="true")||found.some(x=>x.name==="communication_shared_deliveries"&&x.type==="table"))&&(!communicationCenterEnabled(env)||(["member_communication_deliveries","member_communication_seen"].every(t=>found.some(x=>x.name===t&&x.type==="table"))&&found.some(x=>x.name==="collab_entry_notification_version"&&x.type==="trigger")))&&(!personalDiscordConfigured(env)||(found.some(x=>x.name==="member_discord_preferences"&&x.type==="table")&&["communication_disable_discord_on_inactive","communication_erase_discord_on_delete"].every(t=>found.some(x=>x.name===t&&x.type==="trigger"))))&&(!collabBoardEnabled(env)||(["communication_collab_posts","communication_collab_entries"].every(t=>found.some(x=>x.name===t&&x.type==="table"))&&["collab_board_entry_guard","collab_board_capacity_guard","collab_board_edit_guard"].every(t=>found.some(x=>x.name===t&&x.type==="trigger"))))&&(!surveyEnabled(env)||(["communication_surveys","communication_survey_answers"].every(t=>found.some(x=>x.name===t&&x.type==="table"))&&["survey_answer_insert_guard","survey_answer_update_guard","survey_create_audit"].every(t=>found.some(x=>x.name===t&&x.type==="trigger"))))&&(!communicationEnabled(env)||(["notice_metadata","targeted_notices","targeted_notice_reads","notice_deletion_requests"].every(t=>found.some(x=>x.name===t&&x.type==="table"))&&["audit_notice_metadata_insert","audit_notice_metadata_update","audit_targeted_notice_update","guard_scheduled_notice_legacy_publish","guard_notice_deletion","execute_notice_deletion","reset_global_notice_reads","reset_targeted_notice_reads"].every(t=>found.some(x=>x.name===t&&x.type==="trigger"))))&&found.some(x=>x.name==="account_deletion_candidates"&&x.type==="view")&&tables.every(t=>found.some(x=>x.name===t&&x.type==="table"))&&triggers.every(t=>found.some(x=>x.name===t&&x.type==="trigger"));
- return {ok:schemaReady,stage:productionReady(env)?"production":"release-validation",authenticationEnabled:true,revision:PORTAL_REVISION,schemaReady,passwordPepperConfigured:pepperReady(env),passwordKdfIterations:configuredIterations(env),passwordKdfConfigValid:kdfConfigValid(env),passwordKdfProductionReady:false,csrfPolicy:"stable-browser-token-v1",adminSessionMaxSeconds:ADMIN_SESSION_SECONDS,memberSessionMaxSeconds:MEMBER_SESSION_SECONDS,authIpLimitPer15Minutes:AUTH_IP_LIMIT,authEmailLimitPer15Minutes:AUTH_EMAIL_LIMIT,productionEnabled:schemaReady&&productionReady(env),memberModeEnabled:schemaReady&&memberModeEnabled(env),testModeEnabled:env.PORTAL_TEST_MODE==="true",maintenanceEnabled:env.PORTAL_MAINTENANCE==="true",reconciliationEnabled:reconciliationReady(env),publicationEnabled:publicationReady(env),discordEnabled:notificationEnabled(env),discordWebhookConfigured:discordWebhookValid(env.DISCORD_WEBHOOK_URL),directMessagesEnabled:schemaReady&&memberModeEnabled(env),activityReportEnabled:schemaReady,messageDiscordEnabled:schemaReady&&notificationEnabled(env),operationsTasksEnabled:schemaReady,memberDossierEnabled:schemaReady,adminDashboardEnabled:schemaReady,administratorManagementEnabled:schemaReady,memberEmailChangeEnabled:schemaReady&&productionReady(env),accountDeletionEnabled:schemaReady&&productionReady(env),communicationEnabled:schemaReady&&communicationEnabled(env),surveyEnabled:schemaReady&&surveyEnabled(env),collabBoardEnabled:schemaReady&&collabBoardEnabled(env),memberSupportEnabled:schemaReady&&memberSupportEnabled(env),communicationSharedDiscordEnabled:schemaReady&&sharedCommunicationEnabled(env),communicationCenterEnabled:schemaReady&&communicationCenterEnabled(env),memberDiscordConfigured:personalDiscordConfigured(env),memberDiscordKeyReady:personalDiscordKeyReady(env),memberDiscordSettingsEnabled:schemaReady&&personalDiscordReady(env),cmsEventsEnabled:schemaReady&&cmsEventsEnabled(env),managementSchemaReady,managementEnabled:schemaReady&&managementEnabled(env),extendedReminderSchemaReady,extendedRemindersEnabled:schemaReady&&extendedRemindersEnabled(env),staffNoticeSchemaReady,staffNoticesEnabled:schemaReady&&staffNoticesEnabled(env),reflectionSchemaReady,memberReflectionsEnabled:schemaReady&&reflectionsEnabled(env),activityAnalyticsEnabled:schemaReady&&activityAnalyticsEnabled(env),knowledgeCenterEnabled:schemaReady&&knowledgeCenterEnabled(env),supportDeskSchemaReady,supportDeskEnabled:schemaReady&&supportDeskEnabled(env),supportDelegationSchemaReady,supportDelegationEnabled:schemaReady&&supportDelegationEnabled(env),partnershipSchemaReady,partnershipCenterEnabled:schemaReady&&partnershipCenterEnabled(env),creativeAssetsSchemaReady,creativeAssetsEnabled:schemaReady&&creativeAssetsEnabled(env),memberVoiceSchemaReady,memberVoiceEnabled:schemaReady&&memberVoiceEnabled(env),achievementBadgeSchemaReady,achievementBadgesEnabled:schemaReady&&achievementBadgesEnabled(env),incidentSchemaReady,incidentCenterEnabled:schemaReady&&incidentCenterEnabled(env),memberCardsEnabled:schemaReady&&memberCardsEnabled(env),lifecycleSchemaReady,lifecycleEnabled:schemaReady&&lifecycleEnabled(env),projectOperationsSchemaReady,projectOperationsEnabled:schemaReady&&projectOperationsEnabled(env),officialProjectSchemaReady,officialProjectsEnabled:schemaReady&&officialProjectsEnabled(env),followupSchemaReady,managementFollowupsEnabled:schemaReady&&followupsEnabled(env),meetingOutcomeSchemaReady,managementMeetingOutcomesEnabled:schemaReady&&meetingOutcomesEnabled(env),staffResourceSchemaReady,staffResourcesEnabled:schemaReady&&resourcesEnabled(env),requestSchemaReady,staffRequestsEnabled:schemaReady&&requestsEnabled(env),meetingSchemaReady,staffMeetingsEnabled:schemaReady&&meetingsEnabled(env),workSchemaReady,departmentWorkEnabled:schemaReady&&workEnabled(env),calendarEnabled:schemaReady&&calendarEnabled(env),recoverySchemaReady,accountRecoveryEnabled:schemaReady&&accountRecoveryEnabled(env),accountLinkAuthSchemaReady,accountLinkAuthEnabled:schemaReady&&accountLinkAuthEnabled(env),accountLinkSchemaReady,accountLinkEnabled:schemaReady&&accountLinkEnabled(env),organizationSchemaReady,organizationEnabled:schemaReady&&organizationEnabled(env),staffPortalEnabled:schemaReady&&staffPortalEnabled(env)};
+ return {ok:schemaReady,stage:productionReady(env)?"production":"release-validation",authenticationEnabled:true,revision:PORTAL_REVISION,schemaReady,passwordPepperConfigured:pepperReady(env),passwordKdfIterations:configuredIterations(env),passwordKdfConfigValid:kdfConfigValid(env),passwordKdfProductionReady:false,csrfPolicy:"stable-browser-token-v1",adminSessionMaxSeconds:ADMIN_SESSION_SECONDS,memberSessionMaxSeconds:MEMBER_SESSION_SECONDS,authIpLimitPer15Minutes:AUTH_IP_LIMIT,authEmailLimitPer15Minutes:AUTH_EMAIL_LIMIT,productionEnabled:schemaReady&&productionReady(env),memberModeEnabled:schemaReady&&memberModeEnabled(env),testModeEnabled:env.PORTAL_TEST_MODE==="true",maintenanceEnabled:env.PORTAL_MAINTENANCE==="true",reconciliationEnabled:reconciliationReady(env),publicationEnabled:publicationReady(env),discordEnabled:notificationEnabled(env),discordWebhookConfigured:discordWebhookValid(env.DISCORD_WEBHOOK_URL),directMessagesEnabled:schemaReady&&memberModeEnabled(env),activityReportEnabled:schemaReady,messageDiscordEnabled:schemaReady&&notificationEnabled(env),operationsTasksEnabled:schemaReady,memberDossierEnabled:schemaReady,adminDashboardEnabled:schemaReady,administratorManagementEnabled:schemaReady,memberEmailChangeEnabled:schemaReady&&productionReady(env),accountDeletionEnabled:schemaReady&&productionReady(env),communicationEnabled:schemaReady&&communicationEnabled(env),surveyEnabled:schemaReady&&surveyEnabled(env),collabBoardEnabled:schemaReady&&collabBoardEnabled(env),memberSupportEnabled:schemaReady&&memberSupportEnabled(env),communicationSharedDiscordEnabled:schemaReady&&sharedCommunicationEnabled(env),communicationCenterEnabled:schemaReady&&communicationCenterEnabled(env),memberDiscordConfigured:personalDiscordConfigured(env),memberDiscordKeyReady:personalDiscordKeyReady(env),memberDiscordSettingsEnabled:schemaReady&&personalDiscordReady(env),cmsEventsEnabled:schemaReady&&cmsEventsEnabled(env),managementSchemaReady,managementEnabled:schemaReady&&managementEnabled(env),extendedReminderSchemaReady,extendedRemindersEnabled:schemaReady&&extendedRemindersEnabled(env),staffNoticeSchemaReady,staffNoticesEnabled:schemaReady&&staffNoticesEnabled(env),reflectionSchemaReady,memberReflectionsEnabled:schemaReady&&reflectionsEnabled(env),activityAnalyticsEnabled:schemaReady&&activityAnalyticsEnabled(env),knowledgeCenterEnabled:schemaReady&&knowledgeCenterEnabled(env),supportDeskSchemaReady,supportDeskEnabled:schemaReady&&supportDeskEnabled(env),supportDelegationSchemaReady,supportDelegationEnabled:schemaReady&&supportDelegationEnabled(env),partnershipSchemaReady,partnershipCenterEnabled:schemaReady&&partnershipCenterEnabled(env),creativeAssetsSchemaReady,creativeAssetsEnabled:schemaReady&&creativeAssetsEnabled(env),memberVoiceSchemaReady,memberVoiceEnabled:schemaReady&&memberVoiceEnabled(env),achievementBadgeSchemaReady,achievementBadgesEnabled:schemaReady&&achievementBadgesEnabled(env),incidentSchemaReady,incidentCenterEnabled:schemaReady&&incidentCenterEnabled(env),memberCardsEnabled:schemaReady&&memberCardsEnabled(env),lifecycleSchemaReady,lifecycleEnabled:schemaReady&&lifecycleEnabled(env),projectOperationsSchemaReady,projectOperationsEnabled:schemaReady&&projectOperationsEnabled(env),officialProjectSchemaReady,officialProjectsEnabled:schemaReady&&officialProjectsEnabled(env),followupSchemaReady,managementFollowupsEnabled:schemaReady&&followupsEnabled(env),meetingOutcomeSchemaReady,managementMeetingOutcomesEnabled:schemaReady&&meetingOutcomesEnabled(env),staffResourceSchemaReady,staffResourcesEnabled:schemaReady&&resourcesEnabled(env),requestSchemaReady,staffRequestsEnabled:schemaReady&&requestsEnabled(env),meetingSchemaReady,staffMeetingsEnabled:schemaReady&&meetingsEnabled(env),workSchemaReady,departmentWorkEnabled:schemaReady&&workEnabled(env),calendarEnabled:schemaReady&&calendarEnabled(env),calendarIcsEnabled:schemaReady&&calendarIcsEnabled(env),recoverySchemaReady,accountRecoveryEnabled:schemaReady&&accountRecoveryEnabled(env),accountLinkAuthSchemaReady,accountLinkAuthEnabled:schemaReady&&accountLinkAuthEnabled(env),accountLinkSchemaReady,accountLinkEnabled:schemaReady&&accountLinkEnabled(env),organizationSchemaReady,organizationEnabled:schemaReady&&organizationEnabled(env),staffPortalEnabled:schemaReady&&staffPortalEnabled(env)};
 }
 // Incident tracking is available during maintenance, but never invokes recovery or deployment.
 const incidentCenterEnabled=env=>env.PORTAL_INCIDENT_CENTER_ENABLED==="true"&&env.PORTAL_PRODUCTION_ENABLED==="true"&&env.PORTAL_TEST_MODE!=="true"&&pepperReady(env)&&kdfConfigValid(env);
@@ -2802,6 +2802,7 @@ async function adminSystemMonitor(env,session){
  ["統合ログイン","PORTAL_ACCOUNT_LINK_AUTH_ENABLED","accountLinkAuthEnabled"],
  ["統合アカウント復旧","PORTAL_ACCOUNT_LINK_RECOVERY_ENABLED","accountRecoveryEnabled"],
  ["カレンダー","PORTAL_CALENDAR_ENABLED","calendarEnabled"],
+ ["カレンダーICS出力","PORTAL_CALENDAR_ICS_ENABLED","calendarIcsEnabled"],
  ["活動支援","PORTAL_MEMBER_SUPPORT_ENABLED","memberSupportEnabled"],
  ["コミュニケーション","PORTAL_COMMUNICATION_ENABLED","communicationEnabled"],
  ["コラボ募集","PORTAL_COLLAB_BOARD_ENABLED","collabBoardEnabled"],
@@ -3600,6 +3601,37 @@ async function mutateManagementGoals(env,session,form){
  return redirect(managementGoalsUrl(scope.manager_id,scope.slot));
 }
 const calendarEnabled=env=>productionReady(env)&&env.PORTAL_CALENDAR_ENABLED==="true";
+const calendarIcsEnabled=env=>calendarEnabled(env)&&env.PORTAL_CALENDAR_ICS_ENABLED==="true";
+function icsText(value){return String(value??"").replace(/\u0000|[\u0001-\u0008\u000b\u000c\u000e-\u001f\u007f]/g,"").replace(/\\/g,"\\\\").replace(/\r\n|\r|\n/g,"\\n").replace(/;/g,"\\;").replace(/,/g,"\\,");}
+function icsFold(line){
+ const parts=[];let part="",bytes=0;
+ for(const ch of line){const n=encoder.encode(ch).length;if(bytes+n>75){parts.push(part);part=" ";bytes=1;}part+=ch;bytes+=n;}
+ parts.push(part);return parts.join("\r\n");
+}
+function icsDate(day){return day.replaceAll("-","");}
+function icsNextDay(day){const d=new Date(day+"T00:00:00Z");d.setUTCDate(d.getUTCDate()+1);return d.getUTCFullYear()<=9999?icsDate(d.toISOString().slice(0,10)):"";}
+async function calendarIcs(rows,month){
+ if(rows.length>1000)return json({error:"Calendar export exceeds 1000 events"},409);
+ const stamp=new Date().toISOString().replace(/[-:]/g,"").replace(/\.\d{3}Z$/,"Z");
+ const lines=["BEGIN:VCALENDAR","VERSION:2.0","PRODID:-//POPPOO//Portal Calendar//JA","CALSCALE:GREGORIAN","METHOD:PUBLISH","X-WR-CALNAME:POPPOO "+month];
+ const seen=new Set();
+ for(const row of rows){
+  const uid=await digest(JSON.stringify([row.kind,row.key,row.startDay,row.endDay,row.title,row.when&&row.kind==="配信"?row.when:""]));
+  if(seen.has(uid))continue;seen.add(uid);
+  lines.push("BEGIN:VEVENT","UID:"+uid+"@poppoo-calendar","DTSTAMP:"+stamp,"SUMMARY:"+icsText(row.title),"DESCRIPTION:"+icsText(row.kind+" / "+row.people.join("、")));
+  if(row.kind==="配信"&&/^([01]\d|2[0-3]):[0-5]\d$/.test(row.when)){
+   const instant=new Date(row.startDay+"T"+row.when+":00+09:00").toISOString().replace(/[-:]/g,"").replace(/\.\d{3}Z$/,"Z");
+   lines.push("DTSTART:"+instant);
+  }else{
+   const end=icsNextDay(row.endDay);
+   lines.push("DTSTART;VALUE=DATE:"+icsDate(row.startDay));
+   if(end)lines.push("DTEND;VALUE=DATE:"+end);
+  }
+  lines.push("END:VEVENT");
+ }
+ lines.push("END:VCALENDAR");
+ return new Response(lines.map(icsFold).join("\r\n")+"\r\n",{headers:{"Content-Type":"text/calendar; charset=utf-8","Content-Disposition":'attachment; filename="poppoo-'+month+'.ics"',"Cache-Control":"no-store","X-Content-Type-Options":"nosniff","X-Robots-Tag":"noindex, nofollow"}});
+}
 const calendarHomes={admin:"/admin",staff:"/staff",manager:"/manager",member:"/"};
 function calendarLink(env,mode){
  return calendarEnabled(env)?'<p><a href="/'+mode+'/calendar">配信・参加イベントカレンダー</a></p>':"";
@@ -3635,7 +3667,7 @@ function calendarRows(talents,plans,events,scope,month,allowLegacy){
   const ids=scheduleParticipantIds(plan);
   if(!Array.isArray(plan.memberIds)&&!plan.memberId&&legacyNames.get(plan.talent))ids.push(legacyNames.get(plan.talent));
   const participants=ids.filter(id=>names.has(id));
-  if(participants.length)rows.push({day:plan.date,when:plan.time||"時刻未定",title:plan.title,kind:"配信",people:participants.map(id=>names.get(id))});
+  if(participants.length)rows.push({day:plan.date,startDay:plan.date,endDay:plan.date,key:plan.id||JSON.stringify(ids.slice().sort()),when:typeof plan.time==="string"&&plan.time?plan.time:"時刻未定",title:plan.title,kind:"配信",people:participants.map(id=>names.get(id))});
  }
  const grouped=new Map();
  for(const event of events){
@@ -3643,7 +3675,7 @@ function calendarRows(talents,plans,events,scope,month,allowLegacy){
   const start=calendarEventDate(event.start),end=calendarEventDate(event.end);
   if(!start||!end||start>end||end.slice(0,7)<month||start.slice(0,7)>month)continue;
   const key=JSON.stringify([event.masterId||event.id||event.memberId,start,end,event.title]);
-  if(!grouped.has(key))grouped.set(key,{day:start.slice(0,7)<month?month+"-01":start,when:start===end?start:start+" ～ "+end,title:event.title,kind:"参加イベント",ids:new Set()});
+  if(!grouped.has(key))grouped.set(key,{day:start.slice(0,7)<month?month+"-01":start,startDay:start,endDay:end,key,when:start===end?start:start+" ～ "+end,title:event.title,kind:"参加イベント",ids:new Set()});
   grouped.get(key).ids.add(event.memberId);
  }
  for(const e of grouped.values())rows.push({...e,people:Array.from(e.ids,id=>names.get(id))});
@@ -3661,8 +3693,9 @@ async function portalCalendar(env,request,url,mode){
  };
  const session=await readSession(db,token);
  if(!await allowed(session))return json({error:"Forbidden"},403);
- const month=url.searchParams.get("month")??jstDate().slice(0,7);
- if(!/^(19|[2-9]\d)\d{2}-(0[1-9]|1[0-2])$/.test(month))return json({error:"Invalid month"},400);
+ const month=url.searchParams.get("month")??jstDate().slice(0,7),format=url.searchParams.get("format")??"html";
+ if(!/^(19|[2-9]\d)\d{2}-(0[1-9]|1[0-2])$/.test(month)||!["html","ics"].includes(format)||url.searchParams.getAll("month").length>1||url.searchParams.getAll("format").length>1)return json({error:"Invalid calendar filter"},400);
+ if(format==="ics"&&!calendarIcsEnabled(env))return json({error:"Forbidden"},403);
  const move=offset=>{const d=new Date(month+"-01T00:00:00Z");d.setUTCMonth(d.getUTCMonth()+offset);return d.getUTCFullYear()>=1900&&d.getUTCFullYear()<=9999?d.toISOString().slice(0,7):"";};
  const monthLink=(m,label)=>m?'<a href="?month='+m+'">'+label+'</a>':"";
  const nav='<p><a href="'+calendarHomes[mode]+'">ポータルへ戻る</a></p><nav aria-label="表示月">'+monthLink(move(-1),"前月")+'　'+monthLink(jstDate().slice(0,7),"今月")+'　'+monthLink(move(1),"翌月")+'</nav>';
@@ -3678,13 +3711,14 @@ async function portalCalendar(env,request,url,mode){
   scope=new Set(assignments.results.map(row=>row.member_id));
  }
  const rows=calendarRows(...datasets,scope,month,mode!=="manager");
+ if(format==="ics")return await calendarIcs(rows,month);
  let previous="",list="";
  for(const row of rows){
   if(row.day!==previous){list+='<h3>'+esc(row.day)+'</h3>';previous=row.day;}
   list+='<article><small>'+row.kind+'　'+esc(row.when)+'</small><h4>'+esc(row.title)+'</h4><p>'+row.people.map(esc).join("、")+'</p></article>';
  }
  const label=mode==="manager"?"担当メンバー":mode==="member"?"自分":"全メンバー";
- return page("portalCalendar","",200,nav+'<h2>'+month.replace("-","年")+"月"+'</h2><p>'+label+'の公開予定（日本時間）</p>'+(list||"<p>今月の公開予定はありません。</p>"),live.role);
+ return page("portalCalendar","",200,nav+'<h2>'+month.replace("-","年")+"月"+'</h2><p>'+label+'の公開予定（日本時間）</p>'+(calendarIcsEnabled(env)?'<p><a href="?month='+month+'&amp;format=ics">この月のICSをダウンロード</a>（公開予定のみ。自動同期ではありません。時刻未定・参加イベントは終日扱い）</p>':"")+(list||"<p>今月の公開予定はありません。</p>"),live.role);
 }
 
 async function managementDetailPage(env,session,url){

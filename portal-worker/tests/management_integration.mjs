@@ -246,6 +246,23 @@ ok("manager mode requires appointment",(await calendar("manager",outsiderToken))
 ok("admin calendar denies member mode",(await calendar("admin",memberToken)).status===403);
 ok("calendar rejects invalid month",(await calendar("member",memberToken,"2027-13")).status===400);
 ok("calendar off by default",(await calendar("member",memberToken,"2027-01",env)).status===403);
+{
+const icsEnv={...calendarEnv,PORTAL_CALENDAR_ICS_ENABLED:"true"};
+const exportMonth=(mode,token,e=icsEnv)=>view("/"+mode+"/calendar?month=2027-01&format=ics",token,e);
+plans.push({memberId:"member-a",published:true,date:"2027-01-08",time:"08:00",title:"ICS_ESCAPE,;\\\nBEGIN:VEVENT\n"+("日本語".repeat(35))});
+let result=await exportMonth("member",memberToken);const body=await result.text();
+ok("ICS download headers",result.status===200&&result.headers.get("Content-Type").startsWith("text/calendar")&&result.headers.get("Cache-Control")==="no-store");
+ok("ICS scope",body.includes("JOINT_SHOW")&&!body.includes("C_ONLY")&&!body.includes("DRAFT_SHOW")&&!body.includes("HIDDEN_EVENT"));
+ok("ICS JST conversion",body.includes("DTSTART:20270107T090000Z"));
+ok("ICS multi-day dates",body.includes("DTSTART;VALUE=DATE:20261231")&&body.includes("DTEND;VALUE=DATE:20270102"));
+ok("ICS line escape and fold",body.includes("ICS_ESCAPE\\,\\;")&&body.split("\r\nBEGIN:VEVENT\r\n").length===5&&body.split("\r\n").every(line=>Buffer.byteLength(line)<=75));
+ok("ICS disabled",(await exportMonth("member",memberToken,calendarEnv)).status===403);
+ok("ICS unauthorized",(await exportMonth("admin",memberToken)).status===403);
+result=await exportMonth("manager",managerToken);const managerIcs=await result.text();
+ok("ICS manager scope",result.status===200&&managerIcs.includes("JOINT_SHOW")&&!managerIcs.includes("C_ONLY")&&!managerIcs.includes("LEGACY_SHOW"));
+ok("ICS duplicate format rejected",(await view("/member/calendar?format=ics&format=html",memberToken,icsEnv)).status===400);
+plans.pop();
+}
 sourceDown=true;
 ok("unavailable source distinct from empty schedule",(await calendar("member",memberToken)).status===503);
 sourceDown=false;
