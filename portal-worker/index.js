@@ -1313,7 +1313,7 @@ async function saveRetentionPolicy(env,session,request,form){
  const q=Number(revision)===0?db.prepare("INSERT INTO data_retention_policies(category,policy,review_days,reason,actor_id) SELECT ?,?,?,?,? WHERE "+guard+" ON CONFLICT(category) DO NOTHING RETURNING 1 AS affected").bind(category,policy,n,reason,session.id,...auth):db.prepare("UPDATE data_retention_policies SET policy=?,review_days=?,reason=?,actor_id=?,revision=revision+1,updated_at=CURRENT_TIMESTAMP WHERE category=? AND revision=? AND "+guard+" RETURNING 1 AS affected").bind(policy,n,reason,session.id,category,Number(revision),...auth);
  return oneAffected(await q.all())?redirect("/admin/retention"):json({error:"Retention policy changed"},409);
 }
-async function accountDeletionImpact(db,id){
+async function accountDeletionImpact(db,id,raw=false){
  // Fixed allowlist only; absent optional modules are explicitly identified.
  const specs=[
  ["認証","セッション","sessions","account_id"],["認証","招待コード","activation_tokens","account_id"],
@@ -1325,9 +1325,16 @@ async function accountDeletionImpact(db,id){
  const present=specs.filter(x=>available.has(x[2]));
  const results=present.length?await db.batch(present.map(x=>db.prepare("SELECT COUNT(*) AS n FROM "+x[2]+" WHERE "+x[3]+"=?").bind(id))):[];
  const counts=new Map(present.map((x,i)=>[x[1],results[i]?.results?.[0]?.n??null]));
+ if(raw)return specs.map(([group,label,table,column])=>[table,column,counts.get(label)??null]);
  return '<section><h3>削除前の関連データ確認</h3><p>主要な関連データの現在件数です。全参照・削除予定件数を網羅するものではありません。削除方式は既存のDB判定に従います。</p>'+specs.map(([group,label])=>'<p>'+esc(group)+' / '+esc(label)+'：'+(counts.get(label)==null?"未確認・未導入":esc(counts.get(label))+"件")+'</p>').join("")+'<p>公式HP・Git履歴・外部サービスの情報はこの処理では削除しません。保存期間に基づく自動削除は行いません。</p></section>';
 }
-async function accountDeletePage(env,session,id){
+const deletionConfirmEnabled=env=>deletionImpactEnabled(env)&&env.PORTAL_DELETION_CONFIRM_ENABLED==="true";
+async function deletionProof(request,session,a,expiry,counts){
+ const key=await crypto.subtle.importKey("raw",encoder.encode(cookie(request)),{name:"HMAC",hash:"SHA-256"},false,["sign"]);
+ const value=JSON.stringify(["account-delete-v1",session.id,a.id,a.email,a.role,a.mode,expiry,counts]);
+ return Array.from(new Uint8Array(await crypto.subtle.sign("HMAC",key,encoder.encode(value))),b=>b.toString(16).padStart(2,"0")).join("");
+}
+async function accountDeletePage(env,session,id,request){
  const db=env.DB;
  if(!productionReady(env)||!await systemAdmin(db,session))return json({error:"Forbidden"},403);
  if(!safeId(id)||id===session.id)return json({error:"Invalid account"},400);
@@ -1335,14 +1342,28 @@ async function accountDeletePage(env,session,id){
  if(!a)return page("accountDelete","利用停止済みで削除可能なアカウントが見つかりません。",409,adminBack,"admin");
  const mode=a.mode==="purge"?"完全削除（関連履歴なし）":"履歴保持削除（ログイン情報のみ削除）";
  const back=a.role==="admin"?"/admin/administrators":"/admin/accounts";
- let impact="";if(deletionImpactEnabled(env)){try{impact=await accountDeletionImpact(db,id);}catch{return page("accountDelete","関連データを確認できません。削除操作を中断しました。",503,adminBack,"admin");}if(!await systemAdmin(db,session))return json({error:"Forbidden"},403);}
- return page("accountDelete","",200,'<p><a href="'+back+'">一覧へ戻る</a></p><article><h2>アカウント削除の確認</h2><p>対象：'+esc(a.email)+' / '+esc(a.role==="admin"?"管理者":a.member_id)+'</p><p>処理方式：'+esc(mode)+'</p><p>削除後は元に戻せません。メールアドレスは再利用できます。公式HPは変更しません。履歴保持削除の場合、メンバーIDは履歴との紐づけのため保持され、同一IDの再発行はできません。</p>'+impact+'<form method="post" action="/admin/account-delete">'+hInput("id",a.id)+hInput("expected_email",a.email)+hInput("expected_role",a.role)+hInput("expected_mode",a.mode)+'<label>現在の自分のパスワード<input name="current" type="password" autocomplete="current-password" maxlength="1024" required></label><label><input type="checkbox" name="confirm" value="yes" required>対象・削除方式を確認し、削除に同意します</label><button>アカウントを削除する</button></form></article>',"admin");
+ let impact="",proof="";if(deletionImpactEnabled(env)){try{impact=await accountDeletionImpact(db,id);}catch{return page("accountDelete","関連データを確認できません。削除操作を中断しました。",503,adminBack,"admin");}if(!await systemAdmin(db,session))return json({error:"Forbidden"},403);}
+ if(deletionConfirmEnabled(env)){
+ const expiry=Math.floor(Date.now()/1000)+300;
+ const counts=await accountDeletionImpact(db,id,true);
+ const token=await deletionProof(request,session,a,expiry,counts);
+ proof=hInput("impact_expiry",expiry)+hInput("impact_proof",token)+'<p>確認情報の有効期限は5分間です。関連件数が変化した場合は再確認してください。</p><label>削除対象のメールアドレスを入力<input name="impact_email" type="email" required maxlength="254" autocomplete="off"></label>';
+ }
+ return page("accountDelete","",200,'<p><a href="'+back+'">一覧へ戻る</a></p><article><h2>アカウント削除の確認</h2><p>対象：'+esc(a.email)+' / '+esc(a.role==="admin"?"管理者":a.member_id)+'</p><p>処理方式：'+esc(mode)+'</p><p>削除後は元に戻せません。メールアドレスは再利用できます。公式HPは変更しません。履歴保持削除の場合、メンバーIDは履歴との紐づけのため保持され、同一IDの再発行はできません。</p>'+impact+'<form method="post" action="/admin/account-delete">'+hInput("id",a.id)+hInput("expected_email",a.email)+hInput("expected_role",a.role)+hInput("expected_mode",a.mode)+proof+'<label>現在の自分のパスワード<input name="current" type="password" autocomplete="current-password" maxlength="1024" required></label><label><input type="checkbox" name="confirm" value="yes" required>対象・削除方式を確認し、削除に同意します</label><button>アカウントを削除する</button></form></article>',"admin");
 }
-async function deleteStoppedAccount(env,session,form){
+async function deleteStoppedAccount(env,session,form,request){
  const db=env.DB;
  if(!productionReady(env)||!await systemAdmin(db,session))return json({error:"Forbidden"},403);
  const id=form.get("id"),email=form.get("expected_email"),role=form.get("expected_role"),mode=form.get("expected_mode"),current=form.get("current");
  if(!safeId(id)||id===session.id||!validEmail(email)||!["member","admin"].includes(role)||!["purge","archive"].includes(mode)||form.get("confirm")!=="yes"||typeof current!=="string"||encoder.encode(current).length>1024)return json({error:"Invalid deletion confirmation"},400);
+ if(deletionConfirmEnabled(env)){
+ const expiry=form.get("impact_expiry"),token=form.get("impact_proof"),now=Math.floor(Date.now()/1000);
+ if(!/^\d{10}$/.test(expiry||"")||Number(expiry)<now||Number(expiry)>now+300||!/^[a-f0-9]{64}$/.test(token||"")||form.get("impact_email")!==email)return json({error:"Fresh deletion impact confirmation required"},409);
+ const target=await db.prepare("SELECT id,email,role,mode FROM account_deletion_candidates WHERE id=? AND email=? AND role=? AND mode=?").bind(id,email,role,mode).first();
+ if(!target)return json({error:"Account changed"},409);
+ const counts=await accountDeletionImpact(db,id,true);
+ if(!await equalSecret(token,await deletionProof(request,session,target,Number(expiry),counts)))return json({error:"Deletion impact changed; reopen confirmation"},409);
+ }
  if(!await limit(db,"account-deletion:"+session.id,5))return json({error:"Too many attempts"},429);
  const actor=await db.prepare("SELECT password_hash FROM accounts WHERE id=? AND role='admin' AND status='active' AND "+ADMIN_GUARD).bind(session.id,session.id).first();
  if(!actor||!await verifyPassword(current,actor.password_hash,env))return json({error:"Current password incorrect"},403);
@@ -5039,7 +5060,7 @@ async function handleRequest(request,env){
  return path==="/avatars"?await avatarPage(env,session):await privateAvatar(db,session,url.searchParams.get("slot"),url.searchParams.get("v"));
  }
  if(request.method==="GET"&&path==="/activate"){if(!memberModeEnabled(env))return json({error:"Activation disabled"},404);return activationPage();}
- if(request.method==="GET"&&path==="/admin/account-delete"){const session=await readSession(db,cookie(request));return accountDeletePage(env,session,url.searchParams.get("id"));}
+ if(request.method==="GET"&&path==="/admin/account-delete"){const session=await readSession(db,cookie(request));return accountDeletePage(env,session,url.searchParams.get("id"),request);}
  if(request.method==="GET"&&path==="/management/archive")return managementArchivePage(env,await readSession(db,cookie(request)),url);
  if(request.method==="GET"&&path==="/management/contact")return managementContactPage(env,await readSession(db,cookie(request)),url);
  if(request.method==="GET"&&path==="/management/followups")return await managementFollowupsPage(env,await readSession(db,cookie(request)),url);
@@ -5225,7 +5246,7 @@ async function handleRequest(request,env){
  if(path.startsWith("/admin/")){
  step="admin-session";
  const session=await readSession(db,cookie(request));if(session?.role!=="admin")return json({error:"Forbidden"},403);
- if(path==="/admin/account-delete")return await deleteStoppedAccount(env,session,form);
+ if(path==="/admin/account-delete")return await deleteStoppedAccount(env,session,form,request);
  if(path==="/admin/administrators")return await mutateAdministrators(env,session,form);
  if(path==="/admin/tasks/save")return await saveTask(env,session,form);
  if(path==="/admin/notification-retry")return await retryNotification(env,session,form);
