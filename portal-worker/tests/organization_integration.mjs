@@ -286,6 +286,12 @@ ok("resource admin not automatically granted",(await view(resourceUrl,parent,res
 ok("resource created",(await resourcePost(resource)).status===303);
 ok("resource duplicate denied",(await resourcePost(resource)).status===409);
 r=await view(resourceUrl,memberB,resourceEnv);let resourceHtml=await r.text();ok("read-only role sees escaped text",r.status===200&&resourceHtml.includes("手順 &lt;内部資料&gt;")&&!resourceHtml.includes("資料を編集"));
+const knowledgeEnv={...resourceEnv,PORTAL_KNOWLEDGE_CENTER_ENABLED:"true"};
+r=await view(resourceUrl+"?q="+encodeURIComponent("内部資料"),memberB,knowledgeEnv);ok("staff knowledge body search",r.status===200&&(await r.text()).includes("Fixture handbook"));
+r=await view(resourceUrl+"?q=absent",memberB,knowledgeEnv);ok("staff knowledge nonmatch",r.status===200&&!(await r.text()).includes("Fixture handbook"));
+r=await view(resourceUrl+"?category=procedure",memberB,knowledgeEnv);ok("staff knowledge category",r.status===200&&!(await r.text()).includes("Fixture handbook"));
+ok("staff knowledge ungranted scope",(await view(resourceUrl+"?department="+sales+"&q=Fixture",memberB,knowledgeEnv)).status===404);
+ok("staff knowledge archive denied",(await view(resourceUrl+"?archived=1&q=Fixture",memberB,knowledgeEnv)).status===403);
 ok("ungranted resource department hidden",(await view(resourceUrl+"?department="+sales,memberB,resourceEnv)).status===404);
 ok("resource read-only archive denied",(await view(resourceUrl+"?archived=1",memberB,resourceEnv)).status===403);
 ok("resource edited",(await resourcePost({...resource,revision:"1",body:"改訂版"})).status===303);

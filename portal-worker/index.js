@@ -1691,6 +1691,14 @@ async function mutateSupportRequest(env,session,form,path,admin){
  const result=await db.batch([db.prepare("UPDATE member_support_requests SET state=?,revision=revision+1,updated_at=? WHERE "+guard+" AND (SELECT COUNT(*) FROM member_support_request_messages WHERE request_id=?)<500 RETURNING 1 AS affected").bind(next,marker,...args,id),db.prepare("INSERT INTO member_support_request_messages(id,request_id,sender_id,body) SELECT ?,?,?,? WHERE EXISTS(SELECT 1 FROM member_support_requests WHERE id=? AND revision=? AND updated_at=?)").bind(crypto.randomUUID(),id,owner,body,id,revision+1,marker),db.prepare("UPDATE member_support_requests SET revision=revision+1,updated_at=CURRENT_TIMESTAMP WHERE id=? AND revision=? AND updated_at=?").bind(id,revision+1,marker)]);
  return oneAffected(result[0])?redirect(base+"?id="+id):json({error:"Request changed or message limit"},409);
 }
+const knowledgeCenterEnabled=env=>productionReady(env)&&env.PORTAL_KNOWLEDGE_CENTER_ENABLED==="true";
+function knowledgeQuery(env,url){
+ if(!knowledgeCenterEnabled(env))return {q:""};
+ const q=url.searchParams.get("q")??"";
+ if(url.searchParams.getAll("q").length>1||q.length>100||/[\u0000-\u001f\u007f]/.test(q))return null;
+ return {q:q.trim()};
+}
+function knowledgeSearchField(q){return '<label>キーワード<input name="q" maxlength="100" value="'+esc(q)+'"></label>';}
 const resourceCategories={guide:"ガイド",template:"テンプレート",asset:"素材",event:"イベント",other:"その他"};
 const resourceStates={draft:"下書き",published:"公開中",archived:"保管済み"};
 function supportResourceUrl(value){
@@ -1703,14 +1711,17 @@ function supportResourceFields(r={}){
 async function supportResourcesPage(env,url,admin){
  const db=env.DB,base=admin?"/admin/member-support/resources":"/member-support/resources",category=url.searchParams.get("category")||"all";
  if(category!=="all"&&!Object.hasOwn(resourceCategories,category))return json({error:"Invalid category"},400);
- const rows=(await db.prepare("SELECT * FROM member_support_resources WHERE (?='all' OR category=?)"+(admin?"":" AND state='published'")+" ORDER BY updated_at DESC,id LIMIT 200").bind(category,category).all()).results;
- const filters=[["all","すべて"],...Object.entries(resourceCategories)].map(([k,v])=>'<a href="'+base+'?category='+k+'">'+esc(v)+'</a>').join("　");
+ const query=knowledgeQuery(env,url);if(!query)return json({error:"Invalid search"},400);
+ const q=query.q,search=knowledgeCenterEnabled(env);
+ const rows=(await db.prepare("SELECT * FROM member_support_resources WHERE (?='all' OR category=?)"+(admin?"":" AND state='published'")+(search?" AND (?='' OR instr(lower(title),lower(?))>0 OR instr(lower(description),lower(?))>0)":"")+" ORDER BY updated_at DESC,id LIMIT 200").bind(category,category,...(search?[q,q,q]:[])).all()).results;
+ const filters=[["all","すべて"],...Object.entries(resourceCategories)].map(([k,v])=>'<a href="'+base+'?category='+k+(search&&q?'&amp;q='+encodeURIComponent(q):"")+'">'+esc(v)+'</a>').join("　");
+ const searchForm=search?'<form method="get" action="'+base+'">'+hInput("category",category)+knowledgeSearchField(q)+'<button>検索</button></form>':"";
  const cards=rows.map(r=>{
  const safe=supportResourceUrl(r.url),h=hInput("id",r.id)+hInput("revision",r.revision);
  const actions=admin?'<details><summary>編集</summary><form method="post" action="'+base+'/save">'+h+supportResourceFields(r)+'<button>保存</button></form></details>'+Object.entries(resourceStates).filter(([k])=>k!==r.state).map(([k,v])=>'<form method="post" action="'+base+'/state">'+h+hInput("state",k)+'<button>'+esc(v)+'に変更</button></form>').join(""):"";
  return '<article><h3>'+esc(r.title)+'</h3><p>'+esc(resourceCategories[r.category])+(admin?" / "+esc(resourceStates[r.state]):"")+'</p><pre>'+esc(r.description)+'</pre>'+(safe?'<a href="'+esc(safe)+'" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">資料を開く（外部リンク）</a>':"<p>無効な資料URL</p>")+actions+'</article>';
  }).join("");
- return page(admin?"operations":"activity","",200,(admin?adminBack:memberBack)+'<h2>活動支援ライブラリ</h2><p>外部資料のアクセス権限はリンク先で管理されます。</p><nav>'+filters+'</nav>'+(admin?'<details><summary>資料を新規登録</summary><form method="post" action="'+base+'/save">'+supportResourceFields()+'<button>下書き登録</button></form></details>':"")+(cards||"<p>資料はありません。</p>"));
+ return page(admin?"operations":"activity","",200,(admin?adminBack:memberBack)+'<h2>'+(search?"ナレッジセンター":"活動支援ライブラリ")+'</h2><p>外部資料のアクセス権限はリンク先で管理されます。</p><nav>'+filters+'</nav>'+searchForm+(admin?'<details><summary>資料を新規登録</summary><form method="post" action="'+base+'/save">'+supportResourceFields()+'<button>下書き登録</button></form></details>':"")+(cards||"<p>資料はありません。</p>"));
 }
 async function mutateSupportResource(env,session,form,path){
  const db=env.DB,actor=session.id,id=form.get("id")||"",revision=Number(form.get("revision")||0),base="/admin/member-support/resources";
@@ -2542,6 +2553,7 @@ async function adminSystemMonitor(env,session){
  ["公式企画","PORTAL_OFFICIAL_PROJECTS_ENABLED","officialProjectsEnabled"],
  ["公式企画の進行管理","PORTAL_PROJECT_OPERATIONS_ENABLED","projectOperationsEnabled"],
  ["ライバー活動分析","PORTAL_ACTIVITY_ANALYTICS_ENABLED","activityAnalyticsEnabled"],
+ ["ナレッジ検索","PORTAL_KNOWLEDGE_CENTER_ENABLED","knowledgeCenterEnabled"],
  ["活動振り返り","PORTAL_MEMBER_REFLECTIONS_ENABLED","memberReflectionsEnabled"],
  ["デジタルID","PORTAL_MEMBER_CARDS_ENABLED","memberCardsEnabled"],
  ["加入・活動手続き","PORTAL_LIFECYCLE_ENABLED","lifecycleEnabled"],
@@ -3709,14 +3721,18 @@ async function staffResourcesPage(env,session,url){
  if(!/^[0-9]{1,6}$/.test(raw)||!["0","1"].includes(archived)||["department","offset","archived"].some(k=>url.searchParams.getAll(k).length>1))return json({error:"Invalid filter"},400);
  if(archived==="1"&&!scope.manage)return json({error:"Forbidden"},403);
  const offset=Number(raw),enabled=archived==="1"?0:1;
- const rows=(await db.prepare("SELECT r.id,r.category,r.title,r.body,r.enabled,r.revision,r.updated_at FROM staff_resources r WHERE r.department_id=? AND r.enabled=? AND EXISTS(SELECT 1 FROM staff_resource_access x WHERE x.department_id=r.department_id AND x.account_id=? AND (r.enabled=1 OR x.kind='manage')) ORDER BY r.updated_at DESC,r.id DESC LIMIT 51 OFFSET ?").bind(department,enabled,session.id,offset).all()).results;
+ const query=knowledgeQuery(env,url);if(!query)return json({error:"Invalid search"},400);
+ const search=knowledgeCenterEnabled(env),q=query.q,category=search?(url.searchParams.get("category")??"all"):"all";
+ if(search&&((category!=="all"&&!Object.hasOwn(staffResourceCategories,category))||url.searchParams.getAll("category").length>1))return json({error:"Invalid category"},400);
+ const rows=(await db.prepare("SELECT r.id,r.category,r.title,r.body,r.enabled,r.revision,r.updated_at FROM staff_resources r WHERE r.department_id=? AND r.enabled=? AND EXISTS(SELECT 1 FROM staff_resource_access x WHERE x.department_id=r.department_id AND x.account_id=? AND (r.enabled=1 OR x.kind='manage'))"+(search?" AND (?='all' OR r.category=?) AND (?='' OR instr(lower(r.title),lower(?))>0 OR instr(lower(r.body),lower(?))>0)":"")+" ORDER BY r.updated_at DESC,r.id DESC LIMIT 51 OFFSET ?").bind(department,enabled,session.id,...(search?[category,category,q,q,q]:[]),offset).all()).results;
  const current=await db.prepare("SELECT MAX(CASE WHEN kind='manage' THEN 1 ELSE 0 END) AS manage FROM staff_resource_access WHERE department_id=? AND account_id=?").bind(department,session.id).first();
  if(current?.manage==null||(enabled===0&&!current.manage))return json({error:"Forbidden"},403);
  const form=(r={})=>'<form method="post" action="/staff/resources">'+hInput("department",department)+hInput("id",r.id||crypto.randomUUID())+hInput("revision",r.revision||0)+'<label>種類<select name="category">'+Object.entries(staffResourceCategories).map(([key,label])=>'<option value="'+key+'"'+((r.category||"manual")===key?" selected":"")+'>'+label+'</option>').join("")+'</select></label>'+inputField("title","資料名",150,r.title||"")+textField("body","資料本文（テキスト）",8000,r.body||"")+(r.id?'<label>状態<select name="enabled"><option value="1"'+(r.enabled?" selected":"")+'>公開中（部署内）</option><option value="0"'+(!r.enabled?" selected":"")+'>公開停止</option></select></label>':hInput("enabled","1"))+'<p>部署内の権限者だけに表示します。認証情報や機密性の高い個人情報を登録しないでください。</p><button>資料を保存</button></form>';
  const links=scopes.map(x=>'<a href="'+resourcePath(x.department_id)+'">'+esc(x.name)+'</a>').join("　");
  const cards=rows.slice(0,50).map(r=>'<article><small>'+esc(staffResourceCategories[r.category])+' / Rev '+esc(r.revision)+'</small><h3>'+esc(r.title)+'</h3><p style="white-space:pre-wrap">'+esc(r.body)+'</p><small>更新：'+esc(displayJst(r.updated_at))+'</small>'+(current.manage?'<details><summary>資料を編集</summary>'+form(r)+'</details>':"")+'</article>').join("");
- const filter=path+"&amp;archived="+archived,pager=(offset?'<a href="'+filter+'&amp;offset='+Math.max(0,offset-50)+'">前の50件</a>　':"")+(rows.length>50&&offset<=999949?'<a href="'+filter+'&amp;offset='+(offset+50)+'">次の50件</a>':"");
- return page("staffHome","",200,'<p><a href="/staff">STAFF PORTALへ戻る</a></p><div class="portal-hero"><small>RESOURCE CENTER</small><h2>運営マニュアル・資料共有</h2><p>'+esc(scope.name)+'</p></div><p>'+links+'</p>'+(current.manage?'<p><a href="'+path+'">公開中</a>　<a href="'+path+'&amp;archived=1">公開停止</a></p><details><summary>新規資料を登録</summary>'+form()+'</details>':"")+'<h2>'+ (enabled?"公開中の資料":"公開停止の資料")+'</h2>'+(cards||"<p>資料はありません。</p>")+'<p>'+pager+'</p>',session.role);
+ const searchForm=search?'<form method="get" action="/staff/resources">'+hInput("department",department)+hInput("archived",archived)+'<label>種類<select name="category">'+[["all","すべて"],...Object.entries(staffResourceCategories)].map(([k,v])=>'<option value="'+k+'"'+(k===category?' selected':'')+'>'+esc(v)+'</option>').join("")+'</select></label>'+knowledgeSearchField(q)+'<button>検索</button></form>':"";
+ const filter=path+"&amp;archived="+archived+(search?"&amp;category="+encodeURIComponent(category)+"&amp;q="+encodeURIComponent(q):""),pager=(offset?'<a href="'+filter+'&amp;offset='+Math.max(0,offset-50)+'">前の50件</a>　':"")+(rows.length>50&&offset<=999949?'<a href="'+filter+'&amp;offset='+(offset+50)+'">次の50件</a>':"");
+ return page("staffHome","",200,'<p><a href="/staff">STAFF PORTALへ戻る</a></p><div class="portal-hero"><small>RESOURCE CENTER</small><h2>運営マニュアル・資料共有</h2><p>'+esc(scope.name)+'</p></div><p>'+links+'</p>'+(current.manage?'<p><a href="'+path+'">公開中</a>　<a href="'+path+'&amp;archived=1">公開停止</a></p><details><summary>新規資料を登録</summary>'+form()+'</details>':"")+'<h2>'+ (enabled?"公開中の資料":"公開停止の資料")+'</h2>'+searchForm+(cards||"<p>資料はありません。</p>")+'<p>'+pager+'</p>',session.role);
 }
 async function saveStaffResource(env,session,request,form){
  if(!resourcesEnabled(env)||!session)return json({error:"Forbidden"},403);

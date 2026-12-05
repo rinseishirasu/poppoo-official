@@ -139,6 +139,11 @@ r=await view(resources,memberToken);ok("draft hidden",r.status===200&&!(await r.
 r=await view(resourceAdmin,parent);ok("admin sees draft",r.status===200&&(await r.text()).includes(resource.title));
 r=await normal(resourceAdmin+"/state",{id:rr.id,revision:"1",state:"published"},parent);ok("resource published",r.status===303);
 r=await view(resources,memberToken);ok("published resource visible",r.status===200&&(await r.text()).includes(resource.title));
+const knowledgeEnv={...env,PORTAL_KNOWLEDGE_CENTER_ENABLED:"true"};
+r=await view(resources+"?q=only%20guide",memberToken,knowledgeEnv);ok("knowledge search description",r.status===200&&(await r.text()).includes(resource.title));
+r=await view(resources+"?q=absent",memberToken,knowledgeEnv);ok("knowledge nonmatch",r.status===200&&!(await r.text()).includes(resource.title));
+r=await view(resources+"?q=%25",memberToken,knowledgeEnv);ok("knowledge literal wildcard",r.status===200&&!(await r.text()).includes(resource.title));
+r=await view(resources+"?q=x&q=y",memberToken,knowledgeEnv);ok("knowledge duplicate filter",r.status===400);
 r=await view(resources+"?category=asset",memberToken);ok("category filter",r.status===200&&!(await r.text()).includes(resource.title));
 r=await req(resources);ok("anonymous denied resource",r.status===403);
 r=await normal(resourceAdmin+"/save",{...resource,id:rr.id,revision:"1"},parent);ok("stale resource edit denied",r.status===409);
