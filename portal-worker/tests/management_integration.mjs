@@ -266,7 +266,36 @@ plans.pop();
 sourceDown=true;
 ok("unavailable source distinct from empty schedule",(await calendar("member",memberToken)).status===503);
 sourceDown=false;
+{
+const hEnv={...calendarEnv,PORTAL_HANDOVER_ENABLED:"true"};
+r=await req("/health",{},hEnv);ok("handover missing schema",r.status===503);
+sql.exec(read("migrations/0062_management_handover.sql"));
+const hPath="/management/handover",hScope={member:a,manager:b,slot:"primary"},hQuery="?"+new URLSearchParams(hScope),assignment=sql.prepare("SELECT revision FROM management_active_assignments WHERE member_id=? AND manager_id=? AND slot='primary'").get(a,b);
+const create={...hScope,action:"create",assignment_revision:String(assignment.revision),title:"RC4 HANDOVER FIXTURE",body:"<selected> content",confirm:"yes"};
+ok("handover flag disabled",(await view(hPath+hQuery,memberToken,calendarEnv)).status===403);
+ok("handover unrelated denied",(await view(hPath+hQuery,outsiderToken,hEnv)).status===404);
+ok("handover admin cannot inspect",(await view(hPath+hQuery,parent,hEnv)).status===404);
+ok("handover explicit consent",(await normal(hPath,{...create,confirm:""},memberToken,hEnv)).status===403);
+ok("handover stale assignment",(await normal(hPath,{...create,assignment_revision:"1"},memberToken,hEnv)).status===409);
+ok("handover created",(await normal(hPath,create,memberToken,hEnv)).status===303);
+const h=sql.prepare("SELECT id FROM management_handover_items WHERE member_id=?").get(a);
+r=await view(hPath+hQuery,managerToken,hEnv);ok("handover manager sees selected escaped content",r.status===200&&(await r.text()).includes("&lt;selected&gt; content"));
+const change=(action,revision,token)=>normal(hPath,{...hScope,action,revision,id:h.id},token,hEnv);
+ok("handover cannot skip acknowledgement",(await change("complete","1",managerToken)).status===409);
+ok("handover acknowledge",(await change("acknowledge","1",managerToken)).status===303);
+ok("handover stale acknowledgement",(await change("acknowledge","1",managerToken)).status===409);
+ok("handover complete",(await change("complete","2",managerToken)).status===303);
+ok("handover consent withdrawal",(await change("withdraw","3",memberToken)).status===303);
+r=await view(hPath+hQuery,managerToken,hEnv);ok("withdrawn handover hidden",r.status===200&&!(await r.text()).includes("RC4 HANDOVER FIXTURE"));
+ok("new handover created",(await normal(hPath,{...create,title:"RC4 REVOCATION FIXTURE"},memberToken,hEnv)).status===303);
+}
 unassignDuringRead=true;
 ok("revocation during public fetch removes calendar entries",!(await calendarHtml("manager",managerToken)).includes("JOINT_SHOW"));
 globalThis.fetch=originalFetch;
 console.log("MANAGEMENT AND CALENDAR INTEGRATION PASS "+count);
+
+{
+const hEnv={...calendarEnv,PORTAL_HANDOVER_ENABLED:"true"},q="?"+new URLSearchParams({member:a,manager:b,slot:"primary"});
+ok("former manager denied handover",(await view("/management/handover"+q,managerToken,hEnv)).status===404);
+r=await view("/management/handover"+q,memberToken,hEnv);ok("member retains own handover history",r.status===200&&(await r.text()).includes("RC4 REVOCATION FIXTURE"));
+}
