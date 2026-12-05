@@ -354,7 +354,7 @@ await rc2tick();ok("staff notice duplicate prevented",rc2sent.length===1);
 globalThis.fetch=rc2fetch;
 
 const monitor="/admin/system-monitor";
-r=await view(monitor,parent,reminderEnv);let monitorHtml=await r.text();ok("system monitor available",r.status===200&&monitorHtml.includes("SYSTEM MONITOR")&&monitorHtml.includes("integrated-update-rc3"));
+r=await view(monitor,parent,reminderEnv);let monitorHtml=await r.text();ok("system monitor available",r.status===200&&monitorHtml.includes("SYSTEM MONITOR")&&monitorHtml.includes("integrated-update-rc4"));
 ok("monitor shows configuration names and no webhook or key values",monitorHtml.includes("PORTAL_EXTENDED_REMINDERS_ENABLED")&&!monitorHtml.includes(reminderEnv.MEMBER_DISCORD_ENCRYPTION_KEY)&&!monitorHtml.includes(testHook));
 ok("monitor member denied",(await view(monitor,memberToken,reminderEnv)).status===403);
 ok("monitor anonymous denied",(await req(monitor,{},reminderEnv)).status===403);
