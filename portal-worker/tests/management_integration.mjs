@@ -310,6 +310,13 @@ ok("new handover created",(await normal(hPath,{...create,title:"RC4 REVOCATION F
  r=await view(managerUrl,managerToken,e);ok("monthly plan edit revokes share",r.status===200&&!(await r.text()).includes("RC4 PLAN REVISED"));
  ok("monthly plan stale consent rejected",(await normal(path,{...share,share_revision:"1"},memberToken,e)).status===409);
  ok("monthly plan fresh consent",(await normal(path,{...share,revision:"2",share_revision:"1"},memberToken,e)).status===303);
+ const exportEnv={...e,PORTAL_ACTIVITY_EXPORT_ENABLED:"true",PORTAL_EXTENDED_EXPORT_ENABLED:"true"};
+ const exportPath="/member-support/plan/export";
+ r=await view(exportPath,memberToken,exportEnv);const csv=await r.text();
+ ok("monthly plan export limited to month and target",r.status===200&&csv.includes(month)&&csv.includes('"12"')&&!csv.includes("RC4 PLAN REVISED")&&!csv.includes(a));
+ ok("monthly plan manager export denied even with sharing",(await view(exportPath,managerToken,exportEnv)).status===403);
+ ok("monthly plan export disabled without source flag",(await view(exportPath,memberToken,{...exportEnv,PORTAL_MONTHLY_PLAN_ENABLED:"false"})).status===403);
+ ok("monthly plan export no-store",r.headers.get("Cache-Control").includes("no-store"));
  ok("monthly plan no publication",head===initialHead);
 }
 unassignDuringRead=true;
