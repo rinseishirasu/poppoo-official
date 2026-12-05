@@ -1827,7 +1827,7 @@ async function saveBadgeImage(env,session,request,form){
  let bytes=new Uint8Array(),mime="";
  if(!remove){bytes=new Uint8Array(await file.arrayBuffer());mime=imageMime(bytes);if(!mime||mime!==file.type||bytes.length>131072)return json({error:"Invalid image"},400);}
  const auth=[session.id,await digest(cookie(request))];
- const result=await db.prepare("INSERT INTO achievement_badge_images(master_id,mime,image_data,actor_id) SELECT id,?,?,? FROM achievement_badge_master WHERE id=? AND COALESCE((SELECT revision FROM achievement_badge_images WHERE master_id=?),0)=? AND "+projectSessionGuard+" ON CONFLICT(master_id) DO UPDATE SET mime=excluded.mime,image_data=excluded.image_data,actor_id=excluded.actor_id,revision=achievement_badge_images.revision+1,updated_at=CURRENT_TIMESTAMP RETURNING 1 AS affected").bind(mime,bytes.buffer,session.id,id,id,Number(rev),...auth).all();
+ const result=Number(rev)===0?await db.prepare("INSERT INTO achievement_badge_images(master_id,mime,image_data,actor_id) SELECT id,?,?,? FROM achievement_badge_master WHERE id=? AND "+projectSessionGuard+" ON CONFLICT(master_id) DO NOTHING RETURNING 1 AS affected").bind(mime,bytes,session.id,id,...auth).all():await db.prepare("UPDATE achievement_badge_images SET mime=?,image_data=?,actor_id=?,revision=revision+1,updated_at=CURRENT_TIMESTAMP WHERE master_id=? AND revision=? AND "+projectSessionGuard+" RETURNING 1 AS affected").bind(mime,bytes,session.id,id,Number(rev),...auth).all();
  return oneAffected(result)?redirect("/admin/achievements"):json({error:"Badge image changed"},409);
 }
 async function readBadgeImage(env,session,url,admin){
