@@ -1146,22 +1146,24 @@ async function businessNavigationPage(env,request,session,url,mode,approval){
 async function adminOverview(env,session){
  const db=env.DB,today=jstDate();
  const count=(q,...args)=>overviewCount(db,q,args);
- const [profile,image,applications,collab,unread,open,overdue,dueToday,assigned,failedReview,failedMessage,active,invited,suspended]=await Promise.all([
+ // Related counters share a single scan per table; a failed group remains unknown.
+ const group=async(query,args,keys)=>{
+  try{
+   const row=await db.prepare(query).bind(...args).first();
+   return keys.map(key=>Number.isSafeInteger(row?.[key])&&row[key]>=0?row[key]:null);
+  }catch{return keys.map(()=>null);}
+ };
+ const [profile,image,applicationCounts,unread,taskCounts,failedReview,failedMessage,accountCounts]=await Promise.all([
  count("SELECT COUNT(*) AS n FROM profile_requests WHERE status='pending'"),
  count("SELECT COUNT(*) AS n FROM avatar_requests"),
- count("SELECT COUNT(*) AS n FROM member_applications WHERE status='pending'"),
- count("SELECT COUNT(*) AS n FROM member_applications WHERE status='pending' AND kind='other' AND (instr(body,'[POPPŌ コラボ配信申請 v1]'||char(10))=1 OR instr(body,'[POPPŌ コラボ配信申請 v2]'||char(10))=1)"),
+ group("SELECT COUNT(*) AS pending,COUNT(CASE WHEN kind='other' AND (instr(body,'[POPPŌ コラボ配信申請 v1]'||char(10))=1 OR instr(body,'[POPPŌ コラボ配信申請 v2]'||char(10))=1) THEN 1 END) AS collab FROM member_applications WHERE status='pending'",[],["pending","collab"]),
  count("SELECT COUNT(*) AS n FROM direct_messages WHERE sender_role='member' AND read_at IS NULL"),
- count("SELECT COUNT(*) AS n FROM operations_tasks WHERE status IN ('open','doing')"),
- count("SELECT COUNT(*) AS n FROM operations_tasks WHERE status IN ('open','doing') AND due_date<>'' AND due_date<?",today),
- count("SELECT COUNT(*) AS n FROM operations_tasks WHERE status IN ('open','doing') AND due_date=?",today),
- count("SELECT COUNT(*) AS n FROM operations_tasks WHERE status IN ('open','doing') AND assignee_id=?",session.id),
+ group("SELECT COUNT(*) AS open_count,COUNT(CASE WHEN due_date<>'' AND due_date<? THEN 1 END) AS overdue,COUNT(CASE WHEN due_date=? THEN 1 END) AS due_today,COUNT(CASE WHEN assignee_id=? THEN 1 END) AS assigned FROM operations_tasks WHERE status IN ('open','doing')",[today,today,session.id],["open_count","overdue","due_today","assigned"]),
  count("SELECT COUNT(*) AS n FROM review_notifications WHERE state IN ('failed','uncertain') OR (state='sending' AND claimed_at<?)",now()-120),
  count("SELECT COUNT(*) AS n FROM message_notifications WHERE state IN ('failed','uncertain') OR (state='sending' AND claimed_at<?)",now()-120),
- count("SELECT COUNT(*) AS n FROM accounts WHERE role='member' AND status='active'"),
- count("SELECT COUNT(*) AS n FROM accounts WHERE role='member' AND status='invited'"),
- count("SELECT COUNT(*) AS n FROM accounts WHERE role='member' AND status='suspended' AND NOT EXISTS(SELECT 1 FROM account_deletions d WHERE d.account_id=accounts.id)")
+ group("SELECT COUNT(CASE WHEN status='active' THEN 1 END) AS active,COUNT(CASE WHEN status='invited' THEN 1 END) AS invited,COUNT(CASE WHEN status='suspended' AND NOT EXISTS(SELECT 1 FROM account_deletions d WHERE d.account_id=accounts.id) THEN 1 END) AS suspended FROM accounts WHERE role='member'",[],["active","invited","suspended"])
  ]);
+ const [applications,collab]=applicationCounts,[open,overdue,dueToday,assigned]=taskCounts,[active,invited,suspended]=accountCounts;
  const sum=(...v)=>v.some(x=>x===null)?null:v.reduce((a,b)=>a+b,0);
  const pending=sum(profile,image,applications),failed=sum(failedReview,failedMessage);
  const metric=(label,value,href,attention=false,unit="件")=>'<a class="portal-metric'+(attention&&value>0?' overview-attention':'')+'" href="'+href+'"><small>'+esc(label)+'</small><strong>'+esc(value===null?"取得不可":value+unit)+'</strong><span class="overview-link">詳細を確認 →</span></a>';
