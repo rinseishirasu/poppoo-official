@@ -389,6 +389,11 @@ ok("foreign removal denied",(await normal(memberPath,removal,memberB,rc4)).statu
 ok("unpublished removal denied",(await normal(memberPath,removal,memberToken,rc4)).status===409);
 const award=sql.prepare("SELECT awarded_date FROM achievement_badge_claims WHERE id=?").get(id);
 talents[0].achievements=[{date:award.awarded_date,title:"【記念バッジ】RC3_BADGE",description:""}];
+// Publication-enabled Worker reads the Git dataset, not the Pages mirror.
+const fixtureTree=new Map(trees.get(commits.get(head).tree.sha));
+fixtureTree.set("data/talents.json",storeBlob(Buffer.from(JSON.stringify(talents)).toString("base64")));
+const fixtureTreeSha=sha("badge-fixture-tree");trees.set(fixtureTreeSha,fixtureTree);
+const fixtureHead=sha("badge-fixture-head");commits.set(fixtureHead,{sha:fixtureHead,tree:{sha:fixtureTreeSha},parents:[{sha:head}]});head=fixtureHead;
 ok("revoked badge removal request allowed",(await normal(memberPath,removal,memberToken,rc4)).status===303);
 const removalPatch=JSON.parse(sql.prepare("SELECT patch_json FROM profile_requests WHERE account_id=? AND status='pending'").get(a).patch_json);
 ok("removal scoped to claim",removalPatch.recordPublication.operation==="remove-badge"&&removalPatch.recordPublication.claimId===id);
@@ -403,6 +408,12 @@ ok("anonymous image denied",(await req(imagePath,{},rc4)).status===403);
 r=await view(imagePath,memberToken,rc4);ok("member image read",r.status===200&&r.headers.get("Content-Type")==="image/jpeg");
 ok("admin image removal",(await upload("1",parent,{remove:"yes"})).status===303);
 ok("removed image unavailable",(await view(imagePath,memberToken,rc4)).status===404);
-ok("RC4 no public writes",head===initialHead);
+ok("RC4 no public writes before approval",head===fixtureHead);
+const removalId=sql.prepare("SELECT id FROM profile_requests WHERE account_id=? AND status='pending'").get(a).id;
+const revision=fixtureTree.get("data/talents.json");
+r=await view("/admin/reviews",parent,rc4);ok("removal review visible",r.status===200&&(await r.text()).includes("記念バッジの掲載削除"));
+r=await normal("/admin/review",{id:removalId,kind:"profile",decision:"approve",note:"",revision,confirm:"yes"},parent,rc4);
+ok("approved removal reflected",r.status===303&&head!==fixtureHead&&publicData("talents").find(t=>t.id==="member-a").achievements.length===0);
+ok("removal retains revoked award",sql.prepare("SELECT effective_state FROM achievement_badge_effective WHERE id=?").get(id).effective_state==="revoked");
 ok("RC4 foreign keys",sql.prepare("PRAGMA foreign_key_check").all().length===0);
 }
