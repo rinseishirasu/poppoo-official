@@ -1605,7 +1605,7 @@ async function monthlyPlanPage(env,session,url,manager=false){
  const previous=new Date(month+"-01T00:00:00Z");previous.setUTCMonth(previous.getUTCMonth()-1);const prev=previous.toISOString().slice(0,7);
  const links='<p><a href="/member-support/goals">活動目標</a>　<a href="/activity/summary">活動集計</a>'+(calendarEnabled(env)?'　<a href="/member/calendar?month='+month+'">公開予定</a>':"")+(reflectionsEnabled(env)&&validReflectionMonth(prev)?'　<a href="/member-support/reflections?month='+prev+'">前月の振り返り</a>':"")+'</p>';
  const share=row?assignments.results.map(x=>'<form method="post" action="/member-support/plan">'+hInput("action","share")+hInput("month",month)+hInput("revision",row.revision)+hInput("manager",x.manager_id)+hInput("slot",x.slot)+hInput("assignment_revision",x.assignment_revision)+hInput("share_revision",x.share_revision)+hInput("enabled",x.shared?0:1)+'<p>'+esc(x.label)+' / '+esc(x.slot==="primary"?"主担当":"副担当")+'</p>'+(x.shared?"":'<label><input type="checkbox" name="confirm" value="yes" required>計画本文と活動日数目標を共有する</label>')+'<button>'+(x.shared?"共有解除":"共有する")+'</button></form>').join(""):"";
- return page("activity","",200,memberBack+'<h2>月間活動計画</h2><p>本人専用。共有する場合は担当者ごとに明示的に同意してください。計画を編集すると既存の共有は停止します。</p><form method="get" action="/member-support/plan"><label>対象月<input type="month" name="month" value="'+month+'" required></label><button>表示</button></form><div class="portal-metrics"><div class="portal-metric"><small>活動記録日数 / 目標</small><strong>'+esc(totals.days)+' / '+esc(row?.target_days??"未設定")+'日</strong></div><div class="portal-metric"><small>月内期限の活動目標（達成 / 全体）</small><strong>'+esc(goals.completed||0)+' / '+esc(goals.n)+'</strong></div></div><form method="post" action="/member-support/plan">'+hInput("action","save")+hInput("month",month)+hInput("revision",row?.revision||0)+textField("body","活動方針・予定・取り組み",2000,row?.body||"")+'<label>目標活動日数<input type="number" min="0" max="31" name="target_days" value="'+esc(row?.target_days||0)+'" required></label><button>保存（共有は解除）</button></form>'+links+'<h3>担当マネージャーへの共有</h3><p>活動実績・目標の詳細・振り返りはここでは共有しません。</p>'+ (share||"<p>計画を保存すると共有設定を利用できます（担当者設定が必要）。</p>"),session.role);
+ return page("activity","",200,memberBack+(extendedExportEnabled(env)?'<p><a href="/member-support/plan/export">月間活動計画をCSVで保存</a>（対象月・目標日数のみ）</p>':"")+'<h2>月間活動計画</h2><p>本人専用。共有する場合は担当者ごとに明示的に同意してください。計画を編集すると既存の共有は停止します。</p><form method="get" action="/member-support/plan"><label>対象月<input type="month" name="month" value="'+month+'" required></label><button>表示</button></form><div class="portal-metrics"><div class="portal-metric"><small>活動記録日数 / 目標</small><strong>'+esc(totals.days)+' / '+esc(row?.target_days??"未設定")+'日</strong></div><div class="portal-metric"><small>月内期限の活動目標（達成 / 全体）</small><strong>'+esc(goals.completed||0)+' / '+esc(goals.n)+'</strong></div></div><form method="post" action="/member-support/plan">'+hInput("action","save")+hInput("month",month)+hInput("revision",row?.revision||0)+textField("body","活動方針・予定・取り組み",2000,row?.body||"")+'<label>目標活動日数<input type="number" min="0" max="31" name="target_days" value="'+esc(row?.target_days||0)+'" required></label><button>保存（共有は解除）</button></form>'+links+'<h3>担当マネージャーへの共有</h3><p>活動実績・目標の詳細・振り返りはここでは共有しません。</p>'+ (share||"<p>計画を保存すると共有設定を利用できます（担当者設定が必要）。</p>"),session.role);
 }
 async function saveMonthlyPlan(env,session,request,form){
  if(!monthlyPlanEnabled(env)||session?.role!=="member")return json({error:"Forbidden"},403);
@@ -1713,6 +1713,25 @@ async function memberActivitySummary(env,session,url){
 }
 
 const activityExportEnabled=env=>productionReady(env)&&memberModeEnabled(env)&&env.PORTAL_ACTIVITY_EXPORT_ENABLED==="true";
+const extendedExportEnabled=env=>activityExportEnabled(env)&&env.PORTAL_EXTENDED_EXPORT_ENABLED==="true";
+function memberCsvResponse(filename,rows){
+ return new Response("\uFEFF"+rows.map(row=>row.map(surveyCsvCell).join(",")).join("\r\n")+"\r\n",{headers:{"Content-Type":"text/csv; charset=utf-8","Content-Disposition":'attachment; filename="'+filename+'"',"Cache-Control":"private, no-store","X-Content-Type-Options":"nosniff","Referrer-Policy":"no-referrer"}});
+}
+async function exportMemberRecords(env,session,kind){
+ if(!extendedExportEnabled(env)||session?.role!=="member")return json({error:"Forbidden"},403);
+ const owner=" WHERE m.account_id=? AND EXISTS(SELECT 1 FROM accounts a WHERE a.id=m.account_id AND a.role='member' AND a.status='active')";
+ let query,header,format,limit;
+ if(kind==="goals"&&memberSupportEnabled(env)){
+ query="SELECT m.title,m.category,m.unit,m.target_value,m.current_value,m.deadline,m.state FROM member_support_goals m"+owner+" ORDER BY m.updated_at DESC,m.id LIMIT 101";limit=100;header=["目標名","カテゴリ","単位","目標値","現在値","期限","状態"];format=r=>[r.title,goalCategories[r.category]||r.category,r.unit,r.target_value,r.current_value,r.deadline,goalStates[r.state]||r.state];
+ }else if(kind==="plans"&&monthlyPlanEnabled(env)){
+ query="SELECT m.month,m.target_days FROM member_monthly_plans m"+owner+" ORDER BY m.month DESC LIMIT 241";limit=240;header=["対象月","目標活動日数"];format=r=>[r.month,r.target_days];
+ }else if(kind==="events"){
+ query="SELECT json_extract(m.payload,'$.title') AS title,json_extract(m.payload,'$.kind') AS kind,json_extract(m.payload,'$.start') AS start,json_extract(m.payload,'$.end') AS end,m.state FROM participation_events m"+owner+" ORDER BY m.updated_at DESC,m.id LIMIT 501";limit=500;header=["イベント名","種別","開始日時","終了日時","状態"];format=r=>[r.title,eventKinds[r.kind]||r.kind,r.start,r.end,eventStates[r.state]||r.state];
+ }else return json({error:"Forbidden"},403);
+ const rows=(await env.DB.prepare(query).bind(session.id).all()).results;
+ if(rows.length>limit)return json({error:"Export limit exceeded; contact support"},409);
+ return memberCsvResponse("poppoo-"+kind+".csv",[header,...rows.map(format)]);
+}
 async function exportMemberActivity(env,session){
  if(!activityExportEnabled(env)||session?.role!=="member")return json({error:"Forbidden"},403);
  const rows=(await env.DB.prepare("SELECT m.kind,m.event_date,m.title FROM member_activity m JOIN accounts a ON a.id=m.account_id WHERE m.account_id=? AND a.status='active' AND a.role='member' ORDER BY m.event_date DESC,m.id LIMIT 501").bind(session.id).all()).results;
@@ -1768,7 +1787,7 @@ async function memberGoalsPage(env,session){
  const action=(state,label)=>'<form method="post" action="/member-support/goals/state">'+h+hInput("state",state)+'<button>'+label+'</button></form>';
  return '<article><strong>'+esc(g.title)+'</strong><p>'+esc(goalCategories[g.category])+' / '+esc(goalStates[g.state])+' / 期限：'+esc(g.deadline||"なし")+'</p><pre>'+esc(g.description)+'</pre><p>'+esc(g.current_value)+' / '+esc(g.target_value)+' '+esc(g.unit)+' ('+progress+'%)</p><progress max="100" value="'+Math.min(progress,100)+'"></progress>'+linkInfo+linkForm+edit+(g.state==="active"&&g.current_value>=g.target_value?action("completed","達成済みにする"):"")+(g.state!=="archived"?action("archived","保管する"):action("active","進行中に戻す"))+(g.state==="completed"?action("active","進行中に戻す"):"")+'</article>';
  }).join("");
- return page("activity","",200,memberBack+'<p><a href="/member-support">活動支援へ戻る</a></p><h2>活動目標</h2><p>本人だけが閲覧・編集できます。公式HPには公開されません。</p><details><summary>新しい活動目標を登録</summary><form method="post" action="/member-support/goals/save">'+goalFields()+'<button>登録</button></form></details>'+ (cards||"<p>目標はありません。</p>"));
+ return page("activity","",200,memberBack+(extendedExportEnabled(env)?'<p><a href="/member-support/goals/export">活動目標をCSVで保存</a>（詳細メモを除く）</p>':"")+'<p><a href="/member-support">活動支援へ戻る</a></p><h2>活動目標</h2><p>本人だけが閲覧・編集できます。公式HPには公開されません。</p><details><summary>新しい活動目標を登録</summary><form method="post" action="/member-support/goals/save">'+goalFields()+'<button>登録</button></form></details>'+ (cards||"<p>目標はありません。</p>"));
 }
 async function mutateGoalEvent(env,session,form){
  const db=env.DB,id=form.get("id"),eventId=form.get("event_id"),revision=Number(form.get("revision")),owner=session.id;
@@ -3551,7 +3570,7 @@ async function eventsPage(env,session,admin,url){
  }else if(!locked){const exactMaster=allMasters.get(row.master_id)||[...allMasters.values()].find(m=>m.event_key===eventMasterKey(JSON.parse(row.payload)))||null;actions='<details><summary>登録内容を編集</summary>'+(!row.master_id&&exactMaster?'<p>既存の共通イベントに紐付けて保存できます。</p>':"")+eventForm(row,affiliation,exactMaster)+'</details><form method="post" action="/events/withdraw">'+h+'<button>'+(row.was_public?"辞退・掲載取り消し申請":"登録を取り下げる")+'</button></form>';}
  return '<article>'+(admin?'<p>メンバーID：'+esc(row.member_id)+'</p>':"")+eventSummary(row,admin)+(row.remove_requested?'<p>掲載取り消し希望</p>':"")+actions+'</article>';
  }).join("");
- return page(admin?"adminEvents":"events","",200,(admin?adminBack:memberBack)+(admin?'<p>承認された公開申請のみ公式HPへ反映します。ガチ走りはNEWSも同一コミットで作成します。</p><p>'+counts.map(c=>esc(eventStates[c.state])+'：'+esc(c.total)+'件').join(' / ')+'</p>'+masterJobs+'<details><summary>新規イベントマスタ登録</summary>'+masterForm()+'</details>'+catalog+(selected?'<h2>参加メンバー追加</h2>'+eventForm(null,"",selected,adminAccounts)+bulkEventForm(selected,adminAccounts)+masterManagementForm(selected,[...allMasters.values()])+masterImageForm(selected,hasMasterImage):""):catalog+(selected?'<h2>既存イベントへの参加登録</h2>'+eventForm(null,affiliation,selected):"")+'<details><summary>該当イベントがない場合：新規イベント登録申請</summary>'+eventForm(null,affiliation)+'</details>')+'<h2>参加イベント一覧</h2>'+(cards||"<p>登録はありません。</p>"));
+ return page(admin?"adminEvents":"events","",200,(admin?adminBack:memberBack)+(!admin&&extendedExportEnabled(env)?'<p><a href="/events/export">参加イベントをCSVで保存</a>（詳細・画像・運営コメントを除く）</p>':"")+(admin?'<p>承認された公開申請のみ公式HPへ反映します。ガチ走りはNEWSも同一コミットで作成します。</p><p>'+counts.map(c=>esc(eventStates[c.state])+'：'+esc(c.total)+'件').join(' / ')+'</p>'+masterJobs+'<details><summary>新規イベントマスタ登録</summary>'+masterForm()+'</details>'+catalog+(selected?'<h2>参加メンバー追加</h2>'+eventForm(null,"",selected,adminAccounts)+bulkEventForm(selected,adminAccounts)+masterManagementForm(selected,[...allMasters.values()])+masterImageForm(selected,hasMasterImage):""):catalog+(selected?'<h2>既存イベントへの参加登録</h2>'+eventForm(null,affiliation,selected):"")+'<details><summary>該当イベントがない場合：新規イベント登録申請</summary>'+eventForm(null,affiliation)+'</details>')+'<h2>参加イベント一覧</h2>'+(cards||"<p>登録はありません。</p>"));
 }
 async function saveEvent(env,session,f,path,admin=false){
  const db=env.DB,id=f.get("id")||"",revision=f.get("revision")||"";
@@ -4952,6 +4971,7 @@ async function handleRequest(request,env){
  if(!surveyEnabled(env)||!session||session.role!==(admin?"admin":"member")||(!admin&&!memberModeEnabled(env)))return json({error:"Forbidden"},403);
  return path==="/admin/surveys/csv"?await surveyCsv(db,new URL(request.url).searchParams.get("id")):await surveyPage(env,session,admin);
  }
+ if(request.method==="GET"&&["/member-support/goals/export","/member-support/plan/export","/events/export"].includes(path))return await exportMemberRecords(env,await readSession(db,cookie(request)),path==="/events/export"?"events":path.includes("/goals/")?"goals":"plans");
  if(request.method==="GET"&&path==="/activity/export")return await exportMemberActivity(env,await readSession(db,cookie(request)));
  if(request.method==="GET"&&["/activity","/notices","/applications"].includes(path)){
  const session=await readSession(db,cookie(request));if(!session)return redirect("/");if(session.role!=="member"||!memberModeEnabled(env))return json({error:"Forbidden"},403);
