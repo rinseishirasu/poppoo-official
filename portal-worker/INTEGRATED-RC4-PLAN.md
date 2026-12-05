@@ -54,3 +54,9 @@ Implement member-only download of own activity records (bounded CSV, no private 
 
 ## Phase 5-D — query performance
 CI #115 inventoried existing indexes; #116 verified three candidate plans in disposable SQLite. Migration 0070 adds activity ordering, retention history ordering and actor/action audit lookup indexes. Existing monthly plan and operations task indexes remain unchanged. No existing indexes dropped; no data changes. Rehearsal compares pre/post query results, installed plans, legacy rows and backup/restore through 0070. Synthetic SQLite evidence only; populated workload, D1 compatibility and production resource measurements remain release gates. No deployment.
+
+### Phase 5-D completion evidence
+CI #117 passed migration 0070; CI #118 (47503030256, dbe1f7f4a4a79ab4f608dcf0a7cb85923b36f22e) passed populated SQLite workload: 24 members, 24000 activities, 48000 synthetic audit rows plus policy audit, 1000 policy history rows. Median per-query milliseconds before/after: activity 0.1183/0.0873, retention 0.1576/0.0190, audit 2.3198/0.0024. Storage delta 721 pages × 4096 bytes = 2953216 bytes. Results and integrity preserved. Isolated development gate passed; real D1 compatibility, workload consumption, browser acceptance and production recovery evidence remain open. Timing is informational, not a production SLA.
+
+## Phase 6 — integrated release preparation
+Inventory RC1–RC4 implemented scope and deferred items against the actual Worker, migrations and test evidence; distinguish implementation from operational readiness. Preserve intermediate branches and PRs. Subsequent gates: feature flag and role dependency inventory; migration 0034–0070 and recovery rehearsal; combined deployment runbook and final approval. No production or main changes. Do not waive earlier RC1–RC3 outstanding acceptance gates.
