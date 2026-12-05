@@ -280,12 +280,13 @@ async function runRegression(source,sql,site,admin,migrations){
  role="member";check("member forbidden from account management",(await call("/admin/accounts","GET",enabled)).status===403);
  role=null;check("anonymous account management redirects",(await call("/admin/accounts","GET",enabled)).status===303);
  role="admin";check("maintenance overview and accounts remain accessible",(await call("/admin","GET",maintenance)).status===200&&(await call("/admin/accounts","GET",maintenance)).status===200);
- const queries=[];const oDB={prepare(q){let args=[];return {bind(...v){args=v;queries.push({q,args});return this},async first(){if(q.includes("profile_requests"))return {n:2};if(q.includes("avatar_requests"))return {n:3};if(q.includes("member_applications"))return {n:q.includes("instr")?1:4};if(q.includes("direct_messages"))return {n:7};if(q.includes("message_notifications"))throw Error("outage");if(q.includes("due_date<>"))return {n:2};return {n:0}},async all(){return {results:[{title:"<private>",due_date:"2026-01-01",priority:"high",status:"open"}]}}}}};
+ const queries=[];const oDB={prepare(q){let args=[];return {bind(...v){args=v;queries.push({q,args});return this},async first(){if(q.includes("profile_requests"))return {n:2};if(q.includes("avatar_requests"))return {n:3};if(q.includes("member_applications"))return q.includes("AS collab")?{pending:4,collab:1}:{n:q.includes("instr")?1:4};if(q.includes("AS open_count"))return {open_count:4,overdue:2,due_today:1,assigned:1};if(q.includes("AS suspended"))return {active:3,invited:1,suspended:2};if(q.includes("direct_messages"))return {n:7};if(q.includes("message_notifications"))throw Error("outage");if(q.includes("due_date<>"))return {n:2};return {n:0}},async all(){return {results:[{title:"<private>",due_date:"2026-01-01",priority:"high",status:"open"}]}}}}};
  const html=(await api.adminOverview({...enabled,DB:oDB},{id:"actor",role:"admin"})).body;
  check("overview review total does not double-count collab",html.includes("9件")&&html.includes("その他の申請")&&html.includes("3件"));
  check("overview unread and unavailable values",html.includes("7件")&&html.includes("取得不可"));
+ check("overview consolidated counters",queries.filter(x=>x.q.includes("FROM member_applications")).length===1&&queries.filter(x=>x.q.includes("AS open_count")).length===1&&queries.filter(x=>x.q.includes("AS suspended")).length===1);
  check("overview task title escaped",html.includes("&lt;private&gt;")&&!html.includes("<private>"));
- check("overview counts own assigned and JST overdue",queries.some(x=>x.q.includes("assignee_id=?")&&x.args[0]==="actor")&&queries.some(x=>x.q.includes("due_date<?")&&/^\d{4}-\d{2}-\d{2}$/.test(x.args[0])));
+ check("overview counts own assigned and JST overdue",queries.some(x=>x.q.includes("assignee_id=?")&&x.args[2]==="actor")&&queries.some(x=>x.q.includes("due_date<?")&&/^\d{4}-\d{2}-\d{2}$/.test(x.args[0])));
  check("overview distinguishes missing from zero",await api.overviewCount(oDB,"SELECT COUNT(*) AS n FROM message_notifications")===null&&await api.overviewCount(oDB,"SELECT COUNT(*) AS n FROM accounts")===0);
  }
  {
