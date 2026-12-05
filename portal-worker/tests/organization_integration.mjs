@@ -577,3 +577,20 @@ r=await view(path,parent,renv);ok("recurring history shown",r.status===200&&(awa
 ok("recurring no public writes",head===initialHead);
 ok("recurring foreign keys",sql.prepare("PRAGMA foreign_key_check").all().length===0);
 }
+
+{
+const hEnv={...workEnv,PORTAL_ORGANIZATION_ADVANCE_ENABLED:"true"},path="/admin/organization/hierarchy";
+r=await req("/health",{},hEnv);ok("hierarchy schema missing",r.status===503);
+sql.exec(read("migrations/0064_organization_hierarchy.sql"));
+r=await req("/health",{},hEnv);ok("hierarchy schema ready",r.status===200&&(await r.json()).organizationAdvanceEnabled);
+const fields={id:sales,parent:d.id,revision:"0",current:pwd};
+ok("hierarchy member denied",(await normal(path,fields,memberB,hEnv)).status===403);
+ok("hierarchy password required",(await normal(path,{...fields,current:"wrong"},parent,hEnv)).status===403);
+ok("hierarchy create",(await normal(path,fields,parent,hEnv)).status===303);
+ok("hierarchy cycle rejected",(await normal(path,{...fields,id:d.id,parent:sales},parent,hEnv)).status===409);
+ok("hierarchy stale rejected",(await normal(path,fields,parent,hEnv)).status===409);
+r=await view("/staff/organization/hierarchy",memberB,hEnv);ok("hierarchy nested display",r.status===200&&(await r.text()).includes("<ul><li>広報<ul><li>営業部"));
+ok("hierarchy no new department permissions",sql.prepare("SELECT COUNT(*) AS n FROM department_work_access WHERE account_id=? AND department_id=?").get(memberB===parent?admin:b,d.id).n===0);
+ok("hierarchy detach",(await normal(path,{...fields,parent:"",revision:"1"},parent,hEnv)).status===303);
+ok("hierarchy history",sql.prepare("SELECT COUNT(*) AS n FROM organization_hierarchy_history WHERE department_id=?").get(sales).n===2);
+}
