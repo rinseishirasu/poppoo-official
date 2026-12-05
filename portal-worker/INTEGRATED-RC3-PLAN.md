@@ -27,4 +27,10 @@ The original overview lists account setup, profile approval, current primary man
 - Existing accounts have unknown activity status until an administrator verifies their starting state (active or paused). After ordinary application review, an administrator separately records an accepted pause, resume or leave for the same member. Repeated submissions, stale revisions and superseded applications cannot overwrite history. After leave, administrators can record handover and review of public listings in the offboarding checklist.
 - All writes and corresponding audit entries are atomic. These records do not change account access, public listings, manager assignments or notification delivery.
 - Migration `0052_member_lifecycle.sql` is additive. Apply it before enabling `PORTAL_LIFECYCLE_ENABLED` (default off). Health includes `lifecycleSchemaReady`. Integration tests cover both portal roles and the migration rehearsal upgrades from 0033, restores, and reapplies through 0052.
-- Phases 2–7 remain open. The next workstream is event preparation, timetable and post-event review on existing official projects.
+
+## Phase 2 — official project operations
+Open an existing project in the system administrator portal to track preparation, set start/end times in JST, and keep retrospective notes. Accepted participants can open their timetable from the same project in the member portal. A withdrawn entry or cancelled project immediately loses timetable access. Preparation and review are private to system administrators. A cancelled project retains its operational records and permits retrospective edits.
+
+Migration `0053_official_project_items.sql` attaches items to the existing project ID. The new `PORTAL_PROJECT_OPERATIONS_ENABLED` switch defaults off and requires official projects to be enabled. It leaves event masters, participant approval, public publishing, and notifications on their existing paths. Health reports `projectOperationsSchemaReady`; the integrated migration rehearsal now covers 0033 through 0053.
+
+The remaining Phase 2 workstream is talent activity analytics. Phases 3–7 remain open.
