@@ -51,6 +51,24 @@ with TemporaryDirectory() as tmp, closing(sqlite3.connect(":memory:")) as db:
         apply(db, 34, 69)
         assert legacy_rows() == rows
         check_integrity(db)
+        # Index inventory across the complete installed schema, including implicit indexes.
+        # Verify actual planner choices before introducing any new index migration.
+        for table, query, args in [
+            ("member_monthly_plans", "SELECT month,target_days FROM member_monthly_plans WHERE account_id=? ORDER BY month DESC LIMIT 241", ("member",)),
+            ("member_activity", "SELECT id,kind,event_date,title FROM member_activity WHERE account_id=? ORDER BY event_date DESC,id LIMIT 100", ("member",)),
+            ("data_retention_policy_history", "SELECT category,revision FROM data_retention_policy_history ORDER BY created_at DESC,category,revision DESC LIMIT 50", ()),
+            ("audit_log", "SELECT MAX(created_at) FROM audit_log WHERE actor_id=? AND action='login'", ("member",)),
+            ("operations_tasks", "SELECT title FROM operations_tasks WHERE status IN ('open','doing') AND due_date<>'' AND due_date<=? ORDER BY due_date LIMIT 8", ("2026-12-05",)),
+        ]:
+            inventory = []
+            for idx in db.execute(f"PRAGMA index_list('{table}')").fetchall():
+                cols = db.execute("SELECT name,desc,coll FROM pragma_index_xinfo(?) WHERE key=1 ORDER BY seqno", (idx[1],)).fetchall()
+                inventory.append((idx[1], cols))
+            plan = [row[3] for row in db.execute("EXPLAIN QUERY PLAN " + query, args)]
+            print("RC4 INDEX INVENTORY", table, inventory)
+            print("RC4 QUERY PLAN", table, plan)
+            if table in ("member_monthly_plans", "member_activity"):
+                assert any("SEARCH" in detail and "INDEX" in detail for detail in plan), plan
         after = signature(db)
         for table in ["account_links", "organization_staff", "management_assignments", "account_link_recovery_issues", "department_work_permissions", "department_work_items", "department_work_notes", "staff_meeting_permissions", "staff_meeting_records", "staff_request_permissions", "staff_department_requests", "staff_resource_permissions", "staff_resources", "management_meeting_outcomes", "management_review_cycles", "management_cases", "official_projects", "official_project_entries", "member_monthly_reflections", "staff_notices", "staff_notice_recipients", "member_onboarding_items", "member_lifecycle_history", "member_offboarding_checks", "official_project_items", "support_desk_routes", "support_desk_delegations", "partnership_directory", "partnership_case_links", "creative_asset_versions", "member_voice_proposals", "member_voice_history", "achievement_badge_master", "achievement_badge_claims", "system_incidents", "system_incident_history", "system_config_snapshots", "management_handover_items", "operations_recurring_templates", "operations_recurring_occurrences", "organization_department_hierarchy", "organization_hierarchy_history", "support_desk_delegation_history", "member_monthly_plans", "member_plan_shares", "achievement_badge_revocations", "achievement_badge_images", "data_retention_policies", "data_retention_policy_history"]:
             assert db.execute(f"SELECT count(*) FROM {table}").fetchone() == (0,)
