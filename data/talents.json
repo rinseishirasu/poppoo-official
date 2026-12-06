@@ -377,7 +377,7 @@
     "debutDate": "2026-01-02",
     "anniversary": "",
     "activityStatus": "活動中",
-    "regularSchedule": "毎日 23時、平日 朝8時、土休日 朝10時",
+    "regularSchedule": "毎日 23時、平日 朝8時",
     "activityGoal": "",
     "favoriteWorks": "",
     "height": "",
@@ -412,6 +412,14 @@
       {
         "label": "Youtube",
         "url": "https://www.youtube.com/@ShirasuRinsei"
+      },
+      {
+        "label": "TikTok",
+        "url": "https://www.tiktok.com/@rinseishirasu"
+      },
+      {
+        "label": "Instagram",
+        "url": "https://www.instagram.com/rinsei.shirasu/"
       }
     ],
     "joinDate": "2026-11-25",
