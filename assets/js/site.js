@@ -431,6 +431,24 @@ if (footer) footer.innerHTML = `<div class="container pop-footer"><div class="fo
 
 if(footer){footer.lang=publicLanguage;footer.querySelector(".pop-back-top")?.addEventListener("click",()=>window.scrollTo({top:0,behavior:matchMedia("(prefers-reduced-motion: reduce)").matches?"instant":"smooth"}));footer.querySelectorAll(".footer-links a").forEach(a=>{if(a.getAttribute("href")===navCurrent)a.setAttribute("aria-current","page")})}
 
+// Upgrade public brand links only after the new artwork has loaded successfully.
+// Keep the original icon and wordmark as a safe fallback for missing assets.
+if(current!=="admin.html"&&(header||footer)){
+ const logo=new Image();
+ logo.className="pop-wide-logo";
+ logo.alt="架空事務所 ぽっぽー";
+ logo.width=1200;
+ logo.height=400;
+ logo.addEventListener("load",()=>{
+  if(!logo.naturalWidth||!logo.naturalHeight)return;
+  for(const root of [header,footer]){
+   const brand=root?.querySelector("a.brand");
+   if(brand)brand.replaceChildren(logo.cloneNode(false));
+  }
+ },{once:true});
+ logo.src="assets/image/poppoo-logo.png";
+}
+
 // Keep mixed-language content honest until the page translations are complete.
 if(publicLanguageEnabled&&publicLanguage!=="ja"&&mainContent){const note=document.createElement("p");note.className="pop-language-notice";note.lang=publicLanguage;note.textContent=({en:"Content without a registered translation is shown in Japanese.",ko:"번역이 등록되지 않은 콘텐츠 및 일부 안내는 일본어로 표시됩니다.","zh-Hant":"尚未登錄翻譯的內容及部分說明將以日文顯示。","zh-Hans":"尚未登记翻译的内容及部分说明将以日语显示。",id:"Konten tanpa terjemahan dan sebagian petunjuk ditampilkan dalam bahasa Jepang.",th:"เนื้อหาที่ยังไม่มีคำแปลและคำแนะนำบางส่วนจะแสดงเป็นภาษาญี่ปุ่น"})[publicLanguage];mainContent.prepend(note)}
 // Carry language on public internal links, including dynamically rendered links and new tabs.

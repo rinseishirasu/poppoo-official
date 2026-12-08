@@ -277,3 +277,11 @@ main[data-public-language="th"] :is(h1,h2,h3,h4,button,label,summary){line-heigh
  main[data-public-language]:not([data-public-language="ja"]) .pop-heading .pop-link{max-width:100%;flex-shrink:1}
  main[data-public-language]:not([data-public-language="ja"]) :is(.pop-filters,.pop-info-filters) button{white-space:normal}
 }
+
+/* Horizontal official logo; retain the existing square icon for favicon and social previews. */
+#site-header .brand .pop-wide-logo,.pop-footer .brand .pop-wide-logo{
+ display:block;width:200px;height:auto;max-width:100%;min-width:0;object-fit:contain;flex:0 1 auto;filter:none!important;
+}
+.pop-footer .brand .pop-wide-logo{width:240px}
+@media(max-width:760px){#site-header .brand .pop-wide-logo{width:175px}}
+@media(max-width:360px){#site-header .brand .pop-wide-logo{width:150px}}
