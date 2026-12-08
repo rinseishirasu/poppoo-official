@@ -729,7 +729,7 @@
   },
   {
     "id": "karen",
-    "published": false,
+    "published": true,
     "name": "かれん",
     "imageColor": "",
     "cohort": [
