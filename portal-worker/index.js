@@ -1,5 +1,5 @@
 // Portal authentication: initial administrator and login.
-const PORTAL_REVISION="integrated-update-rc4-hotfix1";
+const PORTAL_REVISION="integrated-update-rc4-membership1";
 const encoder = new TextEncoder();
 const ITERATIONS = 100000; // Compatibility test only; review before production.
 const STRONG_ITERATIONS=600000;
@@ -187,6 +187,12 @@ const LEGACY_PROFILE_FIELDS=[["catchphrase","キャッチフレーズ",100],["bi
 const legacyProfileValues=m=>Object.fromEntries(LEGACY_PROFILE_FIELDS.map(([k])=>[k,typeof m[k]==="string"?m[k]:""]));
 const profileRevision=async m=>digest(JSON.stringify(legacyProfileValues(m))); // v24 legacy text-only requests
 const PROFILE_LINK_LIMIT=10;
+const REALITY_MEMBERSHIP_LABEL="REALITYメンバーシップ";
+function validRealityMembershipUrl(value){
+ if(typeof value!=="string"||value.length>500||!/^https:\/\/reality\.app\/r\/membership\/[^/?#\s\\]+\/?(?:[?#][^\s\\]*)?$/.test(value)||/[\x00-\x1f\x7f]/.test(value))return false;
+ try{const u=new URL(value);return u.protocol==="https:"&&u.hostname==="reality.app"&&!u.username&&!u.password&&!u.port&&/^\/r\/membership\/[^/]+\/?$/.test(u.pathname);}catch{return false;}
+}
+
 const profileLinkBase=m=>m?.links===undefined?[]:m.links;
 const profileRevisionV2=async m=>digest(JSON.stringify({version:2,fields:legacyProfileValues(m),links:profileLinkBase(m)}));
 const PROFILE_V2_LEGACY_FIELDS=new Set(["hobbies","skills","dislikes","favoriteFood","favoriteWorks","activityGoal","illustrator","modeler","message","greeting","height","bloodType"]);
@@ -222,9 +228,10 @@ const profileHistoryFields=[...PROFILE_FIELDS,...LEGACY_PROFILE_FIELDS.filter(([
 const profilePatchText=(k,v)=>profileFieldValue(k,v)||"（空欄）";
 function validateProfileLinks(value){
  if(!Array.isArray(value)||value.length>PROFILE_LINK_LIMIT)return false;
- const seen=new Set();
+ const seen=new Set();let membershipCount=0;
  for(const item of value){
  if(!item||typeof item!=="object"||Array.isArray(item)||Object.keys(item).length!==2||!Object.hasOwn(item,"label")||!Object.hasOwn(item,"url")||typeof item.label!=="string"||typeof item.url!=="string"||!item.label.trim()||item.label!==item.label.trim()||item.label.length>60||/[\x00-\x1f\x7f]/.test(item.label)||item.url.length>500||!/^https?:\/\/[^/\s\\]/i.test(item.url)||/[\s\\\x00-\x1f\x7f]/.test(item.url))return false;
+ if(item.label===REALITY_MEMBERSHIP_LABEL&&(!validRealityMembershipUrl(item.url)||++membershipCount>1))return false;
  try{const u=new URL(item.url);if(!["https:","http:"].includes(u.protocol)||u.username||u.password||!u.hostname||seen.has(u.href))return false;seen.add(u.href);}catch{return false;}
  }
  return true;
@@ -236,11 +243,14 @@ function readProfileLinks(form){
  if(typeof label!=="string"||typeof url!=="string")return null;
  if(label.trim()||url.trim())rows.push({label:label.trim(),url:url.trim()});
  }
+ const membership=form.get("reality_membership_url");
+ if(membership!==null){if(typeof membership!=="string"||form.getAll("reality_membership_url").length!==1||rows.some(x=>x.label===REALITY_MEMBERSHIP_LABEL))return null;const url=membership.trim();if(url){if(!validRealityMembershipUrl(url))return null;rows.push({label:REALITY_MEMBERSHIP_LABEL,url});}}
  return validateProfileLinks(rows)?rows:null;
 }
 function profileLinksEditor(base,values){
  if(!validateProfileLinks(base)||!validateProfileLinks(values))return '<h3>公式リンク</h3><p>現在のリンク形式は運営管理が必要です。既存リンクを保持したまま、その他のプロフィールを編集できます。</p>';
- return '<h3>公式リンク・SNS</h3><p>REALITY、X、YouTubeなどを最大10件登録できます。名称とURLを両方空欄にすると削除します。変更は運営承認後に公開されます。</p><input type="hidden" name="links_edit" value="yes">'+Array.from({length:PROFILE_LINK_LIMIT},(_,i)=>'<details '+(values[i]||i===0?"open":"")+'><summary>リンク '+(i+1)+'</summary><label>表示名<input name="link_label_'+i+'" maxlength="60" value="'+esc(values[i]?.label||"")+'" placeholder="例：X"></label><label>公式URL<input name="link_url_'+i+'" type="url" maxlength="500" value="'+esc(values[i]?.url||"")+'" placeholder="https://"></label></details>').join("");
+ const membership=values.find(x=>x.label===REALITY_MEMBERSHIP_LABEL)?.url||"";values=values.filter(x=>x.label!==REALITY_MEMBERSHIP_LABEL);
+ return '<h3>REALITYメンバーシップ</h3><label>メンバーシップURL（任意）<input name="reality_membership_url" type="url" maxlength="500" value="'+esc(membership)+'" placeholder="https://reality.app/r/membership/…"></label><p>本人の加入ページURLを入力してください。未開設・掲載終了の場合は空欄にします。公式リンクの合計10件に含まれます。</p><h3>公式リンク・SNS</h3><p>REALITY、X、YouTubeなどをメンバーシップを含め最大10件登録できます。名称とURLを両方空欄にすると削除します。変更は運営承認後に公開されます。</p><input type="hidden" name="links_edit" value="yes">'+Array.from({length:PROFILE_LINK_LIMIT},(_,i)=>'<details '+(values[i]||i===0?"open":"")+'><summary>リンク '+(i+1)+'</summary><label>表示名<input name="link_label_'+i+'" maxlength="60" value="'+esc(values[i]?.label||"")+'" placeholder="例：X"></label><label>公式URL<input name="link_url_'+i+'" type="url" maxlength="500" value="'+esc(values[i]?.url||"")+'" placeholder="https://"></label></details>').join("");
 }
 function profileLinksDetail(value){
  if(!Array.isArray(value))return '<pre>リンク形式を確認してください。</pre>';

@@ -250,7 +250,7 @@ function renderForm(item={}){
   else if(type==="image"){el.value=item[key]||"";renderSingleImage(key,el.value)}
   else if(type==="gallery"){el.value=JSON.stringify(memberLookbook(item));renderGallery(el)}
   else if(type==="tags"||type==="roles")el.value=Array.isArray(item[key])?item[key].join(", "):(item[key]||"");
-  else if(type==="links")el.value=Array.isArray(item[key])?item[key].map(x=>(x.label||"")+" | "+(x.url||"")).join("\n"):"";
+  else if(type==="links"){const rows=Array.isArray(item[key])?item[key]:[],membership=rows.find(x=>x?.label===REALITY_MEMBERSHIP_LABEL);el.value=rows.filter(x=>x!==membership).map(x=>(x.label||"")+" | "+(x.url||"")).join("\n");const label=document.createElement("label");label.className="admin-field admin-field-wide";label.innerHTML='<span>REALITYメンバーシップURL（任意）</span><input name="reality_membership_url" type="url" maxlength="500" placeholder="https://reality.app/r/membership/…"><small>本人の加入ページURL。未開設・掲載終了の場合は空欄。公式リンクの合計10件に含まれます。</small>';label.querySelector("input").value=membership?.url||"";el.closest("label").before(label);}
   else el.value=item[key]??"";
  }
  setupTranslationEditor(form,current,item);
@@ -438,6 +438,8 @@ function parseProfileLinks(value){
 function profileLinkError(links){
  if(links===undefined)return "";
  if(!Array.isArray(links))return "公式リンクの形式が不正です。";
+ const membership=links.filter(x=>x?.label===REALITY_MEMBERSHIP_LABEL);if(membership.length&&(membership.length!==1||links.length>10||!validRealityMembershipUrl(membership[0].url)))return "REALITYメンバーシップURLは公式の加入ページ（HTTPS）を1件、公式リンク合計10件以内で登録してください。";
+ if(membership.length&&links.some(x=>x!==membership[0]&&x?.url===membership[0].url))return "メンバーシップURLが他の公式リンクと重複しています。";
  for(let i=0;i<links.length;i++){const l=links[i];if(!l||typeof l.label!=="string"||!l.label.trim()||typeof l.url!=="string"||!scheduleGuestUrl(l.url))return "公式リンク "+(i+1)+"行目: 「表示名 | http:// または https:// で始まるURL」を確認してください。";}
  return "";
 }
@@ -464,7 +466,7 @@ function formObject(){
    if(data.talents[editing]?.avatarImage!==undefined)obj.avatarImage=obj[key][0]||"";
   }
   else if(type==="tags"||type==="roles")obj[key]=el.value.split(",").map(s=>s.trim()).filter(Boolean);
-  else if(type==="links")obj[key]=parseProfileLinks(el.value);
+  else if(type==="links"){obj[key]=parseProfileLinks(el.value);const url=$("content-form").elements.namedItem("reality_membership_url")?.value.trim();if(url)obj[key].push({label:REALITY_MEMBERSHIP_LABEL,url});}
   else obj[key]=el.value.trim();
  }
  if(current==="talents"){for(const [key,,transcript] of VOICE_SLOTS){for(const field of [key,transcript])if(!obj[field]&&data.talents[editing]?.[field]===undefined)delete obj[field]}obj.profileFormat=2;const old=data.talents[editing];if(old&&Array.isArray(old.hiddenSections))obj.hiddenSections=[...new Set([...obj.hiddenSections,...old.hiddenSections.filter(k=>["message","credit"].includes(k))])];}
