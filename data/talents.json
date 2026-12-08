@@ -726,5 +726,43 @@
     "tags": [],
     "links": [],
     "profileFormat": 2
+  },
+  {
+    "id": "karen",
+    "published": false,
+    "name": "かれん",
+    "imageColor": "",
+    "cohort": [
+      "2期生"
+    ],
+    "memberDisplayOrder": "",
+    "hideNewMemberBadge": false,
+    "isRetired": false,
+    "isManagement": false,
+    "managementSortOrder": "",
+    "roles": [
+      "声デカウグイス嬢"
+    ],
+    "affiliationAgency": "",
+    "iconImage": "",
+    "avatarImages": [],
+    "catchphrase": "",
+    "bio": "",
+    "achievements": [],
+    "hiddenSections": [],
+    "birthday": "3月24日",
+    "debutDate": "2025-11-25",
+    "joinDate": "2026-12-08",
+    "anniversaries": [],
+    "activityStatus": "活動中",
+    "regularSchedule": "",
+    "fanName": "",
+    "oshiMark": "",
+    "streamTag": "",
+    "fanArtTag": "",
+    "likes": "",
+    "tags": [],
+    "links": [],
+    "profileFormat": 2
   }
 ]
