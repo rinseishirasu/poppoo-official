@@ -3144,7 +3144,7 @@ function normalizedMemberProfile(t){
 }
 
 // Static search metadata. Only published detail pages enter the sitemap.
-const SEO_PUBLIC_PAGES=["","about.html","talents.html","schedule.html","anniversary.html","activity.html","news.html","audition.html","contact.html","policy.html"];
+const SEO_PUBLIC_PAGES=["","about.html","talents.html","schedule.html","anniversary.html","activity.html","contents.html","news.html","audition.html","contact.html","policy.html"];
 function sitemapXml(talents,news){
  const paths=new Set(SEO_PUBLIC_PAGES);
  for(const [kind,items] of [["talents",talents],["news",news]])for(const item of Array.isArray(items)?items:[]){
