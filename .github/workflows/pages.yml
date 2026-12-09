@@ -19,14 +19,19 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
-      - name: Generate current public SEO metadata
-        run: python3 scripts/generate-seo.py
+      - name: Prepare isolated Pages artifact
+        run: |
+          mkdir -p "$RUNNER_TEMP/poppoo-pages"
+          git archive HEAD | tar -x -C "$RUNNER_TEMP/poppoo-pages"
+          cd "$RUNNER_TEMP/poppoo-pages"
+          python3 scripts/generate-seo.py
+          python3 scripts/stamp-public-assets.py .
       - name: Setup Pages
         uses: actions/configure-pages@v5
       - name: Upload artifact
         uses: actions/upload-pages-artifact@v3
         with:
-          path: "."
+          path: ${{ runner.temp }}/poppoo-pages
           name: github-pages-${{ github.run_id }}-${{ github.run_attempt }}
       - name: Wait for artifact registration
         run: sleep 10
