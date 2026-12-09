@@ -894,20 +894,30 @@ async function decryptMemberWebhook(env,id,row){
  const clear=await crypto.subtle.decrypt({name:"AES-GCM",iv:discordBytes(row.webhook_iv),additionalData:encoder.encode("member-discord-v1:"+id)},await personalDiscordKey(env),discordBytes(row.webhook_ciphertext));
  const url=new TextDecoder().decode(clear);if(!discordWebhookValid(url))throw Error("Invalid stored webhook");return url;
 }
+const personalNotificationGroups=[
+ {label:"基本設定",items:[["enabled","Discord通知を利用する",0]]},
+ {label:"お知らせ・アンケート",items:[["notices","運営からのお知らせ",1],["target","個別連絡",1],["surveys","新着アンケート",1],["reminder","未回答アンケート",1]]},
+ {label:"コラボ関連",items:[["collab","コラボ参加申請",1],["decision","コラボ参加結果",1],["cancel","コラボ募集中止",1]]},
+ {label:"活動支援通知（任意）",enabled:env=>memberSupportEnabled(env),items:[["support_reply","運営からの返信",0],["support_state","相談案件の状態変更",0],["support_deadline","活動目標の期限接近",0],["support_resource","活動支援資料の公開",0]]},
+ {label:"運営・面談通知（任意）",enabled:env=>extendedRemindersEnabled(env),items:[["staff_notice","対象の運営連絡",0],["manager_meeting","24時間以内の担当面談",0],["staff_deadline","3日以内の担当業務期限",0]]}
+];
 async function memberDiscordPage(env,session,message="",status=200){
  const row=await env.DB.prepare("SELECT notices,surveys,collab,target,reminder,decision,cancel,enabled,revision"+(memberSupportEnabled(env)?",support_reply,support_state,support_deadline,support_resource":"")+(extendedRemindersEnabled(env)?","+extendedReminderFlags.join(","):"")+" FROM member_discord_preferences WHERE account_id=?").bind(session.id).first();
  const check=(name,label,value)=>'<label><input type="checkbox" name="'+name+'" value="1"'+(value?" checked":"")+'>'+label+'</label>';
- const fields=check("enabled","Discord通知を利用する",row?.enabled??0)+check("notices","運営からのお知らせ",row?.notices??1)+check("target","個別連絡",row?.target??1)+check("surveys","新着アンケート",row?.surveys??1)+check("reminder","未回答アンケート",row?.reminder??1)+check("collab","コラボ参加申請",row?.collab??1)+check("decision","コラボ参加結果",row?.decision??1)+check("cancel","コラボ募集中止",row?.cancel??1)+(memberSupportEnabled(env)?'<h3>活動支援通知（任意）</h3>'+check("support_reply","運営からの返信",row?.support_reply??0)+check("support_state","相談案件の状態変更",row?.support_state??0)+check("support_deadline","活動目標の期限接近",row?.support_deadline??0)+check("support_resource","活動支援資料の公開",row?.support_resource??0):"")+(extendedRemindersEnabled(env)?'<h3>運営・面談通知（任意）</h3>'+check("staff_notice","対象の運営連絡",row?.staff_notice??0)+check("manager_meeting","24時間以内の担当面談",row?.manager_meeting??0)+check("staff_deadline","3日以内の担当業務期限",row?.staff_deadline??0):"");
+ const groups=personalNotificationGroups.filter(g=>!g.enabled||g.enabled(env));
+ const fields=groups.map(g=>'<fieldset><legend>'+esc(g.label)+'</legend>'+g.items.map(([name,label,fallback])=>check(name,esc(label),row?.[name]??fallback)).join("")+'</fieldset>').join("");
+ const deliveryState=!row?"未登録":!row.enabled?"登録済み・停止中":!personalDiscordReady(env)?"登録済み・システム停止中":!communicationCenterEnabled(env)?"登録済み・通知センター停止中":"登録済み・自動通知有効";
  const save='<form method="post" action="/account/discord/save">'+hInput("revision",row?.revision??0)+'<label>Discord Webhook URL<input type="password" name="webhook" autocomplete="off" maxlength="300" '+(!row?"required":"")+'></label><p>'+ (row?"登録済みです。URLを変更しない場合は空欄にしてください。":"ご自身が管理する非公開チャンネルのWebhookを登録してください。")+'</p>'+fields+check("confirm","自分が管理する送信先であることを確認しました",false)+'<button>設定を保存</button></form>';
  const history=communicationCenterEnabled(env)?(await env.DB.prepare("SELECT event_key,state,updated_at FROM member_communication_deliveries WHERE account_id=? ORDER BY updated_at DESC,event_key LIMIT 30").bind(session.id).all()).results:[];
  const states={sending:"送信中",sent:"送信済み",failed:"送信失敗・取り消し",uncertain:"結果不明"};
  const historyHtml=communicationCenterEnabled(env)?'<h2>個人通知履歴（最新30件）</h2>'+history.map(h=>'<p>'+esc(centerLabels[h.event_key.split(":")[0]]||"通知")+' / '+esc(states[h.state]||h.state)+' / '+esc(displayJst(h.updated_at))+'</p>').join(""):"";
  const remove=row?'<form method="post" action="/account/discord/delete">'+hInput("revision",row.revision)+check("confirm","登録解除を確認しました",false)+'<button>登録解除</button></form>':"";
  const test=row&&row.enabled&&productionReady(env)?'<form method="post" action="/account/discord/test">'+hInput("revision",row.revision)+'<button>テスト通知を送信</button></form>':"";
- return page("account",message,status,memberBack+'<h2>個人Discord通知設定</h2><p>Webhookは秘密情報です。通知には個別連絡や回答の本文を含めません。共有チャンネルへの登録は避けてください。</p>'+(personalDiscordReady(env)?save+test:"<p>現在、通知設定の登録・送信は利用できません。</p>")+remove+historyHtml,"member");
+ return page("account",message,status,memberBack+'<h2>個人Discord通知設定</h2><p class="portal-notice">個人通知：'+esc(deliveryState)+'</p><p>ポータル内の通知はDiscord通知の設定と独立しています。Discordを停止しても重要連絡はポータルで確認してください。</p><p>Webhookは秘密情報です。通知には個別連絡や回答の本文を含めません。共有チャンネルへの登録は避けてください。</p>'+(personalDiscordReady(env)?save+test:"<p>現在、通知設定の登録・送信は利用できません。</p>")+remove+historyHtml,"member");
 }
 async function mutateMemberDiscord(env,session,form,path){
  const db=env.DB,id=session.id,revision=Number(form.get("revision"));
+ if(form.getAll("revision").length!==1||!/^\d{1,9}$/.test(form.get("revision")||""))return json({error:"Invalid revision"},400);
  if(!personalDiscordConfigured(env)||!memberModeEnabled(env)||!Number.isSafeInteger(revision)||revision<0)return json({error:"Unavailable"},403);
  const active="EXISTS(SELECT 1 FROM accounts WHERE id=? AND role='member' AND status='active')";
  if(path==="/account/discord/delete"){
@@ -927,7 +937,8 @@ async function mutateMemberDiscord(env,session,form,path){
   return await memberDiscordPage(env,session,ok?"テスト通知を送信しました。":"テスト通知を確認できませんでした。WebhookとDiscordをご確認ください。",ok?200:502);
  }
  if(path!=="/account/discord/save")return json({error:"Not found"},404);
- const webhook=form.get("webhook"),flags=["notices","surveys","collab","target","reminder","decision","cancel","enabled",...(memberSupportEnabled(env)?["support_reply","support_state","support_deadline","support_resource"]:[]),...(extendedRemindersEnabled(env)?extendedReminderFlags:[])];
+ const webhook=form.get("webhook"),flags=personalNotificationGroups.filter(g=>!g.enabled||g.enabled(env)).flatMap(g=>g.items.map(x=>x[0]));
+ if(["webhook","confirm"].some(k=>form.getAll(k).length!==1)||flags.some(k=>form.getAll(k).length>1))return json({error:"Duplicate settings fields"},400);
  if(typeof webhook!=="string"||webhook.length>300||form.get("confirm")!=="1"||flags.some(k=>![null,"1"].includes(form.get(k)))||(webhook&&!discordWebhookValid(webhook))||(!webhook&&!revision))return json({error:"Invalid settings"},400);
  const values=flags.map(k=>form.get(k)==="1"?1:0),columns=flags.join(","),assignments=flags.map(k=>k+"=?").join(","),placeholders=flags.map(()=>"?").join(",");
  let result;
@@ -981,11 +992,21 @@ async function notificationDashboard(db){
  return '<h2>未審査・未処理件数</h2><div class="portal-metrics">'+[p,a,c,Math.max(0,t-c)].map((n,i)=>'<a class="portal-tile" href="/admin/'+(i<2?"reviews":"operations")+'"><small>'+labels[i]+'</small><h3>'+n+' 件</h3></a>').join("")+'</div><p><a href="/admin/notifications">Discord通知履歴・再送</a></p>';
  }catch{return '<p>未審査件数を取得できません。</p><p><a href="/admin/notifications">Discord通知履歴</a></p>';}
 }
+function notificationChannelOverview(env){
+ const state=(configured,ready,secret=true)=>!configured?"停止中":!secret?"未設定・設定不備":ready?"有効":"システム停止中";
+ const rows=[
+ ["運営向けDiscord（審査・連絡）",state(env.PORTAL_DISCORD_ENABLED==="true",notificationEnabled(env),discordWebhookValid(env.DISCORD_WEBHOOK_URL)),"既存の運営通知キュー"],
+ ["全体向けDiscord",state(env.PORTAL_COMMUNICATION_SHARED_DISCORD_ENABLED==="true",sharedCommunicationEnabled(env),discordWebhookValid(env.DISCORD_WEBHOOK_URL)),"全員対象のお知らせ・アンケート・コラボ募集"],
+ ["ポータル内通知センター",state(env.PORTAL_COMMUNICATION_CENTER_ENABLED==="true",communicationCenterEnabled(env)&&memberModeEnabled(env)),"対象メンバーのポータル内通知"],
+ ["個人Discord通知",state(env.PORTAL_MEMBER_DISCORD_ENABLED==="true",personalDiscordReady(env)&&communicationCenterEnabled(env),personalDiscordKeyReady(env)),"本人が登録・選択した通知のみ"]
+ ];
+ return '<section><h2>通知設定・配信経路</h2><p>設定状況の確認専用です。Webhook URL・暗号化キーは表示しません。運営・全体の通知フラグはWorkers設定、個人の通知項目は本人のアカウント設定で変更します。</p>'+rows.map(([label,status,detail])=>'<article><strong>'+esc(label)+'</strong><p>'+esc(status)+' / '+esc(detail)+'</p></article>').join("")+'</section>';
+}
 async function notificationPage(env){
  const rows=(await env.DB.prepare("SELECT id,CASE WHEN EXISTS(SELECT 1 FROM event_notification_ids e WHERE e.id=review_notifications.id) THEN 'event' ELSE kind END AS kind,member_id,state,attempts,last_result,created_at,updated_at,claimed_at FROM review_notifications UNION ALL SELECT id,'message' AS kind,member_id,state,attempts,last_result,created_at,updated_at,claimed_at FROM message_notifications ORDER BY created_at DESC,id DESC LIMIT 100").all()).results;
  const labels={pending:"送信待ち",sending:"送信中",sent:"送信済み",failed:"送信失敗",uncertain:"送信結果不明"};
  const active=notificationEnabled(env);
- return page("notificationLog","",200,adminBack+'<p class="portal-notice">'+(active?"Discord通知：有効":"Discord通知：停止中または未設定")+'</p><p>申請本文・メッセージ本文・画像・メールアドレスは通知しません。送信結果不明の場合は、Discordを確認してから再送してください。</p>'+rows.map(r=>'<article><strong>'+esc(notificationLabels[r.kind]||r.kind)+' / '+esc(labels[r.state]||r.state)+'</strong><p>'+esc(r.member_id)+' / 試行 '+esc(r.attempts)+' 回</p><small>'+esc(displayJst(r.created_at))+' / '+esc(r.last_result)+'</small>'+(active&&(["pending","failed","uncertain"].includes(r.state)||r.state==="sending"&&r.claimed_at<now()-120)?'<form method="post" action="/admin/notification-retry">'+hInput("id",r.id)+hInput("queue",r.kind==="message"?"message":"review")+'<label><input type="checkbox" name="confirm" value="yes" required>Discordの受信状況を確認しました</label><button>送信・再送</button></form>':"")+'</article>').join("")+(rows.length?"":"<p>通知履歴はありません。</p>"));
+ return page("notificationLog","",200,adminBack+notificationChannelOverview(env)+'<p class="portal-notice">'+(active?"Discord通知：有効":"Discord通知：停止中または未設定")+'</p><p>申請本文・メッセージ本文・画像・メールアドレスは通知しません。送信結果不明の場合は、Discordを確認してから再送してください。</p>'+rows.map(r=>'<article><strong>'+esc(notificationLabels[r.kind]||r.kind)+' / '+esc(labels[r.state]||r.state)+'</strong><p>'+esc(r.member_id)+' / 試行 '+esc(r.attempts)+' 回</p><small>'+esc(displayJst(r.created_at))+' / '+esc(r.last_result)+'</small>'+(active&&(["pending","failed","uncertain"].includes(r.state)||r.state==="sending"&&r.claimed_at<now()-120)?'<form method="post" action="/admin/notification-retry">'+hInput("id",r.id)+hInput("queue",r.kind==="message"?"message":"review")+'<label><input type="checkbox" name="confirm" value="yes" required>Discordの受信状況を確認しました</label><button>送信・再送</button></form>':"")+'</article>').join("")+(rows.length?"":"<p>通知履歴はありません。</p>"));
 }
 async function retryNotification(env,session,form){
  const id=form.get("id"),queue=form.get("queue")||"review";if(!["review","message"].includes(queue)||!notificationEnabled(env)||!(safeId(id)||queue==="review"&&/^[a-f0-9-]{36}-[1-9][0-9]{0,8}$/.test(id)&&safeId(id.slice(0,36)))||form.get("confirm")!=="yes")return json({error:"Retry unavailable"},403);

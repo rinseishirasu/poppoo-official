@@ -68,6 +68,11 @@ r=await normal("/account/discord/save",settings,memberToken);ok("personal settin
 let pref=sql.prepare("SELECT * FROM member_discord_preferences WHERE account_id=?").get(a);ok("secret encrypted",!!pref.webhook_ciphertext&&pref.webhook_ciphertext!==webhook&&pref.webhook_iv.length===24&&!!pref.generation);
 r=await view("/account/discord",memberToken);ok("settings page hides URL",r.status===200&&!(await r.text()).includes(webhook));
 r=await view("/account/discord",memberB);ok("other member sees own settings only",r.status===200&&!(await r.text()).includes("登録済みです"));
+r=await view("/account/discord",memberToken);let groupedSettings=await r.text();ok("A13 grouped personal preferences",groupedSettings.includes("お知らせ・アンケート")&&groupedSettings.includes("コラボ関連")&&groupedSettings.includes("自動通知有効")&&!groupedSettings.includes(webhook));
+const duplicate=new URLSearchParams({...settings,revision:"1",webhook:"",csrf});duplicate.append("enabled","1");
+r=await req("/account/discord/save",{method:"POST",headers:{Origin:base,"Sec-Fetch-Site":"same-origin",Cookie:"__Host-poppoo_session="+memberToken+"; __Host-poppoo_csrf="+csrf},body:duplicate});ok("A13 duplicate setting denied",r.status===400);
+r=await view("/account/discord",memberToken,{...env,PORTAL_COMMUNICATION_CENTER_ENABLED:"false"});ok("A13 disabled center distinguished",(await r.text()).includes("通知センター停止中"));
+ok("A13 read-only settings preserve encrypted secret",sql.prepare("SELECT webhook_ciphertext FROM member_discord_preferences WHERE account_id=?").get(a).webhook_ciphertext===pref.webhook_ciphertext);
 r=await normal("/account/discord/test",{revision:"1"},memberToken);ok("mock connection test",r.status===200&&sent.length===1&&sent[0].allowed_mentions.parse.length===0);
 r=await normal("/admin/notice-target-save",{title:"PRIVATE_FIXTURE_TITLE",body:"PRIVATE_FIXTURE_BODY",recipient:a,priority:"urgent",published:"1"});ok("private notice create",r.status===303);
 const n=sql.prepare("SELECT * FROM targeted_notices WHERE title='PRIVATE_FIXTURE_TITLE'").get();

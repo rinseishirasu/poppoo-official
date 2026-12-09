@@ -63,6 +63,8 @@ globalThis.fetch=async(input,options={})=>{
  return oldFetch(input,options);
 };
 const tick=async(e=env)=>{const pending=[];await worker.scheduled({},e,{waitUntil:p=>pending.push(p)});await Promise.all(pending);};
+let settingsResponse=await req("/admin/notifications",{headers:{Cookie:"__Host-poppoo_session="+parent}});let settingsHtml=await settingsResponse.text();ok("A13 admin notification channels",settingsResponse.status===200&&settingsHtml.includes("通知設定・配信経路")&&settingsHtml.includes("全体向けDiscord")&&!settingsHtml.includes(webhook));
+settingsResponse=await req("/admin/notifications",{headers:{Cookie:"__Host-poppoo_session="+memberToken}});ok("A13 admin settings restricted",settingsResponse.status===403);
 let r=await req("/health");ok("shared notification schema",r.status===200&&(await r.json()).communicationSharedDiscordEnabled);
 r=await normal("/admin/notice-create",{title:"PUBLIC_FIXTURE",body:"Public body",priority:"normal",published:"1"});ok("global announcement",r.status===303);
 r=await normal("/admin/notice-target-save",{title:"PRIVATE_FIXTURE",body:"Private body",priority:"urgent",published:"1",recipient:a});ok("individual announcement",r.status===303);
