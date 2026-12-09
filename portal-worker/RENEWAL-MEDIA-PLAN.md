@@ -11,11 +11,14 @@
 ## 工程
 | 工程 | 内容 | 状態 |
 |---|---|---|
-| MM-A | 保存ポリシー・メタデータ/容量判定・KVアダプター・mock試験 | コード登録・CI待ち |
-| MM-B | D1予約/状態/容量の原子制約・権限・期限・監査、移行リハーサル | 未着手 |
+| MM-A | 保存ポリシー・メタデータ/容量判定・KVアダプター・mock試験 | CI #153合格 |
+| MM-B | D1予約/状態/容量の原子制約・権限・期限・監査、移行リハーサル | 0071・コード登録・CI待ち |
 | MM-C | 本人申請UI・画像実体検査・圧縮・認証付きプレビュー・審査UI | 未着手 |
 | MM-D | 既存公開ジョブ連携、承認・再試行・照合・削除・期限管理 | 未着手 |
 | MM-E | 既存BLOB互換・段階移行、無料枠・CPU/メモリ実測、統合CI | 未着手 |
 ## 実環境前ゲート
 KV namespace/binding、Freeプラン確認、他KV使用量、Worker binding/環境変数上限、実測、管理者権限、公開失敗・再試行・画像期限切れを検証。MM-Aは独立したモジュールであり、呼出し元の権限・D1予約・実体検証をまだ提供しない。実際の申請ルートには未接続。バケット作成/契約変更/本番操作は未実施。
 資料: https://developers.cloudflare.com/kv/platform/pricing/ ; https://developers.cloudflare.com/kv/platform/limits/ ; https://developers.cloudflare.com/kv/concepts/how-kv-works/ ; https://developers.cloudflare.com/workers/platform/limits/
+
+## MM-B 実装境界
+0071_media_requests.sql、media-requests.mjs、media_requests_sqlite.py を追加。未解放行（終端状態含む）で容量を計上。削除成功確認後かTTL経過後に解放（120秒の保守的な猶予、KVの実反映を保証するものではない）。同時予約はSQLiteトリガー、更新はrevision CAS。本人のみ予約・提出・取下げ、初期審査は既存active adminに限定し、その他の運営権限はMM-Cで接続検討。履歴保持、ID再利用禁止。actor=NULLは信頼された内部処理専用。外部公開成功確認・削除実行・予約中書込の排他・孤立データ回復・実行中ジョブの期限対策はMM-C/Dで実装。初期アダプターはまだルートから呼ばない。既存のD1 BLOBと本番Healthは変更しない。実KV/D1確認はMM-E。
