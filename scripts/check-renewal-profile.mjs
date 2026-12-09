@@ -128,3 +128,13 @@ console.log("PASS Phase 3-C1a optional LOOKBOOK metadata and legacy fallback");
  assert.equal(workApi.publicMemberWorks([{...member,works:[work]}],"2026-12-10").length,1);
  for(const patch of [{published:false},{isRetired:true},{hiddenSections:["works"]},{works:[{...work,published:false}]},{works:[{...work,date:"2026-12-11"}]}])assert.equal(workApi.publicMemberWorks([{...member,works:[work],...patch}],"2026-12-10").length,0);
  console.log("PASS fan mark terminology and M13/P03 shared public work metadata contract");
+
+ // M13 F3: thumbnail metadata is optional and restricted to immutable CMS common paths.
+ const workThumbnail="assets/images/common/00000000-0000-4000-8000-000000000002.png";
+ assert.equal(workApi.memberWorkError({...work,thumbnailImage:workThumbnail}),"");
+ for(const value of ["","https://example.invalid/image.png","assets/images/common/../x.png","assets/images/common/00000000-0000-4000-8000-000000000002.svg",workThumbnail+"?a=1","assets/images/talents/00000000-0000-4000-8000-000000000002.png"])assert.ok(workApi.memberWorkError({...work,thumbnailImage:value}));
+ assert.equal(workApi.publicMemberWorks([{...member,works:[{...work,thumbnailImage:workThumbnail}]}],"2026-12-10")[0].thumbnailImage,workThumbnail);
+ assert.equal(Object.hasOwn(workApi.publicMemberWorks([{...member,works:[work]}],"2026-12-10")[0],"thumbnailImage"),false);
+ assert.ok(admin.includes('imageTree.truncated')&&admin.includes('addedPaths.some(path=>!images.has(path))'));
+ assert.ok(admin.includes('w?.thumbnailImage===path'));
+ console.log("PASS M13 F3 CMS common thumbnail path, public projection and CMS reference checks");
