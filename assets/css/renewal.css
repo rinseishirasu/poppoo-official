@@ -691,3 +691,11 @@
 /* Public team roster: use existing public member cards, with visible keyboard focus. */
 #about-management .management-member:focus-visible { outline: 3px solid #225b91; outline-offset: 3px; }
 #about-management .management-visual img { object-fit: cover; }
+
+/* Phase 3-B1: approved member cover, compact identity and safe empty state. */
+.pop-profile .profile-renewal-cover{height:clamp(76px,16vw,180px);overflow:hidden;position:relative;border-radius:20px 20px 0 0;border:1px solid var(--member-border,#cad8e5);border-bottom:0;background:linear-gradient(115deg,var(--member-color,#27588c),var(--member-soft,#dfeaf5) 72%,var(--member-color,#27588c));}
+.pop-profile .profile-renewal-cover.has-image{height:auto;aspect-ratio:8/3;max-height:340px}
+.pop-profile .profile-renewal-cover img{display:block;width:100%;height:100%;object-fit:cover;object-position:center}
+.pop-profile .member-themed .profile-renewal-cover+.profile-top.profile-top-compact{border-radius:0 0 20px 20px;border-top:0}
+.pop-profile .profile-name-en{margin:0 0 10px;font-size:clamp(.8rem,1.6vw,1rem);font-weight:600;letter-spacing:.045em;line-height:1.5;overflow-wrap:anywhere;color:inherit;opacity:.85}
+@media(max-width:480px){.pop-profile .profile-renewal-cover{border-radius:14px 14px 0 0}.pop-profile .member-themed .profile-renewal-cover+.profile-top.profile-top-compact{border-radius:0 0 14px 14px}}
