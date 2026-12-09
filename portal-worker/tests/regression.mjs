@@ -312,7 +312,7 @@ async function runRegression(source,sql,site,admin,migrations){
  check("LOOKBOOK unchanged metadata is no-op",!(await api.readLookbookSubmission(m,form)).patch);
  check("LOOKBOOK hidden revision required",(await api.readLookbookSubmission(m,{get:()=>null})).status===409);
  check("LOOKBOOK no images does not require fields",(await api.readLookbookSubmission({profileFormat:2,avatarImages:[]},{get:()=>null})).ok);
- check("LOOKBOOK retains original upload limit",source.includes("file.size>524288")&&source.includes("upload?540672")&&source.includes("w<=2048&&h<=2048"));
+ check("LOOKBOOK retains original upload limit",source.includes("file.size>524288")&&source.includes('["/admin/member-support/resources/image-save","/admin/cms-media/upload"].includes(path)?5308416:540672')&&source.includes("w<=2048&&h<=2048"));
  }
  {
  const sys={id:"actor",role:"admin"},staff={id:"staff",role:"admin"},member={id:"actor",role:"member"};

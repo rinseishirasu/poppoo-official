@@ -47,6 +47,7 @@ jobs:
       - run: node portal-worker/tests/media_compression.mjs
       - run: node --experimental-sqlite portal-worker/tests/media_review_notifications.mjs
       - run: node --experimental-sqlite portal-worker/tests/profile_media_proxy.mjs
+      - run: node --experimental-sqlite portal-worker/tests/legacy_badge_migration.mjs
       - run: node scripts/check-schedule-update.mjs
       - run: node scripts/check-admin-update.mjs
       - run: node --check --input-type=module < portal-worker/index.js
