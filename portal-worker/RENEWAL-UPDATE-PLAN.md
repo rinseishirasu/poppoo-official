@@ -138,3 +138,5 @@ MM-E4c3: Web ADMINからポータル画像管理への導線と直書き停止�
 MM-E4d1: 永続画像回収共通化（0083、CI未確認）。E4d2実ルート試験、E5管理画面統合が後続。
 
 MM-E4d2: Worker隔離統合ルート試験登録（CI未確認）。E5 MEDIA CENTERへ続行。
+
+MM-E5a: MEDIA CENTER統合台帳・ダッシュボード/承認センター接続（CI未確認）。

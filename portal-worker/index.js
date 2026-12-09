@@ -241,6 +241,7 @@ async function memberDashboard(env,session){
  }
  const prioritySummary=await memberPrioritySummary(env,session);
  const quickLinks=[["配信予定","/schedule","配信予定の登録・変更"],["参加イベント","/events","イベント参加情報の確認"],["活動記録","/activity","活動・記念日の記録"],["プロフィール","/profile","公開プロフィールの変更申請"]];
+ if(mediaIntakeEnabled(env))quickLinks.push(["MEDIA CENTER","/media-center","画像提出・保存状態・履歴"]);
  const quick='<section class="portal-section" aria-labelledby="member-quick-title"><h2 id="member-quick-title">よく使う機能</h2><div class="portal-grid">'+quickLinks.map(([label,url,description])=>'<a class="portal-tile overview-shortcut" href="'+url+'"><strong>'+esc(label)+'</strong><p>'+esc(description)+'</p></a>').join("")+'</div></section>';
  const html='<div class="portal-hero"><small>MEMBER DASHBOARD</small><h2>おかえりなさい'+(member?'、'+esc(member.name)+'さん':'')+'</h2><p>あなたの配信活動を、ひとつの場所から。</p></div><p class="portal-notice">公開機能の利用は運営の案内に従ってください。</p><div class="portal-metrics">'+metrics+'</div>'+prioritySummary+businessNavLink(env,"member")+unifiedSearchLink(env,"member")+quick+'<div class="portal-grid"><section class="portal-tile"><h2>マイプロフィール</h2>'+profile+'</section><section class="portal-tile"><h2>プロフィール申請状況</h2><p>審査待ち：'+esc(count("pending"))+'</p><p>差し戻し：'+esc(count("returned"))+'</p><p>下書き：'+esc(count("draft"))+'</p><small>承認されるまで公式サイトに反映されません。</small></section></div>'+managerSummary;
  let surveyLink="";
@@ -555,7 +556,7 @@ async function avatarPage(env,session){
  }).join("");
  const reviewed=(await db.prepare("SELECT request_id,state,note,updated_at FROM publication_jobs WHERE account_id=? AND kind='avatar' AND state IN ('published','returned') ORDER BY updated_at DESC LIMIT 30").bind(session.id).all()).results;
  const history=reviewed.map(j=>'<article><strong>'+(j.state==="published"?"公開済み":"差し戻し")+'</strong><p><small>'+esc(displayJst(j.updated_at))+'</small></p><pre>'+esc(j.note||"")+'</pre></article>').join("")||"<p>審査履歴はありません。</p>";
- return page("avatars","",200,'<p><a href="/">ダッシュボードに戻る</a></p><div class="portal-hero"><small>AVATAR REQUEST</small><h2>'+esc(member.name)+'</h2><p>アイコンとアバターの提出・確認</p></div><p class="portal-notice">旧申請画像はD1に非公開保存されています。運営が内容を確認し承認した画像のみ公開されます。本人が権利を持つ画像のみ提出してください。位置情報などのメタデータを除去し、静止画に書き出してから提出してください。</p><h2>現在の公開画像</h2><p><a href="/profile">LOOKBOOKの衣装名・説明文を編集する</a></p><div class="portal-grid">' +published+'</div>'+(mediaIntakeEnabled(env)?'<p><a href="/media">新プロフィール画像管理（KV）</a></p>':'')+'<h2>新しい画像の提出</h2><div class="portal-grid">'+cards+'</div><h2>画像の審査履歴</h2>'+history);
+ return page("avatars","",200,'<p><a href="/">ダッシュボードに戻る</a></p><div class="portal-hero"><small>AVATAR REQUEST</small><h2>'+esc(member.name)+'</h2><p>アイコンとアバターの提出・確認</p></div><p class="portal-notice">旧申請画像はD1に非公開保存されています。運営が内容を確認し承認した画像のみ公開されます。本人が権利を持つ画像のみ提出してください。位置情報などのメタデータを除去し、静止画に書き出してから提出してください。</p><h2>現在の公開画像</h2><p><a href="/profile">LOOKBOOKの衣装名・説明文を編集する</a></p><div class="portal-grid">' +published+'</div>'+(mediaIntakeEnabled(env)?'<p><a href="/media-center">MEDIA CENTER</a> / <a href="/media">プロフィール画像管理（KV）</a></p>':'')+'<h2>新しい画像の提出</h2><div class="portal-grid">'+cards+'</div><h2>画像の審査履歴</h2>'+history);
 }
 async function uploadAvatar(env,session,form){
  if(env.PORTAL_MEDIA_INTAKE_ENABLED==="true")return json({error:"Legacy upload disabled; use /media"},409);
@@ -1199,6 +1200,11 @@ async function businessNavigationPage(env,request,session,url,mode,approval){
  add("画像の審査","/admin/reviews","SELECT COUNT(*) AS n FROM avatar_requests",[],"approval");
  add("各種申請・コラボ配信の審査","/admin/operations","SELECT COUNT(*) AS n FROM member_applications WHERE status='pending'",[],"approval");
  add("参加イベントの審査","/admin/events","SELECT COUNT(*) AS n FROM participation_events WHERE state='pending'",[],"approval");
+ if(mediaIntakeEnabled(env)){
+ add("プロフィール画像（KV）審査","/admin/media","SELECT COUNT(*) AS n FROM media_requests WHERE kind IN ('icon','header','lookbook') AND state='submitted' AND expires_at>unixepoch()",[],"approval");
+ add("CMS画像の公開承認","/admin/cms-media","SELECT COUNT(*) AS n FROM media_requests r JOIN cms_media_bindings b ON b.request_id=r.id WHERE r.state='submitted' AND r.expires_at>unixepoch()",[],"approval");
+ add("画像公開ジョブの照合・復旧","/admin/media-center","SELECT (SELECT COUNT(*) FROM media_publication_jobs WHERE state IN ('preparing','prepared','pushing'))+(SELECT COUNT(*) FROM cms_media_jobs WHERE state IN ('preparing','prepared','pushing'))+(SELECT COUNT(*) FROM event_master_jobs WHERE state IN ('prepared','ready','applying')) AS n",[],"approval");
+ }
  if(officialProjectsEnabled(env)&&system)add("公式企画の参加審査","/admin/projects","SELECT COUNT(*) AS n FROM official_project_entries e JOIN official_projects p ON p.id=e.project_id JOIN accounts a ON a.id=e.account_id WHERE e.state='pending' AND p.state<>'cancelled' AND a.status='active'",[],"approval",true);
  if(achievementBadgesEnabled(env))add("記念バッジの審査","/admin/achievements","SELECT COUNT(*) AS n FROM achievement_badge_claims c JOIN accounts a ON a.id=c.account_id WHERE c.state='pending' AND a.status='active'",[],"approval");
  if(memberVoiceEnabled(env))add("改善提案の審議","/admin/member-voice","SELECT COUNT(*) AS n FROM member_voice_proposals WHERE state IN ('submitted','reviewing')",[],"approval");
@@ -1266,6 +1272,7 @@ async function adminOverview(env,session){
  try{urgent=(await db.prepare("SELECT title,priority,due_date,status,member_account_id FROM operations_tasks WHERE status IN ('open','doing') AND due_date<>'' AND due_date<=? ORDER BY due_date,CASE priority WHEN 'high' THEN 0 WHEN 'normal' THEN 1 ELSE 2 END,id LIMIT 8").bind(today).all()).results;}catch{}
  const urgentHtml=urgent===null?"<p>期限のあるタスクを取得できません。</p>":urgent.length?urgent.map(r=>'<div class="overview-task"><strong>'+esc(r.title)+'</strong><small>'+esc(r.due_date)+' / '+esc(taskStatuses[r.status])+' / 優先度 '+esc(taskPriorities[r.priority])+'</small><span class="portal-tag">'+(r.due_date<today?"期限超過":"本日期限")+'</span></div>').join(""):"<p>本日期限・期限超過の未完了タスクはありません。</p>";
  const links=[["プロフィール・画像審査","申請の確認・公開反映","/admin/reviews"],["運営連絡・申請管理","お知らせ・活動休止・コラボ申請","/admin/operations"],["個別メッセージ","運営共通の受信箱","/admin/messages"],["運営タスク管理","担当者・期限・進捗管理","/admin/tasks"],["メンバーカルテ","メンバーごとの情報・連絡履歴","/admin/dossier"],["活動状況集計","月別・メンバー別の活動状況","/admin/activity-report"],["アカウント管理","アカウント発行・再設定・停止","/admin/accounts"],["Discord通知履歴","通知確認・再送","/admin/notifications"],["監査履歴","操作履歴を確認","/admin/audit"]];
+ if(mediaIntakeEnabled(env))links.push(["MEDIA CENTER","画像申請・公開ジョブ・容量管理","/admin/media-center"]);
  if(await systemAdmin(db,session)){if(inactiveGovernanceEnabled(env))links.push(["退所・利用停止データ管理","活動状態・ログイン状態・履歴保持状況","/admin/inactive-governance"]);if(retentionEnabled(env))links.push(["データ保持方針管理","保存期間・見直し方針・変更履歴","/admin/retention"]);links.push(["運営管理者管理","管理者の招待・権限・停止","/admin/administrators"]);links.push(["データ整合性診断","割当・組織・公開処理の確認","/admin/diagnostics"]);links.push(["SYSTEM MONITOR","システム状態・機能設定の確認","/admin/system-monitor"]);links.push(["RECOVERY CENTER","公開処理の保留状況・復旧手順","/admin/recovery-center"]);if(recurringOperationsEnabled(env))links.push(["定期業務管理","テンプレート・運営タスク生成","/admin/recurring"]);if(incidentCenterEnabled(env))links.push(["INCIDENT CENTER","障害対応・再発防止の記録","/admin/incidents"]);if(lifecycleEnabled(env))links.push(["ONBOARDING / LIFECYCLE","加入・活動手続きの確認","/admin/lifecycle"]);}
  let unassignedMetric="";
  if(managementEnabled(env)&&productionReady(env)&&await managementAssignmentActor(db,session)){
@@ -1280,7 +1287,7 @@ async function adminOverview(env,session){
  if(accountLinkAuthEnabled(env)&&productionReady(env))links.push(["POPPŌ ACCOUNT","本人確認・ポータル切替","/account/integration"]);
  if(calendarEnabled(env))links.push(["配信・参加イベントカレンダー","全メンバーの公開予定","/admin/calendar"]);
  const shortcutGroups=[
- ["審査・承認業務",["/admin/reviews","/admin/operations"]],
+ ["審査・承認業務",["/admin/reviews","/admin/media-center","/admin/operations"]],
  ["メンバー・活動管理",["/admin/accounts","/admin/dossier","/admin/activity-report","/admin/calendar","/admin/lifecycle"]],
  ["運営業務・コミュニケーション",["/admin/tasks","/admin/recurring","/admin/messages","/admin/notifications"]],
  ["組織・担当者管理",["/admin/management","/admin/organization","/admin/administrators","/admin/account-links"]],
@@ -3136,7 +3143,7 @@ async function reviewPage(env){
  }))).join("");
  const a=avatars.results.map(row=>'<article><h3>'+esc(member(row.member_id)?.name||row.member_id)+' / '+esc(AVATAR_SLOTS.find(([k])=>k===row.slot)?.[1]||row.slot)+'</h3><img class="avatar-preview" src="/admin/review-image?id='+encodeURIComponent(row.id)+'" alt="審査対象画像">'+form(row,"avatar")+'</article>').join("");
  const history=jobs.results.map(j=>'<article><strong>'+esc(j.kind)+' / '+esc(j.state)+'</strong><p>'+esc(j.request_id)+'</p><small>'+esc(displayJst(j.updated_at))+'</small>'+(j.commit_sha?'<p>Git commit: '+esc(j.commit_sha)+'</p>':"")+(j.note?'<pre>'+esc(j.note)+'</pre>':"")+(j.state==="processing"&&j.commit_sha&&(enabled||reconciliationReady(env))?'<form method="post" action="/admin/reconcile">'+hInput("id",j.request_id)+'<button>GitHubの反映結果を確認</button></form>':"")+'</article>').join("");
- return page("reviews","",200,adminBack+registryNotice+'<p class="portal-notice">'+(enabled?"承認すると公開GitHubへ反映します。":env.PORTAL_MAINTENANCE==="true"?"保守モード：新規公開・差し戻しは停止中です。照合のみ実施できます。":"公開処理は停止中です。差し戻しのみ可能です。")+'</p><h2>プロフィール変更申請</h2>'+(p||"<p>審査待ちはありません。</p>")+'<h2>画像提出</h2>'+(a||"<p>審査待ちはありません。</p>")+(mediaIntakeEnabled(env)?'<p><a href="/admin/media">新画像審査（テスト）</a> / <a href="/admin/cms-media">CMS画像管理</a></p>':'')+'<h2>公開・審査履歴（最新100件）</h2>'+(history||"<p>履歴はありません。</p>"));
+ return page("reviews","",200,adminBack+registryNotice+'<p class="portal-notice">'+(enabled?"承認すると公開GitHubへ反映します。":env.PORTAL_MAINTENANCE==="true"?"保守モード：新規公開・差し戻しは停止中です。照合のみ実施できます。":"公開処理は停止中です。差し戻しのみ可能です。")+'</p><h2>プロフィール変更申請</h2>'+(p||"<p>審査待ちはありません。</p>")+'<h2>画像提出</h2>'+(a||"<p>審査待ちはありません。</p>")+(mediaIntakeEnabled(env)?'<p><a href="/admin/media-center">MEDIA CENTER</a> / <a href="/admin/media">プロフィール画像審査</a> / <a href="/admin/cms-media">CMS画像管理</a></p>':'')+'<h2>公開・審査履歴（最新100件）</h2>'+(history||"<p>履歴はありません。</p>"));
 }
 async function adminReviewImage(db,id){
  if(!safeId(id))return json({error:"Not found"},404);
@@ -5363,6 +5370,12 @@ async function handleRequest(request,env){
  return json(state,state.schemaReady?200:503);
  }
  if(env.PORTAL_MAINTENANCE==="true"&&!(request.method==="GET"&&["/","/admin","/admin/accounts","/admin/reviews","/admin/operations","/admin/audit","/admin/diagnostics","/admin/system-monitor","/admin/recovery-center","/admin/incidents","/admin/config-history","/account","/admin/events"].includes(path))&&!(request.method==="POST"&&["/login","/logout","/admin/incidents","/admin/config-history","/admin/reconcile","/admin/collab-reconcile","/admin/events/reconcile","/admin/events/master-reconcile","/admin/events/master-recover"].includes(path)))return json({error:"Maintenance mode"},503);
+ if(request.method==="GET"&&["/media-center","/admin/media-center"].includes(path)){
+ const session=await readSession(db,cookie(request)),admin=path.startsWith("/admin/");
+ if(!mediaIntakeEnabled(env)||session?.role!==(admin?"admin":"member")||(!admin&&!memberModeEnabled(env)))return json({error:"Forbidden"},403);
+ const mod=await import("./media-center.mjs");
+ return await mod.mediaCenterPage(env,session,url,{page,json,esc,back:admin?adminBack:memberBack,publication:mediaPublicationEnabled(env),badges:badgeImagesEnabled(env),assets:creativeAssetsEnabled(env),readSession:()=>readSession(db,cookie(request))});
+ }
  if(mediaIntakePaths.has(path)){step="media-intake";return await mediaIntakeRoute(request,env,url);}
  if(request.method==="GET"&&cmsMediaPortalPaths.has(path))return await cmsMediaPortalGet(env,await readSession(db,cookie(request)),url);
  if(request.method==="GET"&&["/events","/admin/events","/events/image","/admin/events/image","/admin/events/master-image"].includes(path)){const session=await readSession(db,cookie(request)),admin=path.startsWith("/admin/");if(!session||session.role!==(admin?"admin":"member")||(!admin&&!memberModeEnabled(env)))return json({error:"Forbidden"},403);return path==="/admin/events/master-image"?await previewMasterImage(env,session,url):path.endsWith("/image")?await eventImage(env,session,admin,url):await eventsPage(env,session,admin,url);}
