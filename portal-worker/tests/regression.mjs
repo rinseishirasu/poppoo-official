@@ -250,6 +250,14 @@ async function runRegression(source,sql,site,admin,migrations){
  check("M13 removal does not alter other profile data",removeWork.ok&&api.applyProfilePatch(workPublished,{workChange:removeWork.patch}).works.length===0);
  check("M13 approval view and form are escaped",(await api.worksEditor(workPublished,null)).includes("Fixture song")&&api.workPatchDetail(workPublished,editWork.patch,true).includes("Updated song"));
  check("M13 legacy profile update preserves works",api.applyProfilePatch(workPublished,{fanName:"Fans"}).works[0].title==="Fixture song");
+ const thumbnail="assets/images/common/00000000-0000-4000-8000-000000000002.webp";
+ const illustrated={...workPublished,works:[{...workPublished.works[0],thumbnailImage:thumbnail}]};
+ const thumbPatch={...editWork.patch,base:await api.worksRevision(illustrated)};
+ check("M13 F3 old approval cannot overwrite new thumbnail",!await api.profilePatchRevisionMatches(illustrated,{workChange:editWork.patch},await api.profileRevisionV4(illustrated)));
+ check("M13 F3 member work edit preserves operator thumbnail",api.applyProfilePatch(illustrated,{workChange:thumbPatch}).works[0].thumbnailImage===thumbnail);
+ check("M13 F3 member cannot inject thumbnail",!api.workPatchValid(illustrated,{...thumbPatch,row:{...thumbPatch.row,thumbnailImage:thumbnail}}));
+ check("M13 F3 unrelated profile edit keeps thumbnail",api.applyProfilePatch(illustrated,{fanName:"Fans"}).works[0].thumbnailImage===thumbnail);
+
 
 
  const hook="https://discord.com/api/webhooks/"+"1".repeat(18)+"/"+"A".repeat(40),notifyEnv={...enabled,PORTAL_DISCORD_ENABLED:"true",DISCORD_WEBHOOK_URL:hook};
