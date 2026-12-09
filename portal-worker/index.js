@@ -3775,16 +3775,24 @@ function eventSummary(row,admin){
  const e=JSON.parse(row.payload);
  return '<h3>'+esc(e.title)+'</h3><p>'+esc(eventStyles[e.style])+' / '+esc(eventKinds[e.kind])+' / '+esc(eventStates[row.state])+'</p>'+(e.organizer?'<p>主催：'+esc(e.organizer)+'</p>':"")+(e.kind==="agency"?'<p>外部事務所イベント掲載確認：'+(e.externalPermission===true?"確認済み":"未確認")+'</p>':"")+'<p>'+esc(eventLocal(e.start))+' ～ '+esc(eventLocal(e.end))+' JST</p><p>目標：'+esc(e.goal)+'</p><p>'+esc(e.message)+'</p>'+(e.url?'<p>URL：'+esc(e.url)+'</p>':"")+(e.result?'<p>結果：'+esc(e.result)+'</p>':"")+(row.note?'<p>運営コメント：'+esc(row.note)+'</p>':"")+(e.imageMime?'<p><img alt="登録された告知画像" width="320" src="'+(admin?'/admin':'')+'/events/image?id='+esc(row.id)+'&amp;revision='+esc(row.revision)+'"></p>':"");
 }
-async function eventImage(db,session,admin,url){
+async function eventImage(env,session,admin,url){
+ const db=env.DB;
  const id=url.searchParams.get("id"),revision=url.searchParams.get("revision");
  if(!safeId(id)||!/^\d+$/.test(revision||""))return json({error:"Not found"},404);
- const stmt=db.prepare("SELECT payload FROM participation_events WHERE id=? AND revision=?"+(admin?"":" AND account_id=?"));
+ const stmt=db.prepare("SELECT id,account_id,revision,payload FROM participation_events WHERE id=? AND revision=?"+(admin?"":" AND account_id=?"));
  const row=await (admin?stmt.bind(id,Number(revision)):stmt.bind(id,Number(revision),session.id)).first();
  if(!row)return json({error:"Not found"},404);
  const e=JSON.parse(row.payload);
+ let bytes;
+ if(e.imageRef){
+ const media=await import("./event-media.mjs"),image=await media.readBoundEventImage(db,env.MEDIA_KV,row,media.readEventPublicImage);
+ if(!image)return json({error:"Image unavailable or expired"},404);bytes=image.bytes;
+ }else{
  if(!e.imageData||!["image/png","image/jpeg","image/webp"].includes(e.imageMime))return json({error:"Not found"},404);
- const bytes=Uint8Array.from(atob(e.imageData),c=>c.charCodeAt(0));
- if(imageMime(bytes)!==e.imageMime)return json({error:"Not found"},404);
+ bytes=Uint8Array.from(atob(e.imageData),c=>c.charCodeAt(0));
+ }
+ if(imageMime(bytes,5242880)!==e.imageMime)return json({error:"Not found"},404);
+ if(!await db.prepare("SELECT id FROM accounts WHERE id=? AND role=? AND status='active'").bind(session.id,admin?"admin":"member").first())return json({error:"Forbidden"},403);
  return new Response(bytes,{headers:{"Content-Type":e.imageMime,"Cache-Control":"private, no-store","X-Content-Type-Options":"nosniff","Content-Security-Policy":"default-src 'none'","Cross-Origin-Resource-Policy":"same-origin"}});
 }
 async function eventsPage(env,session,admin,url){
@@ -3817,7 +3825,7 @@ async function eventsPage(env,session,admin,url){
 }
 async function saveEvent(env,session,f,path,admin=false){
  const db=env.DB,id=f.get("id")||"",revision=f.get("revision")||"";
- const accountId=admin?f.get("accountId"):session.id;
+ const accountId=admin?f.get("accountId"):session.id,eventId=id||crypto.randomUUID();
  if(admin&&(!productionReady(env)||!["/admin/events/add","/admin/events/edit"].includes(path)||(path.endsWith("/edit")?!id:!!id)||!safeId(accountId)||f.get("adminConfirm")!=="yes"))return json({error:"Admin participant registration unavailable"},403);
  if(id&&(!safeId(id)||!/^\d+$/.test(revision)))return json({error:"Invalid event"},400);
  let q;
@@ -3826,7 +3834,7 @@ async function saveEvent(env,session,f,path,admin=false){
  q=db.prepare("UPDATE participation_events SET state=CASE WHEN was_public=1 THEN 'pending' ELSE 'cancelled' END,remove_requested=was_public,revision=revision+1,actor_id=?,updated_at=CURRENT_TIMESTAMP WHERE id=? AND account_id=? AND revision=? AND state NOT IN ('publishing','cancelled') AND EXISTS(SELECT 1 FROM accounts WHERE id=? AND role='member' AND status='active') RETURNING 1 AS affected").bind(session.id,id,session.id,Number(revision),session.id);
  }else{
  const old=id?await db.prepare("SELECT * FROM participation_events WHERE id=? AND account_id=? AND revision=?").bind(id,accountId,Number(revision)).first():null;
- if(id&&!old)return json({error:"Event changed"},409);
+ if(id&&(!old||["publishing","cancelled"].includes(old.state)))return json({error:"Event changed"},409);
  const requested=f.get("masterId")||"",masterId=old?.master_id||requested;
  if(requested&&(!safeId(requested)||old?.master_id&&old.master_id!==requested)||admin&&!masterId)return json({error:"Invalid event master"},400);
  const master=masterId?await masterLookup(db,masterId):null;if(masterId&&(!master||String(master.revision)!==f.get("masterRevision")))return json({error:"Event master unavailable or changed"},409);
@@ -3848,6 +3856,15 @@ async function saveEvent(env,session,f,path,admin=false){
  const state=visibility==="public"?"pending":"private";
  const file=f.get("image"),removeImage=f.get("removeImage")==="yes";
  if(file&&typeof file.arrayBuffer!=="function")return json({error:"Invalid image"},400);
+ const previous=old?JSON.parse(old.payload):{};
+ if(env.PORTAL_MEDIA_INTAKE_ENABLED==="true"||previous.imageRef){
+  const enabled=mediaIntakeEnabled(env);
+  if(env.PORTAL_MEDIA_INTAKE_ENABLED==="true"&&!enabled&&file?.size)return json({error:"Media storage unavailable; no legacy fallback"},503);
+  try{
+   const mod=await import("./event-media.mjs");
+   Object.assign(e,await mod.eventImageForSave({db,kv:env.MEDIA_KV,actor:session.id,accountId,eventId,visibility,old,file,removeImage,enabled,imageMime,bytesBase64}));
+  }catch{return json({error:"Image unavailable, invalid, expired or storage limit reached; select another image or explicitly remove it"},409);}
+ }else{
  if(file?.size){
  if(removeImage||file.size>524288)return json({error:"Invalid image or size"},400);
  const bytes=new Uint8Array(await file.arrayBuffer()),mime=imageMime(bytes);
@@ -3857,8 +3874,9 @@ async function saveEvent(env,session,f,path,admin=false){
  const previous=JSON.parse(old.payload);
  if(previous.imageMime&&previous.imageData){e.imageMime=previous.imageMime;e.imageData=previous.imageData;}
  }
+ }
  if(id)q=db.prepare("UPDATE participation_events SET payload=?,master_id=?,state=CASE WHEN was_public=1 THEN 'pending' ELSE ? END,remove_requested=CASE WHEN was_public=1 AND ?='private' THEN 1 ELSE 0 END,revision=revision+1,note='',actor_id=?,updated_at=CURRENT_TIMESTAMP WHERE id=? AND account_id=? AND revision=? AND state NOT IN ('publishing','cancelled') AND EXISTS(SELECT 1 FROM accounts WHERE id=? AND role='member' AND status='active') AND EXISTS(SELECT 1 FROM accounts WHERE id=? AND role=? AND status='active') AND (? IS NULL OR EXISTS(SELECT 1 FROM event_masters WHERE id=? AND revision=? AND merged_into IS NULL)) RETURNING 1 AS affected").bind(JSON.stringify(e),masterId||null,state,state,session.id,id,accountId,Number(revision),accountId,session.id,admin?"admin":"member",masterId||null,masterId||null,master?.revision||0);
- else q=db.prepare("INSERT INTO participation_events(id,account_id,member_id,payload,state,actor_id,master_id) SELECT ?,id,member_id,?,?,?,? FROM accounts WHERE id=? AND role='member' AND status='active' AND (SELECT COUNT(*) FROM participation_events WHERE account_id=? AND state<>'cancelled')<100 AND EXISTS(SELECT 1 FROM accounts WHERE id=? AND role=? AND status='active') AND (? IS NULL OR EXISTS(SELECT 1 FROM event_masters WHERE id=? AND revision=? AND merged_into IS NULL)) RETURNING 1 AS affected").bind(crypto.randomUUID(),JSON.stringify(e),state,session.id,masterId||null,accountId,accountId,session.id,admin?"admin":"member",masterId||null,masterId||null,master?.revision||0);
+ else q=db.prepare("INSERT INTO participation_events(id,account_id,member_id,payload,state,actor_id,master_id) SELECT ?,id,member_id,?,?,?,? FROM accounts WHERE id=? AND role='member' AND status='active' AND (SELECT COUNT(*) FROM participation_events WHERE account_id=? AND state<>'cancelled')<100 AND EXISTS(SELECT 1 FROM accounts WHERE id=? AND role=? AND status='active') AND (? IS NULL OR EXISTS(SELECT 1 FROM event_masters WHERE id=? AND revision=? AND merged_into IS NULL)) RETURNING 1 AS affected").bind(eventId,JSON.stringify(e),state,session.id,masterId||null,accountId,accountId,session.id,admin?"admin":"member",masterId||null,masterId||null,master?.revision||0);
  }
  try{if(!oneAffected(await q.all()))return json({error:"Event changed or unavailable"},409);}catch{return json({error:"Duplicate event or conflicting registration"},409);}
  return redirect(admin?"/admin/events":"/events");
@@ -3902,11 +3920,16 @@ async function eventPublish(env,session,f,path){
  const {imageData,imageMime:storedMime}=e;
  const item={id,memberId:row.member_id,published:true,masterId:row.master_id,title:e.title,goal:e.goal,message:e.message,result:e.result,url:e.url,start:e.start,end:e.end,style:e.style,kind:e.kind,organizer:e.organizer||""};
  const commonImage=await stageMasterImage(env,row.master_id);if(commonImage){item.masterImage=commonImage.path;imageEntries.push(commonImage);}
- if(imageData){
- const bytes=Uint8Array.from(atob(imageData),c=>c.charCodeAt(0)),mime=imageMime(bytes),ext={"image/png":"png","image/jpeg":"jpg","image/webp":"webp"}[mime];
+ if(imageData||e.imageRef){
+ let bytes,encoded=imageData;
+ if(e.imageRef){
+ const media=await import("./event-media.mjs"),image=await media.readBoundEventImage(db,env.MEDIA_KV,{...row,revision:Number(revision)+1},media.readEventPublicImage);
+ if(!image)throw Error("Event image unavailable or expired");bytes=image.bytes;encoded=bytesBase64(bytes);
+ }else bytes=Uint8Array.from(atob(imageData),c=>c.charCodeAt(0));
+ const mime=imageMime(bytes,5242880),ext={"image/png":"png","image/jpeg":"jpg","image/webp":"webp"}[mime];
  if(!ext||mime!==storedMime)throw Error("Invalid event image");
  imagePath="assets/images/events/"+id+"."+ext;item.image=imagePath;
- imageEntries.push({path:imagePath,mode:"100644",type:"blob",sha:await gitBlob(env,imageData)});
+ imageEntries.push({path:imagePath,mode:"100644",type:"blob",sha:await gitBlob(env,encoded)});
  }
  if(e.style==="serious"){
  item.newsId=newsId;const period=eventLocal(e.start).replace("T"," ")+" ～ "+eventLocal(e.end).replace("T"," ")+" JST";
@@ -5208,7 +5231,7 @@ async function handleRequest(request,env){
  }
  if(env.PORTAL_MAINTENANCE==="true"&&!(request.method==="GET"&&["/","/admin","/admin/accounts","/admin/reviews","/admin/operations","/admin/audit","/admin/diagnostics","/admin/system-monitor","/admin/recovery-center","/admin/incidents","/admin/config-history","/account","/admin/events"].includes(path))&&!(request.method==="POST"&&["/login","/logout","/admin/incidents","/admin/config-history","/admin/reconcile","/admin/collab-reconcile","/admin/events/reconcile","/admin/events/master-reconcile","/admin/events/master-recover"].includes(path)))return json({error:"Maintenance mode"},503);
  if(mediaIntakePaths.has(path)){step="media-intake";return await mediaIntakeRoute(request,env,url);}
- if(request.method==="GET"&&["/events","/admin/events","/events/image","/admin/events/image","/admin/events/master-image"].includes(path)){const session=await readSession(db,cookie(request)),admin=path.startsWith("/admin/");if(!session||session.role!==(admin?"admin":"member")||(!admin&&!memberModeEnabled(env)))return json({error:"Forbidden"},403);return path==="/admin/events/master-image"?await previewMasterImage(db,url):path.endsWith("/image")?await eventImage(db,session,admin,url):await eventsPage(env,session,admin,url);}
+ if(request.method==="GET"&&["/events","/admin/events","/events/image","/admin/events/image","/admin/events/master-image"].includes(path)){const session=await readSession(db,cookie(request)),admin=path.startsWith("/admin/");if(!session||session.role!==(admin?"admin":"member")||(!admin&&!memberModeEnabled(env)))return json({error:"Forbidden"},403);return path==="/admin/events/master-image"?await previewMasterImage(db,url):path.endsWith("/image")?await eventImage(env,session,admin,url):await eventsPage(env,session,admin,url);}
  if(request.method==="GET"&&["/admin/organization/hierarchy","/staff/organization/hierarchy"].includes(path))return await hierarchyPage(env,await readSession(db,cookie(request)),path.startsWith("/admin/"));
  if(request.method==="GET"&&path==="/admin/recurring")return await recurringOperationsPage(env,await readSession(db,cookie(request)));
  if(request.method==="GET"&&path==="/management/handover")return await handoverPage(env,await readSession(db,cookie(request)),url);
