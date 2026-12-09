@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 const read=f=>fs.readFileSync(new URL("../"+f,import.meta.url),"utf8"),site=read("assets/js/site.js"),pages=read("assets/js/pages.js"),html=read("schedule.html");
-const helper=site.slice(site.indexOf("function scheduleCalendarDate("),site.indexOf("function isManagementMember("));
-const api=new Function(helper+";return {scheduleCalendarDate,scheduleCalendarShift,scheduleCalendarRange,scheduleCalendarMove,scheduleCalendarSelection,scheduleCalendarCounts};")();
+const helper=site.slice(site.indexOf("function scheduleJstDay("),site.indexOf("function isManagementMember("));
+const api=new Function(helper+";return {scheduleJstDay,scheduleTimeKey,comparePublicSchedule,scheduleCalendarDate,scheduleCalendarShift,scheduleCalendarRange,scheduleCalendarMove,scheduleCalendarSelection,scheduleCalendarCounts};")();
 const {scheduleCalendarDate:date,scheduleCalendarShift:shift,scheduleCalendarRange:range,scheduleCalendarMove:move,scheduleCalendarSelection:select,scheduleCalendarCounts:counts}=api;
 let checks=0;const test=(name,value)=>{assert.ok(value,name);checks++;console.log("PASS "+name)};
 test("invalid dates",!date("2026-02-29")&&!date("2026-04-31")&&!date("2026-1-01")&&!!date("2028-02-29"));
@@ -23,5 +23,9 @@ test("calendar controls present",["schedule-calendar","schedule-calendar-grid","
 test("calendar and list share publication filtering",pages.includes("published(schedule).filter(s=>scheduleIsPublic(s,talents)&&validDay(s.date)&&s.date>=todayJST)")&&pages.includes("if(calendarMode)renderCalendar(matching)")&&pages.includes("calendarMode?matching.filter(s=>s.date===anchor)"));
 test("selection persisted in URL",pages.includes('view:view==="list"?"":view,date:view==="list"?"":anchor'));
 test("existing event section retained",html.includes('id="participation-events"')&&html.includes('assets/js/participation-events.js'));
-test("weekly titles use textContent",pages.includes("line.textContent=(item.time")&&pages.includes('byDay.get(d).slice(0,2)'));
+test("weekly titles use textContent",pages.includes("line.textContent=(scheduleTimeKey(item.time)")&&pages.includes('byDay.get(d).slice(0,2)'));
+test("JST midnight boundary",api.scheduleJstDay(Date.parse("2026-12-09T14:59:59Z"))==="2026-12-09"&&api.scheduleJstDay(Date.parse("2026-12-09T15:00:00Z"))==="2026-12-10");
+test("time ordering including missing and malformed times",[{date:"2026-12-11",time:"00:00"},{date:"2026-12-10",time:""},{date:"2026-12-10",time:"23:59"},{date:"2026-12-10",time:"24:00"},{date:"2026-12-10",time:"08:00"}].sort(api.comparePublicSchedule).map(s=>s.time).join("|")==="08:00|23:59||24:00|00:00");
+test("shared schedule ordering and today link",pages.includes('todayLink.href="schedule.html?period=today"')&&pages.includes(".sort(comparePublicSchedule)")&&site.includes(".sort(comparePublicSchedule)"));
+test("legacy date links retained",pages.includes('const initialDay=params.get("day")|| (view==="list"?params.get("date"):"")'));
 console.log(checks+" schedule update checks passed");

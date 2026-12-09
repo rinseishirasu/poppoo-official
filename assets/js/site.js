@@ -997,6 +997,9 @@ function isNewPublicMember(t,todayJST){
 }
 function memberActivityTone(value){const tones={"活動中":"active","活動休止中":"paused","休止中":"paused","準備中":"preparing","活動準備中":"preparing","不定期活動":"occasional"},key=String(value??"").trim();return Object.hasOwn(tones,key)?tones[key]:"neutral";}
 // Calendar dates are civil dates in JST, calculated in UTC to avoid device timezone and DST shifts.
+function scheduleJstDay(now=Date.now()){return new Date(now+9*3600000).toISOString().slice(0,10);}
+function scheduleTimeKey(time){return typeof time==="string"&&/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(time)?time:"99:99";}
+function comparePublicSchedule(a,b){return a.date.localeCompare(b.date)||scheduleTimeKey(a.time).localeCompare(scheduleTimeKey(b.time));}
 function scheduleCalendarDate(value){if(typeof value!=="string"||!/^\d{4}-\d{2}-\d{2}$/.test(value))return null;const d=new Date(value+"T00:00:00Z");return Number.isFinite(d.getTime())&&d.toISOString().slice(0,10)===value?d:null;}
 function scheduleCalendarShift(value,days){const d=scheduleCalendarDate(value);if(!d||!Number.isInteger(days))return "";d.setUTCDate(d.getUTCDate()+days);return d.toISOString().slice(0,10);}
 function scheduleCalendarRange(view,anchor){
@@ -1173,8 +1176,7 @@ function renewalHomeLayout(settings,legacy){
  return {explicit,order:resolved.layout.order,hidden:explicit?resolved.layout.hidden:resolved.layout.order.filter(k=>keys[k]&&legacy?.["hide"+keys[k]]===true)};
 }
 function renewalHomeToday(schedule,talents,day){
- const validTime=t=>typeof t==="string"&&/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(t);
- return (Array.isArray(schedule)?schedule:[]).filter(s=>s?.date===day&&scheduleIsPublic(s,talents)).sort((a,b)=>(validTime(a.time)?a.time:"99:99").localeCompare(validTime(b.time)?b.time:"99:99"));
+ return (Array.isArray(schedule)?schedule:[]).filter(s=>s?.date===day&&scheduleIsPublic(s,talents)).sort(comparePublicSchedule);
 }
 function applyRenewalHomeLayout(main,layout){
  const sections=new Map([...main.children].filter(el=>el.dataset.cmsSection).map(el=>[el.dataset.cmsSection,el]));
