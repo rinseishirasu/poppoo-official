@@ -311,6 +311,11 @@ async function runRegression(source,sql,site,admin,migrations){
  check("LOOKBOOK review checks both revisions",await api.profilePatchRevisionMatches(m,patch,profileRev));
  const updated=api.applyProfilePatch(m,patch);
  check("LOOKBOOK preserves icons, images and order",eq(updated.avatarImages,m.avatarImages)&&updated.iconImage===m.iconImage&&updated.lookbook[1].description==="冬の配信");
+ const withMetadata={...m,lookbook:[{...m.lookbook[0],category:"季節衣装",publishedDate:"2026-12-09"},m.lookbook[1]]};
+ check("legacy caption revision remains compatible with metadata",await api.lookbookRevision(withMetadata)===rev);
+ const metadataUpdated=api.applyProfilePatch(withMetadata,patch);
+ check("legacy caption approval preserves category and display date",metadataUpdated.lookbook[0].category==="季節衣装"&&metadataUpdated.lookbook[0].publishedDate==="2026-12-09");
+ check("legacy caption approval never transfers metadata to another image",metadataUpdated.lookbook[1].category===undefined);
  check("LOOKBOOK rejects substituted image paths",!api.lookbookPatchValid(m,{...result.patch,entries:[{...base[0],src:"https://example.invalid/other.png"},base[1]]}));
  check("LOOKBOOK rejects reordered gallery",!await api.profilePatchRevisionMatches({...m,avatarImages:[...m.avatarImages].reverse()},patch,profileRev));
  check("LOOKBOOK rejects stale revision",!await api.profilePatchRevisionMatches(m,{lookbook:{...result.patch,base:"f".repeat(64)}},profileRev));
