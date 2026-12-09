@@ -185,6 +185,20 @@ function publicFavoriteMembers(members,ids){const selected=new Set(validFavorite
  more?.addEventListener("click",()=>{limit+=pageSize;render()});render();
  }
  const sl=document.querySelector("#schedule-list");
+ // HF19: keep the protected schedule section useful when the optional today
+ // section is hidden, but otherwise divide the two previews at JST midnight.
+ const splitHomeSchedule=!!(homeMain&&todayList&&!homeLayout?.hidden.includes("today"));
+ const futureHomeCopy={
+  ja:["明日以降の配信予定","明日以降の配信予定はありません。"],
+  en:["Streams from tomorrow","No streams scheduled from tomorrow."],
+  ko:["내일 이후 방송 일정","내일 이후 예정된 방송이 없습니다."],
+  "zh-Hant":["明日起的直播預定","明日起沒有直播預定。"],
+  "zh-Hans":["明天起的直播预定","明天起没有直播预定。"],
+  id:["Jadwal mulai besok","Tidak ada siaran terjadwal mulai besok."],
+  th:["ตารางไลฟ์ตั้งแต่พรุ่งนี้","ไม่มีไลฟ์ตามกำหนดการตั้งแต่พรุ่งนี้"]
+ }[publicLanguage]||["明日以降の配信予定","明日以降の配信予定はありません。"];
+ if(splitHomeSchedule&&sl){const heading=sl.closest('[data-cms-section="schedule"]')?.querySelector("h2");if(heading)heading.textContent=futureHomeCopy[0];}
+
  const schedulePeople=s=>scheduleParticipants(s,talents);
  const scheduleFavoriteMatch=(s,ids)=>schedulePeople(s).some(p=>p.id&&!p.guest&&ids.includes(p.id));
  const scheduleMember=s=>{const first=schedulePeople(s).find(p=>p.id);return first?talents.find(t=>t.id===first.id):null};
@@ -192,7 +206,7 @@ function publicFavoriteMembers(members,ids){const selected=new Set(validFavorite
  const schedulePeopleHtml=s=>schedulePeople(s).map(p=>{const title=escapeHtml(p.name)+(p.guest?' <small class="schedule-guest-label">'+escapeHtml(publicText("外部ゲスト"))+'</small>':"");return '<span class="schedule-person">'+(p.id?'<a href="talent.html?id='+encodeURIComponent(p.id)+'">'+title+'</a>':p.guest&&p.url?'<a href="'+escapeHtml(p.url)+'" target="_blank" rel="noopener noreferrer">'+title+' ↗</a>':title)+'</span>'}).join("");
  const collabLabel=s=>scheduleFormat(s)==="collab"?'<span class="schedule-collab-label">'+publicText("コラボ配信")+'</span>':"";
  if(sl&&!markUnavailable(sl,"schedule","配信予定")){
- const all=published(schedule).filter(s=>scheduleIsPublic(s,talents)&&validDay(s.date)&&s.date>=todayJST).sort(comparePublicSchedule);
+ const all=published(schedule).filter(s=>scheduleIsPublic(s,talents)&&validDay(s.date)&&s.date>=todayJST&&(!splitHomeSchedule||s.date>todayJST)).sort(comparePublicSchedule);
  const member=document.querySelector("#schedule-member"),day=document.querySelector("#schedule-day"),platform=document.querySelector("#schedule-platform"),q=document.querySelector("#schedule-search"),format=document.querySelector("#schedule-format"),count=document.querySelector("#schedule-count"),reset=document.querySelector("#schedule-reset"),buttons=[...document.querySelectorAll(".schedule-period [data-period]")],weekStrip=document.querySelector("#schedule-week-strip"),active=document.querySelector("#schedule-active-filters");
  const name=s=>scheduleName(s);
  const memberKeys=s=>schedulePeople(s).filter(p=>!p.guest).map(p=>p.id?"id:"+p.id:"name:"+p.name);
@@ -249,7 +263,7 @@ function publicFavoriteMembers(members,ids){const selected=new Set(validFavorite
  if(weekStrip&&calendarMode){weekStrip.hidden=true;weekStrip.replaceChildren();}else if(weekStrip){weekStrip.replaceChildren();weekStrip.hidden=false;for(const d of weekDays){const b=document.createElement("button");b.type="button";b.className="schedule-week-day";const n=matching.filter(s=>s.date===d).length;const label=d===todayJST?publicText("今日"):d===tomorrow?publicText("明日"):publicLanguage!=="ja"?publicWeekday(d):"日月火水木金土"[new Date(d+"T00:00:00Z").getUTCDay()]+"曜";const small=document.createElement("span");small.textContent=label;const date=document.createElement("strong");date.textContent=publicDateLabel(d,true);const total=document.createElement("span");total.textContent=publicCount(n);b.append(small,date,total);b.setAttribute("aria-label",dayTitle(d)+" "+publicCount(n));b.setAttribute("aria-pressed",String(day?.value===d||!day?.value&&(period==="today"&&d===todayJST||period==="tomorrow"&&d===tomorrow)));b.onclick=()=>{period="all";if(day)day.value=d;render();weekStrip.children[weekDays.indexOf(d)]?.focus()};weekStrip.append(b)}}
  if(active){active.replaceChildren();for(const [el,label] of [[member,"メンバー"],[day,"日付"],[platform,"媒体"],[format,"配信形式"],[q,"検索"]]){if(!el?.value.trim())continue;const b=document.createElement("button");b.type="button";b.className="schedule-filter-chip";b.textContent=publicText(label)+"："+(el.tagName==="SELECT"?el.selectedOptions[0]?.textContent:el.value)+" ×";b.setAttribute("aria-label",publicFormat("filterClear",publicText(label))??(publicEnglish?"Clear "+publicText(label)+" filter":label+"の条件を解除"));b.onclick=()=>{el.value="";render();if(scheduleAdvanced?.contains(el))scheduleAdvanced.open=true;el.focus()};active.append(b)}active.hidden=!active.childElementCount}
  updateUrl();
- if(!list.length){sl.innerHTML='<div class="empty-state">'+(calendarMode?publicText("選択日に該当する配信予定はありません。"):all.length?publicText("条件に一致する配信予定はありません。"):publicText("現在、掲載中の配信予定はありません。"))+'</div>';return}
+ if(!list.length){sl.innerHTML='<div class="empty-state">'+(splitHomeSchedule?escapeHtml(futureHomeCopy[1]):calendarMode?publicText("選択日に該当する配信予定はありません。"):all.length?publicText("条件に一致する配信予定はありません。"):publicText("現在、掲載中の配信予定はありません。"))+'</div>';return}
  if(!day){const upcoming=list.slice(0,3);sl.innerHTML=[...new Set(upcoming.map(s=>s.date))].map(d=>{const items=upcoming.filter(s=>s.date===d);return '<section class="home-schedule-day"><h3><time datetime="'+escapeHtml(d)+'">'+dayTitle(d)+'</time>'+(d===todayJST?' <span>'+publicText("本日")+'</span>':d===tomorrow?' <span>'+publicText("明日")+'</span>':"")+'</h3>'+items.map(row).join("")+'</section>'}).join("");return}
  sl.innerHTML=[...new Set(list.map(s=>s.date))].map(d=>{const items=list.filter(s=>s.date===d);return '<section class="pop-day-group"><h3><time datetime="'+escapeHtml(d)+'">'+dayTitle(d)+'</time>'+(d===todayJST?' <span>'+publicText("本日")+'</span>':d===tomorrow?' <span>'+publicText("明日")+'</span>':"")+'<small class="schedule-group-count">'+publicCount(items.length)+'</small></h3>'+items.map(row).join("")+'</section>'}).join("");
  };

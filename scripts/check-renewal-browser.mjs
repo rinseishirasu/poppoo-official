@@ -121,6 +121,14 @@ try{
  assert.equal(await page.locator(".home-today-time strong").textContent(),"09:00");
  assert.equal(await page.locator("#home-official-x").isVisible(),false);
  assert.doesNotMatch(await page.locator("#home-today-list").textContent(),/Private fixture|Missing member/);
+ assert.equal(await page.locator('[data-cms-section="schedule"] h2').textContent(),"Streams from tomorrow");
+ assert.equal(await page.locator("#schedule-list .schedule-item").count(),0);
+ assert.match(await page.locator("#schedule-list").textContent(),/No streams scheduled from tomorrow/);
+ config=[{published:true,renewalCms:{version:1,layout:{order,hidden:["today"]}}}];
+ await open("index.html",320,"en");
+ assert.equal(await page.locator('[data-cms-section="today"]').isVisible(),false);
+ assert.deepEqual(await page.locator("#schedule-list .schedule-title").allTextContents(),["Visible fixture"]);
+
  config=[{published:true,renewalCms:{version:1,layout:{order,hidden:["news"]}}}];
  await open("index.html",320);
  await page.waitForFunction(()=>document.querySelector("main").dataset.cmsLayout==="default");
@@ -566,7 +574,8 @@ try{
  {id:"phase4-tba",memberId:fixtureMember.id,date:jstToday,time:"",title:"TBA fixture",published:true},
  {id:"phase4-evening",memberId:"phase4-partner",date:jstToday,time:"21:00",title:"Evening fixture",published:true},
  {id:"phase4-morning",memberIds:[fixtureMember.id,"phase4-partner"],format:"collab",guests:[{name:"External guest",url:""}],date:jstToday,time:"08:00",title:"Morning fixture",published:true},
- {id:"phase4-private-slot",memberId:fixtureMember.id,date:jstToday,time:"07:00",title:"Private schedule fixture",published:false}];
+ {id:"phase4-private-slot",memberId:fixtureMember.id,date:jstToday,time:"07:00",title:"Private schedule fixture",published:false},
+ {id:"hf19-future",memberId:fixtureMember.id,date:jstTomorrow,time:"20:00",title:"Tomorrow fixture",published:true}];
  await context.route("**/data/schedule.json*",route=>route.fulfill({contentType:"application/json",body:JSON.stringify(sched)}));
  await open("schedule.html?period=today",320);
  assert.deepEqual(await page.locator("#schedule-list .schedule-title").allTextContents(),["Morning fixture","Evening fixture","TBA fixture"]);
@@ -579,6 +588,10 @@ try{
  await open("index.html",320);
  assert.match(await page.locator("#home-today-link").getAttribute("href"),/period=today/);
  assert.match(await page.locator("#home-today-list").textContent(),/Morning fixture/);
+ assert.equal(await page.locator('[data-cms-section="schedule"] h2').textContent(),"明日以降の配信予定");
+ assert.deepEqual(await page.locator("#schedule-list .schedule-title").allTextContents(),["Tomorrow fixture"]);
+ assert.doesNotMatch(await page.locator("#home-today-list").textContent(),/Tomorrow fixture/);
+ console.log("PASS HF19 distinct JST today/future TOP previews and hidden-today fallback");
  console.log("PASS Phase 4-A/B schedule sorting, collaboration and local favorites");
  // HF01/HF02/HF04/HF05: compare actual painted text and ancestor surfaces,
  // not just the theme tokens. Fixture rows guarantee nonempty data.
