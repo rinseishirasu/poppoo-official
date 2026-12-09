@@ -767,3 +767,14 @@
 .pop-profile .profile-collab-item time,.pop-profile .profile-collab-item small{font-size:.8rem;color:var(--pop-ui-muted,#52677e)}
 .pop-profile .profile-collab-people{display:flex;flex-wrap:wrap;gap:6px}
 .pop-profile .profile-collab-people :is(a,span){border:1px solid var(--pop-ui-border,#cad8e5);border-radius:6px;padding:5px 8px;font-size:.8rem;overflow-wrap:anywhere;max-width:100%}
+
+/* M12: fan information, with explicit copy actions and no extra data store. */
+.pop-profile .fan-information{grid-column:1/-1}
+.pop-profile .profile-fan-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:12px;margin:0}
+.pop-profile .profile-fan-item{min-width:0;border:1px solid var(--pop-ui-border,#cad8e5);border-radius:12px;padding:14px;background:var(--pop-ui-surface,#fff);color:var(--pop-ui-text,#253b55)}
+.pop-profile .profile-fan-item dt{font-size:.8rem;color:var(--pop-ui-muted,#52677e)}
+.pop-profile .profile-fan-item dd{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:8px 0 0}
+.pop-profile .profile-fan-value{flex:1 1 100px;min-width:0;overflow-wrap:anywhere;font-weight:700;white-space:pre-wrap}
+.pop-profile .profile-fan-copy{min-height:44px;font-size:.8rem}
+.pop-profile .profile-fan-copy[hidden]{display:none!important}
+.pop-profile .profile-fan-status:empty{display:none}
