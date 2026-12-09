@@ -750,3 +750,11 @@
 .pop-profile .profile-anniversary-days{font-size:1.2rem;font-weight:800;font-variant-numeric:tabular-nums;color:var(--pop-ui-text,#253b55)}
 .talent-directory .member-next-stream{display:flex;flex-direction:column;gap:4px;padding:8px;margin:8px 0;border:1px solid var(--pop-ui-border,#cad8e5);border-radius:8px;font-size:.8rem;overflow-wrap:anywhere}
 .talent-directory .member-next-stream small{color:var(--pop-ui-muted,#52677e)}
+
+/* M10: on-device public profile sharing image. */
+.pop-profile .digital-profile-card{display:flex;flex-wrap:wrap;align-items:center;gap:12px;padding-top:14px;margin-top:14px;border-top:1px solid var(--pop-ui-border,#cad8e5)}
+.pop-profile .digital-profile-card h3,.pop-profile .digital-profile-card p{flex:1 0 100%;margin:0;overflow-wrap:anywhere}
+.pop-profile .digital-profile-card canvas{width:100%;height:auto;max-width:600px;border-radius:10px;border:1px solid var(--pop-ui-border,#cad8e5)}
+.pop-profile .digital-profile-card canvas[hidden],.pop-profile .profile-card-download[hidden]{display:none!important}
+.pop-profile .digital-profile-card .btn{min-height:44px}
+.pop-profile .profile-card-status:empty{display:none}
