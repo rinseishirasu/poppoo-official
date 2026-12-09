@@ -272,7 +272,7 @@ try{
  await open("talent.html?id=fixture",320);
  await page.waitForFunction(()=>document.querySelector(".profile-renewal-cover img")?.naturalWidth>0);
  assert.equal(await page.locator(".profile-renewal-cover img").getAttribute("src"),coverPath);
- assert.equal(await page.locator(".profile-avatar img").getAttribute("src"),portraitPath);
+ assert.equal(new URL(await page.locator(".profile-avatar img").getAttribute("src"),base+"/").href,new URL(portraitPath,base+"/").href);
  await open("talent.html?id=fixture",1440,"en");
  assert.equal(await page.locator(".profile-name-en").textContent(),"Fixture Roman");
  coverMissing=true;await open("talent.html?id=fixture",320);
