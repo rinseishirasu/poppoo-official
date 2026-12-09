@@ -14,7 +14,27 @@ const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 const git=(...args)=>execFileSync("git",args,{encoding:"utf8",maxBuffer:32*1024*1024,stdio:["ignore","pipe","ignore"]}).trimEnd();
 const source=(sha,path)=>execFileSync("git",["show",sha+":"+path],{encoding:"utf8",maxBuffer:32*1024*1024,stdio:["ignore","pipe","ignore"]});
 const schemaSql="SELECT type,name,tbl_name,sql FROM sqlite_master WHERE sql IS NOT NULL AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%' AND name<>'d1_migrations' AND tbl_name<>'d1_migrations' ORDER BY type,name";
-export function signature(rows){return JSON.stringify(rows.map(({type,name,tbl_name,sql})=>[type,name,tbl_name,sql.replace(/\s+/g," ").trim()]).sort((a,b)=>JSON.stringify(a).localeCompare(JSON.stringify(b))));}
+// Normalize only SQL formatting, not literal contents or token boundaries.
+// Keep comments and quoted identifiers verbatim. A comma outside those
+// regions is a delimiter; spacing around it cannot change the SQL meaning.
+export function normalizeSchemaSQL(sql){
+ const token=/(?:--[^\r\n]*(?:\r\n|\r|\n|$)|\/\*[\s\S]*?\*\/|'(?:''|[^'])*'|"(?:[^"]|"")*"|`(?:[^`]|``)*`|\[[^\]]*\]|[ \t\r\n\f]+|,|[\s\S])/gy;
+ let result="",pending=false,comma=false,i=0;
+ while(i<sql.length){
+  token.lastIndex=i;
+  const match=token.exec(sql);
+  demand(match&&match.index===i,"SCHEMA_SQL_TOKEN_INVALID");
+  const t=match[0];i=token.lastIndex;
+  if(/^[ \t\r\n\f]+$/.test(t)){pending=true;continue;}
+  if(t===","){result+=",";pending=false;comma=true;continue;}
+  // sqlite_master contains valid SQL; fail closed on unterminated quotes.
+  demand(!["'","\"","`","["].includes(t),"SCHEMA_SQL_QUOTE_INVALID");
+  if(pending&&!comma&&result.length)result+=" ";
+  result+=t;pending=false;comma=false;
+ }
+ return result;
+}
+export function signature(rows){return JSON.stringify(rows.map(({type,name,tbl_name,sql})=>[type,name,tbl_name,normalizeSchemaSQL(sql)]).sort((a,b)=>JSON.stringify(a).localeCompare(JSON.stringify(b))));}
 export function buildSchemas(install,migrations){
  const db=new DatabaseSync(":memory:");try{
  db.exec(install);db.exec("PRAGMA foreign_keys=ON");

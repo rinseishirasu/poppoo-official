@@ -1,14 +1,38 @@
 import assert from "node:assert/strict";
 import {readFileSync,readdirSync} from "node:fs";
 import {DatabaseSync} from "node:sqlite";
-import {buildSchemas,identifySchema,groupedBindings,validateReleaseBindings,migrationQuery} from "../../scripts/release-renewal.mjs";
+import {buildSchemas,identifySchema,groupedBindings,validateReleaseBindings,migrationQuery,normalizeSchemaSQL} from "../../scripts/release-renewal.mjs";
 const root=new URL("../",import.meta.url),read=p=>readFileSync(new URL(p,root),"utf8");
 const migrations=readdirSync(new URL("migrations/",root)).filter(x=>/^\d{4}_.+\.sql$/.test(x)).sort().map(name=>({version:Number(name.slice(0,4)),sql:read("migrations/"+name)}));
 const schemas=buildSchemas(read("install-v1.sql"),migrations);
 assert.equal(schemas.size,27);assert.equal(new Set(schemas.values()).size,27);
 const db=new DatabaseSync(":memory:");db.exec(read("install-v1.sql"));db.exec("PRAGMA foreign_keys=ON");
 const rows=()=>db.prepare("SELECT type,name,tbl_name,sql FROM sqlite_master WHERE sql IS NOT NULL AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%' AND name<>'d1_migrations' AND tbl_name<>'d1_migrations' ORDER BY type,name").all();
-for(const m of migrations.filter(x=>x.version>=10)){db.exec(m.sql);if(m.version>=70)assert.equal(identifySchema(schemas,rows()),m.version);}
+// Reproduce the six formatting-only differences reported by the read-only
+// production schema diagnostic. Every other object must still match.
+const productionFormatting=new Map([["index:member_activity_owner","CREATE INDEX member_activity_owner\nON member_activity(account_id, event_date)"],["index:member_applications_owner","CREATE INDEX member_applications_owner\nON member_applications(account_id, status)"],["index:publication_jobs_owner","CREATE INDEX publication_jobs_owner\nON publication_jobs(account_id, state)"],["trigger:audit_collab_start","CREATE TRIGGER audit_collab_start\nAFTER INSERT ON collab_publication_jobs BEGIN\n INSERT INTO audit_log(id,actor_id,action,target_id)\n VALUES(lower(hex(randomblob(16))),NEW.actor_id,\n 'collab.'||NEW.state,NEW.request_id);\nEND"],["trigger:audit_collab_status","CREATE TRIGGER audit_collab_status\nAFTER UPDATE OF state ON collab_publication_jobs\nWHEN OLD.state<>NEW.state BEGIN\n INSERT INTO audit_log(id,actor_id,action,target_id)\n VALUES(lower(hex(randomblob(16))),NEW.actor_id,\n 'collab.'||NEW.state,NEW.request_id);\nEND"],["trigger:collab_finish_application","CREATE TRIGGER collab_finish_application\nAFTER UPDATE OF state ON collab_publication_jobs\nWHEN OLD.state='processing' AND NEW.state='published' BEGIN\n UPDATE member_applications\n SET status='accepted',\n review_note=NEW.note,\n reviewed_by=NEW.actor_id,\n updated_at=CURRENT_TIMESTAMP\n WHERE id=NEW.request_id\n AND account_id=NEW.account_id\n AND status='pending';\n SELECT CASE WHEN changes()<>1\n THEN RAISE(ABORT,'collab application changed') END;\nEND"]]);
+for(const m of migrations.filter(x=>x.version>=10)){
+ db.exec(m.sql);
+ if(m.version>=70){
+  assert.equal(identifySchema(schemas,rows()),m.version);
+  const altered=rows().map(r=>({...r,sql:productionFormatting.get(r.type+":"+r.name)||r.sql}));
+  assert.equal(altered.filter(r=>productionFormatting.has(r.type+":"+r.name)).length,6);
+  assert.equal(identifySchema(schemas,altered),m.version);
+  const modified=altered.map(r=>r.name==="collab_finish_application"?{...r,sql:r.sql.replace("status='accepted'","status='rejected'")}:r);
+  assert.throws(()=>identifySchema(schemas,modified),/SCHEMA_UNKNOWN/);
+  assert.throws(()=>identifySchema(schemas,altered.filter(r=>r.name!=="member_activity_owner")),/SCHEMA_UNKNOWN/);
+ }
+}
+assert.equal(normalizeSchemaSQL("SELECT a, b , c"),normalizeSchemaSQL("SELECT a,b,c"));
+assert.notEqual(normalizeSchemaSQL("SELECT 'a, b'"),normalizeSchemaSQL("SELECT 'a,b'"));
+assert.notEqual(normalizeSchemaSQL("SELECT 'a  b'"),normalizeSchemaSQL("SELECT 'a b'"));
+assert.notEqual(normalizeSchemaSQL('SELECT "a, b"'),normalizeSchemaSQL('SELECT "a,b"'));
+assert.notEqual(normalizeSchemaSQL("SELECT [a, b]"),normalizeSchemaSQL("SELECT [a,b]"));
+assert.notEqual(normalizeSchemaSQL("SELECT 'a'' , b'"),normalizeSchemaSQL("SELECT 'a'',b'"));
+assert.notEqual(normalizeSchemaSQL("SELECT 1 - -2"),normalizeSchemaSQL("SELECT 1 --2"));
+assert.notEqual(normalizeSchemaSQL("SELECT a < > b"),normalizeSchemaSQL("SELECT a <> b"));
+assert.notEqual(normalizeSchemaSQL("SELECT 1 . 2"),normalizeSchemaSQL("SELECT 1.2"));
+assert.notEqual(normalizeSchemaSQL("SELECT /* a, b */ 1"),normalizeSchemaSQL("SELECT /* a,b */ 1"));
 db.exec("CREATE TABLE unexpected_fixture(id TEXT)");assert.throws(()=>identifySchema(schemas,rows()),/SCHEMA_UNKNOWN/);db.close();
 const keys=["PORTAL_MEDIA_INTAKE_ENABLED","PORTAL_MEDIA_PUBLICATION_ENABLED","PORTAL_SCHEDULED_PUBLICATION_ENABLED","PORTAL_OFFICIAL_PROJECTS_ENABLED","PORTAL_OTHER_ENABLED"];
 const b=[{name:"PORTAL_FEATURE_FLAGS",type:"plain_text",text:JSON.stringify({version:1,flags:{PORTAL_OTHER_ENABLED:true}})},{name:"PORTAL_OTHER_ENABLED",type:"plain_text",text:"false"},{name:"PASSWORD_PEPPER",type:"secret_text"}];

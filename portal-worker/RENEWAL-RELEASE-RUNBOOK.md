@@ -1,5 +1,5 @@
 # Renewal release1 / one-pass deployment contract
-Status: CI #325 passed on prior head da10e02c0545359869df272cd7fe91d2ac6418de. New exact candidate CI and explicit final production approval required. No production action in this commit.
+Status: CI #326 passed on prior head 49a017496458e69773d2daa8fd2b139ec0d76d83. Read-only production diagnostic found 540 objects, no release journal, no migration ledger, and only six formatting differences versus 0070. Schema comparison now normalizes whitespace and comma spacing outside quotes/comments; all object identities and SQL content otherwise remain checked. New CI must confirm the exact candidate. New exact candidate CI and explicit final production approval required. No production action in this commit.
 57 requirements, A16 excluded, Cloudflare live measurements/new backups/acceptance tests waived. Existing authentication unchanged. No paid services. Prefer one invocation from the operator's authenticated Windows PC, no repeated SQL copy/paste. Do not claim skipped checks passed.
 
 ## Single invocation design
