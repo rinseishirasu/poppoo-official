@@ -5,7 +5,7 @@ import {DatabaseSync} from "node:sqlite";
 import {createHash,timingSafeEqual} from "node:crypto";
 const root=new URL("../",import.meta.url),read=p=>readFileSync(new URL(p,root),"utf8"),sql=new DatabaseSync(":memory:");
 sql.exec("PRAGMA foreign_keys=ON;");sql.exec(read("install-v1.sql"));
-for(const name of readdirSync(new URL("migrations/",root)).filter(n=>/^00[0-9]{2}_.*\.sql$/.test(n)&&Number(n.slice(0,4))<=93).sort())sql.exec(read("migrations/"+name));
+for(const name of readdirSync(new URL("migrations/",root)).filter(n=>/^00[0-9]{2}_.*\.sql$/.test(n)&&Number(n.slice(0,4))<=94).sort())sql.exec(read("migrations/"+name));
 class Statement{constructor(q,params=[]){this.q=q;this.params=params;}bind(...p){return new Statement(this.q,p);}async first(col){const r=sql.prepare(this.q).get(...this.params);return col?r?.[col]??null:r??null;}async all(){return {success:true,results:sql.prepare(this.q).all(...this.params)};}async run(){const x=sql.prepare(this.q).run(...this.params);return {success:true,meta:{changes:Number(x.changes)}};}}
 const DB={prepare:q=>new Statement(q),async batch(xs){sql.exec("BEGIN");try{const out=[];for(const x of xs)out.push(/\bRETURNING\b/i.test(x.q)||/^\s*SELECT/i.test(x.q)?await x.all():await x.run());sql.exec("COMMIT");return out;}catch(e){sql.exec("ROLLBACK");throw e;}}};
 if(!crypto.subtle.timingSafeEqual)Object.defineProperty(crypto.subtle,"timingSafeEqual",{value:(a,b)=>timingSafeEqual(Buffer.from(a),Buffer.from(b))});
@@ -46,3 +46,58 @@ assert.equal(sql.prepare("SELECT state FROM scheduled_project_publications WHERE
 assert.equal((await post(fields)).status,303);
 assert.equal(outbound,0);assert.equal(sql.prepare("PRAGMA foreign_key_check").all().length,0);
 console.log("PASS A11b private reservation routes, authority, JST validation, stale/duplicate, cancellation, no outbound Git");
+
+const mod=await import("data:text/javascript;base64,"+Buffer.from(source).toString("base64"));
+const on={...env,PORTAL_SCHEDULED_PUBLICATION_ENABLED:"true"};
+// The SQLite clock advances only after the reservation exists, preserving the insert/immutability guards.
+let clock=Math.floor(Date.now()/1000);
+sql.function("unixepoch",()=>clock);
+await mod.runScheduledProjectPublications(on);
+assert.equal(outbound,0);
+clock=Date.parse(due+":00+09:00")/1000+1;
+await mod.runScheduledProjectPublications(env);
+await mod.runScheduledProjectPublications({...on,PORTAL_MAINTENANCE:"true"});
+assert.equal(outbound,0);
+const initialHead="a".repeat(40),treeSha="b".repeat(40),blobSha="c".repeat(40),newTree="d".repeat(40),candidate="e".repeat(40);
+let head=initialHead,patches=0,payload=null,failAfterPatch=false;
+const j=(v,status=200)=>new Response(JSON.stringify(v),{status,headers:{"Content-Type":"application/json"}});
+globalThis.fetch=async (input,options={})=>{
+ outbound++;const u=new URL(input),path=u.pathname.replace("/repos/rinseishirasu/poppoo-official",""),method=options.method||"GET",b=options.body?JSON.parse(options.body):null;
+ assert.equal(u.origin,"https://api.github.com");
+ if(path==="/git/ref/heads/main")return j({object:{sha:head}});
+ if(path.startsWith("/git/commits/")&&method==="GET")return j({tree:{sha:treeSha}});
+ if(path==="/contents/data/projects.json")return j({sha:blobSha,encoding:"base64",content:Buffer.from("[]").toString("base64")});
+ if(path==="/git/blobs"){payload=JSON.parse(Buffer.from(b.content,"base64").toString());return j({sha:blobSha});}
+ if(path==="/git/trees")return j({sha:newTree});
+ if(path==="/git/commits"&&method==="POST")return j({sha:candidate});
+ if(path==="/git/refs/heads/main"&&method==="PATCH"){assert.equal(b.force,false);patches++;head=candidate;if(failAfterPatch)throw Error("ambiguous response");return j({object:{sha:candidate}});}
+ if(path==="/compare/"+candidate+"...main")return j({status:"identical",behind_by:0,merge_base_commit:{sha:candidate}});
+ throw Error("unexpected path "+path);
+};
+await Promise.all([mod.runScheduledProjectPublications(on),mod.runScheduledProjectPublications(on)]);
+assert.equal(patches,1);assert.equal(payload.length,1);assert.equal(payload[0].title,"<approved>");assert.equal(payload[0].summary,"PRIVATE_RESERVATION");assert.equal(JSON.stringify(payload).includes("PRIVATE_INTERNAL"),false);
+assert.equal(sql.prepare("SELECT state FROM scheduled_project_publications WHERE project_id=? AND state='published'").get(project)?.state,"published");
+assert.equal(sql.prepare("SELECT published,state FROM official_project_publications WHERE project_id=?").get(project).published,1);
+await mod.runScheduledProjectPublications(on);assert.equal(patches,1);
+// Stale reservation is stopped before any Git access.
+const other=uid(51);clock=Math.floor(Date.now()/1000);
+sql.prepare("INSERT INTO official_projects(id,title,body,deadline,actor_id) VALUES(?,?,?,?,?)").run(other,"Other","Internal",clock+86400,admin);
+assert.equal((await post({...fields,id:other})).status,303);
+sql.prepare("UPDATE official_projects SET state='closed',revision=2,actor_id=? WHERE id=?").run(admin,other);
+clock=Date.parse(due+":00+09:00")/1000+1;
+let before=outbound;await mod.runScheduledProjectPublications(on);assert.equal(outbound,before);
+assert.equal(sql.prepare("SELECT reason FROM scheduled_project_publications WHERE project_id=?").get(other).reason,"stale");
+// Ambiguous ref response leaves durable candidate/lock, never retries.
+const third=uid(52);clock=Math.floor(Date.now()/1000);head=initialHead;failAfterPatch=true;
+sql.prepare("INSERT INTO official_projects(id,title,body,deadline,actor_id) VALUES(?,?,?,?,?)").run(third,"Third","Internal",clock+86400,admin);
+assert.equal((await post({...fields,id:third})).status,303);clock=Date.parse(due+":00+09:00")/1000+1;
+await mod.runScheduledProjectPublications(on);assert.equal(patches,2);
+let uncertain=sql.prepare("SELECT * FROM scheduled_project_publications WHERE project_id=?").get(third);
+assert.equal(uncertain.state,"processing");assert.equal(uncertain.candidate_sha,candidate);
+assert.equal(sql.prepare("SELECT state FROM official_project_publications WHERE project_id=?").get(third).state,"publishing");
+await mod.runScheduledProjectPublications(on);assert.equal(patches,2);
+clock=Math.floor(Date.now()/1000);
+assert.equal((await post({id:third,action:"public-reconcile",revision:"1",publicationRevision:"1",confirm:"yes"})).status,303);
+assert.equal(sql.prepare("SELECT state FROM scheduled_project_publications WHERE project_id=?").get(third).state,"published");
+assert.equal(sql.prepare("PRAGMA foreign_key_check").all().length,0);
+console.log("PASS A11c due boundary, opt-in, maintenance, concurrent claim, stale job, ambiguous ref and reconciliation");

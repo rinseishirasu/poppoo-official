@@ -50,6 +50,7 @@ const GROUPED_FEATURE_KEYS=Object.freeze([
  "PORTAL_PROJECT_OPERATIONS_ENABLED",
  "PORTAL_RECURRING_OPERATIONS_ENABLED",
  "PORTAL_RETENTION_POLICY_ENABLED",
+ "PORTAL_SCHEDULED_PUBLICATION_ENABLED",
  "PORTAL_STAFF_ENABLED",
  "PORTAL_STAFF_MEETINGS_ENABLED",
  "PORTAL_STAFF_NOTICES_ENABLED",
@@ -2757,6 +2758,45 @@ async function recoverProjectPublication(env,session,request,f){
 async function scheduledProjectSchema(db){
  try{return !!await db.prepare("SELECT 1 AS ready FROM sqlite_master WHERE type='table' AND name='scheduled_project_publications' AND EXISTS(SELECT 1 FROM sqlite_master WHERE type='trigger' AND name='scheduled_project_transition_guard')").first();}catch{return false;}
 }
+async function scheduledProjectExecutionReady(env){
+ if(env.PORTAL_SCHEDULED_PUBLICATION_ENABLED!=="true"||!officialProjectsEnabled(env)||!await projectPublicationAvailable(env)||!await scheduledProjectSchema(env.DB))return false;
+ try{return (await env.DB.prepare("SELECT COUNT(*) AS n FROM sqlite_master WHERE type='trigger' AND name IN ('scheduled_project_claim_lock','scheduled_project_capture_candidate','scheduled_project_finish_lock')").first())?.n===3;}catch{return false;}
+}
+// One due job per invocation; no blind ref retry. Uncertain candidates remain locked for reconciliation.
+export async function runScheduledProjectPublications(env){
+ if(!await scheduledProjectExecutionReady(env))return;
+ const db=env.DB;
+ const row=await db.prepare("SELECT * FROM scheduled_project_publications WHERE state='queued' AND due_at<=unixepoch() ORDER BY due_at,id LIMIT 1").first();
+ if(!row)return;
+ const {id,project_id:project,actor_id:actor}=row;
+ const current=await db.prepare("SELECT EXISTS(SELECT 1 FROM management_system_actors WHERE id=?) AS authority,EXISTS(SELECT 1 FROM official_projects WHERE id=? AND revision=? AND state<>'cancelled') AS project_ok,COALESCE((SELECT revision FROM official_project_publications WHERE project_id=?),0) AS publication_revision,EXISTS(SELECT 1 FROM official_project_publications WHERE project_id=? AND state='publishing') AS locked").bind(actor,project,row.project_revision,project,project).first();
+ const reason=!current?.authority?"authority":!current.project_ok||current.publication_revision!==row.publication_revision?"stale":current.locked?"conflict":null;
+ if(reason){await db.prepare("UPDATE scheduled_project_publications SET state='blocked',reason=?,revision=revision+1,updated_at=unixepoch() WHERE id=? AND revision=? AND state='queued'").bind(reason,id,row.revision).run();return;}
+ const claim=await db.prepare("UPDATE scheduled_project_publications SET state='processing',revision=revision+1,updated_at=unixepoch() WHERE id=? AND revision=? AND state='queued' AND due_at<=unixepoch() AND EXISTS(SELECT 1 FROM management_system_actors WHERE id=?) AND EXISTS(SELECT 1 FROM official_projects WHERE id=? AND revision=? AND state<>'cancelled') AND COALESCE((SELECT revision FROM official_project_publications WHERE project_id=?),0)=? AND NOT EXISTS(SELECT 1 FROM official_project_publications WHERE project_id=? AND state='publishing') RETURNING 1 AS affected").bind(id,row.revision,actor,project,row.project_revision,project,row.publication_revision,project).all();
+ if(!oneAffected(claim))return;
+ const revision=row.publication_revision+1;
+ try{
+  const item={id:project,published:true,title:row.title,summary:row.summary,date:jstDate()};
+  if(!validPublicProjectRecord(item))throw Error("Invalid reserved snapshot");
+  const head=await gitHead(env),dataset=await githubDataset(env,"projects",head.sha);
+  if(!dataset.data.every(validPublicProjectRecord)||new Set(dataset.data.map(x=>x.id)).size!==dataset.data.length)throw Error("Invalid project dataset");
+  const next=dataset.data.filter(x=>x.id!==project);next.push(item);
+  const blob=await gitBlob(env,encodeGitHubJson(next)),tree=await gitCall(env,"/git/trees","POST",{base_tree:head.tree,tree:[{path:"data/projects.json",mode:"100644",type:"blob",sha:blob}]});
+  if(!shaValid(tree.sha))throw Error("Invalid tree");
+  const commit=await gitCall(env,"/git/commits","POST",{message:"Publish scheduled official project",tree:tree.sha,parents:[head.sha]});
+  if(!shaValid(commit.sha))throw Error("Invalid commit");
+  const saved=await db.prepare("UPDATE official_project_publications SET commit_sha=?,updated_at=CURRENT_TIMESTAMP WHERE project_id=? AND revision=? AND state='publishing' AND commit_sha IS NULL AND actor_id=? AND EXISTS(SELECT 1 FROM management_system_actors WHERE id=?) AND EXISTS(SELECT 1 FROM scheduled_project_publications WHERE id=? AND state='processing' AND candidate_sha IS NULL) RETURNING 1 AS affected").bind(commit.sha,project,revision,actor,actor,id).all();
+  if(!oneAffected(saved))throw Error("Reservation changed");
+  if((await gitHead(env)).sha!==head.sha)throw Error("Git head changed");
+  if(!await db.prepare("SELECT 1 AS ready FROM scheduled_project_publications r JOIN official_project_publications p ON p.project_id=r.project_id WHERE r.id=? AND r.state='processing' AND r.candidate_sha=? AND p.state='publishing' AND p.revision=? AND p.commit_sha=r.candidate_sha AND EXISTS(SELECT 1 FROM management_system_actors WHERE id=r.actor_id)").bind(id,commit.sha,revision).first())throw Error("Reservation authority or lock changed");
+  const result=await gitCall(env,"/git/refs/heads/main","PATCH",{sha:commit.sha,force:false});
+  if(result.object?.sha!==commit.sha)throw Error("Unconfirmed ref");
+  await finishProjectPublic(db,project,revision,commit.sha);
+ }catch{
+  // Only abandon an unsent candidate. A stored SHA may have reached GitHub: leave it locked.
+  await db.prepare("UPDATE official_project_publications SET state='idle',pending_public=NULL,revision=revision+1,updated_at=CURRENT_TIMESTAMP WHERE project_id=? AND revision=? AND state='publishing' AND actor_id=? AND commit_sha IS NULL AND EXISTS(SELECT 1 FROM scheduled_project_publications WHERE id=? AND state='processing' AND candidate_sha IS NULL)").bind(project,revision,actor,id).run();
+ }
+}
 const scheduledProjectLabels={queued:"公開予約済み",processing:"公開処理中・照合待ち",published:"公開済み",cancelled:"予約取消済み",blocked:"公開停止・要確認"};
 async function scheduledProjectPanel(env,p){
  const db=env.DB;if(!await scheduledProjectSchema(db))return "";
@@ -2765,7 +2805,7 @@ async function scheduledProjectPanel(env,p){
  const consent='<label><input type="checkbox" name="confirm" value="yes" required> 公開内容・権利・掲載許諾を確認しました</label>';
  const history=rows.map(r=>'<article><strong>'+esc(scheduledProjectLabels[r.state])+'</strong><p>公開予定：'+esc(noticeDateInput(r.due_at).replace("T"," "))+' JST</p><p>'+esc(r.title)+'</p><pre>'+esc(r.summary)+'</pre>'+((r.state==="queued"&&(r.project_revision!==p.revision||r.publication_revision!==(pr?.revision??0)))?'<p class="portal-notice">元の企画・公開情報が変更されています。予約を取り消して確認し直してください。</p>':"")+(r.state==="queued"?'<form method="post" action="/admin/projects">'+hInput("id",p.id)+hInput("action","public-reservation-cancel")+hInput("reservationId",r.id)+hInput("reservationRevision",r.revision)+'<label><input type="checkbox" name="confirm" value="yes" required> この予約を取り消す</label><button>予約取消</button></form>':"")+'</article>').join("");
  const create=!active&&p.state!=="cancelled"&&pr?.state!=="publishing"&&await projectPublicationAvailable(env)?'<form method="post" action="/admin/projects">'+hInput("id",p.id)+hInput("revision",p.revision)+hInput("publicationRevision",pr?.revision??0)+hInput("action","public-reserve")+inputField("publicTitle","公開用タイトル",150,p.title)+textField("publicSummary","公開用概要",1500)+'<label>公開予定日時（日本時間）<input type="datetime-local" name="dueAt" required></label>'+consent+'<button>公開を予約</button></form>':"";
- return '<section><h3>公開予約管理</h3><p>公開前の内容はD1に保持し、GitHubには送信しません。開発段階のため自動公開処理は未接続です。予約の変更は取消後に再登録してください。</p><p>即時公開や企画変更があった場合、予約時の改訂と一致しなくなります。</p>'+create+(history||"<p>予約履歴はありません。</p>")+'</section>';
+ return '<section><h3>公開予約管理</h3><p>公開前の内容はD1に保持し、GitHubには送信しません。'+(await scheduledProjectExecutionReady(env)?'自動公開が有効です（定期実行・サイト反映には遅延が生じます）。':'自動公開は停止中です。')+'予約の変更は取消後に再登録してください。</p><p>即時公開や企画変更があった場合、予約時の改訂と一致しなくなります。</p>'+create+(history||"<p>予約履歴はありません。</p>")+'</section>';
 }
 async function mutateScheduledProject(env,session,form,auth){
  const db=env.DB,id=form.get("id"),action=form.get("action");
@@ -6290,5 +6330,5 @@ export default {
  }
  return preserveCsrf(request,response);
  },
- async scheduled(controller,env,ctx){env=resolveFeatureEnvironment(env);if(!env){console.error("Invalid feature configuration; scheduled processing skipped");return;}ctx.waitUntil(Promise.all([deliverNotifications(env).catch(()=>{}),deliverMemberCommunication(env).catch(()=>{}),deliverSharedCommunication(env).catch(()=>{}),mediaIntakeEnabled(env)?import("./media-maintenance.mjs").then(m=>m.runMediaMaintenance(env.DB,env.MEDIA_KV)).catch(()=>{console.error("Media maintenance failed");}):Promise.resolve()]));}
+ async scheduled(controller,env,ctx){env=resolveFeatureEnvironment(env);if(!env){console.error("Invalid feature configuration; scheduled processing skipped");return;}ctx.waitUntil(Promise.all([deliverNotifications(env).catch(()=>{}),deliverMemberCommunication(env).catch(()=>{}),deliverSharedCommunication(env).catch(()=>{}),runScheduledProjectPublications(env).catch(()=>{console.error("Scheduled project publication failed");}),mediaIntakeEnabled(env)?import("./media-maintenance.mjs").then(m=>m.runMediaMaintenance(env.DB,env.MEDIA_KV)).catch(()=>{console.error("Media maintenance failed");}):Promise.resolve()]));}
 };

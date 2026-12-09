@@ -202,7 +202,7 @@ with closing(sqlite3.connect(":memory:")) as media:
 # A11a: real migration, D1-only reservation invariants.
 with closing(sqlite3.connect(":memory:")) as queue:
     queue.executescript((ROOT / "install-v1.sql").read_text(encoding="utf-8"))
-    apply(queue, 10, 93)
+    apply(queue, 10, 94)
     queue.execute("INSERT INTO accounts(id,email,role,status,password_hash) VALUES('reservation-admin','reserve@example.invalid','admin','active','fixture')")
     queue.execute("INSERT INTO official_projects(id,title,body,deadline,actor_id) VALUES('fixture-project','Fixture','Internal only',unixepoch()+86400,'reservation-admin')")
     def reject(query, args=()):
