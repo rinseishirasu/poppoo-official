@@ -293,5 +293,36 @@ try{
  await open("talent.html?id=fixture",320);
  assert.equal(await page.locator(".profile-renewal-cover,.profile-name-en,.profile-renewal-tabs").count(),0);
  console.log("PASS Phase 3-B4 approved header, portrait priority, missing image, visibility and legacy profile");
+ // Phase 3-C1b: category/date filtering, stable legacy order and failed-image handling.
+ const lookPaths=["assets/images/talents/fixture-look-a.png","assets/images/talents/fixture-look-b.png","assets/images/talents/fixture-look-c.png"];
+ await context.route("**/"+lookPaths[0],route=>route.fulfill({contentType:"image/png",body:imageFixture}));
+ await context.route("**/"+lookPaths[1],route=>route.fulfill({status:404,body:""}));
+ await context.route("**/"+lookPaths[2],route=>route.fulfill({contentType:"image/png",body:imageFixture}));
+ tabMember={id:"fixture",name:"Fixture Member",published:true,profileFormat:2,avatarImages:lookPaths,lookbook:[{src:lookPaths[0],title:"First",category:"通常衣装",publishedDate:"2026-12-09"},{src:lookPaths[1],title:"Second",category:"季節衣装"},{src:lookPaths[2],description:"Legacy caption"}]};
+ await open("talent.html?id=fixture#profile-panel-gallery",320);
+ const lookPicker=page.locator("#lookbook-category-filter"),visibleLooks=page.locator(".avatar-lookbook-item:visible");
+ await lookPicker.waitFor({state:"visible"});
+ assert.equal(await visibleLooks.count(),3);
+ assert.equal(await page.locator(".lookbook-date time").getAttribute("datetime"),"2026-12-09");
+ await lookPicker.selectOption("1");
+ await page.waitForFunction(()=>!!document.querySelector(".avatar-unavailable[data-look-index='1']"));
+ assert.equal(await visibleLooks.count(),1);
+ assert.match(await visibleLooks.textContent(),/Second/);
+ assert.equal(await page.locator(".lookbook-filter-count").textContent(),"1 / 3");
+ await lookPicker.selectOption("uncategorized");
+ assert.equal(await visibleLooks.count(),1);
+ assert.match(await visibleLooks.textContent(),/LOOK 03/);
+ await lookPicker.selectOption("all");
+ assert.equal(await visibleLooks.count(),3);
+ await open("talent.html?id=fixture#profile-panel-gallery",1440,"en");
+ assert.equal(await visibleLooks.count(),3);
+ tabMember={...tabMember,lookbook:[{src:lookPaths[0],title:"First"}]};
+ await open("talent.html?id=fixture#profile-panel-gallery",320);
+ assert.equal(await lookPicker.count(),0);
+ assert.equal(await visibleLooks.count(),3);
+ tabMember={...tabMember,hiddenSections:["gallery"]};
+ await open("talent.html?id=fixture",320);
+ assert.equal(await page.locator(".avatar-lookbook-item,#lookbook-category-filter").count(),0);
+ console.log("PASS Phase 3-C1b LOOKBOOK category/date, legacy fallback, failed image and responsive filtering");
  await context.close();
 }finally{await browser?.close();await new Promise(resolve=>server.close(resolve))}
