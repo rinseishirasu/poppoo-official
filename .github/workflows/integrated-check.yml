@@ -1,7 +1,7 @@
 name: Integrated update isolated validation
 on:
   push:
-    branches: ['development/integrated-update', 'development/integrated-update-rc2', 'development/integrated-update-rc3', 'development/integrated-update-rc4', 'development/rc4-hotfix1']
+    branches: ['development/integrated-update', 'development/integrated-update-rc2', 'development/integrated-update-rc3', 'development/integrated-update-rc4', 'development/rc4-hotfix1', 'development/event-expiry-display']
   workflow_dispatch:
 permissions:
   contents: read
@@ -45,5 +45,7 @@ jobs:
       - run: python3 portal-worker/tests/integrated_migration_rehearsal.py
       - run: node --check assets/js/management.js
       - run: node --check assets/js/anniversary.js
+      - run: node portal-worker/tests/event_expiry.mjs
+      - run: node --check assets/js/participation-events.js
       - run: node scripts/check-public-rc2.mjs
       - run: node scripts/check-i18n.mjs

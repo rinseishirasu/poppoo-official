@@ -95,6 +95,20 @@ const originalPrepare=DB.prepare;
 DB.prepare=q=>originalPrepare(q.replace("created_at<=datetime('now','-15 minutes')","created_at<=datetime('now','+1 minute')"));
 const treeBefore=commits.get(head).tree.sha;
 r=await normal("/admin/events/master-recover",{jobId:job.id,confirm:"yes"},parent,recovery);ok("safe negative recovery fence",r.status===303&&getRow("event_master_jobs",job.id).state==="cancelled"&&commits.get(head).tree.sha===treeBefore&&getRow("event_masters",master.id).title==="Ambiguous correction");DB.prepare=originalPrepare;
+
+{
+ const past={...event,title:"Expired event fixture",start:"2000-01-01T09:00",end:"2000-01-02T09:00"};
+ r=await post("master-create",past);ok("expiry historical master created by operator",r.status===200);
+ const expired=sql.prepare("SELECT * FROM event_masters WHERE title=?").get(past.title);
+ const body=new URLSearchParams({masterId:expired.id,masterRevision:String(expired.revision),style:"normal",visibility:"private",adminConfirm:"yes"});body.append("accountIds",a);
+ r=await req("/cms/events/bulk-add",{method:"POST",headers:headers(token),body});ok("expiry historical participation retained",r.status===200);
+ const view=(path,t)=>req(path,{headers:{Cookie:"__Host-poppoo_session="+t}});
+ r=await view("/events",memberToken);let html=await r.text();ok("expiry member list excludes past and retains future",r.status===200&&!html.includes(past.title)&&html.includes("Ambiguous correction"));
+ r=await view("/events?master="+expired.id,memberToken);html=await r.text();ok("expiry direct selection cannot display historical master",r.status===200&&!html.includes(past.title));
+ r=await view("/events?q="+encodeURIComponent(past.title),memberToken);html=await r.text();ok("expiry catalog search excludes past",r.status===200&&!html.includes(past.title));
+ r=await view("/admin/events?master="+expired.id,parent);html=await r.text();ok("expiry admin history remains accessible",r.status===200&&html.includes(past.title));
+ ok("expiry read filters do not delete data",sql.prepare("SELECT count(*) n FROM participation_events WHERE master_id=?").get(expired.id).n===1);
+}
 sql.prepare("DELETE FROM sessions WHERE token_hash=?").run(hash(parent));r=await get("");ok("parent logout revokes CMS grant",r.status===401);
 ok("no foreign key violations",sql.prepare("PRAGMA foreign_key_check").all().length===0);
 console.log(count+" isolated Worker/SQLite/Git simulation checks passed.");

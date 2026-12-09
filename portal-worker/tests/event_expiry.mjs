@@ -1,0 +1,18 @@
+import assert from "node:assert/strict";
+import {readFileSync} from "node:fs";
+const src=readFileSync(new URL("../../assets/js/participation-events.js",import.meta.url),"utf8");
+const w=readFileSync(new URL("../index.js",import.meta.url),"utf8");
+const line=src.split("\n").find(x=>x.includes("const rows=valid.filter("));
+const rank=src.split("\n").find(x=>x.includes("const rank=e=>"));
+const now=Date.parse("2026-12-09T09:00:00Z"),id="m";
+const ev=(end,memberId="m",style="normal")=>({start:"2026-12-01T00:00:00Z",end,memberId,style});
+const past=ev("2026-12-09T08:59:59Z"),exact=ev("2026-12-09T18:00:00+09:00"),live=ev("2026-12-09T18:00:01+09:00"),future={...ev("2027-01-02T00:00:00Z","m","serious"),start:"2027-01-01T00:00:00Z"},other=ev("2027-01-02T00:00:00Z","other","serious");
+const select=new Function("valid","now","id","home","schedule",rank+"\n"+line+"\nreturn rows;");
+assert.deepEqual(select([past,exact,live,future,other],now,id,false,false),[future,live]);
+assert.deepEqual(select([past,exact,live,future,other],now,id,true,false),[future,other].sort((a,b)=>Date.parse(a.start)-Date.parse(b.start)));
+assert.ok(select([past,exact,live,future,other],now,id,false,true).every(e=>Date.parse(e.end)>now));
+const helper=w.split("\n").find(x=>x.startsWith("const activeEventEnd="));
+const active=new Function(helper+"\nreturn activeEventEnd;")();
+assert.equal(active(exact.end,now),false);assert.equal(active(live.end,now),true);assert.equal(active("invalid",now),false);
+assert.ok(!src.includes("history.childElementCount"));
+console.log("PASS event expiry boundary, time zone, scope and invalid date checks");
