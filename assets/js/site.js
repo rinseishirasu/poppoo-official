@@ -740,6 +740,13 @@ function sharePageHtml(kind,item){
  const tags=[meta("description",desc),meta("og:title",title,true),meta("og:description",desc,true),meta("og:type",member?"website":"article",true),meta("og:url",url,true),meta("og:image",image,true),meta("og:image:alt",imagePath==="assets/image/poppoo-icon.png"?"ぽっぽー公式アイコン":name+"の掲載画像",true),meta("og:site_name","架空事務所 ぽっぽー",true),meta("og:locale","ja_JP",true),meta("twitter:card",member||imagePath==="assets/image/poppoo-icon.png"?"summary":"summary_large_image"),meta("twitter:title",title),meta("twitter:description",desc),meta("twitter:image",image),meta("twitter:image:alt",imagePath==="assets/image/poppoo-icon.png"?"ぽっぽー公式アイコン":name+"の掲載画像")].join("\n");
  return {path,content:'<!doctype html>\n<html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#f6f6f6"><title>'+e(title)+'</title>\n'+tags+'\n'+structured+'\n<link rel="canonical" href="'+e(url)+'"><link rel="icon" href="assets/image/poppoo-icon.png"><link rel="stylesheet" href="assets/css/style.css"><link rel="stylesheet" href="assets/css/renewal.css"></head><body><header id="site-header"></header><main class="'+klass+'"><section class="page-hero detail-breadcrumb"><div class="container"><div class="breadcrumbs"><a href="index.html">TOP</a> / <a href="'+list+'">'+heading+'</a></div></div></section><section class="content"><div class="container"><div id="'+detail+'"><article class="detail-article"><h1>'+e(name)+'</h1><p>'+e(desc)+'</p><p class="small">詳細情報を読み込み中...</p><noscript><p>詳しい情報を表示するにはJavaScriptを有効にしてください。</p></noscript></article></div></div></section></main><footer id="site-footer" class="site-footer"></footer><script src="assets/js/site.js"></script><script src="assets/js/pages.js"></script></body></html>\n'};
 }
+// M12: use the existing approved fan fields, never draft or hidden content.
+function publicMemberFanInformation(member){
+ if(!member||member.published!==true||member.isRetired===true||member.hiddenSections?.includes?.("fan"))return [];
+ const fields=[["fanName","ファンネーム"],["oshiMark","推しマーク"],["streamTag","配信タグ"],["fanArtTag","ファンアートタグ"]];
+ return fields.filter(([key])=>typeof member[key]==="string"&&member[key].trim()).map(([key,label])=>({key,label,value:member[key].trim()}));
+}
+
 // M10: public-only card data; no private metadata, uploads or external image requests.
 function publicProfileCardData(member){
  if(!member||member.published!==true||member.isRetired===true||member.hiddenSections?.includes?.("card")||typeof member.name!=="string"||!member.name.trim())return null;
