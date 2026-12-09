@@ -417,7 +417,7 @@ function workPatchValid(member,value){
  if(!worksEditable(member)||!value||typeof value!=="object"||Array.isArray(value)||value.version!==1||typeof value.base!=="string"||!/^[a-f0-9]{64}$/.test(value.base)||!["add","edit","remove"].includes(value.operation)||typeof value.id!=="string"||!/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(value.id))return false;
  const rows=worksBase(member),exists=rows.some(row=>row.id===value.id);
  if(value.operation==="remove")return exists&&Object.keys(value).length===4;
- if(Object.keys(value).length!==5||value.row?.id!==value.id||value.row.published!==true||memberWorkError(value.row))return false;
+ if(Object.keys(value).length!==5||value.row?.id!==value.id||value.row.published!==true||Object.hasOwn(value.row,"thumbnailImage")||memberWorkError(value.row))return false;
  return value.operation==="add"?!exists&&rows.length<50:exists;
 }
 async function workPatchRevisionMatches(member,value){return workPatchValid(member,value)&&value.base===await worksRevision(member);}
@@ -426,7 +426,7 @@ function applyWorkPatch(member,value){
  const rows=worksBase(member);
  if(value.operation==="remove")return rows.filter(row=>row.id!==value.id);
  const row={id:value.row.id,category:value.row.category,title:value.row.title,description:value.row.description,date:value.row.date,url:value.row.url,published:true};
- return value.operation==="add"?[...rows,row]:rows.map(old=>old.id===value.id?row:old);
+ return value.operation==="add"?[...rows,row]:rows.map(old=>old.id===value.id?{...row,...(memberWorkThumbnailValid(old.thumbnailImage)?{thumbnailImage:old.thumbnailImage}:{})}:old);
 }
 function workDetail(row){
  if(!row||memberWorkError(row))return '<p>作品情報の形式が不正です。</p>';
@@ -3107,8 +3107,11 @@ function preserveRenewalProfileFields(next,previous){
 /* End Phase 3-A profile extension contract. */
 /* M13/P03 shared work metadata contract v1. */
 const MEMBER_WORK_CATEGORIES=Object.freeze({video:"動画",music:"歌・音楽",voice:"ボイス",art:"イラスト",other:"その他"});
+function memberWorkThumbnailValid(path){
+ return typeof path==="string"&&/^assets\/images\/common\/[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}\.(png|jpg|webp)$/.test(path);
+}
 function memberWorkError(row){
- if(!row||typeof row!=="object"||Array.isArray(row)||Object.keys(row).length!==7||!["id","category","title","description","date","url","published"].every(k=>Object.hasOwn(row,k)))return "作品データの形式が不正です。";
+ if(!row||typeof row!=="object"||Array.isArray(row)||Object.keys(row).length!==(Object.hasOwn(row,"thumbnailImage")?8:7)||!["id","category","title","description","date","url","published"].every(k=>Object.hasOwn(row,k))||Object.hasOwn(row,"thumbnailImage")&&!memberWorkThumbnailValid(row.thumbnailImage))return "作品データの形式が不正です。";
  if(typeof row.id!=="string"||!/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(row.id)||typeof row.published!=="boolean"||!Object.hasOwn(MEMBER_WORK_CATEGORIES,row.category))return "作品ID・カテゴリー・公開設定が不正です。";
  if(typeof row.title!=="string"||!row.title.trim()||row.title!==row.title.trim()||row.title.length>120||/[\x00-\x1f\x7f]/.test(row.title)||typeof row.description!=="string"||row.description.length>1000||/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(row.description))return "作品名・説明文が不正です。";
  if(typeof row.date!=="string"||!/^\d{4}-\d{2}-\d{2}$/.test(row.date)||row.date.startsWith("0000"))return "作品公開日が不正です。";
