@@ -778,3 +778,21 @@
 .pop-profile .profile-fan-copy{min-height:44px;font-size:.8rem}
 .pop-profile .profile-fan-copy[hidden]{display:none!important}
 .pop-profile .profile-fan-status:empty{display:none}
+
+/* P03: shared work cards and directory filters. */
+.works-filters{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr));gap:12px;align-items:end;padding:16px;border:1px solid var(--pop-ui-border,#cad8e5);border-radius:12px;background:var(--pop-ui-surface,#fff);color:var(--pop-ui-text,#253b55)}
+.works-filters label{display:grid;gap:6px;font-size:.85rem;min-width:0;font-weight:700}
+.works-filters :is(input,select){width:100%;min-width:0;min-height:44px;padding:8px;border:1px solid var(--pop-ui-border,#cad8e5);border-radius:8px;color:var(--pop-ui-text,#253b55);background:var(--pop-ui-surface,#fff);font:inherit}
+.works-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:16px;margin:16px 0}
+.work-card{min-width:0;display:flex;flex-direction:column;overflow:hidden;border:1px solid var(--pop-ui-border,#cad8e5);border-radius:14px;background:var(--pop-ui-surface,#fff);color:var(--pop-ui-text,#253b55)}
+.work-card-media{aspect-ratio:16/9;position:relative;display:grid;place-items:center;background:var(--pop-ui-soft,#e7eff8);color:var(--pop-ui-text,#253b55);font-weight:800;overflow:hidden}
+.work-card-media img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.work-card-body{display:flex;flex:1;flex-direction:column;gap:8px;padding:14px;overflow-wrap:anywhere}
+.work-card-body h3,.work-card-body p{margin:0}
+.work-card-meta{display:flex;flex-wrap:wrap;justify-content:space-between;gap:6px;color:var(--pop-ui-muted,#52677e);font-size:.8rem}
+.work-card-member{font-size:.85rem}
+.work-card-description{white-space:pre-wrap;font-size:.9rem}
+.work-card-body .btn{margin-top:auto;min-height:44px;text-align:center;white-space:normal}
+.works-filters :is(input,select,button):focus-visible,.work-card a:focus-visible{outline:3px solid var(--pop-ui-focus,#397bbc);outline-offset:2px}
+#works-more[hidden],#home-contents[hidden]{display:none!important}
+.pop-profile .profile-works{grid-column:1/-1}
