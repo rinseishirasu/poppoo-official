@@ -5,7 +5,10 @@ import {handleMediaIntake} from "../media-intake.mjs";
 const read=p=>fs.readFileSync(new URL("../"+p,import.meta.url),"utf8"),sql=new DatabaseSync(":memory:");
 sql.exec("CREATE TABLE accounts(id TEXT PRIMARY KEY,role TEXT,status TEXT,member_id TEXT); INSERT INTO accounts VALUES ('member','member','active','public-member'),('other','member','active','public-other'),('admin','admin','active',NULL);");
 sql.exec(read("migrations/0071_media_requests.sql"));
-const db={prepare(q){return {bind(...args){return {async first(){return sql.prepare(q).get(...args)||null},async all(){return {results:sql.prepare(q).all(...args)}}}}}}};
+// D1 supports executing both unbound and bound prepared statements.
+const db={prepare(q){const statement=(args=[])=>({bind(...values){return statement(values)},async first(){return sql.prepare(q).get(...args)||null},async all(){return {results:sql.prepare(q).all(...args)}}});return statement()}};
+assert.equal((await db.prepare("SELECT COUNT(*) AS n FROM accounts").first()).n,3);
+assert.equal((await db.prepare("SELECT id FROM accounts ORDER BY id").all()).results.length,3);
 const values=new Map(),kv={async put(k,b){values.set(k,b.slice().buffer)},async get(k){return values.get(k)||null}};
 const env={DB:db,MEDIA_KV:kv},session={id:"member",role:"member",member_id:"public-member"},admin={id:"admin",role:"admin"},other={id:"other",role:"member",member_id:"public-other"};
 const token="a".repeat(64),origin="https://fixture.invalid";
