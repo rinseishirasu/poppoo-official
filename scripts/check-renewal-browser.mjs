@@ -27,6 +27,8 @@ try{
  async function open(file,width,lang="ja"){
   await page.setViewportSize({width,height:800});
   const url=new URL(file,base+"/");url.searchParams.set("lang",lang);
+  // Force a new document for fixture changes, even when only the fragment differs.
+  await page.goto("about:blank");
   const response=await page.goto(url.href,{waitUntil:"networkidle"});
   assert.equal(response.status(),200,file);
   await page.waitForFunction(()=>document.documentElement.dataset.poppooDesign==="renewal"&&!!document.querySelector("#site-header .nav")&&Array.from(document.styleSheets).some(s=>s.href?.endsWith("/design-system.css")));
