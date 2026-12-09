@@ -54,4 +54,4 @@ const officialProjects=new Function(projectsSource+";return publicOfficialProjec
 const proj={id:"project-a",title:"Approved",summary:"Public summary",date:"2026-12-09",published:true,body:"PRIVATE",entries:["private"]};
 assert.deepEqual(officialProjects([proj,{...proj,id:"hidden",published:false},{...proj,id:"future",date:"2026-12-11"}],"2026-12-10"),[{id:"project-a",title:"Approved",summary:"Public summary",date:"2026-12-09"}]);
 assert.equal(officialProjects([proj,proj],"2026-12-10").length,0);
-assert.deepEqual(JSON.parse(read("data/projects.json")),[]);
+assert.ok(JSON.parse(read("data/projects.json")).every(p=>Object.keys(p).sort().join(",")==="date,id,published,summary,title"&&p.published===true));
