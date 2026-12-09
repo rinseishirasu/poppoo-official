@@ -1,0 +1,92 @@
+/* POPPŌ RENEWAL UPDATE / D09. Appearance is independent of brand and seasonal themes.
+   Only public pages opt in. Keep images, platform brand buttons and member accent colors intact. */
+html[data-poppoo-design="renewal"] .pop-appearance-control{
+ display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0;
+ min-height:44px;padding:4px 8px;font-size:.8rem;font-weight:700;flex-wrap:wrap;
+}
+html[data-poppoo-design="renewal"] .pop-appearance-control select{
+ min-height:44px;max-width:100%;min-width:0;padding:6px 10px;font:inherit;
+ background:var(--pop-ui-surface);color:var(--pop-ui-text);border:1px solid var(--pop-ui-line);border-radius:8px;
+}
+html[data-poppoo-design="renewal"] #site-footer .pop-appearance-control select:focus-visible{outline:3px solid #b8dfff;outline-offset:2px}
+html[data-poppoo-design="renewal"][data-poppoo-color-scheme="dark"]{
+ color-scheme:dark;
+ --pop-brand-soft:#203853;
+ --pop-ui-bg:#101b2c;
+ --pop-ui-surface:#19283c;
+ --pop-ui-soft:#22344b;
+ --pop-ui-text:#edf5ff;
+ --pop-ui-muted:#bacce0;
+ --pop-ui-line:#536b86;
+ --pop-ui-focus:#94caff;
+ --pop-ui-action:#94caff;
+ --pop-ui-action-hover:#b9ddff;
+ --pop-ui-on-action:#102237;
+ --pop-ui-success:#a1e7be;
+ --pop-ui-success-bg:#183c31;
+ --pop-ui-warning:#ffdc9b;
+ --pop-ui-warning-bg:#47371f;
+ --pop-ui-danger:#ffb4c1;
+ --pop-ui-danger-bg:#4c2935;
+ --pop-ui-shadow:0 6px 22px rgb(0 0 0 / .26);
+ --navy:#19283c;
+}
+html[data-poppoo-color-scheme="dark"][data-poppoo-design="renewal"] #site-header .brand .pop-wide-logo{
+ background:white;padding:4px;border-radius:8px;
+}
+html[data-poppoo-color-scheme="dark"][data-poppoo-design="renewal"] #site-header .pop-language-control select{
+ background:var(--pop-ui-surface);color:var(--pop-ui-text);
+}
+html[data-poppoo-color-scheme="dark"][data-poppoo-design="renewal"] main{
+ background-color:var(--pop-ui-bg);color:var(--pop-ui-text);
+}
+html[data-poppoo-color-scheme="dark"][data-poppoo-design="renewal"] main.renewal-home{
+ --pop-blue:var(--pop-ui-action);--pop-navy:var(--pop-ui-text);
+}
+html[data-poppoo-color-scheme="dark"][data-poppoo-design="renewal"] main :is(.pop-hero,.page-hero,.hero,.pop-brand-intro,.audition-lead,.contact-intro){
+ background:linear-gradient(125deg,var(--pop-ui-surface),var(--pop-brand-soft));color:var(--pop-ui-text);
+}
+html[data-poppoo-color-scheme="dark"][data-poppoo-design="renewal"] main :is(.pop-brand-panel,.audition-section,.audition-facts>div,.audition-status,.contact-section,.contact-caution,.contact-type,.contact-status,.pop-info-filters,.pop-filters,.directory-advanced,.news-advanced,.pop-day-group,.detail-article,.news-detail-heading,.policy-lead,.policy-article,.policy-index,.pop-info-index,.pop-policy-grid article,.management-member,.favorite-entry,.favorite-panel,.pop-search-form,.pop-search-result,.schedule-intro,.schedule-board,.schedule-calendar,.schedule-calendar-day,.home-update-panel,.participation-card,.profile-section,.profile-top,.profile-color-label,.profile-index,.profile-content-menu,.profile-voice-item,.avatar-lookbook-item,.anniversary-countdown,.anniversary-event,.news-neighbor-nav a,.news-linked-grid a,.directory-related a,.profile-member-link){
+ background:var(--pop-ui-surface);color:var(--pop-ui-text);border-color:var(--pop-ui-line);
+}
+html[data-poppoo-color-scheme="dark"][data-poppoo-design="renewal"] main :is(.pop-stage-label,.pop-stage-caption,.pop-subtitle,.pop-member-count,.pop-heading>div>span,.pop-info-filters label,.pop-info-filters>span,.pop-filters label,.pop-brand-panel p,.audition-section p,.contact-type p,.contact-status-label,.policy-article p,.policy-article li,.pop-policy-grid p,.schedule-meta,.schedule-list-note,.schedule-link-pending,.detail-summary,.news-neighbor-nav a small,.favorite-entry p,.favorite-note,.favorite-feedback,.profile-voice-error,.profile-intro .lead,.talent-fact dt,.profile-anniversary .anniversary-countdown p,.pop-search-form p,.pop-search-result p,.pop-search-form label,.small,.pop-language-notice,.public-language-notice,.pop-share-status){
+ color:var(--pop-ui-muted);
+}
+html[data-poppoo-color-scheme="dark"][data-poppoo-design="renewal"] main :is(h1,h2,h3,h4,.pop-member-link,.schedule-time,.talent-fact dd,.profile-color-label,.pop-faq summary,.pop-brand-panel .about-values strong,.about-overview .info-box strong,.audition-facts strong,.audition-status strong,.pop-search-result h2,.management-role){
+ color:var(--pop-ui-text);
+}
+html[data-poppoo-color-scheme="dark"][data-poppoo-design="renewal"] main :is(.pop-kicker,.eyebrow,.pop-hero h1 span,.pop-member-more,.pop-member-arrow,.text-link,.schedule-meta a,.schedule-link,.management-more,.pop-share-heading,.policy-number,.contact-type>span,.audition-facts span){
+ color:var(--pop-ui-action);
+}
+html[data-poppoo-color-scheme="dark"][data-poppoo-design="renewal"] main :is(.pill,.pop-info .news-card .pill,.pop-member-status,.member-card-genres span,.schedule-guest-label,.schedule-collab-label,.schedule-platform-label,.schedule-group-count,.profile-schedule-platform,.pop-search-kind,.schedule-calendar-preview>span,.news-filter-chip,.schedule-filter-chip,.member-filter-chip,.profile-related-empty,.avatar-unavailable,.favorite-note,.notice,.pop-info-index a,.policy-index a,.profile-index a,.pop-page-share-disclosure summary,.profile-share-disclosure summary){
+ background:var(--pop-ui-soft);color:var(--pop-ui-text);border-color:var(--pop-ui-line);
+}
+html[data-poppoo-color-scheme="dark"][data-poppoo-design="renewal"] main :is(input:not([type=checkbox]):not([type=radio]):not([type=hidden]):not([type=range]),select,textarea,.pop-share-url,.schedule-calendar-toolbar button,.schedule-view-switch button,.schedule-period button,.member-view-switch button,.schedule-week-day,.member-favorite-button,.pop-search-filters button,.pop-share-copy,.pop-share-native){
+ background:var(--pop-ui-surface);color:var(--pop-ui-text);border-color:var(--pop-ui-line);
+}
+html[data-poppoo-color-scheme="dark"][data-poppoo-design="renewal"] main :is(input,textarea)::placeholder{color:var(--pop-ui-muted);opacity:1}
+html[data-poppoo-color-scheme="dark"][data-poppoo-design="renewal"] main :is(button[aria-pressed=true],.schedule-calendar-day[aria-pressed=true],.schedule-calendar-day[aria-pressed=true] .schedule-calendar-preview>span){
+ background:var(--pop-ui-action);color:var(--pop-ui-on-action);border-color:var(--pop-ui-action);
+}
+html[data-poppoo-color-scheme="dark"][data-poppoo-design="renewal"] main :is(.schedule-calendar-day:disabled,.schedule-calendar-weekday,.schedule-week-day span){color:var(--pop-ui-muted)}
+html[data-poppoo-color-scheme="dark"][data-poppoo-design="renewal"] main .schedule-week-day[aria-pressed=true] span{color:var(--pop-ui-on-action)}
+html[data-poppoo-color-scheme="dark"][data-poppoo-design="renewal"] main :is(.schedule-calendar-day.has-streams,.pop-info-index a:hover,.policy-index a:hover,.profile-index a:hover,.management-member:hover,.pop-search-result:hover){border-color:var(--pop-ui-focus)}
+html[data-poppoo-color-scheme="dark"][data-poppoo-design="renewal"] main :is(.pop-day-group h3,.schedule-board-head,.pop-join,.join-section){background:#142f50;color:#fff}
+html[data-poppoo-color-scheme="dark"][data-poppoo-design="renewal"] main .pop-day-group h3 span{background:#edf5ff;color:#142f50}
+html[data-poppoo-color-scheme="dark"][data-poppoo-design="renewal"] main .pop-join .pop-kicker{color:#b8dfff}
+html[data-poppoo-color-scheme="dark"][data-poppoo-design="renewal"] main .pop-join .pop-link{background:white;color:#142f50}
+html[data-poppoo-color-scheme="dark"][data-poppoo-design="renewal"] main .pop-profile .profile-section{border-left-color:var(--member-color,var(--pop-ui-line))}
+html[data-poppoo-color-scheme="dark"][data-poppoo-design="renewal"] .pop-profile .member-themed{
+ --member-ink:var(--pop-ui-action)!important;
+ --member-soft:var(--pop-ui-soft)!important;
+ --member-surface:var(--pop-ui-surface)!important;
+ --member-border:var(--pop-ui-line)!important;
+}
+html[data-poppoo-color-scheme="dark"][data-poppoo-design="renewal"] .pop-profile .member-themed :is(.profile-top,.profile-anniversary,.anniversary-countdown,.profile-index,.profile-color-label){
+ background:var(--pop-ui-surface);color:var(--pop-ui-text);
+}
+html[data-poppoo-color-scheme="dark"][data-poppoo-design="renewal"] .pop-profile .member-themed .profile-index a:hover{background:var(--pop-ui-soft)}
+html[data-poppoo-color-scheme="dark"][data-poppoo-design="renewal"] .pop-profile .member-themed .profile-quick-links .btn.secondary{background:var(--pop-ui-surface);color:var(--pop-ui-action)}
+html[data-poppoo-color-scheme="dark"][data-poppoo-design="renewal"] .pop-profile .member-themed .profile-intro h1{color:var(--pop-ui-text)}
+html[data-poppoo-color-scheme="dark"][data-poppoo-design="renewal"] main :is(.pop-member-placeholder,.management-placeholder){color:#142f50}
+html[data-poppoo-color-scheme="dark"][data-poppoo-design="renewal"] .pop-skip-link{background:var(--pop-ui-surface);color:var(--pop-ui-text)}

@@ -420,7 +420,51 @@ if(current!=="admin.html"&&!document.body.classList.contains("admin-page")){docu
 const mainContent=document.querySelector("main");
 if(publicLanguageEnabled||verifiedLanguagePreview){if(mainContent)mainContent.dataset.publicLanguage=publicLanguage;translateStaticPublic(mainContent)}
 if(mainContent&&publicLanguageEnabled&&publicLanguage!=="ja"&&current!=="admin.html"){const notice=document.createElement("p");notice.className="container public-language-notice";notice.lang=publicLanguage;notice.textContent=publicLanguageNotice(publicLanguage);mainContent.prepend(notice)}
-if(current!=="admin.html"){const theme=document.querySelector('meta[name="theme-color"]');if(theme)theme.content="#f6f6f6";}
+
+/* Phase 1-E: public appearance preference. Independent of future seasonal themes. */
+const publicAppearanceKey="poppoo-public-appearance-v1";
+const publicAppearanceLabels={
+ ja:["表示テーマ","端末設定","ライト","ダーク"],
+ en:["Appearance","System","Light","Dark"],
+ ko:["화면 테마","시스템","라이트","다크"],
+ "zh-Hant":["顯示主題","系統設定","淺色","深色"],
+ "zh-Hans":["显示主题","系统设置","浅色","深色"],
+ id:["Tampilan","Sistem","Terang","Gelap"],
+ th:["ธีมหน้าจอ","ตามระบบ","สว่าง","มืด"]
+};
+const publicAppearanceActive=document.documentElement.dataset.poppooDesign==="renewal";
+const publicAppearanceMedia=publicAppearanceActive?matchMedia("(prefers-color-scheme: dark)"):null;
+const validPublicAppearance=value=>["system","light","dark"].includes(value)?value:"system";
+let publicAppearance="system";
+if(publicAppearanceActive){try{publicAppearance=validPublicAppearance(localStorage.getItem(publicAppearanceKey))}catch{}}
+function applyPublicAppearance(){
+ if(!publicAppearanceActive)return;
+ const dark=publicAppearance==="dark"||(publicAppearance==="system"&&publicAppearanceMedia.matches);
+ const root=document.documentElement;
+ root.dataset.poppooAppearance=publicAppearance;
+ root.dataset.poppooColorScheme=dark?"dark":"light";
+ const meta=document.querySelector('meta[name="theme-color"]');
+ if(meta)meta.content=dark?"#101b2c":"#f5f8fc";
+ document.querySelectorAll("[data-poppoo-appearance-select]").forEach(el=>{el.value=publicAppearance});
+}
+function publicAppearancePicker(){
+ if(!publicAppearanceActive)return "";
+ const labels=publicAppearanceLabels[publicLanguage]||publicAppearanceLabels.ja;
+ return '<label class="pop-appearance-control"><span>'+labels[0]+'</span><select data-poppoo-appearance-select aria-label="'+labels[0]+'">'+["system","light","dark"].map((v,i)=>'<option value="'+v+'">'+labels[i+1]+'</option>').join("")+'</select></label>';
+}
+if(publicAppearanceActive){
+ const appearanceStyle=document.createElement("link");appearanceStyle.rel="stylesheet";appearanceStyle.href="assets/css/appearance.css";document.head.append(appearanceStyle);
+ applyPublicAppearance();
+ if(publicAppearanceMedia.addEventListener)publicAppearanceMedia.addEventListener("change",applyPublicAppearance);else publicAppearanceMedia.addListener?.(applyPublicAppearance);
+ window.addEventListener("storage",event=>{if(event.key===publicAppearanceKey||event.key===null){publicAppearance=validPublicAppearance(event.newValue);applyPublicAppearance()}});
+ document.addEventListener("change",event=>{
+  if(!event.target.matches?.("[data-poppoo-appearance-select]"))return;
+  publicAppearance=validPublicAppearance(event.target.value);
+  try{localStorage.setItem(publicAppearanceKey,publicAppearance)}catch{}
+  applyPublicAppearance();
+ });
+}
+
 if(mainContent){
  if(!mainContent.id)mainContent.id="main-content";
  mainContent.setAttribute("tabindex","-1");
@@ -430,7 +474,7 @@ if(mainContent){
 const header = document.querySelector("#site-header");
 if (header) {
   header.dataset.renewalNavigation="true";
-  header.innerHTML = `<div class="container header-inner pop-header"><a class="brand" href="index.html" aria-label="${ui("home")}"><img class="brand-logo" src="assets/image/poppoo-icon.png" alt=""><span class="pop-brand-name" lang="ja">ぽっぽー<small>CREATOR COMMUNITY</small></span></a><a class="pop-search-link" href="search.html" aria-label="${ui("siteSearch")}" title="${ui("siteSearch")}" ${current==="search.html"?'aria-current="page"':""}><svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/></svg><span>${ui("search")}</span></a>${publicLanguagePicker()}<button class="menu-toggle" type="button" aria-expanded="false" aria-controls="main-navigation" aria-label="${ui("menuOpen")}">☰</button><nav class="nav" id="main-navigation" aria-label="${ui("navigation")}">${renewalNavContent(navCurrent,ui)}${memberPortalLink("nav")}</nav></div>`;
+  header.innerHTML = `<div class="container header-inner pop-header"><a class="brand" href="index.html" aria-label="${ui("home")}"><img class="brand-logo" src="assets/image/poppoo-icon.png" alt=""><span class="pop-brand-name" lang="ja">ぽっぽー<small>CREATOR COMMUNITY</small></span></a><a class="pop-search-link" href="search.html" aria-label="${ui("siteSearch")}" title="${ui("siteSearch")}" ${current==="search.html"?'aria-current="page"':""}><svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/></svg><span>${ui("search")}</span></a>${publicLanguagePicker()}<button class="menu-toggle" type="button" aria-expanded="false" aria-controls="main-navigation" aria-label="${ui("menuOpen")}">☰</button><nav class="nav" id="main-navigation" aria-label="${ui("navigation")}">${renewalNavContent(navCurrent,ui)}${publicAppearancePicker()}${memberPortalLink("nav")}</nav></div>`;
   header.lang=publicLanguage;
   const languageSelect=header.querySelector("#pop-language-select");
   languageSelect?.addEventListener("change",()=>{const lang=languageSelect.value;if(!supportedPublicLanguage(lang)||lang===publicLanguage)return;try{publicLanguageStorage?.setItem(PUBLIC_LANGUAGE_KEY,lang)}catch{}location.assign(publicLanguageUrl(localeHome?new URL("index.html",location.href):new URL(location.href),lang).href)});
@@ -454,10 +498,12 @@ if (header) {
 const footer = document.querySelector("#site-footer");
 if(footer&&current!=="admin.html"){
  footer.dataset.renewalNavigation="true";
- footer.innerHTML=`<div class="container pop-footer"><div class="footer-grid"><div class="pop-footer-identity"><a class="brand" href="index.html" aria-label="${ui("home")}"><img class="brand-logo" src="assets/image/poppoo-icon.png" alt=""><span class="pop-brand-name" lang="ja">ぽっぽー<small>CREATOR COMMUNITY</small></span></a><p>${ui("footerLine1")}<br>${ui("footerLine2")}</p></div><div><strong>${ui("fanNavigation")}</strong><div class="footer-links">${[...renewalNavigation.primary,...renewalNavigation.fan].map(item=>renewalNavLink(item,navCurrent,ui)).join("")}</div></div><div><strong>${ui("communityNavigation")}</strong><div class="footer-links">${[...renewalNavigation.community,["siteSearch","search.html"]].map(item=>renewalNavLink(item,navCurrent,ui)).join("")}${memberPortalLink("footer")}</div></div></div><div class="pop-footer-bottom"><div class="copyright">© ${new Date().getFullYear()} 架空事務所 ぽっぽー. All rights reserved.</div><button type="button" class="pop-back-top">${ui("backTop")} <span aria-hidden="true">↑</span></button></div></div>`;
+ footer.innerHTML=`<div class="container pop-footer"><div class="footer-grid"><div class="pop-footer-identity"><a class="brand" href="index.html" aria-label="${ui("home")}"><img class="brand-logo" src="assets/image/poppoo-icon.png" alt=""><span class="pop-brand-name" lang="ja">ぽっぽー<small>CREATOR COMMUNITY</small></span></a><p>${ui("footerLine1")}<br>${ui("footerLine2")}</p></div><div><strong>${ui("fanNavigation")}</strong><div class="footer-links">${[...renewalNavigation.primary,...renewalNavigation.fan].map(item=>renewalNavLink(item,navCurrent,ui)).join("")}</div></div><div><strong>${ui("communityNavigation")}</strong><div class="footer-links">${[...renewalNavigation.community,["siteSearch","search.html"]].map(item=>renewalNavLink(item,navCurrent,ui)).join("")}${memberPortalLink("footer")}${publicAppearancePicker()}</div></div></div><div class="pop-footer-bottom"><div class="copyright">© ${new Date().getFullYear()} 架空事務所 ぽっぽー. All rights reserved.</div><button type="button" class="pop-back-top">${ui("backTop")} <span aria-hidden="true">↑</span></button></div></div>`;
 }else if (footer) footer.innerHTML = `<div class="container pop-footer"><div class="footer-grid"><div><a class="brand" href="index.html"><img class="brand-logo" src="assets/image/poppoo-icon.png" alt=""><span class="pop-brand-name" lang="ja">ぽっぽー<small>CREATOR COMMUNITY</small></span></a><p>${ui("footerLine1")}<br>${ui("footerLine2")}</p></div><div><strong>${ui("contents")}</strong><div class="footer-links"><a href="about.html">${ui("community")}</a><a href="talents.html">${ui("memberList")}</a><a href="schedule.html">${ui("schedule")}</a><a href="anniversary.html">${ui("anniversary")}</a><a href="activity.html">${ui("activity")}</a><a href="news.html">${ui("news")}</a></div></div><div><strong>${ui("guide")}</strong><div class="footer-links"><a href="audition.html">${ui("join")}</a><a href="contact.html">${ui("contact")}</a><a href="search.html">${ui("siteSearch")}</a><a href="policy.html">${ui("policy")}</a>${memberPortalLink("footer")}</div></div></div><div class="pop-footer-bottom"><button type="button" class="pop-back-top">${ui("backTop")} <span aria-hidden="true">↑</span></button><div class="copyright">© ${new Date().getFullYear()} 架空事務所 ぽっぽー. All rights reserved.</div></div></div>`;
 
 if(footer){footer.lang=publicLanguage;footer.querySelector(".pop-back-top")?.addEventListener("click",()=>window.scrollTo({top:0,behavior:matchMedia("(prefers-reduced-motion: reduce)").matches?"instant":"smooth"}));footer.querySelectorAll(".footer-links a").forEach(a=>{if(a.getAttribute("href")===navCurrent)a.setAttribute("aria-current","page")})}
+
+applyPublicAppearance();
 
 // Upgrade public brand links only after the new artwork has loaded successfully.
 // Keep the original icon and wordmark as a safe fallback for missing assets.

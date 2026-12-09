@@ -20,7 +20,7 @@ try{
  const news=JSON.parse(await fs.readFile(path.join(root,"data/news.json"),"utf8"));
  const member=members.find(x=>x.published===true),article=news.find(x=>x.published===true);
  const routes=["index.html","talents.html","schedule.html","news.html","anniversary.html","about.html","audition.html","contact.html","policy.html","favorites.html","search.html","activity.html",...(member?["talent.html?id="+encodeURIComponent(member.id)]:[]),...(article?["news-detail.html?id="+encodeURIComponent(article.id)]:[])];
- const context=await browser.newContext({viewport:{width:320,height:800},reducedMotion:"reduce",locale:"ja-JP"});
+ const context=await browser.newContext({viewport:{width:320,height:800},reducedMotion:"reduce",colorScheme:"light",locale:"ja-JP"});
  await context.route("**/*",route=>route.request().url().startsWith(base+"/")?route.continue():route.abort());
  const page=await context.newPage(),errors=[];
  page.on("pageerror",e=>errors.push(e.message));
@@ -60,5 +60,42 @@ try{
  assert.equal(await page.locator(".pop-hero-copy").evaluate(el=>getComputedStyle(el).animationName),"none");
  assert.deepEqual(errors,[]);
  console.log("PASS mobile menu keyboard/touch, reduced motion and runtime preference switching");
+
+ // D09: automatic system preference, manual override, persistence and cross-tab synchronization.
+ await page.emulateMedia({colorScheme:"dark"});
+ await page.waitForFunction(()=>document.documentElement.dataset.poppooColorScheme==="dark");
+ const appearance=page.locator("#site-footer [data-poppoo-appearance-select]");
+ assert.equal(await appearance.inputValue(),"system");
+ await page.waitForFunction(()=>Array.from(document.styleSheets).some(s=>s.href?.endsWith("/appearance.css")));
+ const colors=await page.evaluate(()=>{const s=getComputedStyle(document.documentElement);return Object.fromEntries(["text","bg","surface","soft","muted","action","action-hover","on-action","success","success-bg","warning","warning-bg","danger","danger-bg"].map(k=>[k,s.getPropertyValue("--pop-ui-"+k).trim()]))});
+ const lum=hex=>hex.slice(1).match(/../g).map(v=>parseInt(v,16)/255).map(v=>v<=.04045?v/12.92:((v+.055)/1.055)**2.4).reduce((sum,v,i)=>sum+v*[.2126,.7152,.0722][i],0);
+ for(const [a,b] of [["text","bg"],["text","surface"],["muted","surface"],["muted","soft"],["action","surface"],["on-action","action"],["on-action","action-hover"],["success","success-bg"],["warning","warning-bg"],["danger","danger-bg"]]){
+  const x=lum(colors[a]),y=lum(colors[b]);assert.ok((Math.max(x,y)+.05)/(Math.min(x,y)+.05)>=4.5,a+"/"+b);
+ }
+ assert.equal(await page.evaluate(()=>getComputedStyle(document.body).backgroundColor),"rgb(16, 27, 44)");
+ await appearance.selectOption("light");
+ assert.equal(await page.locator("html").getAttribute("data-poppoo-color-scheme"),"light");
+ await open("news.html",320);
+ assert.equal(await page.locator("html").getAttribute("data-poppoo-color-scheme"),"light");
+ await page.locator("#site-footer [data-poppoo-appearance-select]").selectOption("dark");
+ for(const file of routes){await open(file,320);assert.equal(await page.locator("html").getAttribute("data-poppoo-color-scheme"),"dark")}
+ await open("index.html",1440);
+ assert.equal(await page.locator("#main-navigation [data-poppoo-appearance-select]").inputValue(),"dark");
+ await page.emulateMedia({colorScheme:"light"});
+ assert.equal(await page.locator("html").getAttribute("data-poppoo-color-scheme"),"dark");
+ const other=await context.newPage();
+ await other.goto(base+"/index.html",{waitUntil:"networkidle"});
+ assert.equal(await other.locator("html").getAttribute("data-poppoo-color-scheme"),"dark");
+ await page.locator("#main-navigation [data-poppoo-appearance-select]").selectOption("system");
+ await other.waitForFunction(()=>document.documentElement.dataset.poppooAppearance==="system");
+ await other.close();
+ await page.waitForFunction(()=>document.documentElement.dataset.poppooColorScheme==="light");
+ await page.emulateMedia({colorScheme:"dark"});
+ await page.waitForFunction(()=>document.documentElement.dataset.poppooColorScheme==="dark");
+ await page.emulateMedia({colorScheme:"light"});
+ await page.waitForFunction(()=>document.documentElement.dataset.poppooColorScheme==="light");
+ assert.deepEqual(errors,[]);
+ console.log("PASS D09 system/manual/persistence, cross-tab, dark routes and token contrast");
+
  await context.close();
 }finally{await browser?.close();await new Promise(resolve=>server.close(resolve))}
