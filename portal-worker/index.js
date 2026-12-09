@@ -275,6 +275,7 @@ const profileRevisionV2=async m=>digest(JSON.stringify({version:2,fields:legacyP
 const PROFILE_V2_LEGACY_FIELDS=new Set(["hobbies","skills","dislikes","favoriteFood","favoriteWorks","activityGoal","illustrator","modeler","message","greeting","height","bloodType"]);
 // Current official-site schema. Operator identity, visibility and media paths remain protected.
 const PROFILE_FIELDS=[
+ ["nameEn","活動名の英字表記（任意）",120,"text"],
  ["catchphrase","キャッチコピー",100,"text"],["bio","自己紹介",2000,"textarea"],["likes","趣味・好きなもの",1000,"textarea"],
  ["affiliationAgency","所属事務所（任意）",150,"text"],["imageColor","イメージカラー（任意）",7,"color"],
  ["birthday","誕生日（例：1月1日）",60,"text"],["debutDate","REALITYデビュー日",10,"date"],
@@ -287,11 +288,13 @@ const profileValues=m=>{
  const n=normalizedMemberProfile(m);
  return Object.fromEntries(PROFILE_FIELDS.map(([k])=>[k,k==="tags"?(Array.isArray(n.tags)?n.tags:[]):typeof n[k]==="string"?n[k]:""]));
 };
-const profileRevisionV3=async m=>digest(JSON.stringify({version:3,fields:profileValues(m),legacy:legacyProfileValues(m),links:profileLinkBase(m),format:m.profileFormat??null,hidden:m.hiddenSections??[],voiceIntro:m.voiceIntro??null,voiceGreeting:m.voiceGreeting??null}));
+const profileRevisionV3=async m=>digest(JSON.stringify({version:3,fields:Object.fromEntries(Object.entries(profileValues(m)).filter(([key])=>key!=="nameEn")),legacy:legacyProfileValues(m),links:profileLinkBase(m),format:m.profileFormat??null,hidden:m.hiddenSections??[],voiceIntro:m.voiceIntro??null,voiceGreeting:m.voiceGreeting??null}));
+const profileRevisionV4=async m=>digest(JSON.stringify({version:4,base:await profileRevisionV3(m),nameEn:profileValues(m).nameEn}));
 const profileFieldValue=(k,v)=>k==="tags"?(Array.isArray(v)?v.join(", "):""):typeof v==="string"?v:"";
 function profileFieldValid(k,v,max){
  if(k==="tags")return Array.isArray(v)&&v.length<=20&&v.every(x=>typeof x==="string"&&x.length<=50&&x.trim()===x&&x.length>0&&!/[,\r\n\x00-\x1f\x7f]/.test(x))&&new Set(v).size===v.length&&v.join(", ").length<=max;
  if(typeof v!=="string"||v.length>max)return false;
+ if(k==="nameEn")return renewalProfileNameValid(v);
  if(k==="imageColor")return v===""||/^#[0-9a-f]{6}$/i.test(v);
  if(k==="debutDate")return v===""||dateValid(v);
  return true;
@@ -380,8 +383,10 @@ async function readLookbookSubmission(member,form){
  return JSON.stringify(entries)===JSON.stringify(looks)?{ok:true}:{ok:true,patch:{base:revision,entries}};
 }
 async function profilePatchRevisionMatches(member,patch,revision){
- if(Object.hasOwn(patch,"lookbook"))return await profileRevisionV3(member)===revision&&lookbookPatchValid(member,patch.lookbook)&&patch.lookbook.base===await lookbookRevision(member);
- if(await profileRevisionV3(member)===revision)return true;
+ const current=await profileRevisionV4(member)===revision;
+ const oldV3=!Object.hasOwn(patch,"nameEn")&&await profileRevisionV3(member)===revision;
+ if(Object.hasOwn(patch,"lookbook"))return (current||oldV3)&&lookbookPatchValid(member,patch.lookbook)&&patch.lookbook.base===await lookbookRevision(member);
+ if(current||oldV3)return true;
  // Only old-schema keys can be approved against an old revision.
  if(Object.keys(patch).some(k=>k!=="links"&&!LEGACY_PROFILE_FIELDS.some(([key])=>key===k)))return false;
  if(await profileRevisionV2(member)===revision)return true;
@@ -408,7 +413,7 @@ async function profilePage(env,session,message="",status=200){
  const db=env.DB;
  const member=(await publishedMembers(env)).find(m=>m.id===session.member_id);
  if(!member)return page("profile","公開プロフィールが見つかりません。",404,'<a href="/">ダッシュボードに戻る</a>');
- const base=profileValues(member),revision=await profileRevisionV3(member);
+ const base=profileValues(member),revision=await profileRevisionV4(member);
  const rows=(await db.prepare("SELECT id,base_revision,patch_json,status,review_note,updated_at FROM profile_requests WHERE account_id=? ORDER BY created_at DESC,id DESC LIMIT 30").bind(session.id).all()).results;
  const open=await db.prepare("SELECT id,base_revision,patch_json,status FROM profile_requests WHERE account_id=? AND status IN ('draft','pending') ORDER BY created_at DESC,id DESC LIMIT 1").bind(session.id).first();
  const draft=open?.status==="draft"?open:null;
@@ -422,13 +427,13 @@ async function profilePage(env,session,message="",status=200){
  const details=record?recordPatchDetail(record):profileHistoryFields.filter(([k])=>Object.hasOwn(patch,k)).map(([k,label])=>'<p><strong>'+esc(label)+'</strong></p><pre>'+esc(profilePatchText(k,patch[k]))+'</pre>').join("")+(Object.hasOwn(patch,"links")?'<h3>公式リンク</h3>'+profileLinksDetail(patch.links):"")+(Object.hasOwn(patch,"lookbook")?'<h3>LOOKBOOK（衣装情報）</h3>'+lookbookDetail(patch.lookbook?.entries):"");
  return '<article><strong>'+esc(profileStatus[row.status]||row.status)+'</strong> <small>'+esc(displayJst(row.updated_at))+'</small><details><summary>変更内容を見る</summary>'+details+'</details>'+(row.review_note?'<p>運営コメント：'+esc(row.review_note)+'</p>':"")+(["draft","pending","returned"].includes(row.status)?'<form method="post" action="/profile/withdraw"><input type="hidden" name="id" value="'+esc(row.id)+'"><button>この申請を取り下げる</button></form>':"")+'</article>';
  }).join(""):"<p>申請履歴はまだありません。</p>";
- return page("profile",message,status,'<p><a href="/">ダッシュボードに戻る</a></p><div class="portal-hero"><small>PROFILE REQUEST</small><h2>'+esc(member.name)+'</h2><p>プロフィールの変更内容を運営へ申請します。</p></div><p class="portal-notice">活動名・期生・役職・ぽっぽー加入日・公開設定・ボイス音源は運営管理です。画像は画像管理、活動実績・その他の記念日は活動記録から申請できます。ボイスの文字起こしは音源掲載済みの場合に編集できます。個人情報を入力しないでください。</p><h2>プロフィール編集</h2>'+editor+'<h2>申請履歴（最新30件）</h2>'+history);
+ return page("profile",message,status,'<p><a href="/">ダッシュボードに戻る</a></p><div class="portal-hero"><small>PROFILE REQUEST</small><h2>'+esc(member.name)+'</h2><p>プロフィールの変更内容を運営へ申請します。</p></div><p class="portal-notice">活動名（日本語等の主表記）・期生・役職・ぽっぽー加入日・公開設定・ボイス音源は運営管理です。英字表記は申請できます。画像は画像管理、活動実績・その他の記念日は活動記録から申請できます。ボイスの文字起こしは音源掲載済みの場合に編集できます。個人情報を入力しないでください。</p><h2>プロフィール編集</h2>'+editor+'<h2>申請履歴（最新30件）</h2>'+history);
 }
 async function saveProfile(env,session,form){
  const db=env.DB;
  const member=(await publishedMembers(env)).find(m=>m.id===session.member_id);
  if(!member)return json({error:"Profile unavailable"},404);
- const revision=await profileRevisionV3(member),base=profileValues(member),action=form.get("action");
+ const revision=await profileRevisionV4(member),base=profileValues(member),action=form.get("action");
  if(!["draft","pending"].includes(action)||form.get("revision")!==revision)return json({error:"Profile changed; reopen editor"},409);
  const patch={};
  for(const [k,,max] of profileEditableFields(member)){
@@ -3191,7 +3196,7 @@ async function reviewSubmission(env,session,form){
  }else updated[key]=[...rows,record.kind==="activity"?{date:record.date,title:record.title,description:record.description}:{date:record.date,title:record.title}];
  }else{
  if(!await profilePatchRevisionMatches(member,patch,row.base_revision))throw Error("Profile base changed");
- updated=applyProfilePatch(member,patch,await profileRevisionV3(member)!==row.base_revision);
+ updated=applyProfilePatch(member,patch,await profileRevisionV4(member)!==row.base_revision&&await profileRevisionV3(member)!==row.base_revision);
  }
  }else{
  const bytes=new Uint8Array(row.image_data),mime=imageMime(bytes),ext={"image/png":"png","image/jpeg":"jpg","image/webp":"webp"}[mime];
