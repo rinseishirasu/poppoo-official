@@ -83,6 +83,11 @@ async function proxyUpload(request,env,url,session,h){
  return next?h.redirect("/admin/media"):h.json({error:"Submission needs reconciliation"},503);
  }catch{return h.json({error:"Proxy submission unavailable or limit reached"},409);}
 }
+function publicationNotice(h,result){
+ const uncertain=result.status==="uncertain";
+ const messages={"uncertain":"公開結果を確認できませんでした。公開ジョブは保持されています。再申請・再承認せず、審査画面の「公開結果を照合」を利用してください。","preparation-failed":"公開準備を完了できませんでした。審査画面で最新の状態を確認してください。","conflict":"申請状態が変更されています。審査画面を開き直してください。","unavailable":"保管画像を取得できませんでした。運営にご確認ください。","invalid-image":"画像の安全性検査に合格しませんでした。","not-reconcilable":"照合可能な公開ジョブではありません。"};
+ return h.page("reviews","",result.status==="unavailable"?503:409,'<h2>'+ (uncertain?"公開結果の確認待ち":"公開処理のお知らせ")+'</h2><p>'+h.esc(messages[result.status]||"公開処理を完了できませんでした。")+'</p>'+(result.jobId?'<p>ジョブID：<code>'+h.esc(result.jobId)+'</code></p>':"")+(result.reason?'<p>診断コード：<code>'+h.esc(result.reason)+'</code></p>':"")+'<p><a href="/admin/media">プロフィール画像審査に戻る</a></p>');
+}
 async function adminMutation(request,env,url,session,h){
  if(!h.mediaGit)return h.json({error:"Not found"},404);
  if(!await h.limit(env.DB,"media-review:"+session.id,10))return h.json({error:"Too many requests"},429);
@@ -95,7 +100,7 @@ async function adminMutation(request,env,url,session,h){
   if(typeof job!=="string"||!UUID.test(job))return h.json({error:"Invalid job"},400);
   if(p.endsWith("/recover"))return await abandonUnpushedJob(env.DB,session.id,job)?h.redirect("/admin/media"):h.json({error:"Job cannot be reset"},409);
   const result=await reconcileMediaPublication(env.DB,h.mediaGit,session.id,job);
-  return result.status==="published"?h.redirect("/admin/media"):h.json({error:"Publication not confirmed; job retained"},409);
+  return result.status==="published"?h.redirect("/admin/media"):publicationNotice(h,result);
  }
  const id=ownForm(form,"id"),rev=ownForm(form,"revision");
  if(typeof id!=="string"||!UUID.test(id)||typeof rev!=="string"||!/^[1-9]\d{0,8}$/.test(rev))return h.json({error:"Invalid request"},400);
@@ -104,7 +109,7 @@ async function adminMutation(request,env,url,session,h){
  if(typeof datasetSha!=="string"||!/^[a-f0-9]{40}$/.test(datasetSha))return h.json({error:"Invalid registry revision"},400);
  const result=await approveMediaHeader({db:env.DB,kv:env.MEDIA_KV,git:h.mediaGit,imageMime:h.imageMime,actor:session.id,id,revision:Number(rev),datasetSha,confirmed:true});
  if(result.status==="published")return h.redirect("/admin/media");
- return h.json({error:result.status==="uncertain"?"Publication not confirmed; job retained":"Approval not completed; check the review page",status:result.status},result.status==="unavailable"?503:409);
+ return publicationNotice(h,result);
 }
 export async function handleMediaIntake(request,env,url,session,h){
  const p=url.pathname,admin=p.startsWith("/admin/");

@@ -40,6 +40,8 @@ assert.equal(sql.prepare("SELECT state FROM media_publication_history WHERE job_
 assert.throws(()=>sql.prepare("DELETE FROM media_publication_jobs WHERE id=?").run(result.jobId),/MEDIA_JOB_HISTORY_REQUIRED/);
 id=await submission();mode="ok";proof=false;
 const success=await approveMediaHeader(opts(id));assert.equal(success.status,"published");assert.equal(state(id),"published");assert.equal(pushed,2);
+assert.equal((await reconcileMediaPublication(db,git,"admin",success.jobId)).status,"published");
+assert.equal((await reconcileMediaPublication(db,git,"other",success.jobId)).status,"not-reconcilable");
 id=await submission();assert.equal(await rejectMediaHeader(db,"other",id,2,true),null);
 assert.equal((await rejectMediaHeader(db,"admin",id,2,true)).state,"rejected");assert.equal(state(id),"rejected");
 assert.equal(sql.prepare("SELECT reserved_count FROM media_capacity").get().reserved_count,3);
@@ -51,4 +53,10 @@ await putReservedMedia(kv,icon,bytes);await transitionMedia(db,{id:icon.id,revis
 let newIcon="";const iconGit={...git,async stage(x){assert.equal(x.profile.slot,"icon");assert.equal(x.profile.requestId,icon.id);const changed=await applyProfileMedia(profileMember,x.profile);assert.equal(changed.bio,"retain");newIcon=changed.iconImage;assert.equal(newIcon,x.path);return {baseSha:base,commitSha:commit}}};
 assert.equal((await approveMediaHeader({...opts(icon.id),git:iconGit})).status,"published");assert.match(newIcon,/public-member-icon-/);
 assert.equal(state(icon.id),"published");
+// A lost PATCH response followed by temporarily stale comparison must finish once.
+id=await submission();let writes=0,reads=0;
+const lostResponse={...git,async publish(){writes++;throw Error("lost response")},async compare(){reads++;if(reads===1)throw Error("temporary failure");return {behind_by:0,status:"ahead",merge_base_commit:{sha:commit}}}};
+const recovered=await approveMediaHeader({...opts(id),git:lostResponse});
+assert.equal(recovered.status,"published");assert.equal(state(id),"published");assert.equal(writes,1);assert.equal(reads,2);
+assert.equal((await reconcileMediaPublication(db,lostResponse,"admin",recovered.jobId)).status,"published");assert.equal(writes,1);assert.equal(reads,2);
 console.log("PASS MM-D1 approval authorization, durable job lock, pre-push failure recovery, uncertain push reconciliation, no-force, rejection and retained capacity");

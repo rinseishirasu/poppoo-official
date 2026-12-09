@@ -22,13 +22,31 @@ export async function abandonUnpushedJob(db,actor,id){
  // CAS makes an abandon race with prepare/push safe: only one transition wins.
  return step(db,j,actor,"failed");
 }
+// HF10-HF13: retries are read-only; never repeat the ref update.
+export async function verifyMediaPublication(git,commit,attempts=3){
+ if(!sha(commit))return {confirmed:false,reason:"invalid-commit"};
+ let reason="not-on-main";
+ for(let i=0;i<attempts;i++){
+  try{
+   const c=await git.compare(commit);
+   if(c?.behind_by===0&&["ahead","identical"].includes(c.status)&&c.merge_base_commit?.sha===commit)return {confirmed:true};
+   reason="not-on-main";
+  }catch(e){
+   reason=["timeout","transport","http","invalid-json","redirect","cache-option","header-format","invalid-response"].includes(e?.reason)?e.reason:"comparison-unavailable";
+  }
+  if(i+1<attempts)await new Promise(r=>setTimeout(r,i===0?150:400));
+ }
+ return {confirmed:false,reason};
+}
 export async function reconcileMediaPublication(db,git,actor,id){
  const j=await mediaPublicationJob(db,actor,id);
+ if(j?.state==="published"&&sha(j.commit_sha))return {status:"published",jobId:id,commitSha:j.commit_sha};
  if(!j||j.state!=="pushing"||!sha(j.commit_sha))return {status:"not-reconcilable"};
- let c;try{c=await git.compare(j.commit_sha)}catch{return {status:"uncertain",jobId:id}}
- if(c?.behind_by!==0||!["ahead","identical"].includes(c.status)||c.merge_base_commit?.sha!==j.commit_sha)return {status:"uncertain",jobId:id};
+ const proof=await verifyMediaPublication(git,j.commit_sha);
+ if(!proof.confirmed)return {status:"uncertain",jobId:id,reason:proof.reason};
  const finished=await step(db,j,actor,"published");
- return finished?{status:"published",jobId:id,commitSha:j.commit_sha}:{status:"conflict",jobId:id};
+ const latest=finished||await mediaPublicationJob(db,actor,id);
+ return latest?.state==="published"&&latest.commit_sha===j.commit_sha?{status:"published",jobId:id,commitSha:j.commit_sha}:{status:"conflict",jobId:id};
 }
 export async function approveMediaHeader({db,kv,git,imageMime,actor,id,revision,datasetSha,confirmed}){
  if(confirmed!==true||!uuid(id)||!Number.isSafeInteger(revision)||revision<1||!sha(datasetSha)||!await activeAdmin(db,actor))return {status:"forbidden"};
@@ -65,7 +83,7 @@ export async function approveMediaHeader({db,kv,git,imageMime,actor,id,revision,
   try{await abandonUnpushedJob(db,actor,jobId)}catch{}
   return {status:"preparation-failed",jobId};
  }
- try{await git.publish({baseSha:job.base_sha,commitSha:job.commit_sha,force:false})}catch{return {status:"uncertain",jobId}}
+ try{await git.publish({baseSha:job.base_sha,commitSha:job.commit_sha,force:false})}catch{/* outcome unknown: prove ancestry, never resend */}
  // Even HTTP success is not enough: require ancestry proof.
  return reconcileMediaPublication(db,git,actor,jobId);
 }

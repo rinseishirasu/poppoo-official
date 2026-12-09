@@ -3,6 +3,7 @@
 // at the fixed path and use a non-forced ref update.
 import {reserveMedia,transitionMedia} from "./media-requests.mjs";
 import {mediaSha256,putReservedMedia,readReservedMedia} from "./media-storage.mjs";
+import {verifyMediaPublication} from "./media-publication.mjs";
 const folders=new Set(["talents","news","home","common"]),ext={"image/png":"png","image/jpeg":"jpg","image/webp":"webp"};
 const uuid=s=>typeof s==="string"&&/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(s);
 const sha=s=>typeof s==="string"&&/^[a-f0-9]{40}$/.test(s);
@@ -27,11 +28,14 @@ export async function recoverCmsMedia(db,actor,id){
 }
 export async function reconcileCmsMedia(db,git,actor,id){
  if(!uuid(id)||!await admin(db,actor))return {status:"forbidden"};
- const j=await db.prepare("SELECT * FROM cms_media_jobs WHERE id=? AND state='pushing'").bind(id).first();
- if(!j||!sha(j.commit_sha))return {status:"conflict"};
- let c;try{c=await git.compare(j.commit_sha)}catch{return {status:"uncertain",jobId:id}}
- if(c?.behind_by!==0||!["ahead","identical"].includes(c.status)||c.merge_base_commit?.sha!==j.commit_sha)return {status:"uncertain",jobId:id};
- return await step(db,j,actor,"published")?{status:"published",jobId:id,commitSha:j.commit_sha}:{status:"conflict",jobId:id};
+ const j=await db.prepare("SELECT * FROM cms_media_jobs WHERE id=?").bind(id).first();
+ if(j?.state==="published"&&sha(j.commit_sha))return {status:"published",jobId:id,commitSha:j.commit_sha};
+ if(!j||j.state!=="pushing"||!sha(j.commit_sha))return {status:"conflict"};
+ const proof=await verifyMediaPublication(git,j.commit_sha);
+ if(!proof.confirmed)return {status:"uncertain",jobId:id,reason:proof.reason};
+ const finished=await step(db,j,actor,"published");
+ const latest=finished||await db.prepare("SELECT * FROM cms_media_jobs WHERE id=?").bind(id).first();
+ return latest?.state==="published"&&latest.commit_sha===j.commit_sha?{status:"published",jobId:id,commitSha:j.commit_sha}:{status:"conflict",jobId:id};
 }
 export async function publishCmsMedia({db,kv,git,actor,id,revision,imageMime,confirmed}){
  if(confirmed!==true||!uuid(id)||!Number.isSafeInteger(revision)||!await admin(db,actor))return {status:"forbidden"};
@@ -48,6 +52,6 @@ export async function publishCmsMedia({db,kv,git,actor,id,revision,imageMime,con
  if(await git.head()!==j.base_sha)throw Error("CMS_MEDIA_HEAD_CHANGED");
  j=await step(db,j,actor,"pushing");if(!j)return {status:"conflict",jobId};
  }catch{try{await recoverCmsMedia(db,actor,jobId)}catch{}return {status:"preparation-failed",jobId}}
- try{await git.publish({baseSha:j.base_sha,commitSha:j.commit_sha,force:false})}catch{return {status:"uncertain",jobId}}
+ try{await git.publish({baseSha:j.base_sha,commitSha:j.commit_sha,force:false})}catch{/* read-only reconciliation below */}
  return reconcileCmsMedia(db,git,actor,jobId);
 }

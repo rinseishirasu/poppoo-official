@@ -5938,6 +5938,14 @@ const mediaTestIntakeEnabled=env=>env.PORTAL_MEDIA_INTAKE_ENABLED==="true"&&env.
 // Both feature flags default OFF. Deployment and activation are a separate release decision.
 const mediaPublicationEnabled=env=>env.PORTAL_MEDIA_INTAKE_ENABLED==="true"&&env.PORTAL_MEDIA_PUBLICATION_ENABLED==="true"&&publicationReady(env)&&!!env.MEDIA_KV&&typeof env.MEDIA_KV.put==="function"&&typeof env.MEDIA_KV.get==="function"&&typeof env.MEDIA_KV.delete==="function";
 const mediaIntakeEnabled=env=>mediaTestIntakeEnabled(env)||mediaPublicationEnabled(env);
+// Compare against a concrete observed main SHA, not a moving branch alias.
+async function compareMediaMain(env,commit){
+ if(!shaValid(commit))throw Error("Invalid commit");
+ const ref=await gitCall(env,"/git/ref/heads/main"),head=ref?.object?.sha;
+ if(!shaValid(head))throw new GitHubFailure("head-ref","invalid-response");
+ if(head===commit)return {behind_by:0,status:"identical",merge_base_commit:{sha:commit}};
+ return gitCall(env,"/compare/"+commit+"..."+head);
+}
 function mediaGitAdapter(env,profileMedia=null){
  if(!mediaPublicationEnabled(env))throw Error("Media publication disabled");
  return {
@@ -5960,7 +5968,7 @@ function mediaGitAdapter(env,profileMedia=null){
    const result=await gitCall(env,"/git/refs/heads/main","PATCH",{sha:commitSha,force:false});
    if(result?.object?.sha!==commitSha)throw Error("Unconfirmed ref update");
   },
-  async compare(commit){if(!shaValid(commit))throw Error("Invalid commit");return gitCall(env,"/compare/"+commit+"...main")}
+  async compare(commit){return compareMediaMain(env,commit)}
  };
 }
 const mediaIntakePaths=new Set(["/media","/media/upload","/media/image","/media/withdraw","/admin/media","/admin/media/image","/admin/media/approve","/admin/media/reject","/admin/media/reconcile","/admin/media/recover","/admin/media/proxy-upload","/media/compress.js"]);
@@ -6003,7 +6011,7 @@ function cmsMediaGit(env){
   const result=await gitCall(env,"/git/refs/heads/main","PATCH",{sha:commitSha,force:false});
   if(result?.object?.sha!==commitSha)throw Error("Unconfirmed ref");
  },
- async compare(commit){if(!shaValid(commit))throw Error("Invalid commit");return gitCall(env,"/compare/"+commit+"...main")}
+ async compare(commit){return compareMediaMain(env,commit)}
  };
 }
 async function cmsMediaPortalGet(env,session,url){
@@ -6044,7 +6052,7 @@ async function cmsMediaPortalPost(env,session,form,path){
  if(!mediaPublicationEnabled(env))return json({error:"Publication unavailable"},403);
  const git=cmsMediaGit(env);
  const result=path==="/admin/cms-media/reconcile"?await mod.reconcileCmsMedia(db,git,session.id,id):await mod.publishCmsMedia({db,kv:env.MEDIA_KV,git,actor:session.id,id,revision:Number(form.get("revision")),imageMime,confirmed:true});
- return result.status==="published"?redirect("/admin/cms-media"):page("reviews","",409,adminBack+'<p>公開処理：'+esc(result.status)+'</p><p><a href="/admin/cms-media">CMS画像管理へ戻る</a></p>');
+ return result.status==="published"?redirect("/admin/cms-media"):page("reviews","",409,adminBack+'<h2>CMS画像公開結果</h2><p>'+(result.status==="uncertain"?"公開結果を確認できませんでした。画像を再送せず、公開結果を照合してください。":"公開処理を完了できませんでした。最新状態を確認してください。")+'</p>'+(result.jobId?'<p>ジョブID：<code>'+esc(result.jobId)+'</code></p>':"")+(result.reason?'<p>診断コード：<code>'+esc(result.reason)+'</code></p>':"")+'<p><a href="/admin/cms-media">CMS画像管理へ戻る</a></p>');
  }catch{return json({error:"CMS media operation unavailable"},409);}
 }
 async function legacyMediaPage(env,session){

@@ -20,7 +20,7 @@ test("past period clamped",select("week","2026-11-23","2026-12-03")==="2026-12-0
 test("future period selection",select("week","2026-12-07","2026-12-03")==="2026-12-07");
 test("counts ignore invalid dates",counts([{date:"2026-12-03"},{date:"2026-12-03"},{date:"2026-02-30"}]).get("2026-12-03")===2&&counts([{date:"2026-02-30"}]).size===0);
 test("calendar controls present",["schedule-calendar","schedule-calendar-grid","schedule-prev","schedule-next","schedule-today","schedule-selected-heading"].every(id=>html.includes('id="'+id+'"')));
-test("calendar and list share publication filtering",pages.includes("published(schedule).filter(s=>scheduleIsPublic(s,talents)&&validDay(s.date)&&s.date>=todayJST)")&&pages.includes("if(calendarMode)renderCalendar(matching)")&&pages.includes("calendarMode?matching.filter(s=>s.date===anchor)"));
+test("calendar and list share publication filtering",pages.includes("published(schedule).filter(s=>scheduleIsPublic(s,talents)&&validDay(s.date)&&s.date>=todayJST&&(!splitHomeSchedule||s.date>todayJST))")&&pages.includes('!!(homeMain&&todayList&&!homeLayout?.hidden.includes("today"))')&&pages.includes("if(calendarMode)renderCalendar(matching)")&&pages.includes("calendarMode?matching.filter(s=>s.date===anchor)"));
 test("selection persisted in URL",pages.includes('view:view==="list"?"":view,date:view==="list"?"":anchor'));
 test("existing event section retained",html.includes('id="participation-events"')&&html.includes('assets/js/participation-events.js'));
 test("weekly titles use textContent",pages.includes("line.textContent=(scheduleTimeKey(item.time)")&&pages.includes('byDay.get(d).slice(0,2)'));
