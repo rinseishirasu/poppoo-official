@@ -3,7 +3,7 @@ import fs from "node:fs";
 const read=p=>fs.readFileSync(new URL("../"+p,import.meta.url),"utf8");
 const site=read("assets/js/site.js"),admin=read("assets/js/admin.js");
 const core=site.slice(site.indexOf("/* Phase 2-A: public CMS contract"),site.indexOf("/* End Phase 2-A public CMS contract."));
-const {renewalCmsError:err,renewalCmsConfiguration:resolve,RENEWAL_CMS_SECTIONS:sections,cmsSafeLink:link,cmsTimestamp:stamp,officialXProfile:xProfile,officialXError:xError}=new Function(core+";return {renewalCmsError,renewalCmsConfiguration,RENEWAL_CMS_SECTIONS,cmsSafeLink,cmsTimestamp,officialXProfile,officialXError}")();
+const {renewalCmsError:err,renewalCmsConfiguration:resolve,RENEWAL_CMS_SECTIONS:sections,cmsSafeLink:link,cmsTimestamp:stamp,officialXProfile:xProfile,officialXError:xError,cmsJstInput:jst,cmsJstToUtc:utc,cmsBannersForSave:mergeBanners}=new Function(core+";return {renewalCmsError,renewalCmsConfiguration,RENEWAL_CMS_SECTIONS,cmsSafeLink,cmsTimestamp,officialXProfile,officialXError,cmsJstInput,cmsJstToUtc,cmsBannersForSave}")();
 const startAt="2026-12-01T00:00:00Z",endAt="2026-12-31T00:00:00Z",now=Date.parse(startAt);
 const b={id:"a",title:"News",alt:"News banner",image:"assets/images/home/a.png",url:"news.html",sortOrder:2,startAt,endAt,published:true};
 const t={id:"winter",theme:"winter",startAt,endAt,published:true};
@@ -42,3 +42,7 @@ assert.equal(xProfile("https://twitter.com/Fixture_123/"),"https://x.com/Fixture
 for(const v of ["https://evil.example/foo","https://x.com/home","https://x.com/foo/status/123","http://x.com/foo","https://x.com/foo?x=1","https://x.com@evil.example/foo"])assert.equal(xProfile(v),"");
 assert.equal(xError({officialXUrl:"",officialXEmbed:false}),"");assert.ok(xError({officialXEmbed:true}));assert.ok(xError({officialXUrl:"https://x.com/home"}));
 console.log("PASS official X profile validation");
+
+assert.equal(jst("2026-12-09T15:00:00Z"),"2026-12-10T00:00:00");assert.equal(utc("2026-12-10T00:00"),"2026-12-09T15:00:00Z");assert.equal(utc("2026-02-30T00:00"),"");assert.equal(utc("2026-12-10T00:00:15"),"2026-12-09T15:00:15Z");
+const merged=mergeBanners(config,[]);assert.equal(merged.banners,undefined);assert.deepEqual(merged.layout,config.layout);assert.deepEqual(merged.themes,config.themes);assert.equal(config.banners.length,2);assert.equal(mergeBanners({version:1,banners:[b]},[]),undefined);assert.equal(mergeBanners(undefined,[b]).banners.length,1);
+console.log("PASS JST conversion and banner settings preservation");

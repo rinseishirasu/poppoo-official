@@ -165,5 +165,21 @@ try{
  console.log("PASS official X optional profile and consent-triggered widget fallback");
  console.log("PASS Phase 2-B custom and fallback layout, required routes, public today list, localized labels, admin controls");
 
+ // Phase 2-C: fixtures only, never publish or upload to GitHub.
+ const startAt=new Date(Date.now()-86400000).toISOString().replace(/\.\d{3}Z$/,"Z"),endAt=new Date(Date.now()+86400000).toISOString().replace(/\.\d{3}Z$/,"Z");
+ const banner={id:"fixture-banner",title:"Banner fixture",alt:"Banner image",image:"assets/images/home/fixture.png",url:"news.html",sortOrder:10,startAt,endAt,published:true};
+ config=[{published:true,renewalCms:{version:1,layout:{order,hidden:[]},banners:[banner,{...banner,id:"first-banner",sortOrder:1},{...banner,id:"expired-banner",startAt:"2000-01-01T00:00:00Z",endAt:"2000-01-02T00:00:00Z"}]}}];
+ await open("index.html",320,"en");
+ await page.locator("#home-banners").waitFor({state:"visible"});
+ assert.deepEqual(await page.locator("[data-banner-id]").evaluateAll(els=>els.map(el=>el.dataset.bannerId)),["first-banner","fixture-banner"]);
+ assert.equal(await page.locator("[data-banner-id]").first().getAttribute("href"),base+"/news.html?lang=en");
+ assert.equal(await page.locator("[data-banner-id] img").first().getAttribute("alt"),"Banner image");
+ config=[{published:true,renewalCms:{version:1,layout:{order,hidden:["banners"]},banners:[banner]}}];
+ await open("index.html",320);assert.equal(await page.locator("#home-banners").isVisible(),false);
+ config=[{published:true,renewalCms:{version:1,banners:[banner]}}];
+ const bannerAdmin=await context.newPage(),bannerErrors=[];bannerAdmin.on("pageerror",e=>bannerErrors.push(e.message));await bannerAdmin.setViewportSize({width:1280,height:800});
+ await bannerAdmin.goto(base+"/admin.html",{waitUntil:"networkidle"});if(!await bannerAdmin.locator("#cms-sidebar").isVisible())await bannerAdmin.locator("#cms-sidebar-toggle").click();await bannerAdmin.locator('[data-kind="settings"]').click();
+ const be=bannerAdmin.locator("[data-renewal-banner-editor]");await be.waitFor();assert.equal(await be.locator("[data-banner-row]").count(),1);assert.equal(await be.locator('[data-banner-field="title"]').inputValue(),"Banner fixture");await be.locator("[data-banner-add]").click();assert.equal(await be.locator("[data-banner-row]").count(),2);await be.locator("[data-banner-remove]").last().click();assert.equal(await be.locator("[data-banner-row]").count(),1);assert.equal(await bannerAdmin.locator("#publish-button").isDisabled(),true);assert.deepEqual(bannerErrors,[]);await bannerAdmin.close();
+ console.log("PASS Phase 2-C active banners, ordering, visibility, links, admin add/remove");
  await context.close();
 }finally{await browser?.close();await new Promise(resolve=>server.close(resolve))}

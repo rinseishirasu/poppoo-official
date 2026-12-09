@@ -76,8 +76,9 @@ function publicFavoriteMembers(members,ids){const selected=new Set(validFavorite
  const home=featured?(await loadPublicData("data/home.json")).find(x=>x?.published===true):null;
  if(home){const set=(selector,value)=>{const el=document.querySelector(selector);if(el&&typeof value==="string"&&value.trim())el.textContent=value};const h=document.querySelector(".pop-hero-copy h1");if(h&&(home.headline1||home.headline2)){const span=h.querySelector("span");if(home.headline1&&h.firstChild?.nodeType===3)h.firstChild.textContent=home.headline1;if(span&&home.headline2)span.textContent=home.headline2}set(".pop-hero-copy p",home.lead);set(".pop-about-grid p",home.aboutText);set(".pop-join h2",home.joinText);if(home.notice?.trim()){const p=document.createElement("p");p.className="container pop-home-notice";p.textContent=home.notice;document.querySelector(".pop-hero").after(p)}}
  const homeMain=document.querySelector("main.renewal-home");
- const homeLayout=homeMain?renewalHomeLayout(await loadPublicData("data/settings.json"),home):null;
- if(homeMain&&homeLayout)applyRenewalHomeLayout(homeMain,homeLayout);
+ const homeSettings=homeMain?await loadPublicData("data/settings.json"):[];
+ const homeLayout=homeMain?renewalHomeLayout(homeSettings,home):null;
+ if(homeMain&&homeLayout){applyRenewalHomeLayout(homeMain,homeLayout);renderRenewalBanners(homeSettings)}
  const todayList=document.getElementById("home-today-list");
  if(todayList){
   const labels=renewalHomeLabels[publicLanguage]||renewalHomeLabels.ja;

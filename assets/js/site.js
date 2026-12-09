@@ -940,6 +940,23 @@ function officialXError(item){
  return "";
 }
 
+
+function cmsJstInput(value){
+ const n=cmsTimestamp(value);return Number.isFinite(n)?new Date(n+9*3600000).toISOString().slice(0,19):"";
+}
+function cmsJstToUtc(value){
+ if(typeof value!=="string"||!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2})?$/.test(value))return "";
+ const normalized=value.length===16?value+":00":value,n=cmsTimestamp(normalized+"Z");
+ if(!Number.isFinite(n))return "";
+ return new Date(n-9*3600000).toISOString().replace(".000Z","Z");
+}
+function cmsBannersForSave(config,rows){
+ const copy=config===undefined?undefined:JSON.parse(JSON.stringify(config));
+ if(rows===undefined)return copy;
+ if(!rows.length){if(copy){delete copy.banners;if(Object.keys(copy).length===1&&copy.version===1)return undefined}return copy}
+ return {...(copy||{version:1}),banners:rows.map(b=>({...b}))};
+}
+
 /* End Phase 2-A public CMS contract. */
 
 /* Phase 2-B: TOP layout and public schedule selection. */
@@ -961,6 +978,24 @@ function applyRenewalHomeLayout(main,layout){
  const notice=main.querySelector(":scope > .pop-home-notice");if(notice)sections.get("hero")?.after(notice);
  main.dataset.cmsLayout=layout.explicit?"custom":"default";
 }
+
+const renewalBannerLabels={ja:["注目のお知らせ","詳細を見る"],en:["Featured announcements","View details"],ko:["주요 소식","자세히 보기"],"zh-Hant":["焦點公告","查看詳情"],"zh-Hans":["焦点公告","查看详情"],id:["Pengumuman pilihan","Lihat detail"],th:["ประกาศแนะนำ","ดูรายละเอียด"]};
+function renderRenewalBanners(settings){
+ const root=document.getElementById("home-banners");if(!root)return;
+ const banners=renewalCmsConfiguration(settings).banners;root.replaceChildren();root.hidden=true;if(!banners.length)return;
+ const words=renewalBannerLabels[publicLanguage]||renewalBannerLabels.ja;
+ root.classList.add("pop-section","home-renewal-section");
+ const wrap=document.createElement("div");wrap.className="container";const heading=document.createElement("h2");heading.id="home-banner-heading";heading.textContent=words[0];root.setAttribute("aria-labelledby",heading.id);
+ const grid=document.createElement("div");grid.className="home-banner-grid";
+ for(const b of banners){
+  const link=document.createElement("a");link.className="home-banner-card";link.dataset.bannerId=b.id;link.href=b.url;
+  if(/^https:\/\//i.test(b.url)){link.target="_blank";link.rel="noopener noreferrer"}else if(publicLanguage!=="ja")link.href=publicLanguageUrl(new URL(b.url,location.href),publicLanguage).href;
+  const img=document.createElement("img");img.src=b.image;img.alt=b.alt;img.loading="lazy";img.decoding="async";img.addEventListener("error",()=>{img.hidden=true},{once:true});
+  const title=document.createElement("strong");title.textContent=b.title;const action=document.createElement("small");action.textContent=words[1]+" →";link.append(img,title,action);grid.append(link);
+ }
+ wrap.append(heading,grid);root.append(wrap);root.hidden=false;
+}
+
 const renewalHomeLabels={
  ja:["本日の配信予定","本日の配信予定はありません。","時刻未定","配信予定","日本時間"],
  en:["Today's streams","No streams scheduled today.","Time TBA","Scheduled stream","JST"],

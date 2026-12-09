@@ -217,7 +217,7 @@ function setupRenewalLayoutEditor(form,item){
  const fields=form.querySelector("#form-fields");if(!fields)return;
  const box=document.createElement("fieldset");box.className="admin-field-wide cms-layout-editor";box.dataset.renewalLayoutEditor="true";
  const legend=document.createElement("legend");legend.textContent="公式HP構成管理（TOP）";
- const note=document.createElement("p");note.className="small";note.textContent="有効にするとTOP構成が旧トップページ非表示設定より優先されます。必須導線は非表示不可。バナー・企画・作品は対応機能の公開後に表示します。保存・公開するまで反映されません。";
+ const note=document.createElement("p");note.className="small";note.textContent="有効にするとTOP構成が旧トップページ非表示設定より優先されます。必須導線は非表示不可。バナーは掲載期間内のみ、企画・作品は対応機能の公開後に表示します。保存・公開するまで反映されません。";
  const enabled=document.createElement("input");enabled.type="checkbox";enabled.dataset.layoutEnabled="true";
  const label=document.createElement("label");label.append(enabled,document.createTextNode(" 新しいTOP構成を使用する"));
  const names={hero:"メインビジュアル",banners:"メインバナー",today:"本日の配信予定",events:"参加イベント",members:"メンバー",news:"NEWS",schedule:"配信予定",projects:"公式企画（準備中）",contents:"作品（準備中）",about:"ABOUT",join:"参加案内"};
@@ -250,6 +250,51 @@ function renewalLayoutForSave(config,editor){
  if(editor.layout)return {...(original||{version:1}),layout:editor.layout};
  if(original){delete original.layout;if(Object.keys(original).length===1&&original.version===1)return undefined}
  return original;
+}
+
+
+/* Phase 2-C: approved public banners, managed with the site settings draft. */
+function setupRenewalBannerEditor(form,item){
+ const fields=form.querySelector("#form-fields");if(!fields)return;
+ const box=document.createElement("fieldset");box.className="admin-field-wide cms-layout-editor";box.dataset.renewalBannerEditor="true";
+ const legend=document.createElement("legend");legend.textContent="メインバナー管理";
+ const note=document.createElement("p");note.className="small";note.textContent="最大12件。画像ライブラリの assets/images/home/ のパスを指定、または公開承認済み画像をアップロード。開始・終了は日本時間（終了時刻は含まない）。公開後は期間外でもデータ・画像を第三者が取得できます。解禁前情報・非公開素材は登録しないでください。";
+ const valid=!renewalCmsError(item.renewalCms),list=document.createElement("div");list.className="cms-banner-list";
+ const add=document.createElement("button");add.type="button";add.className="btn secondary";add.textContent="＋ バナーを追加";add.dataset.bannerAdd="true";add.disabled=!valid;
+ const sync=()=>{add.disabled=!valid||list.children.length>=12;};
+ function row(b={}){
+  const card=document.createElement("section");card.className="cms-banner-row";card.dataset.bannerRow="true";
+  const input=(key,label,type,value,max)=>{const wrapper=document.createElement("label");wrapper.textContent=label;const el=document.createElement("input");el.type=type;el.dataset.bannerField=key;el.value=value??"";if(max)el.maxLength=max;if(type==="datetime-local")el.step="1";if(type==="number"){el.min="0";el.max="9999";el.step="1"}el.disabled=!valid;wrapper.append(el);card.append(wrapper);return el};
+  const id=input("id","バナーID（半角英数字・ハイフン）","text",b.id||"banner-"+crypto.randomUUID(),64);id.readOnly=true;
+  input("title","タイトル","text",b.title,120);input("alt","画像の代替テキスト","text",b.alt,200);
+  const image=input("image","画像パス（assets/images/home/）","text",b.image,240);
+  const preview=document.createElement("div");preview.className="cms-banner-preview";const show=()=>{preview.replaceChildren();if(cmsSafeImage(image.value.trim())){const img=document.createElement("img");img.src=image.value.trim();img.alt="バナー画像プレビュー";img.addEventListener("error",()=>{preview.textContent="画像未反映・取得不可"},{once:true});preview.append(img)}};image.addEventListener("input",show);show();card.append(preview);
+  const upload=document.createElement("input");upload.type="file";upload.accept="image/png,image/jpeg,image/webp,image/gif";upload.disabled=!valid;upload.setAttribute("aria-label","バナー画像をアップロード");
+  upload.onchange=async()=>{
+   const file=upload.files?.[0];if(!file)return;
+   if(imageBusy||publishing||!dataReady||!authReady()){upload.value="";status("先にGitHubへログインしてください。");return}
+   const ext={"image/png":"png","image/jpeg":"jpg","image/webp":"webp","image/gif":"gif"}[file.type];
+   if(!ext||file.size>8*1024*1024){upload.value="";status("PNG・JPG・WebP・GIFの8MB以下の画像を指定してください。");return}
+   if(!confirm("画像は直ちに公開GitHubに保存されます。掲載許諾・公開承認を確認しましたか？")){upload.value="";return}
+   imageBusy=true;upload.disabled=true;updateAuthUI();
+   try{const path="assets/images/home/banner-"+crypto.randomUUID()+"."+ext,bytes=new Uint8Array(await file.arrayBuffer());let binary="";for(let i=0;i<bytes.length;i+=8192)binary+=String.fromCharCode(...bytes.subarray(i,i+8192));
+    const r=await githubRequest("/repos/"+REPO+"/contents/"+path,{method:"PUT",body:JSON.stringify({message:"Upload approved banner image",content:btoa(binary),branch:BRANCH})});
+    if(!r.ok)throw Error("画像のアップロードに失敗しました ("+r.status+")");
+    if(image.isConnected){image.value=path;show();formDirty=true;status("画像を保存しました。バナー設定を下書き保存・公開してください。")}
+   }catch(e){status(e.message)}finally{imageBusy=false;upload.disabled=false;upload.value="";updateAuthUI()}
+  };card.append(upload);
+  input("url","リンク先（公開ページ名またはHTTPS URL）","text",b.url,2048);
+  input("sortOrder","表示順（小さい数が先）","number",b.sortOrder??list.children.length*10+10);
+  input("startAt","掲載開始（日本時間）","datetime-local",cmsJstInput(b.startAt));
+  input("endAt","掲載終了（日本時間）","datetime-local",cmsJstInput(b.endAt));
+  const approval=document.createElement("label"),check=document.createElement("input");check.type="checkbox";check.dataset.bannerField="published";check.checked=b.published===true;check.disabled=!valid;approval.append(check,document.createTextNode(" 掲載許諾・公開承認済み（期間外も公開可能）"));card.append(approval);
+  const remove=document.createElement("button");remove.type="button";remove.className="admin-small-button danger";remove.textContent="掲載登録を削除";remove.dataset.bannerRemove="true";remove.disabled=!valid;remove.onclick=()=>{if(imageBusy||publishing)return;card.remove();formDirty=true;sync()};card.append(remove);list.append(card);sync();
+ }
+ for(const b of valid?item.renewalCms?.banners||[]:[])row(b);
+ if(!valid){const warn=document.createElement("p");warn.textContent="既存の共通設定が不正です。修正されるまで編集できません。";box.append(warn)}
+ add.onclick=()=>{if(imageBusy||publishing||list.children.length>=12)return;row();formDirty=true;list.lastElementChild.querySelector('[data-banner-field="title"]').focus()};
+ box.append(legend,note,list,add);fields.prepend(box);
+ box.readBanners=()=>valid?[...list.children].map(card=>{const val=k=>card.querySelector('[data-banner-field="'+k+'"]').value.trim();return {id:val("id"),title:val("title"),alt:val("alt"),image:val("image"),url:val("url"),sortOrder:val("sortOrder")===""?null:Number(val("sortOrder")),startAt:cmsJstToUtc(val("startAt")),endAt:cmsJstToUtc(val("endAt")),published:card.querySelector('[data-banner-field="published"]').checked}}):undefined;
 }
 
 function renderForm(item={}){
@@ -294,7 +339,7 @@ function renderForm(item={}){
   else if(type==="links"){const rows=Array.isArray(item[key])?item[key]:[],membership=rows.find(x=>x?.label===REALITY_MEMBERSHIP_LABEL);el.value=rows.filter(x=>x!==membership).map(x=>(x.label||"")+" | "+(x.url||"")).join("\n");const label=document.createElement("label");label.className="admin-field admin-field-wide";label.innerHTML='<span>REALITYメンバーシップURL（任意）</span><input name="reality_membership_url" type="url" maxlength="500" placeholder="https://reality.app/r/membership/…"><small>本人の加入ページURL。未開設・掲載終了の場合は空欄。公式リンクの合計10件に含まれます。</small>';label.querySelector("input").value=membership?.url||"";el.closest("label").before(label);}
   else el.value=item[key]??"";
  }
- if(current==="settings")setupRenewalLayoutEditor(form,item);
+ if(current==="settings"){setupRenewalBannerEditor(form,item);setupRenewalLayoutEditor(form,item)}
  setupTranslationEditor(form,current,item);
  if(current==="news"){const date=form.elements.namedItem("date");if(!item.id&&!item.date)date.value=new Date(Date.now()+9*3600000).toISOString().slice(0,10);const body=form.elements.namedItem("body"),summary=form.elements.namedItem("summary");body.rows=10;summary.rows=3;const note=document.createElement("small");note.textContent="空欄の場合、記事一覧・SNS共有用の概要は本文から自動生成します。";summary.closest("label")?.append(note);}
  if(current==="talents"){
@@ -518,6 +563,7 @@ function formObject(){
  if(current==="settings"){
   const box=$("content-form").querySelector("[data-renewal-layout-editor]");
   const value=renewalLayoutForSave(data.settings[editing]?.renewalCms,box?.readLayout());if(value!==undefined)obj.renewalCms=JSON.parse(JSON.stringify(value));
+  const banners=$("content-form").querySelector("[data-renewal-banner-editor]")?.readBanners();const merged=cmsBannersForSave(obj.renewalCms,banners);if(merged===undefined)delete obj.renewalCms;else obj.renewalCms=merged;
  }
  const translations=collectTranslations(current,translationRows);if(Object.keys(translations).length||data[current][editing]?.translations!==undefined)obj.translations=translations;
  return obj;
@@ -825,6 +871,7 @@ function checkData(sets,paths=null){
  if(kind==="schedule"){if(!/^([01]\d|2[0-3]):[0-5]\d$/.test(x.time||""))issue("error","開始時刻が不正です");const error=scheduleParticipantError(x,members);if(error)issue("error",error);const ids=scheduleParticipantIds(x,members);if(!ids.length)issue("warning","登録メンバーに一致する名前がありません");for(const id of ids){const t=members.find(m=>m.id===id);if(!t)issue("warning","参加メンバーIDが見つかりません: "+id);else if(x.published===true&&t.published!==true)issue("warning","非公開メンバーへの関連付けがあります: "+id)}}
  if(kind==="talents"){const error=profileLinkError(x.links)||memberVoiceError(x);if(error)issue("error",error);for(const [key,label] of VOICE_SLOTS)if(validVoicePath(x.id,x[key])&&paths&&!paths.has(x[key]))issue("warning",label+"の音声がGitHubに見つかりません: "+x[key]);}
  if(kind==="talents"&&x.imageColor&&!/^#[0-9a-f]{6}$/i.test(x.imageColor))issue("error","イメージカラーは #RRGGBB 形式で指定してください");
+ if(kind==="settings"&&paths&&Array.isArray(x.renewalCms?.banners))for(const b of x.renewalCms.banners)if(cmsSafeImage(b?.image)&&!paths.has(b.image))issue("warning","GitHubにバナー画像が見つかりません: "+b.image);
  if(kind==="settings"&&officialXError(x))issue("error",officialXError(x));
  if(kind==="settings"){const error=renewalCmsError(x.renewalCms);if(error)issue("error",error);else if(x.renewalCms!==undefined&&x.published!==true)issue("error","公開サイト構成は設定有効時のみ使用できます");}
  if(kind==="settings"&&cohortPolicyError(x.openCohorts))issue("error",cohortPolicyError(x.openCohorts));
@@ -840,7 +887,7 @@ $("cms-check-close").onclick=()=>{$("cms-check-panel").hidden=true};
 $("cms-check-run").onclick=async()=>{const button=$("cms-check-run");button.disabled=true;let paths=null,note="画像・音声の存在確認は未実施です。";try{if(authReady()){const r=await githubRequest("/repos/"+REPO+"/git/trees/"+BRANCH+"?recursive=1");if(!r.ok)throw Error("GitHub取得失敗");const tree=await r.json();if(tree.truncated||!Array.isArray(tree.tree))throw Error("一覧不完全");paths=new Set(tree.tree.filter(x=>x.type==="blob").map(x=>x.path));note="GitHub内の画像・音声パスを確認しました。外部画像は未確認です。"}}catch(e){note="画像確認を完了できませんでした: "+e.message}finally{showCheck(checkData(data,paths),note);button.disabled=false}};
 const mediaPanel=$("cms-media-panel");let mediaFiles=[],mediaBusy=false;
 const mediaPath=p=>/^assets\/(?:image|images)\/[A-Za-z0-9_./-]+\.(png|jpe?g|webp|gif)$/i.test(p)&&!p.split("/").includes("..");
-function mediaRefs(path){const out=[];for(const [source,sets] of [["編集中",data],["読み込み時の公開データ",baseline]])for(const k of Object.keys(FILES))for(const item of sets[k]||[]){for(const field of ["iconImage","avatarImage","avatarImages","thumbnailImage","heroImage","seoImage"]){const v=item[field];if(v===path||(Array.isArray(v)&&v.includes(path)))out.push(source+" / "+LABELS[k]+" / "+(item.name||item.title||item.id||"設定")+" / "+field)}}return out}
+function mediaRefs(path){const out=[];for(const [source,sets] of [["編集中",data],["読み込み時の公開データ",baseline]])for(const k of Object.keys(FILES))for(const item of sets[k]||[]){if(k==="settings"&&Array.isArray(item.renewalCms?.banners))for(const b of item.renewalCms.banners)if(b?.image===path)out.push(source+" / メインバナー / "+b.id);for(const field of ["iconImage","avatarImage","avatarImages","thumbnailImage","heroImage","seoImage"]){const v=item[field];if(v===path||(Array.isArray(v)&&v.includes(path)))out.push(source+" / "+LABELS[k]+" / "+(item.name||item.title||item.id||"設定")+" / "+field)}}return out}
 function renderMedia(){const q=$("cms-media-search").value.toLowerCase(),category=$("cms-media-category").value,unused=$("cms-media-unused").checked;const list=mediaFiles.filter(f=>f.path.toLowerCase().includes(q)&&(!category||f.path.startsWith(category))&&(!unused||!mediaRefs(f.path).length));$("cms-media-count").textContent=list.length+" / "+mediaFiles.length+" 件";$("cms-media-grid").replaceChildren(...list.map(f=>{const card=document.createElement("article");card.className="cms-media-card";const img=document.createElement("img");img.src=f.path;img.loading="lazy";img.alt=f.path.split("/").pop();const name=document.createElement("strong");name.textContent=img.alt;const info=document.createElement("small");const refs=mediaRefs(f.path);info.textContent=Math.ceil(f.size/1024)+" KB / "+(refs.length?"参照あり":"登録データ内の参照なし");const detail=document.createElement("button");detail.type="button";detail.textContent="詳細・再利用";detail.className="btn secondary";detail.onclick=()=>{ $("cms-media-path").value=f.path;$("cms-media-detail").textContent=refs.length?refs.join("\n"):"登録データ内に参照はありません。固定HTML・CSS・過去履歴での使用は未確認です。";$("cms-media-apply").disabled=false};card.append(img,name,info,detail);return card}))}
 async function mediaLoad(){if(mediaBusy)return;mediaBusy=true;try{if(!authReady())throw Error("GitHubへログインしてください。");const r=await githubRequest("/repos/"+REPO+"/git/trees/"+BRANCH+"?recursive=1");if(!r.ok)throw Error("画像一覧取得に失敗しました ("+r.status+")");const tree=await r.json();if(tree.truncated)throw Error("一覧が途中で切れています。取得を中止しました。");mediaFiles=tree.tree.filter(f=>f.type==="blob"&&mediaPath(f.path));renderMedia();$("cms-media-status").textContent="画像一覧を取得しました。"}catch(e){$("cms-media-status").textContent=e.message}finally{mediaBusy=false}}
 $("cms-media-open").onclick=()=>{mediaPanel.hidden=false;mediaPanel.scrollIntoView({block:"start"});mediaLoad()};
