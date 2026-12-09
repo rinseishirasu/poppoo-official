@@ -2064,15 +2064,28 @@ async function saveBadgeImage(env,session,request,form){
  let bytes=new Uint8Array(),mime="";
  if(!remove){bytes=new Uint8Array(await file.arrayBuffer());mime=imageMime(bytes);if(!mime||mime!==file.type||bytes.length>131072)return json({error:"Invalid image"},400);}
  const auth=[session.id,await digest(cookie(request))];
+ if(!remove&&env.PORTAL_MEDIA_INTAKE_ENABLED==="true"){
+  if(!mediaIntakeEnabled(env))return json({error:"Media storage unavailable; no legacy fallback"},503);
+  if(!await db.prepare("SELECT id FROM achievement_badge_master WHERE id=? AND "+projectSessionGuard).bind(id,...auth).first())return json({error:"Forbidden"},403);
+  try{const mod=await import("./badge-media.mjs");bytes=await mod.prepareBadgeMedia({db,kv:env.MEDIA_KV,actor:session.id,id,revision:Number(rev),bytes,mime,imageMime});}catch{return json({error:"Badge image unavailable or storage limit reached"},409);}
+ }else if(!remove&&await db.prepare("SELECT master_id FROM achievement_badge_images WHERE master_id=? AND substr(image_data,1,3)=X'6b763a'").bind(id).first())return json({error:"KV image replacement requires media storage enabled"},409);
  const result=Number(rev)===0?await db.prepare("INSERT INTO achievement_badge_images(master_id,mime,image_data,actor_id) SELECT id,?,?,? FROM achievement_badge_master WHERE id=? AND "+projectSessionGuard+" ON CONFLICT(master_id) DO NOTHING RETURNING 1 AS affected").bind(mime,bytes,session.id,id,...auth).all():await db.prepare("UPDATE achievement_badge_images SET mime=?,image_data=?,actor_id=?,revision=revision+1,updated_at=CURRENT_TIMESTAMP WHERE master_id=? AND revision=? AND "+projectSessionGuard+" RETURNING 1 AS affected").bind(mime,bytes,session.id,id,Number(rev),...auth).all();
  return oneAffected(result)?redirect("/admin/achievements"):json({error:"Badge image changed"},409);
 }
 async function readBadgeImage(env,session,url,admin){
  if(!badgeImagesEnabled(env)||session?.role!==(admin?"admin":"member"))return json({error:"Forbidden"},403);
  const id=url.searchParams.get("id");if(!safeId(id))return json({error:"Not found"},404);
- const row=await env.DB.prepare("SELECT i.mime,i.image_data FROM achievement_badge_images i JOIN achievement_badge_master m ON m.id=i.master_id WHERE i.master_id=? AND i.mime<>''"+(admin?"":" AND (m.enabled=1 OR EXISTS(SELECT 1 FROM achievement_badge_claims c WHERE c.master_id=m.id AND c.account_id=?))")).bind(...(admin?[id]:[id,session.id])).first();
+ const query="SELECT i.mime,i.image_data,i.revision FROM achievement_badge_images i JOIN achievement_badge_master m ON m.id=i.master_id WHERE i.master_id=? AND i.mime<>''"+(admin?"":" AND (m.enabled=1 OR EXISTS(SELECT 1 FROM achievement_badge_claims c WHERE c.master_id=m.id AND c.account_id=?))"),args=admin?[id]:[id,session.id];
+ const row=await env.DB.prepare(query).bind(...args).first();
  if(!row)return json({error:"Not found"},404);
- const bytes=new Uint8Array(row.image_data);if(imageMime(bytes)!==row.mime)return json({error:"Invalid image"},415);
+ let bytes=new Uint8Array(row.image_data);
+ if(bytes[0]===107&&bytes[1]===118&&bytes[2]===58){
+  try{bytes=await (await import("./badge-media.mjs")).readBadgeMedia(env.DB,env.MEDIA_KV,id,row);}catch{return json({error:"Image unavailable"},409);}
+  if(!bytes)return json({error:"Not found"},404);
+  const current=await env.DB.prepare(query).bind(...args).first();
+  if(!current||current.revision!==row.revision||!await env.DB.prepare("SELECT id FROM accounts WHERE id=? AND role=? AND status='active'").bind(session.id,admin?"admin":"member").first())return json({error:"Forbidden"},403);
+ }
+ if(imageMime(bytes)!==row.mime||bytes.length>131072)return json({error:"Invalid image"},415);
  return new Response(bytes,{headers:{"Content-Type":row.mime,"Cache-Control":"private, no-store","X-Content-Type-Options":"nosniff","Content-Security-Policy":"default-src 'none'; sandbox","Cross-Origin-Resource-Policy":"same-origin"}});
 }
 async function achievementBadgesPage(env,session,url,admin){
