@@ -136,3 +136,5 @@ MM-E4c2: ポータルCMS画像管理・Gitアダプター接続。E4c3 Web ADMIN
 MM-E4c3: Web ADMINからポータル画像管理への導線と直書き停止ガード（既定legacy、切替は正式リリース時）。CI未確認。
 
 MM-E4d1: 永続画像回収共通化（0083、CI未確認）。E4d2実ルート試験、E5管理画面統合が後続。
+
+MM-E4d2: Worker隔離統合ルート試験登録（CI未確認）。E5 MEDIA CENTERへ続行。

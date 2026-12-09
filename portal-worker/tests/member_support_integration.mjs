@@ -34,12 +34,14 @@ globalThis.fetch=async (input,options={})=>{
  if(p.startsWith("/git/commits/")&&method==="GET"){const v=commits.get(p.split("/").pop());return v?makeJson(v):makeJson({},404);}
  if(p.startsWith("/compare/")&&method==="GET"){const [x,y]=p.slice(9).split("...");return makeJson(compare(x,y==="main"?head:y));}
  if(p==="/git/blobs"&&method==="POST")return makeJson({sha:storeBlob(body.content)});
+ if(p.startsWith("/git/trees/")&&method==="GET"){const t=trees.get(p.split("/").pop());if(!t)return makeJson({},404);return makeJson({truncated:false,tree:[]});}
  if(p==="/git/trees"&&method==="POST"){const t=new Map(trees.get(body.base_tree));for(const x of body.tree){if(x.sha===null){if(!t.has(x.path))return makeJson({},422);t.delete(x.path);}else if(blobs.has(x.sha))t.set(x.path,x.sha);else throw Error("unknown blob");}const id=sha("tree"+ ++sequence);trees.set(id,t);return makeJson({sha:id});}
  if(p==="/git/commits"&&method==="POST"){const id=sha("commit"+ ++sequence);commits.set(id,{sha:id,tree:{sha:body.tree},parents:body.parents.map(sha=>({sha}))});return makeJson({sha:id});}
  if(p==="/git/refs/heads/main"&&method==="PATCH"){assert.equal(body.force,false);if(!ancestors(body.sha).includes(head))return makeJson({},422);if(failRefBefore){failRefBefore=false;throw Error("simulated timeout before update");}head=body.sha;if(ambiguous){ambiguous=false;throw Error("simulated timeout after update");}return makeJson({object:{sha:head}});}
  throw Error("Unexpected Git operation "+method+" "+p);
 };
-const src=read("index.js"),worker=(await import("data:text/javascript;base64,"+Buffer.from(src).toString("base64"))).default;
+// Resolve local Worker dynamic modules in this isolated data-URL fixture.
+const src=read("index.js").replace(/import\("\.\/([A-Za-z0-9_-]+\.mjs)"\)/g,(_match,name)=>"import("+JSON.stringify(new URL(name,root).href)+")"),worker=(await import("data:text/javascript;base64,"+Buffer.from(src).toString("base64"))).default;
 const env={DB,PORTAL_COMMUNICATION_ENABLED:"true",PORTAL_SURVEYS_ENABLED:"true",PORTAL_COLLAB_BOARD_ENABLED:"true",PORTAL_COMMUNICATION_CENTER_ENABLED:"true",PORTAL_MEMBER_SUPPORT_ENABLED:"true",PORTAL_MEMBER_DISCORD_ENABLED:"true",MEMBER_DISCORD_ENCRYPTION_KEY:"a".repeat(64),PASSWORD_PEPPER:"d".repeat(64),PORTAL_PRODUCTION_ENABLED:"true",PORTAL_CMS_EVENTS_ENABLED:"true",PORTAL_PUBLICATION_ENABLED:"true",GITHUB_PUBLISH_TOKEN:"test_fixture"};
 const base="https://portal.example.invalid",site="https://rinseishirasu.github.io",headers=t=>({Origin:site,Authorization:"Bearer "+t});
 const req=(path,options={},e=env)=>worker.fetch(new Request(base+path,options),e);
@@ -457,4 +459,41 @@ r=await normal("/admin/review",{id:removalId,kind:"profile",decision:"approve",n
 ok("approved removal reflected",r.status===303&&head!==fixtureHead&&publicData("talents").find(t=>t.id==="member-a").achievements.length===0);
 ok("removal retains revoked award",sql.prepare("SELECT effective_state FROM achievement_badge_effective WHERE id=?").get(id).effective_state==="revoked");
 ok("RC4 foreign keys",sql.prepare("PRAGMA foreign_key_check").all().length===0);
+// MM-E4d2: actual Worker routes, isolated D1 and mock KV/Git, never live services.
+for(const name of readdirSync(new URL("migrations/",root)).filter(n=>/^00(7[1-9]|8[0-3])_.*\.sql$/.test(n)).sort())sql.exec(read("migrations/"+name));
+const kvStore=new Map(),MEDIA_KV={async put(key,bytes){kvStore.set(key,new Uint8Array(bytes).slice().buffer)},async get(key){return kvStore.get(key)||null},async delete(key){kvStore.delete(key)}};
+const mediaEnv={...rc4,PORTAL_CREATIVE_ASSETS_ENABLED:"true",PORTAL_MEDIA_INTAKE_ENABLED:"true",PORTAL_MEDIA_PUBLICATION_ENABLED:"true",MEDIA_KV};
+function mediaPost(path,fields,token=parent,file=false,origin=base){
+ const body=file?new FormData():new URLSearchParams();
+ for(const [k,v] of Object.entries({csrf,confirm:"yes",...fields}))body.set(k,v);
+ if(file)body.set("image",new Blob([jpeg],{type:"image/jpeg"}),"fixture.jpg");
+ return req(path,{method:"POST",headers:{Origin:origin,"Sec-Fetch-Site":"same-origin","CF-Connecting-IP":"192.0.2.44",Cookie:"__Host-poppoo_session="+token+"; __Host-poppoo_csrf="+csrf},body},mediaEnv);
+}
+const mediaHead=head;
+ok("KV badge replacement", (await mediaPost("/admin/achievements/image-save",{id:masterId,revision:"2"},parent,true)).status===303);
+const badgeStored=sql.prepare("SELECT image_data FROM achievement_badge_images WHERE master_id=?").get(masterId).image_data;
+ok("badge D1 stores reference marker only",new TextDecoder().decode(badgeStored).startsWith("kv:")&&badgeStored.length===39);
+r=await view(imagePath,memberToken,mediaEnv);ok("KV badge authorized preview",r.status===200&&Buffer.from(await r.arrayBuffer()).equals(Buffer.from(jpeg)));
+const assetPath="/admin/member-support/resources/image-save",assetFields={title:"MM_E4_KV_ASSET",description:"fixture rights"};
+ok("member cannot upload asset",(await mediaPost(assetPath,assetFields,memberToken,true)).status===403);
+ok("cross origin asset upload denied",(await mediaPost(assetPath,assetFields,parent,true,"https://other.invalid")).status===403);
+ok("admin asset upload",(await mediaPost(assetPath,assetFields,parent,true)).status===303);
+const asset=sql.prepare("SELECT * FROM member_support_resources WHERE title='MM_E4_KV_ASSET'").get();
+ok("asset draft has private reference",asset.state==="draft"&&!!asset.image_ref);
+const assetImage="/member-support/resources/image?id="+asset.id+"&v="+asset.revision;
+ok("draft asset inaccessible to member",(await view(assetImage,memberToken,mediaEnv)).status===404);
+r=await view("/admin"+assetImage,parent,mediaEnv);ok("admin draft asset preview",r.status===200&&Buffer.from(await r.arrayBuffer()).equals(Buffer.from(jpeg)));
+ok("asset publish approval",(await mediaPost("/admin/member-support/resources/state",{id:asset.id,revision:String(asset.revision),state:"published"})).status===303);
+r=await view("/member-support/resources/image?id="+asset.id+"&v="+(asset.revision+1),memberToken,mediaEnv);ok("published asset member preview",r.status===200&&Buffer.from(await r.arrayBuffer()).equals(Buffer.from(jpeg)));
+ok("private asset and badge never write public Git",head===mediaHead);
+ok("member cannot access CMS image management",(await view("/admin/cms-media",memberToken,mediaEnv)).status===403);
+ok("admin CMS image staging",(await mediaPost("/admin/cms-media/upload",{folder:"news"},parent,true)).status===303);
+const cms=sql.prepare("SELECT r.id,r.revision,b.path FROM media_requests r JOIN cms_media_bindings b ON b.request_id=r.id").get();
+ok("CMS staging did not publish",head===mediaHead&&!!cms.path);
+r=await view("/admin/cms-media/image?id="+cms.id,parent,mediaEnv);ok("CMS private preview",r.status===200&&Buffer.from(await r.arrayBuffer()).equals(Buffer.from(jpeg)));
+ok("CMS publish requires explicit confirmation",(await mediaPost("/admin/cms-media/publish",{id:cms.id,revision:String(cms.revision),confirm:"no"})).status===403);
+ok("CMS approved public image",(await mediaPost("/admin/cms-media/publish",{id:cms.id,revision:String(cms.revision)})).status===303);
+ok("CMS publishes fixed path only",head!==mediaHead&&trees.get(commits.get(head).tree.sha).has(cms.path));
+ok("CMS job finished",sql.prepare("SELECT state FROM cms_media_jobs WHERE request_id=?").get(cms.id).state==="published");
+ok("MM-E4 combined foreign keys",sql.prepare("PRAGMA foreign_key_check").all().length===0);
 }
