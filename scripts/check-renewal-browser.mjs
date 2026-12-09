@@ -261,5 +261,37 @@ try{
  assert.equal(await page.locator(".profile-name-en").count(),0);
  assert.equal(await aboutTab.getAttribute("aria-selected"),"true");
  console.log("PASS Phase 3-B3 tab keyboard, section links, visibility and responsive layout");
+ // Phase 3-B4: local image fixtures and approved profile privacy checks.
+ const coverPath="assets/images/talents/fixture-header-12345678-1234-1234-1234-123456789abc.png";
+ const portraitPath="assets/images/talents/fixture-icon.png";
+ const imageFixture=await fs.readFile(path.join(root,"assets/image/poppoo-icon.png"));
+ let coverMissing=false,coverRequests=0;
+ await context.route("**/"+coverPath,route=>{coverRequests++;return route.fulfill(coverMissing?{status:404,body:""}:{contentType:"image/png",body:imageFixture})});
+ await context.route("**/"+portraitPath,route=>route.fulfill({contentType:"image/png",body:imageFixture}));
+ tabMember={...tabMember,hiddenSections:[],headerImage:coverPath,iconImage:portraitPath};
+ await open("talent.html?id=fixture",320);
+ await page.waitForFunction(()=>document.querySelector(".profile-renewal-cover img")?.naturalWidth>0);
+ assert.equal(await page.locator(".profile-renewal-cover img").getAttribute("src"),coverPath);
+ assert.equal(await page.locator(".profile-avatar img").getAttribute("src"),portraitPath);
+ await open("talent.html?id=fixture",1440,"en");
+ assert.equal(await page.locator(".profile-name-en").textContent(),"Fixture Roman");
+ coverMissing=true;await open("talent.html?id=fixture",320);
+ await page.waitForFunction(()=>!document.querySelector(".profile-renewal-cover img"));
+ assert.equal(await page.locator(".profile-renewal-cover").isVisible(),true);
+ coverMissing=false;const previousCoverRequests=coverRequests;
+ tabMember={...tabMember,hiddenSections:["header","nameEn"]};
+ await open("talent.html?id=fixture",320);
+ assert.equal(await page.locator(".profile-renewal-cover img,.profile-name-en").count(),0);
+ assert.equal(coverRequests,previousCoverRequests);
+ tabMember={...tabMember,hiddenSections:[],headerImage:coverPath.replace("fixture-header","other-header")};
+ await open("talent.html?id=fixture",320);
+ assert.equal(await page.locator(".profile-renewal-cover img").count(),0);
+ tabMember={id:"fixture",name:"Legacy member",published:true};
+ await open("talent.html?id=fixture",320);
+ assert.equal(await page.locator(".profile-renewal-cover").isVisible(),true);
+ tabMember={...tabMember,published:false,nameEn:"Private",headerImage:coverPath};
+ await open("talent.html?id=fixture",320);
+ assert.equal(await page.locator(".profile-renewal-cover,.profile-name-en,.profile-renewal-tabs").count(),0);
+ console.log("PASS Phase 3-B4 approved header, portrait priority, missing image, visibility and legacy profile");
  await context.close();
 }finally{await browser?.close();await new Promise(resolve=>server.close(resolve))}
