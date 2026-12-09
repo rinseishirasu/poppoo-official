@@ -15,7 +15,7 @@
 | MM-B | D1予約/状態/容量の原子制約・権限・期限・監査、移行リハーサル | CI #154合格 |
 | MM-C | 本人申請UI・画像実体検査・圧縮・認証付きプレビュー・審査UI | CI #157合格（mock/SQLite、端末実測未実施） |
 | MM-D | 既存公開ジョブ連携、承認・再試行・照合・削除・期限管理 | D1 CI #158 / D2 CI #159合格 |
-| MM-E | 全画像申請・保存経路のKV統合、段階移行、無料枠/性能/統合検証 | E1〜E8に拡張、E1 CI #160、E2a CI #161合格、E2b プロフィール申請/審査/公開接続・CI待ち |
+| MM-E | 全画像申請・保存経路のKV統合、段階移行、無料枠/性能/統合検証 | E1〜E8に拡張、E1 CI #160、E2a CI #161合格、E2b CI #162合格、E3a 永続非公開KV・共有容量基盤登録/CI待ち |
 ## 実環境前ゲート
 KV namespace/binding、Freeプラン確認、他KV使用量、Worker binding/環境変数上限、実測、管理者権限、公開失敗・再試行・画像期限切れを検証。MM-Aは独立したモジュールであり、呼出し元の権限・D1予約・実体検証をまだ提供しない。実際の申請ルートには未接続。バケット作成/契約変更/本番操作は未実施。
 資料: https://developers.cloudflare.com/kv/platform/pricing/ ; https://developers.cloudflare.com/kv/platform/limits/ ; https://developers.cloudflare.com/kv/concepts/how-kv-works/ ; https://developers.cloudflare.com/workers/platform/limits/
@@ -40,3 +40,6 @@ KV namespace/binding、Freeプラン確認、他KV使用量、Worker binding/環
 
 ## MM-E2b 統合接続
 既存/media・/admin/mediaを5プロフィール枠へ拡張。新規予約は0073の対象・配置SHAを必須とし、旧headerのnull metadataだけ従来互換。ownerプレビューは対象メンバー一致を再確認。アイコン2MiB、他5MiB、同時枠と旧D1申請競合を拒否。公開時は固定slot/対象/配置SHAを再検証し、LOOKBOOKの同枠説明/追加metadata維持。申請画面と審査画面に枠を表示、既存画像・旧申請へのリンク維持。PORTAL_MEDIA_INTAKE_ENABLED=true時は旧/avatar upload（差替え含む）を停止、旧申請の閲覧/取消/審査は残す。設定OFFでは旧動作のまま。本番フラグ/KV設定未変更。新規アイコン・LOOKBOOK経路のSQLite/mock試験追加。通知、総合審査カウント、運営代理提出等はE5、既存申請移行はE6、旧書込の完全廃止はE7、実機検証はE8。
+
+## MM-E3a 非公開永続画像基盤
+0074_private_media.sql・private-media.mjs・SQLite/mock試験追加。画像本体はmedia/private/v1/UUIDに期限なしで保存し、D1はメタデータ・状態・参照のみ。共有上限750MiB、永続150MiB、既存media_capacityの意味は維持しmedia_total_capacityで双方を計上。未解放/削除失敗/予約中も容量保持。参照中の退役禁止、退役後120秒猶予・管理者によるKV削除成功後にのみ解放。永続予約のPUT結果不明時は自動再送/解放しない（復旧はE3b以降）。参照付け替えは対象機能の権限/改訂番号を含むD1トランザクションで実施する必要があり、現段階でHTTPルートや対象業務データとの接続なし。公開用画像の審査期限30日と非公開継続画像の寿命を分離。E3b参加イベント保存/閲覧/公開、E3cイベントマスターと公開ジョブ、E3d統合検証。既存D1画像・本番環境・KV binding未変更。共有容量の実測/アカウント全体の無料枠確認はE8。
