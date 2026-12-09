@@ -23,9 +23,10 @@ function publicNavigationUrl(href,here,lang){
 }
 
 for(const [lang,label] of Object.entries({ja:"作品一覧",en:"Works",ko:"작품 목록","zh-Hant":"作品列表","zh-Hans":"作品列表",id:"Karya",th:"ผลงาน"}))PUBLIC_UI[lang].works=label;
+for(const [lang,label] of Object.entries({ja:"イベント一覧",en:"Events",ko:"이벤트 목록","zh-Hant":"活動列表","zh-Hans":"活动列表",id:"Acara",th:"กิจกรรม"}))PUBLIC_UI[lang].events=label;
 const renewalNavigation={
  primary:[["members","talents.html"],["schedule","schedule.html"],["news","news.html"]],
- fan:[["works","contents.html"],["anniversary","anniversary.html"],["activity","activity.html"],["favorites","favorites.html"]],
+ fan:[["events","events.html"],["works","contents.html"],["anniversary","anniversary.html"],["activity","activity.html"],["favorites","favorites.html"]],
  community:[["about","about.html"],["join","audition.html"],["contact","contact.html"],["policy","policy.html"]]
 };
 function renewalNavLink([key,href],active,translate){return '<a href="'+href+'"'+(active===href?' aria-current="page"':'')+'>'+translate(key)+'</a>';}
@@ -506,7 +507,7 @@ const footer = document.querySelector("#site-footer");
 if(footer&&current!=="admin.html"){
  footer.dataset.renewalNavigation="true";
  footer.innerHTML=`<div class="container pop-footer"><div class="footer-grid"><div class="pop-footer-identity"><a class="brand" href="index.html" aria-label="${ui("home")}"><img class="brand-logo" src="assets/image/poppoo-icon.png" alt=""><span class="pop-brand-name" lang="ja">ぽっぽー<small>CREATOR COMMUNITY</small></span></a><p>${ui("footerLine1")}<br>${ui("footerLine2")}</p></div><div><strong>${ui("fanNavigation")}</strong><div class="footer-links">${[...renewalNavigation.primary,...renewalNavigation.fan].map(item=>renewalNavLink(item,navCurrent,ui)).join("")}</div></div><div><strong>${ui("communityNavigation")}</strong><div class="footer-links">${[...renewalNavigation.community,["siteSearch","search.html"]].map(item=>renewalNavLink(item,navCurrent,ui)).join("")}${memberPortalLink("footer")}${publicAppearancePicker()}</div></div></div><div class="pop-footer-bottom"><div class="copyright">© ${new Date().getFullYear()} 架空事務所 ぽっぽー. All rights reserved.</div><button type="button" class="pop-back-top">${ui("backTop")} <span aria-hidden="true">↑</span></button></div></div>`;
-}else if (footer) footer.innerHTML = `<div class="container pop-footer"><div class="footer-grid"><div><a class="brand" href="index.html"><img class="brand-logo" src="assets/image/poppoo-icon.png" alt=""><span class="pop-brand-name" lang="ja">ぽっぽー<small>CREATOR COMMUNITY</small></span></a><p>${ui("footerLine1")}<br>${ui("footerLine2")}</p></div><div><strong>${ui("contents")}</strong><div class="footer-links"><a href="about.html">${ui("community")}</a><a href="talents.html">${ui("memberList")}</a><a href="schedule.html">${ui("schedule")}</a><a href="anniversary.html">${ui("anniversary")}</a><a href="activity.html">${ui("activity")}</a><a href="contents.html">${ui("works")}</a><a href="news.html">${ui("news")}</a></div></div><div><strong>${ui("guide")}</strong><div class="footer-links"><a href="audition.html">${ui("join")}</a><a href="contact.html">${ui("contact")}</a><a href="search.html">${ui("siteSearch")}</a><a href="policy.html">${ui("policy")}</a>${memberPortalLink("footer")}</div></div></div><div class="pop-footer-bottom"><button type="button" class="pop-back-top">${ui("backTop")} <span aria-hidden="true">↑</span></button><div class="copyright">© ${new Date().getFullYear()} 架空事務所 ぽっぽー. All rights reserved.</div></div></div>`;
+}else if (footer) footer.innerHTML = `<div class="container pop-footer"><div class="footer-grid"><div><a class="brand" href="index.html"><img class="brand-logo" src="assets/image/poppoo-icon.png" alt=""><span class="pop-brand-name" lang="ja">ぽっぽー<small>CREATOR COMMUNITY</small></span></a><p>${ui("footerLine1")}<br>${ui("footerLine2")}</p></div><div><strong>${ui("contents")}</strong><div class="footer-links"><a href="about.html">${ui("community")}</a><a href="talents.html">${ui("memberList")}</a><a href="schedule.html">${ui("schedule")}</a><a href="anniversary.html">${ui("anniversary")}</a><a href="activity.html">${ui("activity")}</a><a href="events.html">${ui("events")}</a><a href="contents.html">${ui("works")}</a><a href="news.html">${ui("news")}</a></div></div><div><strong>${ui("guide")}</strong><div class="footer-links"><a href="audition.html">${ui("join")}</a><a href="contact.html">${ui("contact")}</a><a href="search.html">${ui("siteSearch")}</a><a href="policy.html">${ui("policy")}</a>${memberPortalLink("footer")}</div></div></div><div class="pop-footer-bottom"><button type="button" class="pop-back-top">${ui("backTop")} <span aria-hidden="true">↑</span></button><div class="copyright">© ${new Date().getFullYear()} 架空事務所 ぽっぽー. All rights reserved.</div></div></div>`;
 
 if(footer){footer.lang=publicLanguage;footer.querySelector(".pop-back-top")?.addEventListener("click",()=>window.scrollTo({top:0,behavior:matchMedia("(prefers-reduced-motion: reduce)").matches?"instant":"smooth"}));footer.querySelectorAll(".footer-links a").forEach(a=>{if(a.getAttribute("href")===navCurrent)a.setAttribute("aria-current","page")})}
 
@@ -863,7 +864,7 @@ function mountPublicShare(target,{page,id,member,title,label="このページを
  if(!target)return;
  // Do not expose draft titles or activate copy/share in preview or embedded pages.
  if(window.parent!==window||new URLSearchParams(location.search).has("cmsPreview")){target.hidden=true;return}
- const allowed=["index.html","talents.html","talent.html","news.html","news-detail.html","schedule.html","anniversary.html","activity.html","contents.html","about.html","audition.html"];
+ const allowed=["index.html","talents.html","talent.html","news.html","news-detail.html","schedule.html","anniversary.html","activity.html","contents.html","events.html","about.html","audition.html"];
  if(!allowed.includes(page))return;
  const url=new URL(page,"https://rinseishirasu.github.io/poppoo-official/");
  if(page==="index.html")url.pathname="/poppoo-official/";
@@ -886,7 +887,7 @@ function mountPublicShare(target,{page,id,member,title,label="このページを
  target.replaceChildren(titleEl,buttons,status,fallback);
 }
 // Consistent share controls on the main public landing and listing pages.
-const sharePageTitles={"contents.html":"作品一覧 | 架空事務所 ぽっぽー","index.html":"架空事務所 ぽっぽー 公式サイト","talents.html":"参加メンバー | 架空事務所 ぽっぽー","news.html":"お知らせ | 架空事務所 ぽっぽー","schedule.html":"配信予定 | 架空事務所 ぽっぽー","anniversary.html":"記念日カレンダー | 架空事務所 ぽっぽー","activity.html":"メンバーの活動実績 | 架空事務所 ぽっぽー","about.html":"コミュニティについて | 架空事務所 ぽっぽー","audition.html":"参加案内 | 架空事務所 ぽっぽー"};
+const sharePageTitles={"events.html":"イベント一覧 | 架空事務所 ぽっぽー","contents.html":"作品一覧 | 架空事務所 ぽっぽー","index.html":"架空事務所 ぽっぽー 公式サイト","talents.html":"参加メンバー | 架空事務所 ぽっぽー","news.html":"お知らせ | 架空事務所 ぽっぽー","schedule.html":"配信予定 | 架空事務所 ぽっぽー","anniversary.html":"記念日カレンダー | 架空事務所 ぽっぽー","activity.html":"メンバーの活動実績 | 架空事務所 ぽっぽー","about.html":"コミュニティについて | 架空事務所 ぽっぽー","audition.html":"参加案内 | 架空事務所 ぽっぽー"};
 if(sharePageTitles[current]&&mainContent&&window.parent===window&&!new URLSearchParams(location.search).has("cmsPreview")){
  const section=document.createElement("section");section.className="container pop-page-share-wrap";
  const disclosure=document.createElement("details");disclosure.className="pop-page-share-disclosure";const summary=document.createElement("summary");summary.textContent=publicText("このページをシェア");const target=document.createElement("div");disclosure.append(summary,target);section.append(disclosure);mainContent.append(section);
@@ -1065,7 +1066,7 @@ async function loadPublicData(file){const rows=await loadData(file),kind=file.ma
 const RENEWAL_CMS_SECTIONS=Object.freeze(["hero","banners","today","events","members","news","schedule","projects","contents","about","join"]);
 const RENEWAL_CMS_REQUIRED=Object.freeze(["hero","members","news","schedule","join"]);
 const RENEWAL_CMS_THEMES=Object.freeze(["spring","summer","autumn","winter"]);
-const RENEWAL_CMS_LINKS=Object.freeze(["index.html","talents.html","schedule.html","news.html","anniversary.html","about.html","audition.html","contact.html","policy.html","favorites.html","search.html","activity.html","contents.html"]);
+const RENEWAL_CMS_LINKS=Object.freeze(["events.html","index.html","talents.html","schedule.html","news.html","anniversary.html","about.html","audition.html","contact.html","policy.html","favorites.html","search.html","activity.html","contents.html"]);
 const cmsObject=v=>!!v&&typeof v==="object"&&!Array.isArray(v);
 const cmsKeys=(v,keys)=>cmsObject(v)&&Object.keys(v).every(k=>keys.includes(k));
 const cmsText=(v,max)=>typeof v==="string"&&v.trim().length>0&&v.length<=max;

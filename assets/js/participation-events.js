@@ -1,6 +1,7 @@
 /* Approved public participation events; no private portal data. */
 // Public events use only the approved static dataset, never private D1 master rows.
 function publicEventKey(e){const safe=v=>typeof v==="string"&&/^[A-Za-z0-9_-]{1,100}$/.test(v);return safe(e?.masterId)?"master-"+e.masterId:safe(e?.id)?"entry-"+e.id:"";}
+function publicEventImage(e){const safe=v=>typeof v==="string"&&/^[A-Za-z0-9_-]{1,100}$/.test(v);const valid=(p,folder,id)=>safe(id)&&["png","jpg","webp"].some(ext=>p==="assets/images/"+folder+"/"+id+"."+ext);return valid(e?.image,"events",e?.id)?e.image:valid(e?.masterImage,"event-masters",e?.masterId)?e.masterImage:"";}
 function publicEventRemaining(end,now){const delta=Date.parse(end)-now;return Number.isFinite(delta)?Math.max(0,Math.ceil(delta/60000)):0;}
 function publicActiveEvents(events,members,now){
  const ids=new Set(members.filter(m=>m?.published===true&&m.isRetired!==true).map(m=>m.id));
@@ -49,7 +50,7 @@ function publicActiveEvents(events,members,now){
  for(const e of rows){
  const card=node("article","","participation-card"),status=Date.parse(e.start)>now?t[7]:t[8];
  card.dataset.status=Date.parse(e.start)>now?"upcoming":"live";card.dataset.style=e.style;
- if(typeof e.image==="string"&&/^[a-f0-9-]{36}$/.test(e.id)&&["png","jpg","webp"].some(ext=>e.image==="assets/images/events/"+e.id+"."+ext)){const img=node("img","","participation-image");img.src=e.image;img.alt=e.title;img.loading="lazy";img.addEventListener("error",()=>img.remove());card.append(img);}
+ const image=publicEventImage(e);if(image){const img=node("img","","participation-image");img.src=image;img.alt=e.title;img.loading="lazy";img.addEventListener("error",()=>img.remove());card.append(img);}
  card.append(node("p",status+" ｜ "+style[e.style],"participation-status"),node("h3",e.title),node("p",fmt.format(new Date(e.start))+" ～ "+fmt.format(new Date(e.end))+" JST","participation-date"));
  const countdown=node("p","","participation-countdown");countdown.setAttribute("aria-live","off");card.append(countdown);clocks.push({e,card,countdown});
  if(!eventsPage||!selectedEvent){const detail=node("a",t[14]+" →","text-link");detail.href=localLink("events.html","event",publicEventKey(e));card.append(detail);}

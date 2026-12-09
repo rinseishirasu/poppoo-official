@@ -31,9 +31,13 @@ assert.match(participation,/new URLSearchParams\(\{member:e.memberId,day:s.date\
 console.log("PASS event placement, link and public participant source checks");
 
 const eventHelpers=participation.slice(participation.indexOf("function publicEventKey("),participation.indexOf("(async function(){"));
-const {publicActiveEvents,publicEventKey,publicEventRemaining}=new Function(eventHelpers+";return {publicActiveEvents,publicEventKey,publicEventRemaining}")();
+const {publicActiveEvents,publicEventKey,publicEventRemaining,publicEventImage}=new Function(eventHelpers+";return {publicActiveEvents,publicEventKey,publicEventRemaining,publicEventImage}")();
 const now=Date.parse("2026-12-10T00:00:00Z"),entry={id:"entry-a",masterId:"master-a",memberId:"a",published:true,title:"Event",style:"normal",start:"2026-12-09T00:00:00Z",end:"2026-12-11T00:00:00Z"};
 assert.deepEqual(publicActiveEvents([entry,{...entry,published:false},{...entry,cancelled:true},{...entry,end:"2026-12-10T00:00:00Z"},{...entry,memberId:"retired"},{...entry,memberId:"hidden"},{...entry,start:"2026-12-09T00:00:00"}],[member,{id:"retired",published:true,isRetired:true},{id:"hidden",published:false}],now),[entry]);
 assert.equal(publicEventKey(entry),"master-master-a");assert.equal(publicEventKey({...entry,masterId:""}),"entry-entry-a");assert.equal(publicEventRemaining(entry.end,now),1440);assert.equal(publicEventRemaining(entry.end,Date.parse(entry.end)+1),0);assert.equal(publicEventRemaining(entry.end,Date.parse(entry.end)-1),1);
 assert.match(read("events.html"),/data-scope="events"/);
 console.log("PASS public events eligibility, master linkage and countdown boundaries");
+
+assert.equal(publicEventImage({...entry,masterImage:"assets/images/event-masters/master-a.webp"}),"assets/images/event-masters/master-a.webp");
+assert.equal(publicEventImage({...entry,masterImage:"https://example.org/image.png"}),"");
+assert.equal(publicEventImage({...entry,image:"assets/images/events/entry-a.png",masterImage:"assets/images/event-masters/master-a.webp"}),"assets/images/events/entry-a.png");
