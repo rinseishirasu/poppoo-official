@@ -5,3 +5,5 @@
 
 #participation-events,#schedule-list{scroll-margin-top:calc(var(--public-header-height,80px) + 12px)}
 #participation-jump{margin:0 0 1rem}#participation-jump[hidden]{display:none}
+
+.participation-countdown{font-weight:700;font-variant-numeric:tabular-nums;color:inherit}.pop-events-page .participation-event-group{grid-column:1/-1;min-width:0;padding:16px 0;border-bottom:1px solid var(--pop-ui-line,#dbe5f1)}.participation-event-group>.participation-grid{margin-top:12px}.pop-events-page .participation-card{background:var(--pop-ui-surface,#fff);color:var(--pop-ui-text,#142f56);border-color:var(--pop-ui-line,#dbe5f1)}.pop-events-page .participation-card :is(a,.participation-date,.participation-status){color:inherit}
