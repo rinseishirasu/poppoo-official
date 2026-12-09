@@ -328,21 +328,67 @@ function publicFavoriteMembers(members,ids){const selected=new Set(validFavorite
    const sectionIds=new Map();
    sections.forEach(section=>{if(section.id)return;const key=(section.querySelector(".eyebrow")?.textContent||"section").trim().toLowerCase().replace(/[^a-z0-9]+/g,"-").replace(/^-|-$/g,"")||"section";const count=(sectionIds.get(key)||0)+1;sectionIds.set(key,count);section.id="profile-"+key+(count>1?"-"+count:"")});
    const foldKeys=new Set(["PERSONALITY","FAN INFORMATION","CREDIT","ACTIVITY GENRE"]);for(const section of sections){if(!foldKeys.has(section.querySelector(".eyebrow")?.textContent?.trim()))continue;const heading=section.querySelector("h2");if(!heading)continue;const details=document.createElement("details");details.className="profile-extra";const summary=document.createElement("summary");summary.append(heading);details.append(summary);for(const child of [...section.childNodes]){if(child.nodeType===1&&child.classList.contains("eyebrow")){child.remove();continue}details.append(child)}section.append(details)}
-   // Participation events load separately. Do not index hidden or unfinished sections.
+   // Phase 3-B3: category tabs preserve section IDs and the original event root.
    const visibleSections=()=>sections.filter(section=>!section.hidden&&section.querySelector("h2")?.textContent?.trim());
-   const contentMenu=document.createElement("details");contentMenu.className="profile-content-menu";contentMenu.hidden=true;
-   const menuSummary=document.createElement("summary");menuSummary.textContent=publicText("プロフィール内の項目を見る");
-   const menuNav=document.createElement("nav");menuNav.className="profile-index";menuNav.setAttribute("aria-label",publicText("プロフィール内メニュー"));
-   const refreshProfileMenu=()=>{const current=visibleSections();menuNav.replaceChildren(...current.map(section=>{const link=document.createElement("a");link.href="#"+section.id;link.textContent=section.querySelector("h2").textContent.trim();return link}));contentMenu.hidden=current.length<2;};
-   menuNav.addEventListener("click",e=>{const a=e.target.closest("a");if(a){const target=visibleSections().find(section=>"#"+section.id===a.getAttribute("href"));const fold=target?.querySelector("details.profile-extra");if(fold)fold.open=true}});
-   contentMenu.append(menuSummary,menuNav);profile.querySelector(".profile-top").after(contentMenu);refreshProfileMenu();
+   const tabGroups=[
+    {id:"about",label:"基本プロフィール"},
+    {id:"activity",label:"配信活動"},
+    {id:"gallery",label:"アバターギャラリー"},
+    {id:"voice",label:"ボイスプロフィール"},
+    {id:"news",label:"関連するお知らせ"}
+   ];
+   const groupForSection=section=>section.matches(".avatar-lookbook")?"gallery":section.matches(".profile-voices")?"voice":section.matches(".profile-news")?"news":section.matches(".profile-schedule,.profile-participation-events,.activity-information")||section.id==="activity-achievements"?"activity":"about";
+   const tabList=document.createElement("div");tabList.className="profile-renewal-tabs";tabList.setAttribute("role","tablist");tabList.setAttribute("aria-label",publicText("プロフィール内メニュー"));
+   const detailsRoot=profile.querySelector(".profile-details");detailsRoot.className="profile-tab-panels";
+   for(const group of tabGroups){
+    const button=document.createElement("button");button.type="button";button.id="profile-tab-"+group.id;button.setAttribute("role","tab");button.setAttribute("aria-controls","profile-panel-"+group.id);button.textContent=publicText(group.label);button.tabIndex=-1;
+    const panel=document.createElement("div");panel.id="profile-panel-"+group.id;panel.className="profile-details profile-tab-panel";panel.setAttribute("role","tabpanel");panel.setAttribute("aria-labelledby",button.id);panel.tabIndex=0;panel.hidden=true;
+    group.button=button;group.panel=panel;tabList.append(button);detailsRoot.append(panel);
+   }
+   for(const section of sections)tabGroups.find(group=>group.id===groupForSection(section)).panel.append(section);
+   profile.querySelector(".profile-top").after(tabList);
+   let activeGroup=null;
+   const availableGroups=()=>tabGroups.filter(group=>visibleSections().some(section=>groupForSection(section)===group.id));
+   const activateProfileTab=(id,{focus=false,updateHash=false}={})=>{
+    const available=availableGroups();const next=available.find(group=>group.id===id)||available[0]||null;activeGroup=next?.id||null;
+    for(const group of tabGroups){
+     const selected=group===next;group.button.hidden=!available.includes(group);group.button.tabIndex=selected?0:-1;group.button.setAttribute("aria-selected",String(selected));group.panel.hidden=!selected;
+    }
+    tabList.hidden=available.length===0;
+    for(const audio of audioPlayers)if(audio.closest("[role=tabpanel]")?.hidden)audio.pause();
+    if(focus)next?.button.focus();
+    if(updateHash&&next&&location.hash!=="#"+next.panel.id){const url=new URL(location.href);url.hash=next.panel.id;history.pushState(null,"",url);}
+   };
+   for(const group of tabGroups)group.button.addEventListener("click",()=>activateProfileTab(group.id,{updateHash:true}));
+   tabList.addEventListener("keydown",event=>{
+    const available=availableGroups(),index=available.findIndex(group=>group.button===event.target);if(index<0)return;
+    let next=index;
+    if(event.key==="ArrowRight")next=(index+1)%available.length;
+    else if(event.key==="ArrowLeft")next=(index+available.length-1)%available.length;
+    else if(event.key==="Home")next=0;
+    else if(event.key==="End")next=available.length-1;
+    else return;
+    event.preventDefault();activateProfileTab(available[next].id,{focus:true,updateHash:true});
+   });
+   const refreshProfileMenu=()=>activateProfileTab(activeGroup);
+   refreshProfileMenu();
    const lightbox=profile.querySelector("#profile-lightbox"),lightboxImage=lightbox.querySelector("img");
    let lastFocus=null;const openLightbox=(src,alt)=>{lastFocus=document.activeElement;lightboxImage.src=src;lightboxImage.alt=alt;lightbox.hidden=false;document.body.classList.add("lightbox-open");lightbox.querySelector("button").focus()};
    const closeLightbox=()=>{lightbox.hidden=true;lightboxImage.removeAttribute("src");document.body.classList.remove("lightbox-open");lastFocus?.focus();lastFocus=null};
    profile.addEventListener("click",e=>{const trigger=e.target.closest("[data-lightbox-src]");if(trigger)openLightbox(trigger.dataset.lightboxSrc,trigger.querySelector("img").alt);const gallery=e.target.closest("a.avatar-lookbook-item");if(gallery){e.preventDefault();openLightbox(gallery.href,t.name+" · "+gallery.querySelector("strong").textContent)}if(e.target.closest(".profile-lightbox-close")||e.target===lightbox)closeLightbox()});
    document.addEventListener("keydown",e=>{if(lightbox.hidden)return;if(e.key==="Escape"){e.preventDefault();closeLightbox()}else if(e.key==="Tab"){e.preventDefault();lightbox.querySelector("button").focus()}});
-   const openHashSection=()=>{const key=location.hash.slice(1),legacy=/^profile-section-(\d+)$/.exec(key);const target=legacy?sections.filter(section=>section.id!=="participation-events")[Number(legacy[1])-1]:visibleSections().find(section=>section.id===key);if(target&&!target.hidden){const fold=target.querySelector("details.profile-extra");if(fold)fold.open=true;requestAnimationFrame(()=>target.scrollIntoView({block:"start",behavior:"instant"}))}};if(location.hash)openHashSection();window.addEventListener("hashchange",openHashSection);
-   if(eventRoot)eventRoot.addEventListener("participation-events:ready",()=>{refreshProfileMenu();if(location.hash==="#participation-events")openHashSection();});
+   const openHashSection=()=>{
+    const key=location.hash.slice(1),legacy=/^profile-section-(\d+)$/.exec(key);
+    const group=tabGroups.find(group=>group.panel.id===key||group.button.id===key);
+    if(group){if(availableGroups().includes(group))activateProfileTab(group.id);return;}
+    const target=legacy?sections.filter(section=>section.id!=="participation-events")[Number(legacy[1])-1]:visibleSections().find(section=>section.id===key);
+    if(target&&!target.hidden&&visibleSections().includes(target)){
+     activateProfileTab(groupForSection(target));const fold=target.querySelector("details.profile-extra");if(fold)fold.open=true;
+     requestAnimationFrame(()=>target.scrollIntoView({block:"start",behavior:"instant"}));
+    }else if(!key)activateProfileTab(null);
+   };
+   if(location.hash)openHashSection();window.addEventListener("hashchange",openHashSection);
+   if(eventRoot)eventRoot.addEventListener("participation-events:ready",()=>{refreshProfileMenu();if(location.hash)openHashSection();});
    const shareTarget=profile.querySelector("#profile-share");mountPublicShare(shareTarget,{page:"talent.html",id:t.id,title:t.name+" | 架空事務所 ぽっぽー",label:publicText("共有方法を選ぶ")});if(shareTarget.hidden)profile.querySelector("#profile-share-disclosure").hidden=true;
 
   }else{const robots=document.createElement("meta");robots.name="robots";robots.content="noindex,follow";document.head.append(robots);profile.innerHTML='<div class="empty-state profile-empty"><span class="eyebrow">PROFILE</span><h1>'+publicText("プロフィールは準備中です")+'</h1><p>'+publicText("お探しのプロフィールは、まだ公開されていないか、掲載を終了しています。")+'</p><a class="btn secondary" href="talents.html">'+publicText("参加メンバー一覧へ戻る")+'</a></div>'}
