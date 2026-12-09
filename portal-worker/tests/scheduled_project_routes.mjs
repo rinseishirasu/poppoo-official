@@ -5,7 +5,7 @@ import {DatabaseSync} from "node:sqlite";
 import {createHash,timingSafeEqual} from "node:crypto";
 const root=new URL("../",import.meta.url),read=p=>readFileSync(new URL(p,root),"utf8"),sql=new DatabaseSync(":memory:");
 sql.exec("PRAGMA foreign_keys=ON;");sql.exec(read("install-v1.sql"));
-for(const name of readdirSync(new URL("migrations/",root)).filter(n=>/^00[0-9]{2}_.*\.sql$/.test(n)&&Number(n.slice(0,4))<=94).sort())sql.exec(read("migrations/"+name));
+for(const name of readdirSync(new URL("migrations/",root)).filter(n=>/^00[0-9]{2}_.*\.sql$/.test(n)&&Number(n.slice(0,4))<=95).sort())sql.exec(read("migrations/"+name));
 class Statement{constructor(q,params=[]){this.q=q;this.params=params;}bind(...p){return new Statement(this.q,p);}async first(col){const r=sql.prepare(this.q).get(...this.params);return col?r?.[col]??null:r??null;}async all(){return {success:true,results:sql.prepare(this.q).all(...this.params)};}async run(){const x=sql.prepare(this.q).run(...this.params);return {success:true,meta:{changes:Number(x.changes)}};}}
 const DB={prepare:q=>new Statement(q),async batch(xs){sql.exec("BEGIN");try{const out=[];for(const x of xs)out.push(/\bRETURNING\b/i.test(x.q)||/^\s*SELECT/i.test(x.q)?await x.all():await x.run());sql.exec("COMMIT");return out;}catch(e){sql.exec("ROLLBACK");throw e;}}};
 if(!crypto.subtle.timingSafeEqual)Object.defineProperty(crypto.subtle,"timingSafeEqual",{value:(a,b)=>timingSafeEqual(Buffer.from(a),Buffer.from(b))});
@@ -124,3 +124,36 @@ assert.equal(sql.prepare("SELECT reason FROM scheduled_project_publications WHER
 assert.equal((await recoveryPost(recover)).status,409);
 assert.equal(patches,2);
 console.log("PASS A11d1 recovery summary, private reasons, processing lock, maintenance/stale guard and terminal state");
+
+clock=Math.floor(Date.now()/1000);
+const np="/admin/news-reservations",nf={action:"reserve",title:"<News fixture>",summary:"NEWS_PRIVATE_SUMMARY",body:"NEWS_PRIVATE_BODY",dueAt:due,confirm:"yes"};
+const newsPost=(data,t=parent,e=env)=>worker.fetch(new Request(base+np,{method:"POST",headers:{Origin:base,"Sec-Fetch-Site":"same-origin",Cookie:cookie(t)},body:new URLSearchParams({...data,csrf})}),e);
+before=outbound;assert.equal((await get(np,memberToken)).status,403);
+assert.equal((await newsPost(nf,memberToken)).status,403);
+assert.equal((await newsPost({...nf,confirm:""})).status,400);
+assert.equal((await newsPost(nf)).status,303);
+assert.equal(outbound,before);
+let nr=sql.prepare("SELECT * FROM scheduled_news_publications").get();
+r=await get(np);assert.match(await r.text(),/&lt;News fixture&gt;/);
+await mod.runScheduledNewsPublications(on);assert.equal(outbound,before);
+clock=Date.parse(due+":00+09:00")/1000+1;
+await mod.runScheduledNewsPublications(env);assert.equal(outbound,before);
+head=initialHead;let contents=[],entries=[];
+globalThis.fetch=async (input,options={})=>{
+ outbound++;const u=new URL(input),path=u.pathname.replace("/repos/rinseishirasu/poppoo-official",""),method=options.method||"GET",b=options.body?JSON.parse(options.body):null;
+ assert.equal(u.origin,"https://api.github.com");
+ if(path==="/git/ref/heads/main")return j({object:{sha:head}});
+ if(path.startsWith("/git/commits/")&&method==="GET")return j({tree:{sha:treeSha}});
+ if(path==="/contents/data/news.json"||path==="/contents/data/talents.json")return j({sha:blobSha,encoding:"base64",content:Buffer.from("[]").toString("base64")});
+ if(path==="/git/blobs"){contents.push(Buffer.from(b.content,"base64").toString());return j({sha:blobSha});}
+ if(path==="/git/trees"){entries=b.tree;return j({sha:newTree});}
+ if(path==="/git/commits"&&method==="POST")return j({sha:candidate});
+ if(path==="/git/refs/heads/main"&&method==="PATCH"){assert.equal(b.force,false);patches++;head=candidate;return j({object:{sha:candidate}});}
+ throw Error("unexpected path "+path);
+};
+await Promise.all([mod.runScheduledNewsPublications(on),mod.runScheduledNewsPublications(on)]);
+assert.equal(patches,3);assert.equal(entries.length,3);assert.deepEqual(entries.map(e=>e.path),["data/news.json","share-news-"+nr.id+".html","sitemap.xml"]);
+assert.equal(JSON.parse(contents[0])[0].body,nf.body);assert.match(contents[1],/&lt;News fixture&gt;/);assert.ok(contents[2].includes(nr.id));
+assert.equal(sql.prepare("SELECT state FROM scheduled_news_publications WHERE id=?").get(nr.id).state,"published");
+assert.equal(sql.prepare("PRAGMA foreign_key_check").all().length,0);
+console.log("PASS A11d2 private NEWS reservation, due boundary, opt-in, concurrent claim, atomic three-file publication");

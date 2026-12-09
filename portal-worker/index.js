@@ -1347,6 +1347,7 @@ async function businessNavigationPage(env,request,session,url,mode,approval){
  add("CMS画像の公開承認","/admin/cms-media","SELECT COUNT(*) AS n FROM media_requests r JOIN cms_media_bindings b ON b.request_id=r.id WHERE r.state='submitted' AND r.expires_at>unixepoch()",[],"approval");
  add("画像公開ジョブの照合・復旧","/admin/media-center","SELECT (SELECT COUNT(*) FROM media_publication_jobs WHERE state IN ('preparing','prepared','pushing'))+(SELECT COUNT(*) FROM cms_media_jobs WHERE state IN ('preparing','prepared','pushing'))+(SELECT COUNT(*) FROM event_master_jobs WHERE state IN ('prepared','ready','applying')) AS n",[],"recovery");
  }
+ if(system&&await scheduledNewsSchema(db))add("NEWS公開予約","/admin/news-reservations","SELECT COUNT(*) AS n FROM scheduled_news_publications WHERE state='processing' OR (state='queued' AND due_at<=unixepoch())",[],"recovery",true);
  if(officialProjectsEnabled(env)&&system&&await projectPublicationAvailable(env))add("公式企画の公開照合・復旧","/admin/projects/recovery","SELECT COUNT(*) AS n FROM official_project_publications WHERE state='publishing'",[],"recovery",true);
  if(officialProjectsEnabled(env)&&system)add("公式企画の参加審査","/admin/projects","SELECT COUNT(*) AS n FROM official_project_entries e JOIN official_projects p ON p.id=e.project_id JOIN accounts a ON a.id=e.account_id WHERE e.state='pending' AND p.state<>'cancelled' AND a.status='active'",[],"approval",true);
  if(achievementBadgesEnabled(env))add("記念バッジの審査","/admin/achievements","SELECT COUNT(*) AS n FROM achievement_badge_claims c JOIN accounts a ON a.id=c.account_id WHERE c.state='pending' AND a.status='active'",[],"approval");
@@ -2811,6 +2812,92 @@ async function scheduledProjectOwnsLock(db,id,revision){
  return !!await db.prepare("SELECT 1 FROM scheduled_project_publications WHERE project_id=? AND publication_revision+1=? AND state='processing'").bind(id,revision).first();
 }
 const scheduledProjectLabels={queued:"公開予約済み",processing:"公開処理中・照合待ち",published:"公開済み",cancelled:"予約取消済み",blocked:"公開停止・要確認"};
+async function scheduledNewsSchema(db){
+ try{return (await db.prepare("SELECT COUNT(*) AS n FROM sqlite_master WHERE (type='table' AND name='scheduled_news_publications') OR (type='trigger' AND name IN ('scheduled_news_insert_guard','scheduled_news_transition_guard'))").first())?.n===3;}catch{return false;}
+}
+async function scheduledNewsReady(env){return env.PORTAL_SCHEDULED_PUBLICATION_ENABLED==="true"&&publicationReady(env)&&await scheduledNewsSchema(env.DB);}
+const newsReservationPath="/admin/news-reservations";
+async function scheduledNewsPage(env,session){
+ const db=env.DB;if(!await systemAdmin(db,session))return json({error:"Forbidden"},403);
+ if(!await scheduledNewsSchema(db))return json({error:"Reservation schema unavailable"},503);
+ const rows=(await db.prepare("SELECT * FROM scheduled_news_publications ORDER BY CASE state WHEN 'processing' THEN 0 WHEN 'queued' THEN 1 ELSE 2 END,updated_at DESC,id LIMIT 100").all()).results;
+ const confirm='<label><input type="checkbox" name="confirm" value="yes" required> 内容・掲載許諾を確認しました</label>';
+ const create=publicationReady(env)?'<form method="post" action="'+newsReservationPath+'">'+hInput("action","reserve")+inputField("title","公開タイトル",150)+textField("summary","概要（任意）",500)+textField("body","本文",3000)+'<label>公開予定日時（日本時間）<input type="datetime-local" name="dueAt" required></label>'+confirm+'<button>NEWS公開を予約</button></form>':"";
+ const cards=rows.map(r=>'<article><strong>'+esc(scheduledProjectLabels[r.state])+'</strong><p>'+esc(noticeDateInput(r.due_at).replace("T"," "))+' JST</p><h3>'+esc(r.title)+'</h3><pre>'+esc(r.body)+'</pre><p>'+esc(r.summary)+'</p>'+(r.reason?'<p>停止理由：'+esc(scheduledProjectReasons[r.reason]||"要確認")+'</p>':"")+(r.state==="processing"?'<p>候補SHA：'+esc(r.candidate_sha||"未記録")+'</p><p>復旧は保守・公開停止・復旧モードで15分経過後に実施してください。</p>':"")+((r.state==="queued"&&productionReady(env)||r.state==="processing"&&reconciliationReady(env))?'<form method="post" action="'+newsReservationPath+'">'+hInput("action",r.state==="queued"?"cancel":"recover")+hInput("id",r.id)+hInput("revision",r.revision)+confirm+'<button>'+(r.state==="queued"?"予約取消":"照合・復旧")+'</button></form>':"")+'</article>').join("");
+ if(!await systemAdmin(db,session))return json({error:"Forbidden"},403);
+ return page("admin","",200,adminBack+'<h2>NEWS公開予約管理</h2><p>新規テキスト記事のみ。画像・関連メンバー・既存記事更新は対象外。公開前の内容はD1に保持します。'+(await scheduledNewsReady(env)?"自動公開有効（定期実行とサイト反映には遅延があります）。":"自動公開停止中。")+'</p>'+create+cards,session.role);
+}
+async function mutateScheduledNews(env,session,request,form){
+ const db=env.DB;if(!await systemAdmin(db,session)||!await scheduledNewsSchema(db))return json({error:"Forbidden"},403);
+ const action=form.get("action"),auth=[session.id,await digest(cookie(request)),session.id],guard=projectSessionGuard+" AND "+ADMIN_GUARD;
+ if(form.get("confirm")!=="yes"||["action","confirm"].some(k=>form.getAll(k).length!==1))return json({error:"Invalid confirmation"},400);
+ if(action==="reserve"){
+  if(!publicationReady(env))return json({error:"Publication unavailable"},403);
+  if(["title","summary","body","dueAt"].some(k=>form.getAll(k).length!==1))return json({error:"Invalid fields"},400);
+  const title=getText(form,"title",150,true),summary=getText(form,"summary",500),body=getText(form,"body",3000,true),due=noticeDate(form.get("dueAt")||"");
+  if(!title||summary===null||!body||!Number.isInteger(due)||due<=now()||due>now()+366*86400||[title,summary,body].some(x=>x.includes("【要入力：")))return json({error:"Invalid news reservation"},400);
+  const result=await db.prepare("INSERT INTO scheduled_news_publications(id,actor_id,title,summary,body,due_at) SELECT ?,?,?,?,?,? WHERE "+guard+" AND (SELECT COUNT(*) FROM scheduled_news_publications WHERE state IN ('queued','processing'))<100 RETURNING 1 AS affected").bind("scheduled-news-"+crypto.randomUUID(),session.id,title,summary,body,due,...auth).all();
+  return oneAffected(result)?redirect(newsReservationPath):json({error:"Reservation unavailable or capacity reached"},409);
+ }
+ const id=form.get("id"),revision=form.get("revision");
+ if(!safeId(id)||!/^[1-9]\d{0,8}$/.test(revision||"")||["id","revision"].some(k=>form.getAll(k).length!==1))return json({error:"Invalid reservation"},400);
+ if(action==="cancel"){
+  if(!productionReady(env))return json({error:"Unavailable"},403);
+  const result=await db.prepare("UPDATE scheduled_news_publications SET state='cancelled',revision=revision+1,updated_at=unixepoch() WHERE id=? AND revision=? AND state='queued' AND "+guard+" RETURNING 1 AS affected").bind(id,Number(revision),...auth).all();
+  return oneAffected(result)?redirect(newsReservationPath):json({error:"Reservation changed"},409);
+ }
+ if(action!=="recover"||!reconciliationReady(env))return json({error:"Recovery unavailable"},403);
+ const row=await db.prepare("SELECT * FROM scheduled_news_publications WHERE id=? AND revision=? AND state='processing' AND updated_at<=unixepoch()-900").bind(id,Number(revision)).first();
+ if(!row)return json({error:"Job unavailable or not stale"},409);
+ let state="blocked",reason="prepare_failed";
+ if(row.candidate_sha){
+  let head=await recoveryGitHead(env);const candidate=await recoveryGitRead(env,"/git/commits/"+row.candidate_sha);
+  if(candidate.sha!==row.candidate_sha||candidate.parents?.length!==1||!shaValid(candidate.parents[0].sha))return json({error:"Cannot verify candidate"},409);
+  const parent=candidate.parents[0].sha;
+  let comparison=await recoveryGitRead(env,"/compare/"+row.candidate_sha+"..."+head.sha),decision=masterRecoveryDecision({state:"ready",commit_sha:row.candidate_sha},comparison,head.sha,parent);
+  if(decision==="retry"){
+   if(!await db.prepare("SELECT 1 WHERE "+guard).bind(...auth).first())return json({error:"Forbidden"},403);
+   head=await fenceMasterCandidate(env,id,head,"scheduled news");
+   comparison=await recoveryGitRead(env,"/compare/"+row.candidate_sha+"..."+head.sha);
+   decision=masterRecoveryDecision({state:"ready",commit_sha:row.candidate_sha},comparison,head.sha,parent);
+  }
+  if(decision==="finish"){state="published";reason=null;}
+  else if(decision==="cancel-diverged"){
+   const ancestry=await recoveryGitRead(env,"/compare/"+parent+"..."+head.sha);
+   if(ancestry.behind_by!==0||!["ahead","identical"].includes(ancestry.status)||ancestry.merge_base_commit?.sha!==parent||(await recoveryGitHead(env)).sha!==head.sha)return json({error:"Cannot prove cancellation"},409);
+   reason="verified_not_published";
+  }else return json({error:"Uncertain publication; keep locked"},409);
+ }
+ const done=await db.prepare("UPDATE scheduled_news_publications SET state=?,reason=?,revision=revision+1,updated_at=unixepoch() WHERE id=? AND revision=? AND state='processing' AND candidate_sha IS ? AND "+guard+" RETURNING 1 AS affected").bind(state,reason,id,row.revision,row.candidate_sha,...auth).all();
+ return oneAffected(done)?redirect(newsReservationPath):json({error:"Job or authority changed"},409);
+}
+export async function runScheduledNewsPublications(env){
+ if(!await scheduledNewsReady(env))return;
+ const db=env.DB,row=await db.prepare("SELECT * FROM scheduled_news_publications WHERE state='queued' AND due_at<=unixepoch() AND NOT EXISTS(SELECT 1 FROM scheduled_news_publications WHERE state='processing') ORDER BY due_at,id LIMIT 1").first();
+ if(!row)return;
+ const {id,actor_id:actor}=row;
+ if(!await db.prepare("SELECT 1 FROM management_system_actors WHERE id=?").bind(actor).first()){
+  await db.prepare("UPDATE scheduled_news_publications SET state='blocked',reason='authority',revision=revision+1,updated_at=unixepoch() WHERE id=? AND revision=? AND state='queued'").bind(id,row.revision).run();return;
+ }
+ const claim=await db.prepare("UPDATE scheduled_news_publications SET state='processing',revision=revision+1,updated_at=unixepoch() WHERE id=? AND revision=? AND state='queued' AND due_at<=unixepoch() AND EXISTS(SELECT 1 FROM management_system_actors WHERE id=?) AND NOT EXISTS(SELECT 1 FROM scheduled_news_publications WHERE state='processing') RETURNING 1 AS affected").bind(id,row.revision,actor).all();
+ if(!oneAffected(claim))return;
+ const rev=row.revision+1;
+ try{
+  const head=await gitHead(env),news=await githubDataset(env,"news",head.sha),talents=await githubDataset(env,"talents",head.sha);
+  if(news.data.some(n=>n.id===id)||new Set(news.data.map(n=>n.id)).size!==news.data.length)throw Error("News identifier conflict");
+  const article={id,title:row.title,date:jstDate(),category:"お知らせ",body:row.body,summary:row.summary,memberIds:[],thumbnailImage:"",published:true};
+  const next=[...news.data,article],share=sharePageHtml("news",article);if(!share)throw Error("Invalid share metadata");
+  const entries=[{path:"data/news.json",mode:"100644",type:"blob",sha:await gitBlob(env,encodeGitHubJson(next))},{path:share.path,mode:"100644",type:"blob",sha:await gitBlob(env,bytesBase64(encoder.encode(share.content)))},{path:"sitemap.xml",mode:"100644",type:"blob",sha:await gitBlob(env,bytesBase64(encoder.encode(sitemapXml(talents.data,next))))}];
+  const tree=await gitCall(env,"/git/trees","POST",{base_tree:head.tree,tree:entries});if(!shaValid(tree.sha))throw Error("Invalid tree");
+  const commit=await gitCall(env,"/git/commits","POST",{message:"Publish approved scheduled NEWS",tree:tree.sha,parents:[head.sha]});if(!shaValid(commit.sha))throw Error("Invalid commit");
+  const save=await db.prepare("UPDATE scheduled_news_publications SET candidate_sha=?,revision=revision+1,updated_at=unixepoch() WHERE id=? AND revision=? AND state='processing' AND candidate_sha IS NULL AND EXISTS(SELECT 1 FROM management_system_actors WHERE id=?) RETURNING 1 AS affected").bind(commit.sha,id,rev,actor).all();
+  if(!oneAffected(save)||(await gitHead(env)).sha!==head.sha||!await db.prepare("SELECT 1 FROM scheduled_news_publications WHERE id=? AND revision=? AND candidate_sha=? AND state='processing' AND EXISTS(SELECT 1 FROM management_system_actors WHERE id=?)").bind(id,rev+1,commit.sha,actor).first())throw Error("Reservation changed");
+  const result=await gitCall(env,"/git/refs/heads/main","PATCH",{sha:commit.sha,force:false});if(result.object?.sha!==commit.sha)throw Error("Unconfirmed ref");
+  await db.prepare("UPDATE scheduled_news_publications SET state='published',revision=revision+1,updated_at=unixepoch() WHERE id=? AND revision=? AND state='processing' AND candidate_sha=?").bind(id,rev+1,commit.sha).run();
+ }catch{
+  await db.prepare("UPDATE scheduled_news_publications SET state='blocked',reason='prepare_failed',revision=revision+1,updated_at=unixepoch() WHERE id=? AND revision=? AND state='processing' AND candidate_sha IS NULL").bind(id,rev).run();
+ }
+}
 async function scheduledProjectPanel(env,p){
  const db=env.DB;if(!await scheduledProjectSchema(db))return "";
  const rows=(await db.prepare("SELECT id,title,summary,due_at,state,revision,project_revision,publication_revision,reason FROM scheduled_project_publications WHERE project_id=? ORDER BY CASE WHEN state IN ('queued','processing') THEN 0 ELSE 1 END,updated_at DESC,id LIMIT 20").bind(p.id).all()).results;
@@ -4080,7 +4167,7 @@ async function recoveryGitHead(env){
  return {sha:c.sha,tree:c.tree.sha};
 }
 async function fenceMasterCandidate(env,id,head,kind="event master"){
- if(!reconciliationReady(env)||!["event master","official project"].includes(kind)||!safeId(id)||!shaValid(head.sha)||!shaValid(head.tree))throw Error("Recovery fence unavailable");
+ if(!reconciliationReady(env)||!["event master","official project","scheduled news"].includes(kind)||!safeId(id)||!shaValid(head.sha)||!shaValid(head.tree))throw Error("Recovery fence unavailable");
  const latest=await recoveryGitHead(env);
  if(latest.sha!==head.sha||latest.tree!==head.tree)throw Error("Recovery head changed");
  const post=(path,method,body)=>gitFetchJson("event-recovery-fence",gitRoot+path,{method,redirect:"manual",headers:{...githubHeaders(env),"Content-Type":"application/json"},body:JSON.stringify(body)});
@@ -5964,7 +6051,7 @@ async function handleRequest(request,env){
  const state=await portalHealth(env);
  return json(state,state.schemaReady?200:503);
  }
- if(env.PORTAL_MAINTENANCE==="true"&&!(request.method==="GET"&&["/","/admin","/admin/accounts","/admin/reviews","/admin/operations","/admin/audit","/admin/diagnostics","/admin/system-monitor","/admin/recovery-center","/admin/incidents","/admin/config-history","/account","/admin/events","/admin/projects/recovery"].includes(path))&&!(request.method==="POST"&&["/login","/logout","/admin/incidents","/admin/config-history","/admin/reconcile","/admin/collab-reconcile","/admin/events/reconcile","/admin/events/master-reconcile","/admin/events/master-recover","/admin/projects/recovery"].includes(path)))return json({error:"Maintenance mode"},503);
+ if(env.PORTAL_MAINTENANCE==="true"&&!(request.method==="GET"&&["/","/admin","/admin/accounts","/admin/reviews","/admin/operations","/admin/audit","/admin/diagnostics","/admin/system-monitor","/admin/recovery-center","/admin/incidents","/admin/config-history","/account","/admin/events","/admin/projects/recovery","/admin/news-reservations"].includes(path))&&!(request.method==="POST"&&["/login","/logout","/admin/incidents","/admin/config-history","/admin/reconcile","/admin/collab-reconcile","/admin/events/reconcile","/admin/events/master-reconcile","/admin/events/master-recover","/admin/projects/recovery","/admin/news-reservations"].includes(path)))return json({error:"Maintenance mode"},503);
  if(request.method==="GET"&&["/media-center","/admin/media-center"].includes(path)){
  const session=await readSession(db,cookie(request)),admin=path.startsWith("/admin/");
  if(!mediaIntakeEnabled(env)||session?.role!==(admin?"admin":"member")||(!admin&&!memberModeEnabled(env)))return json({error:"Forbidden"},403);
@@ -6082,6 +6169,7 @@ async function handleRequest(request,env){
  if(request.method==="GET"&&path==="/member-support/reflections")return await memberReflectionPage(env,await readSession(db,cookie(request)),url);
  if(request.method==="GET"&&path==="/activity/summary")return await memberActivitySummary(env,await readSession(db,cookie(request)),url);
  if(request.method==="GET"&&path==="/staff/updates")return await departmentUpdatesPage(env,await readSession(db,cookie(request)),url);
+ if(request.method==="GET"&&path===newsReservationPath)return await scheduledNewsPage(env,await readSession(db,cookie(request)));
  if(request.method==="GET"&&path==="/admin/projects/recovery")return await projectRecoveryPage(env,await readSession(db,cookie(request)));
  if(request.method==="GET"&&["/projects","/admin/projects"].includes(path))return await officialProjectsPage(env,await readSession(db,cookie(request)),url,path.startsWith("/admin/"));
  if(request.method==="GET"&&["/staff/notices","/admin/staff-notices"].includes(path))return await staffNoticePage(env,await readSession(db,cookie(request)),url,path.startsWith("/admin/"));
@@ -6110,7 +6198,7 @@ async function handleRequest(request,env){
  if(request.method==="GET"&&path==="/admin/management")return managementAdminPage(env,await readSession(db,cookie(request)));
  if(request.method==="GET"&&path==="/admin/administrators"){const session=await readSession(db,cookie(request));return administratorsPage(env,session);}
  if(request.method==="GET"&&(path==="/admin"||path==="/admin/accounts")){const session=await readSession(db,cookie(request));if(!session)return redirect("/");if(session.role!=="admin")return json({error:"Forbidden"},403);return path==="/admin"?await adminOverview(env,session):await adminPage(db,"",200,memberModeEnabled(env),"",productionReady(env)&&await systemAdmin(db,session)); }
- if(request.method!=="POST"||!["/lifecycle/detail","/admin/lifecycle/detail","/setup","/login","/logout","/admin/accounts","/admin/suspend","/admin/invite","/admin/account-delete","/admin/administrators","/admin/account-links","/admin/account-links/recovery","/staff/work","/staff/work/note","/staff/meetings","/staff/requests","/staff/resources","/staff/notices","/admin/staff-notices","/projects","/admin/projects","/admin/projects/recovery","/member-support/reflections","/account/link","/account/switch","/admin/organization","/admin/management","/management/contact","/management/meeting-outcome","/management/followups","/management/goals","/activate","/profile/save","/profile/withdraw","/avatars/upload","/avatars/withdraw","/schedule/save","/schedule/delete","/schedule/collab","/activity/save","/activity/delete","/activity/publish","/notices/read","/notices/target-read","/collab-board/create","/collab-board/edit","/collab-board/join","/collab-board/withdraw","/collab-board/review","/collab-board/state","/admin/collab-board/state","/surveys/answer","/admin/surveys/create","/admin/surveys/state","/admin/surveys/edit","/admin/surveys/delete","/applications/submit","/applications/withdraw","/admin/notice-create","/admin/notice-toggle","/admin/notice-metadata","/admin/notice-target-save","/admin/notice-delete","/admin/application-review","/admin/collab-publish","/admin/collab-reconcile","/admin/review","/admin/review-bulk","/admin/reconcile","/account/password","/account/discord/save","/account/discord/delete","/account/discord/test","/communication-center/read","/member-support/goals/save","/member-support/goals/state","/member-support/goals/event","/member-support/requests/create","/member-support/requests/reply","/member-support/requests/state","/admin/member-support/requests/reply","/admin/member-support/requests/state","/admin/member-support/requests/route","/admin/member-support/delegate","/staff/support-desk","/staff/partners","/member-voice","/admin/member-voice","/achievements","/admin/achievements","/admin/achievements/image-save","/admin/incidents","/admin/retention","/admin/config-history","/management/handover","/admin/recurring","/admin/organization/hierarchy","/member-support/plan","/admin/member-support/resources/save","/admin/member-support/resources/state","/admin/member-support/resources/image-save","/admin/cms-media/upload","/admin/cms-media/publish","/admin/cms-media/reconcile","/admin/cms-media/recover","/admin/cms-media/cleanup","/admin/media-migration/stage","/admin/media-migration/finalize","/admin/media-migration/stage-event","/admin/media-migration/finalize-event","/admin/media-migration/stage-profile","/admin/media-migration/finalize-profile","/admin/media-migration/recovery","/admin/member-support/assign","/admin/reset-account","/admin/member-email","/admin/notification-retry","/messages/send","/messages/read","/admin/messages/send","/admin/messages/read","/messages/read-all","/admin/messages/read-all","/admin/tasks/save","/events/save","/events/withdraw","/admin/events/master-create","/admin/events/master-link","/admin/events/master-edit","/admin/events/master-merge","/admin/events/master-reconcile","/admin/events/master-recover","/admin/events/media-cleanup","/admin/events/master-image-save","/admin/events/connect","/admin/events/bulk-add","/admin/events/add","/admin/events/edit","/admin/events/publish","/admin/events/return","/admin/events/remove","/admin/events/reconcile"].includes(path))return json({error:"Not found"},404);
+ if(request.method!=="POST"||!["/lifecycle/detail","/admin/lifecycle/detail","/setup","/login","/logout","/admin/accounts","/admin/suspend","/admin/invite","/admin/account-delete","/admin/administrators","/admin/account-links","/admin/account-links/recovery","/staff/work","/staff/work/note","/staff/meetings","/staff/requests","/staff/resources","/staff/notices","/admin/staff-notices","/projects","/admin/projects","/admin/projects/recovery","/admin/news-reservations","/member-support/reflections","/account/link","/account/switch","/admin/organization","/admin/management","/management/contact","/management/meeting-outcome","/management/followups","/management/goals","/activate","/profile/save","/profile/withdraw","/avatars/upload","/avatars/withdraw","/schedule/save","/schedule/delete","/schedule/collab","/activity/save","/activity/delete","/activity/publish","/notices/read","/notices/target-read","/collab-board/create","/collab-board/edit","/collab-board/join","/collab-board/withdraw","/collab-board/review","/collab-board/state","/admin/collab-board/state","/surveys/answer","/admin/surveys/create","/admin/surveys/state","/admin/surveys/edit","/admin/surveys/delete","/applications/submit","/applications/withdraw","/admin/notice-create","/admin/notice-toggle","/admin/notice-metadata","/admin/notice-target-save","/admin/notice-delete","/admin/application-review","/admin/collab-publish","/admin/collab-reconcile","/admin/review","/admin/review-bulk","/admin/reconcile","/account/password","/account/discord/save","/account/discord/delete","/account/discord/test","/communication-center/read","/member-support/goals/save","/member-support/goals/state","/member-support/goals/event","/member-support/requests/create","/member-support/requests/reply","/member-support/requests/state","/admin/member-support/requests/reply","/admin/member-support/requests/state","/admin/member-support/requests/route","/admin/member-support/delegate","/staff/support-desk","/staff/partners","/member-voice","/admin/member-voice","/achievements","/admin/achievements","/admin/achievements/image-save","/admin/incidents","/admin/retention","/admin/config-history","/management/handover","/admin/recurring","/admin/organization/hierarchy","/member-support/plan","/admin/member-support/resources/save","/admin/member-support/resources/state","/admin/member-support/resources/image-save","/admin/cms-media/upload","/admin/cms-media/publish","/admin/cms-media/reconcile","/admin/cms-media/recover","/admin/cms-media/cleanup","/admin/media-migration/stage","/admin/media-migration/finalize","/admin/media-migration/stage-event","/admin/media-migration/finalize-event","/admin/media-migration/stage-profile","/admin/media-migration/finalize-profile","/admin/media-migration/recovery","/admin/member-support/assign","/admin/reset-account","/admin/member-email","/admin/notification-retry","/messages/send","/messages/read","/admin/messages/send","/admin/messages/read","/messages/read-all","/admin/messages/read-all","/admin/tasks/save","/events/save","/events/withdraw","/admin/events/master-create","/admin/events/master-link","/admin/events/master-edit","/admin/events/master-merge","/admin/events/master-reconcile","/admin/events/master-recover","/admin/events/media-cleanup","/admin/events/master-image-save","/admin/events/connect","/admin/events/bulk-add","/admin/events/add","/admin/events/edit","/admin/events/publish","/admin/events/return","/admin/events/remove","/admin/events/reconcile"].includes(path))return json({error:"Not found"},404);
  const origin=request.headers.get("Origin");
  if(origin!==url.origin||["cross-site","same-site"].includes(request.headers.get("Sec-Fetch-Site")))return json({error:"Cross-origin request rejected"},403);
 
@@ -6136,6 +6224,7 @@ async function handleRequest(request,env){
  if(path==="/admin/account-links")return mutateAccountLinkRequest(env,await readSession(db,cookie(request)),form);
  if(path==="/member-support/plan")return await saveMonthlyPlan(env,await readSession(db,cookie(request)),request,form);
  if(path==="/member-support/reflections")return await saveMemberReflection(env,await readSession(db,cookie(request)),request,form);
+ if(path===newsReservationPath)return await mutateScheduledNews(env,await readSession(db,cookie(request)),request,form);
  if(path==="/admin/projects/recovery")return await recoverProjectPublication(env,await readSession(db,cookie(request)),request,form);
  if(path==="/projects"||path==="/admin/projects")return await saveOfficialProject(env,await readSession(db,cookie(request)),request,form,path.startsWith("/admin/"));
  if(path==="/staff/notices"||path==="/admin/staff-notices")return await saveStaffNotice(env,await readSession(db,cookie(request)),request,form,path.startsWith("/admin/"));
@@ -6346,5 +6435,5 @@ export default {
  }
  return preserveCsrf(request,response);
  },
- async scheduled(controller,env,ctx){env=resolveFeatureEnvironment(env);if(!env){console.error("Invalid feature configuration; scheduled processing skipped");return;}ctx.waitUntil(Promise.all([deliverNotifications(env).catch(()=>{}),deliverMemberCommunication(env).catch(()=>{}),deliverSharedCommunication(env).catch(()=>{}),runScheduledProjectPublications(env).catch(()=>{console.error("Scheduled project publication failed");}),mediaIntakeEnabled(env)?import("./media-maintenance.mjs").then(m=>m.runMediaMaintenance(env.DB,env.MEDIA_KV)).catch(()=>{console.error("Media maintenance failed");}):Promise.resolve()]));}
+ async scheduled(controller,env,ctx){env=resolveFeatureEnvironment(env);if(!env){console.error("Invalid feature configuration; scheduled processing skipped");return;}ctx.waitUntil(Promise.all([deliverNotifications(env).catch(()=>{}),deliverMemberCommunication(env).catch(()=>{}),deliverSharedCommunication(env).catch(()=>{}),runScheduledProjectPublications(env).catch(()=>{console.error("Scheduled project publication failed");}).then(()=>runScheduledNewsPublications(env)).catch(()=>{console.error("Scheduled NEWS publication failed");}),mediaIntakeEnabled(env)?import("./media-maintenance.mjs").then(m=>m.runMediaMaintenance(env.DB,env.MEDIA_KV)).catch(()=>{console.error("Media maintenance failed");}):Promise.resolve()]));}
 };
