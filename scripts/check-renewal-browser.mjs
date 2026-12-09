@@ -228,5 +228,36 @@ try{
  config=[{...combined,renewalCms:{...combined.renewalCms,themes:[season,{...season,id:"overlap"}]}}];
  await open("index.html",320);await page.waitForFunction(()=>document.querySelector("main").dataset.cmsLayout==="default");assert.equal(await page.locator("#home-banners").isVisible(),false);assert.equal(await page.locator("html").getAttribute("data-poppoo-season"),"default");assert.equal(await page.locator("#home-official-x").isVisible(),false);
  console.log("PASS Phase 2-F combined TOP, seasonal/appearance independence, local draft roundtrip and invalid configuration fallback");
+ // Phase 3-B3: local profile fixture; never publish or upload.
+ let tabMember={id:"fixture",name:"Fixture Member",nameEn:"Fixture Roman",bio:"Fixture biography",likes:"Fixture interests",tags:["Talk"],published:true,profileFormat:2,avatarImages:["assets/images/talents/fixture-look.png"]};
+ await context.route("**/data/talents.json*",route=>route.fulfill({contentType:"application/json",body:JSON.stringify([tabMember])}));
+ await open("talent.html?id=fixture",320);
+ const tabs=page.locator(".profile-renewal-tabs [role=tab]");
+ const aboutTab=page.locator("#profile-tab-about"),activityTab=page.locator("#profile-tab-activity"),galleryTab=page.locator("#profile-tab-gallery");
+ await aboutTab.waitFor({state:"visible"});
+ assert.equal(await aboutTab.getAttribute("aria-selected"),"true");
+ assert.equal(await page.locator(".profile-name-en").textContent(),"Fixture Roman");
+ assert.equal(await page.locator("#profile-panel-about").isVisible(),true);
+ assert.equal(await page.locator("#profile-panel-activity").isVisible(),false);
+ assert.equal(await activityTab.isVisible(),true);
+ await aboutTab.focus();await page.keyboard.press("ArrowRight");
+ assert.equal(await activityTab.getAttribute("aria-selected"),"true");
+ assert.equal(await page.locator("#profile-panel-about").isVisible(),false);
+ assert.equal(await page.locator("#profile-panel-activity").isVisible(),true);
+ await page.keyboard.press("Home");assert.equal(await aboutTab.getAttribute("aria-selected"),"true");
+ await galleryTab.click();assert.equal(await galleryTab.getAttribute("aria-selected"),"true");
+ assert.equal(await page.locator("#profile-panel-gallery").isVisible(),true);
+ assert.equal(await page.locator('[role=tabpanel]:visible').count(),1);
+ assert.equal(await tabs.evaluateAll(nodes=>nodes.filter(n=>n.tabIndex===0&&!n.hidden).length),1);
+ await open("talent.html?id=fixture#profile-about",320);
+ assert.equal(await aboutTab.getAttribute("aria-selected"),"true");
+ await open("talent.html?id=fixture#profile-panel-activity",1440,"en");
+ assert.equal(await activityTab.getAttribute("aria-selected"),"true");
+ tabMember={...tabMember,hiddenSections:["gallery","activity","nameEn"]};
+ await open("talent.html?id=fixture#profile-panel-gallery",320);
+ assert.equal(await galleryTab.isVisible(),false);
+ assert.equal(await page.locator(".profile-name-en").count(),0);
+ assert.equal(await aboutTab.getAttribute("aria-selected"),"true");
+ console.log("PASS Phase 3-B3 tab keyboard, section links, visibility and responsive layout");
  await context.close();
 }finally{await browser?.close();await new Promise(resolve=>server.close(resolve))}
