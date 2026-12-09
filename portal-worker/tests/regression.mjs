@@ -1,5 +1,6 @@
 // Mock-only regression suite. No network or production data writes.
 import { readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
 async function runRegression(source,sql,site,admin,migrations){
  const results=[];
  const check=(name,ok)=>{if(!ok)throw Error(name);results.push(name)};
@@ -10,7 +11,7 @@ async function runRegression(source,sql,site,admin,migrations){
  class URLMock{constructor(v){const m=String(v).match(/^(https?:\/\/[^/]+)(\/[^?]*)?(?:\?(.*))?$/);if(!m)throw Error("bad URL");this.origin=m[1];this.pathname=m[2]||"/";this.searchParams=new Params(m[3]);}}
  class HeadersMock{constructor(v={}){this.v={...(v instanceof HeadersMock?v.v:v)}}get(k){const key=Object.keys(this.v).find(x=>x.toLowerCase()===k.toLowerCase());return key?this.v[key]:null}set(k,v){const key=Object.keys(this.v).find(x=>x.toLowerCase()===k.toLowerCase());this.v[key||k]=v}append(k,v){this.set(k,(this.get(k)?this.get(k)+", ":"")+v)}}
  class ResponseMock{constructor(body,opts={}){this.body=body;this.status=opts.status??200;this.headers=opts.headers instanceof HeadersMock?opts.headers:new HeadersMock(opts.headers)}async json(){return JSON.parse(this.body)}async text(){return this.body}}
- let randomCounter=17;const fakeCrypto={getRandomValues:b=>b.fill(randomCounter++%255),randomUUID:()=>"12345678-1234-1234-1234-123456789abc",subtle:{importKey:async()=>({}),sign:async()=>new Uint8Array(32).fill(33),deriveBits:async()=>new Uint8Array(32).fill(33),digest:async(alg,b)=>Uint8Array.from({length:32},(_,i)=>b[i%b.length]||0),timingSafeEqual:(a,b)=>eq(Array.from(new Uint8Array(a)),Array.from(new Uint8Array(b)))}};
+ let randomCounter=17;const fakeCrypto={getRandomValues:b=>b.fill(randomCounter++%255),randomUUID:()=>"12345678-1234-1234-1234-123456789abc",subtle:{importKey:async()=>({}),sign:async()=>new Uint8Array(32).fill(33),deriveBits:async()=>new Uint8Array(32).fill(33),digest:async(alg,b)=>new Uint8Array(createHash("sha256").update(b).digest()),timingSafeEqual:(a,b)=>eq(Array.from(new Uint8Array(a)),Array.from(new Uint8Array(b)))}};
  let role=null,missingTrigger=false,writes=0,network=[],sessionQuery="",sessionBind=[],registryMode="ok",accountInsertMode="ok",accountInserts=0,accountInsertQuery="",accountInsertBind=[],gitRegistryMode="error",reviewRows=[],reviewDbError=false,probeMode="ok";
  const tables=[...sql.matchAll(/CREATE TABLE IF NOT EXISTS (\w+)/g)].map(x=>({name:x[1],type:"table"}));
  const views=[...sql.matchAll(/CREATE VIEW IF NOT EXISTS (\w+)/g)].map(x=>({name:x[1],type:"view"}));
