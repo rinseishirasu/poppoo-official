@@ -404,3 +404,6 @@ async function release(){
  }
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href)release().catch(e=>{console.error("RELEASE_STOP:",/^[A-Z0-9_ :()./-]+$/.test(e.message)?e.message:"UNEXPECTED_ERROR_REVIEW_WITHOUT_SECRETS");process.exitCode=1;});
+
+// Shared verified deployment primitives; importing has no production side effects.
+export {request,health,poll,waitPublished,bindingList,bindingDigest,buildSchemas as buildReleaseSchemas,loadMigrations,schemaSql,normalHealth,ensureNotBusy,multipart,source,git};
