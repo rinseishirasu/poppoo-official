@@ -107,3 +107,24 @@ console.log("PASS Phase 3-C1a optional LOOKBOOK metadata and legacy fallback");
  assert.equal(approvalApi.collabHistoryApprovalForSave(approvalCandidate,approvalCandidate,"revoke",approvalToday),false);
  for(const change of [{published:false},{scheduleSource:"member"},{format:"solo"},{date:approvalToday},{date:"2026-02-30"}])assert.ok(approvalApi.collabHistoryApprovalError({...approvalCandidate,...change},approvalToday));
  console.log("PASS M11b approval eligibility, explicit confirmation and invalidation");
+
+ // M12 terminology changes only labels, not saved data keys.
+ assert.ok(site.includes('["oshiMark","ファンマーク"]'));
+ assert.ok(admin.includes('["oshiMark","ファンマーク","text"]'));
+ assert.ok(worker.includes('["oshiMark","ファンマーク",60,"text"]'));
+ for(const text of [site,admin,worker])assert.equal(text.includes("推し"+"マーク"),false);
+ // M13/P03 shared metadata and public projection.
+ const workContract=s=>s.slice(s.indexOf("/* M13/P03 shared work metadata contract v1."),s.indexOf("/* End M13/P03 shared work metadata contract."));
+ assert.ok(workContract(site).length>100);
+ assert.equal(workContract(site),workContract(worker));
+ const publicWorkStart=site.indexOf("function publicMemberWorks(");
+ const publicWorkEnd=site.indexOf("\n}",publicWorkStart)+2;
+ const workApi=new Function(workContract(site)+calendarDate+site.slice(publicWorkStart,publicWorkEnd)+";return {memberWorkError,memberWorksError,publicMemberWorks}")();
+ const work={id:"00000000-0000-4000-8000-000000000001",category:"video",title:"Fixture video",description:"Sample",date:"2026-12-09",url:"https://example.invalid/video",published:true};
+ assert.equal(workApi.memberWorkError(work),"");
+ for(const patch of [{id:"invalid"},{category:"unknown"},{date:"2026-02-29"},{url:"javascript:alert(1)"},{url:"https://user:pass@example.invalid/"},{url:"http://example.invalid/"},{title:" "},{title:"x".repeat(121)},{privateNote:"not public"}])assert.ok(workApi.memberWorkError({...work,...patch}));
+ assert.ok(workApi.memberWorksError([work,work]));
+ assert.equal(workApi.memberWorksError(undefined),"");
+ assert.equal(workApi.publicMemberWorks([{...member,works:[work]}],"2026-12-10").length,1);
+ for(const patch of [{published:false},{isRetired:true},{hiddenSections:["works"]},{works:[{...work,published:false}]},{works:[{...work,date:"2026-12-11"}]}])assert.equal(workApi.publicMemberWorks([{...member,works:[work],...patch}],"2026-12-10").length,0);
+ console.log("PASS fan mark terminology and M13/P03 shared public work metadata contract");
