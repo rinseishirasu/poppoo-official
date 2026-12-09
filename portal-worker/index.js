@@ -498,6 +498,47 @@ function applyProfilePatch(member,patch,legacy=false){
  return updated;
 }
 const profileStatus={draft:"下書き",pending:"審査待ち",approved:"承認済み",returned:"差し戻し",withdrawn:"取り下げ"};
+// Authenticated preview: persisted requests only, no public writes or external preview service.
+async function profileRequestPreview(env,request,session,url,admin){
+ const db=env.DB,id=url.searchParams.get("id");
+ if(!session||session.role!==(admin?"admin":"member")||(!admin&&!memberModeEnabled(env)))return json({error:"Forbidden"},403);
+ if(!safeId(id)||url.searchParams.getAll("id").length!==1)return json({error:"Invalid preview request"},400);
+ const query="SELECT p.id,p.account_id,p.base_revision,p.patch_json,p.status,a.member_id FROM profile_requests p JOIN accounts a ON a.id=p.account_id WHERE p.id=? AND a.status='active' AND a.role='member' AND "+(admin?"p.status='pending'":"p.account_id=? AND p.status IN ('draft','pending')");
+ const read=()=>db.prepare(query).bind(id,...(admin?[]:[session.id])).first();
+ const row=await read();if(!row)return json({error:"Preview not found"},404);
+ const back=admin?"/admin/reviews":"/profile",mode=admin?"reviews":"profile";
+ const failure=message=>page(mode,message,409,'<p><a href="'+back+'">元の画面へ戻る</a></p>',session.role);
+ let member,updated,record,patch;
+ try{
+  member=(await publishedMembers(env)).find(m=>m.id===row.member_id&&m.published===true&&m.isRetired!==true);
+  if(!member)return failure("公開プロフィールが見つかりません。");
+  patch=JSON.parse(row.patch_json);
+  if(!patch||typeof patch!=="object"||Array.isArray(patch)||!Object.keys(patch).length)throw Error("Invalid patch");
+  record=publicationRecordPatch(patch);
+  if(record){
+   if(await recordRevision(member,record)!==row.base_revision)throw Error("Record changed");
+   const {key,rows,removeIndex}=recordPublicationBase(member,record);
+   if(record.operation==="remove-badge"){
+    if(!badgeRemovalEnabled(env)||!await db.prepare("SELECT c.id FROM achievement_badge_claims c JOIN achievement_badge_master m ON m.id=c.master_id WHERE c.id=? AND c.account_id=? AND c.state='awarded' AND c.awarded_date=? AND '【記念バッジ】'||m.title=?").bind(record.claimId,row.account_id,record.date,record.title).first())throw Error("Badge unavailable");
+   }
+   updated={...member,[key]:record.operation==="remove-badge"?rows.filter((_,i)=>i!==removeIndex):[...rows,record.kind==="activity"?{date:record.date,title:record.title,description:record.description}:{date:record.date,title:record.title}]};
+  }else{
+   if(!await profilePatchRevisionMatches(member,patch,row.base_revision))throw Error("Base changed");
+   updated=applyProfilePatch(member,patch,await profileRevisionV4(member)!==row.base_revision&&await profileRevisionV3(member)!==row.base_revision);
+  }
+ }catch{return failure("公開情報が変更されたか、申請内容を検証できません。最新情報を確認してください。");}
+ const live=await readSession(db,cookie(request)),latest=await read();
+ if(live?.id!==session.id||live.role!==session.role)return json({error:"Forbidden"},403);
+ if(!latest||latest.patch_json!==row.patch_json||latest.base_revision!==row.base_revision||latest.status!==row.status)return failure("申請内容が変更されました。再読み込みしてください。");
+ const n=normalizedMemberProfile(updated),hidden=new Set(Array.isArray(n.hiddenSections)?n.hiddenSections:[]),values=profileValues(n);
+ const field=(key,section,label)=>hidden.has(section)||!profileFieldValue(key,values[key])?"":'<section class="portal-tile"><h3>'+esc(label)+'</h3><pre>'+esc(profileFieldValue(key,values[key]))+'</pre></section>';
+ const groups=[["nameEn","nameEn","英字活動名"],["catchphrase","catchphrase","キャッチコピー"],["bio","bio","自己紹介"],["likes","personality","趣味・好きなもの"],["affiliationAgency","facts","所属事務所"],["imageColor","facts","イメージカラー"],["birthday","facts","誕生日"],["debutDate","facts","デビュー日"],["activityStatus","activity","活動状況"],["tags","activity","配信ジャンル"],["regularSchedule","activity","定期配信"],["fanName","fan","ファンネーム"],["oshiMark","fan","ファンマーク"],["streamTag","fan","配信タグ"],["fanArtTag","fan","ファンアートタグ"],["voiceIntroText","voice","自己紹介ボイス文字起こし"],["voiceGreetingText","voice","挨拶ボイス文字起こし"]];
+ const links=hidden.has("links")||!validateProfileLinks(profileLinkBase(n))?"":'<section class="portal-tile"><h3>公式リンク</h3>'+profileLinkBase(n).map(x=>'<p>'+esc(x.label)+'：'+esc(x.url)+'</p>').join("")+'</section>';
+ const looks=hidden.has("gallery")?"":'<section class="portal-tile"><h3>LOOKBOOK</h3>'+((Array.isArray(n.lookbook)?n.lookbook:[]).map(x=>'<p>'+esc(x?.title||"")+'</p><pre>'+esc(x?.description||"")+'</pre>').join(""))+'</section>';
+ const works=hidden.has("works")?"":'<section class="portal-tile"><h3>作品</h3>'+((Array.isArray(n.works)?n.works:[]).filter(x=>x?.published===true&&x.date<=jstDate()).map(workDetail).join(""))+'</section>';
+ const records=[["achievements","achievements","活動実績"],["facts","anniversaries","記念日"]].map(([section,key,label])=>hidden.has(section)?"":'<section class="portal-tile"><h3>'+label+'</h3>'+((Array.isArray(n[key])?n[key]:[]).map(x=>'<p>'+esc(x?.date||"")+' / '+esc(x?.title||"")+'</p><pre>'+esc(x?.description||"")+'</pre>').join(""))+'</section>').join("");
+ return page(mode,"",200,'<p><a href="'+back+'">元の画面へ戻る</a></p><div class="portal-hero"><small>PRIVATE PROFILE PREVIEW</small><h2>'+esc(n.name)+'</h2><p>保存済み申請 / '+esc(profileStatus[row.status])+'</p></div><p class="portal-notice">非公開プレビューです。公開HPのレイアウト・翻訳・画像・音源・配信予定の完全再現ではありません。表示される情報の参考確認のみで、承認・公開は行いません。</p><div class="portal-grid">'+groups.map(x=>field(...x)).join("")+links+looks+works+records+'</div>',session.role);
+}
 async function profilePage(env,session,message="",status=200){
  const db=env.DB;
  const member=(await publishedMembers(env)).find(m=>m.id===session.member_id);
@@ -514,7 +555,7 @@ async function profilePage(env,session,message="",status=200){
  const patch=JSON.parse(row.patch_json);
  const record=publicationRecordPatch(patch);
  const details=record?recordPatchDetail(record):profileHistoryFields.filter(([k])=>Object.hasOwn(patch,k)).map(([k,label])=>'<p><strong>'+esc(label)+'</strong></p><pre>'+esc(profilePatchText(k,patch[k]))+'</pre>').join("")+(Object.hasOwn(patch,"links")?'<h3>公式リンク</h3>'+profileLinksDetail(patch.links):"")+(Object.hasOwn(patch,"lookbook")?'<h3>LOOKBOOK（衣装情報）</h3>'+lookbookDetail(patch.lookbook?.entries):"")+(Object.hasOwn(patch,"workChange")?workPatchDetail(member,patch.workChange):"");
- return '<article><strong>'+esc(profileStatus[row.status]||row.status)+'</strong> <small>'+esc(displayJst(row.updated_at))+'</small><details><summary>変更内容を見る</summary>'+details+'</details>'+(row.review_note?'<p>運営コメント：'+esc(row.review_note)+'</p>':"")+(["draft","pending","returned"].includes(row.status)?'<form method="post" action="/profile/withdraw"><input type="hidden" name="id" value="'+esc(row.id)+'"><button>この申請を取り下げる</button></form>':"")+'</article>';
+ return '<article><strong>'+esc(profileStatus[row.status]||row.status)+'</strong> <small>'+esc(displayJst(row.updated_at))+'</small><details><summary>変更内容を見る</summary>'+details+'</details>'+(['draft','pending'].includes(row.status)?'<p><a href="/profile/preview?id='+encodeURIComponent(row.id)+'">非公開プレビュー</a></p>':"")+(row.review_note?'<p>運営コメント：'+esc(row.review_note)+'</p>':"")+(["draft","pending","returned"].includes(row.status)?'<form method="post" action="/profile/withdraw"><input type="hidden" name="id" value="'+esc(row.id)+'"><button>この申請を取り下げる</button></form>':"")+'</article>';
  }).join(""):"<p>申請履歴はまだありません。</p>";
  return page("profile",message,status,'<p><a href="/">ダッシュボードに戻る</a></p><div class="portal-hero"><small>PROFILE REQUEST</small><h2>'+esc(member.name)+'</h2><p>プロフィールの変更内容を運営へ申請します。</p></div><p class="portal-notice">活動名（日本語等の主表記）・期生・役職・ぽっぽー加入日・公開設定・ボイス音源は運営管理です。英字表記は申請できます。画像は画像管理、活動実績・その他の記念日は活動記録から申請できます。ボイスの文字起こしは音源掲載済みの場合に編集できます。個人情報を入力しないでください。</p><h2>プロフィール編集</h2>'+editor+'<h2>申請履歴（最新30件）</h2>'+history);
 }
@@ -3392,7 +3433,7 @@ async function reviewPage(env){
  let revisionMatches=false;
  try{revisionMatches=m?(record?await recordRevision(m,record)===row.base_revision:await profilePatchRevisionMatches(m,patch,row.base_revision)):false;}catch{}
  if(record?.operation==="remove-badge"&&!badgeRemovalEnabled(env))revisionMatches=false;
- return '<article><h3>'+esc(m?.name||row.member_id)+'</h3><details open><summary>変更差分</summary>'+changes+'</details>'+(!revisionMatches?'<p role="status">申請時の公開内容との整合性を確認できません。承認前に再申請または最新情報の確認が必要です。</p>':"")+form(row,"profile",revisionMatches)+'</article>';
+ return '<article><h3>'+esc(m?.name||row.member_id)+'</h3><details open><summary>変更差分</summary>'+changes+'</details><p><a href="/admin/review-preview?id='+encodeURIComponent(row.id)+'">非公開プレビュー</a></p>'+(!revisionMatches?'<p role="status">申請時の公開内容との整合性を確認できません。承認前に再申請または最新情報の確認が必要です。</p>':"")+form(row,"profile",revisionMatches)+'</article>';
  }))).join("");
  const a=avatars.results.map(row=>'<article><h3>'+esc(member(row.member_id)?.name||row.member_id)+' / '+esc(AVATAR_SLOTS.find(([k])=>k===row.slot)?.[1]||row.slot)+'</h3><img class="avatar-preview" src="/admin/review-image?id='+encodeURIComponent(row.id)+'" alt="審査対象画像">'+form(row,"avatar")+'</article>').join("");
  const history=jobs.results.map(j=>'<article><strong>'+esc(j.kind)+' / '+esc(j.state)+'</strong><p>'+esc(j.request_id)+'</p><small>'+esc(displayJst(j.updated_at))+'</small>'+(j.commit_sha?'<p>Git commit: '+esc(j.commit_sha)+'</p>':"")+(j.note?'<pre>'+esc(j.note)+'</pre>':"")+(j.state==="processing"&&j.commit_sha&&(enabled||reconciliationReady(env))?'<form method="post" action="/admin/reconcile">'+hInput("id",j.request_id)+'<button>GitHubの反映結果を確認</button></form>':"")+'</article>').join("");
@@ -5775,6 +5816,7 @@ async function handleRequest(request,env){
  }
  if(request.method==="GET"&&path==="/admin/operations"){const session=await readSession(db,cookie(request));if(session?.role!=="admin")return json({error:"Forbidden"},403);return await operationsPage(env);}
  if(request.method==="GET"&&path==="/schedule"){const session=await readSession(db,cookie(request));if(!session)return redirect("/");if(session.role!=="member"||!memberModeEnabled(env))return json({error:"Forbidden"},403);step="schedule-read";return await schedulePage(env,session,false,url.searchParams);}
+ if(request.method==="GET"&&["/profile/preview","/admin/review-preview"].includes(path))return await profileRequestPreview(env,request,await readSession(db,cookie(request)),url,path.startsWith("/admin/"));
  if(request.method==="GET"&&path==="/profile"){const session=await readSession(db,cookie(request));if(!session)return redirect("/");if(session.role!=="member"||!memberModeEnabled(env))return json({error:"Forbidden"},403);return await profilePage(env,session);}
  if(request.method==="GET"&&(path==="/avatars"||path==="/avatars/image")){
  const session=await readSession(db,cookie(request));if(!session)return redirect("/");if(session.role!=="member"||!memberModeEnabled(env))return json({error:"Forbidden"},403);

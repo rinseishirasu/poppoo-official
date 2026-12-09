@@ -201,3 +201,20 @@ ok("project recovery rejects member",(await normal(recoveryPath,recoverForm,memb
 ok("project recovery fences unconfirmed candidate",(await normal(recoveryPath,recoverForm,parent,recoveryEnv)).status===303);
 ok("recovery does not publish candidate",publicData("projects").length===0&&sql.prepare("SELECT state FROM official_project_publications WHERE project_id=?").get(interruptedProject.id).state==="idle");
 ok("recovered project can cancel",(await normal(projectAdmin,{action:"cancel",id:interruptedProject.id,revision:"1"},parent,opsEnv)).status===303);
+
+// Preview access checks use real SQLite and the same Worker router.
+const previewMember=talents.find(x=>x.id==="member-a");
+const profileApi=new Function(src.replace(/export default /g,"const __worker = ").replace(/export (?=(async )?function )/g,"")+";return {profileRevisionV4};")();
+const previewId=uid(990),previewBase=await profileApi.profileRevisionV4(previewMember);
+sql.prepare("INSERT INTO profile_requests(id,account_id,base_revision,patch_json,status) VALUES(?,?,?,?,?)").run(previewId,a,previewBase,JSON.stringify({catchphrase:"PRIVATE_PREVIEW <script>"}),"draft");
+let preview=await view("/profile/preview?id="+previewId,memberToken,opsEnv);
+ok("owner preview is private escaped and no-store",preview.status===200&&preview.headers.get("Cache-Control")==="no-store"&&(await preview.text()).includes("PRIVATE_PREVIEW &lt;script&gt;"));
+ok("other member cannot preview",(await view("/profile/preview?id="+previewId,memberB,opsEnv)).status===404);
+ok("admin cannot read unsubmitted draft",(await view("/admin/review-preview?id="+previewId,parent,opsEnv)).status===404);
+ok("anonymous preview denied",(await req("/profile/preview?id="+previewId,{},opsEnv)).status===403);
+sql.prepare("UPDATE profile_requests SET status='pending' WHERE id=?").run(previewId);
+preview=await view("/admin/review-preview?id="+previewId,parent,opsEnv);
+ok("administrator preview only pending",preview.status===200&&(await preview.text()).includes("PRIVATE_PREVIEW &lt;script&gt;"));
+sql.prepare("UPDATE profile_requests SET base_revision='stale' WHERE id=?").run(previewId);
+ok("stale preview rejected",(await view("/profile/preview?id="+previewId,memberToken,opsEnv)).status===409);
+ok("preview never writes public data",!JSON.stringify(publicData("talents")).includes("PRIVATE_PREVIEW"));
