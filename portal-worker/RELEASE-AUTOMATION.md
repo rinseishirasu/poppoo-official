@@ -1,4 +1,4 @@
-# POPPŌ RELEASE AUTOMATION — Phase 1
+# POPPŌ RELEASE AUTOMATION — Phase 2
 Development only. Do not merge this branch before HOTFIX 5 completes and the base is reconciled. No production action has been authorized by this prototype.
 
 ## Supported scope
@@ -6,10 +6,27 @@ Worker code-only renewal hotfixes on development/renewal-hotfixN; schema 0096 an
 
 ## Before activation
 1. Review the prototype and its tests, reconcile with the actual post-HOTFIX5 main, and separately approve deployment of the automation files. A workflow must be on the default branch for workflow_dispatch.
-2. In GitHub Settings > Environments create production-release. Restrict deployment branches to main ONLY. Configure a reviewer if required and available; review all permissions and repository workflows first. Never use repository-wide release secrets or expose values in chat.
-3. Store environment-only CLOUDFLARE_ACCOUNT_ID, CLOUDFLARE_API_TOKEN and RELEASE_GITHUB_TOKEN. Cloudflare: restrict account and only necessary Worker write / settings, schedules, D1 and KV read permissions (verify D1 query permissions on the account). GitHub: fine-grained token for this repository with Actions read and Contents read/write; a separate token is required because GITHUB_TOKEN pushes do not trigger Pages/SEO workflows. No secrets in source, arguments, logs, or journal.
-4. Leave environment variable POPPOO_RELEASE_ENABLED unset or false. Run the workflow in plan mode to validate actual permissions and state; plan makes no writes. Only after separate release authorization set it true.
+2. In GitHub Settings > Environments create **production-release-plan** and **production-release**. For BOTH choose Selected branches and tags, add branch main only (no tag rules, no wildcard). Review all repository workflows and protect main from untrusted changes before registering credentials. Configure a trusted reviewer for apply if desired/available; one-person operation is not independent review. Never use repository-wide release secrets or expose values in chat.
+3. Configure environment-only credentials as follows (names must match exactly):
+
+| Environment | Secret | Scope |
+|---|---|---|
+| production-release-plan | CLOUDFLARE_ACCOUNT_ID | Existing production account |
+| production-release-plan | CLOUDFLARE_API_TOKEN | Workers Scripts Read; D1 Read; Workers KV Storage Read (or metadata-only if supported) |
+| production-release | CLOUDFLARE_ACCOUNT_ID | Same production account |
+| production-release | CLOUDFLARE_API_TOKEN | Workers Scripts Write (prefer individual Worker editor if supported and verified); D1 Read; Workers KV Storage Read (or metadata-only if supported) |
+| production-release | RELEASE_GITHUB_TOKEN | Fine-grained PAT, only this repository, Actions Read and Contents Read/Write, short expiry |
+
+Restrict Cloudflare tokens to the existing account. Do not grant D1 Write, KV Write, Secrets write, account-wide administration, or unrelated permissions. Plan uses the workflow's built-in read-only GITHUB_TOKEN; only apply uses the separate PAT because push events from GITHUB_TOKEN do not trigger Pages/SEO workflows. Verify actual permission coverage in plan; apply token write permission cannot be proven by read-only plan. The controller rejects every Cloudflare mutation except the exact Worker upload, and every GitHub write except the exact release-attempt tag and non-force main update. D1 POST queries are restricted to fixed read-only SQL. No credentials in source, arguments, logs or journal.
+4. Set the environment variable POPPOO_RELEASE_ENABLED=false in production-release (not a repository-wide variable). Run plan mode once a compatible green candidate exists; plan uses the separate read-only credentials and makes no API data writes. Only after separate release authorization change the production-release variable to true; unset/false fails closed. Set back to false when pausing releases.
 5. From iPhone Safari GitHub Actions > POPPOO production code release > Run workflow, use main, paste exact green SHA, choose apply and confirm other writers are paused. The workflow is restricted to repository owner rinseishirasu and first attempts; no push/schedule trigger.
 
 ## Failure and recovery
 Concurrent hosted runs are serialized. Each apply attempts a persistent tag refs/tags/poppoo-release-attempt/renewal-hotfixN before touching the Worker. The tag is never removed automatically. A second attempt for the same revision fails; inspect prior workflow journal and live state before a separately approved recovery. Never rerun a failed apply or delete its tag blindly. The local PowerShell route does not share this lock; do not run both routes or allow other CMS/admin/GitHub writers simultaneously. The tag is not a backup. The public repository journal contains only steps, commit/revision and public deployment evidence, no secrets or binding values. GitHub-hosted workflow cancellation or infrastructure failure may interrupt artifact upload, so inspect the persistent tag and live state as well. Live Cloudflare and GitHub credentialed execution remains untested. This prototype does not automate migrations or general feature releases.
+
+## Official permission references
+- https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments
+- https://docs.github.com/en/actions/concepts/security/github_token
+- https://developers.cloudflare.com/api/resources/d1/subresources/database/methods/query/
+- https://developers.cloudflare.com/api/resources/workers/subresources/scripts/methods/update/
+- https://developers.cloudflare.com/api/resources/kv/subresources/namespaces/methods/get/

@@ -18,21 +18,47 @@ export function verifyCandidate(files,oldIndex,newIndex){
  demand(Array.isArray(files)&&files.length>0&&files.length<=100&&new Set(files.map(f=>f.filename)).size===files.length&&files.every(f=>allowed(f.filename)&&["added","modified"].includes(f.status))&&files.some(f=>f.filename==="portal-worker/index.js"&&f.status==="modified"),"RELEASE_SCOPE_UNEXPECTED");
  return {previous:"renewal-hotfix"+old,target:"renewal-hotfix"+next,branch:"development/renewal-hotfix"+next};
 }
-export function validateInvocation({sha,base,mode,paused,enabled,attempt,ref,actor,trigger,actions}){
- demand(actions==="true"&&ref==="refs/heads/main"&&actor==="rinseishirasu"&&trigger===actor&&attempt==="1","RELEASE_TRUSTED_MANUAL_MAIN_ONLY");
+export function validateInvocation({sha,base,mode,paused,enabled,attempt,ref,actor,trigger,actions,event,repository}){
+ demand(actions==="true"&&event==="workflow_dispatch"&&repository===REPO&&ref==="refs/heads/main"&&actor==="rinseishirasu"&&trigger===actor&&attempt==="1","RELEASE_TRUSTED_MANUAL_MAIN_ONLY");
  demand(SHA.test(sha||"")&&SHA.test(base||"")&&sha!==base&&["plan","apply"].includes(mode),"RELEASE_USAGE");
  demand(mode!=="apply"||(paused==="true"&&enabled==="true"),"RELEASE_APPLY_NOT_ENABLED_OR_WRITERS_NOT_PAUSED");
 }
+// Both environments independently enforce the allowed API operations.
+// D1 query is POST even for read-only SELECT/PRAGMA; allow only fixed reads.
+const busyQueries=[
+ ["publication_jobs","state='processing'"],["collab_publication_jobs","state='processing'"],
+ ["event_master_jobs","state IN ('prepared','ready','applying')"],["participation_events","state='publishing'"],
+ ["review_notifications","state='sending'"],["message_notifications","state='sending'"],
+ ["member_communication_deliveries","state='sending'"],["communication_shared_deliveries","state='sending'"]
+].map(([t,w])=>"SELECT COUNT(*) AS n FROM "+t+" WHERE "+w);
+const readSql=new Set([schemaSql,"PRAGMA foreign_key_check","SELECT stopped FROM media_legacy_write_policy WHERE singleton=1",...busyQueries]);
+export function assertRequestPolicy({mode,service,path,method="GET",body,sha,target}){
+ demand(["plan","apply"].includes(mode),"RELEASE_API_MODE");
+ const worker="/workers/scripts/"+WORKER;
+ if(service==="cf"){
+  if(method==="GET"&&([worker+"/settings",worker+"/versions",worker+"/deployments",worker+"/schedules"].includes(path)||/^\/d1\/database\/[a-f0-9-]{36}$/.test(path)||/^\/storage\/kv\/namespaces\/[a-f0-9]{32}$/.test(path))&&body===undefined)return;
+  if(method==="POST"&&/^\/d1\/database\/[a-f0-9-]{36}\/query$/.test(path)&&body&&Object.keys(body).length===1&&readSql.has(body.sql))return;
+  if(mode==="apply"&&method==="PUT"&&path===worker&&body instanceof FormData)return;
+ }else if(service==="gh"){
+  if(method==="GET"&&path.startsWith("/")&&!path.startsWith("//")&&body===undefined)return;
+  if(mode==="apply"&&SHA.test(sha||"")&&/^renewal-hotfix[1-9][0-9]{0,3}$/.test(target||"")&&body?.sha===sha){
+   if(method==="POST"&&path==="/git/refs"&&Object.keys(body).length===2&&body.ref==="refs/tags/poppoo-release-attempt/"+target)return;
+   if(method==="PATCH"&&path==="/git/refs/heads/main"&&Object.keys(body).length===2&&body.force===false)return;
+  }
+ }
+ throw Error("RELEASE_API_OPERATION_FORBIDDEN");
+}
 async function run(){
  const [sha,mode,paused]=process.argv.slice(2),BASE=process.env.GITHUB_SHA;
- validateInvocation({sha,base:BASE,mode,paused,enabled:process.env.RELEASE_ENABLED,attempt:process.env.GITHUB_RUN_ATTEMPT,ref:process.env.GITHUB_REF,actor:process.env.GITHUB_ACTOR,trigger:process.env.GITHUB_TRIGGERING_ACTOR,actions:process.env.GITHUB_ACTIONS});
+ validateInvocation({sha,base:BASE,mode,paused,enabled:process.env.RELEASE_ENABLED,attempt:process.env.GITHUB_RUN_ATTEMPT,ref:process.env.GITHUB_REF,actor:process.env.GITHUB_ACTOR,trigger:process.env.GITHUB_TRIGGERING_ACTOR,actions:process.env.GITHUB_ACTIONS,event:process.env.GITHUB_EVENT_NAME,repository:process.env.GITHUB_REPOSITORY});
  demand(Number(process.versions.node.split(".")[0])>=22&&git("rev-parse","HEAD")===BASE&&!git("status","--porcelain","--untracked-files=no")&&git("merge-base",BASE,sha)===BASE,"CHECKOUT_INVALID");
  const local=git("diff","--name-status","--no-renames",BASE,sha).split("\n").map(line=>{const [status,filename,...rest]=line.split("\t");demand(!rest.length&&["A","M"].includes(status),"RELEASE_LOCAL_SCOPE");return {filename,status:status==="A"?"added":"modified"}});
  const release=verifyCandidate(local,source(BASE,"portal-worker/index.js"),source(sha,"portal-worker/index.js"));
  for(const f of local){const row=git("ls-tree",sha,"--",f.filename);demand(row.startsWith("100644 blob "),"RELEASE_FILE_MODE_INVALID");}
  const account=process.env.CLOUDFLARE_ACCOUNT_ID,ct=process.env.CLOUDFLARE_API_TOKEN,gt=process.env.RELEASE_GITHUB_TOKEN;
  demand(CFID.test(account||"")&&ct&&gt,"LOCAL_CREDENTIALS_REQUIRED");
- const cf=(p,o)=>request("https://api.cloudflare.com/client/v4",ct,"/accounts/"+account+p,o),gh=(p,o)=>request("https://api.github.com",gt,"/repos/"+REPO+p,o),wp="/workers/scripts/"+WORKER;
+ const call=(service,p,o={})=>{assertRequestPolicy({mode,service,path:p,method:o.method,body:o.body,sha,target:release.target});return service==="cf"?request("https://api.cloudflare.com/client/v4",ct,"/accounts/"+account+p,o):request("https://api.github.com",gt,"/repos/"+REPO+p,o)};
+ const cf=(p,o)=>call("cf",p,o),gh=(p,o)=>call("gh",p,o),wp="/workers/scripts/"+WORKER;
  const settings=()=>cf(wp+"/settings",{label:"WORKER_SETTINGS"}),main=async()=>(await gh("/git/ref/heads/main",{label:"MAIN_REF"})).object.sha;
  const latest=async()=>{const [v,d]=await Promise.all([cf(wp+"/versions",{label:"WORKER_VERSIONS"}),cf(wp+"/deployments",{label:"WORKER_DEPLOYMENTS"})]);const a=d.deployments?.[0]?.versions;demand(a?.length===1&&a[0].percentage===100&&a[0].version_id===v.items?.[0]?.id&&UUID.test(a[0].version_id),"WORKER_VERSION_UNCERTAIN");return a[0].version_id;};
  const runs=await gh("/actions/workflows/integrated-check.yml/runs?head_sha="+sha+"&event=push",{label:"CI_RUNS"});
