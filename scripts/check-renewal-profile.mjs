@@ -33,3 +33,14 @@ for(const patch of [{headerImage:header},{nameEn:"New"},{isManagement:true},{pub
 assert.ok(admin.includes("obj=preserveRenewalProfileFields(obj,old)"));
 assert.ok(admin.includes("renewalProfileError(item)"));
 console.log("PASS Phase 3-A contract parity, legacy fallback, visibility, paths, preservation and unchanged approval allowlist");
+
+// Phase 3-B1: published profile view uses the validated common contract.
+const pages=read("assets/js/pages.js"),css=read("assets/css/renewal.css");
+assert.ok(pages.includes("const approvedProfile=publicRenewalProfile(t)"));
+assert.ok(pages.includes("image.src=approvedProfile.headerImage"));
+assert.ok(pages.includes("name.textContent=approvedProfile.nameEn"));
+assert.ok(pages.includes('image.remove();cover.classList.remove("has-image")'));
+assert.ok(pages.includes('profile.querySelector(".profile-top").before(cover)'));
+assert.ok(css.includes(".profile-renewal-cover.has-image"));
+assert.ok(css.includes(".profile-name-en"));
+console.log("PASS Phase 3-B1 public display wiring and fallback contract");
