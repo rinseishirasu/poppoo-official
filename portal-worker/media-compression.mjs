@@ -3,7 +3,7 @@ export const compressionLimits=Object.freeze({"/avatars/upload":524288,"/events/
 const logic=String.raw`(()=>{
  const mimeTypes=["image/png","image/jpeg","image/webp"];
  for(const form of document.querySelectorAll("form")){
- const path=new URL(form.action,location.href).pathname,profile=path==="/media/upload";
+ const path=new URL(form.action,location.href).pathname,profile=path==="/media/upload"||path==="/admin/media/proxy-upload";
  if(!profile&&!Object.hasOwn(limits,path))continue;
  const input=form.querySelector('input[type=file][name=image]');if(!input)continue;
  const slot=form.querySelector("[name=slot]"),maxSize=()=>profile?(slot?.value==="icon"?2097152:5242880):limits[path];

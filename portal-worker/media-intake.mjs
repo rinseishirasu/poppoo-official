@@ -1,7 +1,7 @@
 // MM-C: header-only, test-gated by the Worker. No GitHub writes or approval.
 import {MEDIA_POLICY,mediaSha256,putReservedMedia,readReservedMedia} from "./media-storage.mjs";
 import {mediaForOwner,mediaForReviewer,transitionMedia} from "./media-requests.mjs";
-import {profileSlotKind,profileSlotSnapshot,reserveProfileMedia} from "./profile-media.mjs";
+import {profileSlotKind,profileSlotSnapshot,reserveProfileMedia,reserveProxyProfileMedia} from "./profile-media.mjs";
 import {approveMediaHeader,rejectMediaHeader,reconcileMediaPublication,abandonUnpushedJob} from "./media-publication.mjs";
 const max=MEDIA_POLICY.kinds.header, bodyMax=max+65536;
 const profileSlots=Object.freeze({icon:"プロフィールアイコン",header:"ヘッダー画像",avatar1:"LOOK 01",avatar2:"LOOK 02",avatar3:"LOOK 03"});
@@ -45,6 +45,8 @@ async function reviewerPage(env,h){
  const rows=(await env.DB.prepare("SELECT r.id,r.state,r.size_bytes,r.expires_at,r.revision,COALESCE(r.profile_slot,'header') AS slot,COALESCE(r.profile_member_id,a.member_id) AS member_id,a.member_id AS current_member_id,a.status AS account_status FROM media_requests r LEFT JOIN accounts a ON a.id=r.owner_id WHERE r.kind IN ('header','icon','lookbook') AND r.state IN ('submitted','processing') ORDER BY r.created_at,r.id LIMIT 100").all()).results;
  let registry=null;
  if(h.mediaGit)try{registry=await h.mediaGit.registry()}catch{}
+ let proxyForm="";
+ if(h.proxyEnabled&&registry){const accounts=(await env.DB.prepare("SELECT id,member_id FROM accounts WHERE role='member' AND status='active' ORDER BY member_id LIMIT 200").all()).results;const choices=accounts.filter(a=>registry.data.some(m=>m.id===a.member_id&&m.published===true&&m.isRetired!==true)).map(a=>'<option value="'+h.esc(a.id)+'">'+h.esc(a.member_id)+'</option>').join("");if(choices)proxyForm='<details><summary>運営による代理申請</summary><form method="post" enctype="multipart/form-data" action="/admin/media/proxy-upload"><label>対象メンバー<select name="owner" required><option value="">選択してください</option>'+choices+'</select></label><label>画像枠<select name="slot" required>'+Object.entries(profileSlots).map(([k,v])=>'<option value="'+k+'">'+h.esc(v)+'</option>').join("")+'</select></label><label>画像<input type="file" name="image" accept="image/png,image/jpeg,image/webp" required></label><label>代理申請理由<textarea name="reason" maxlength="300" required></textarea></label><label><input type="checkbox" name="rights" value="yes" required>本人の依頼・掲載許諾を確認しました</label><button>本人名義の審査待ちに登録</button></form><p>本人が取り下げ可能です。公開は別途既存審査から実施します。</p></details>';}
  const form=(action,fields,label)=>'<form method="post" action="/admin/media/'+action+'">'+Object.entries(fields).map(([k,v])=>hidden(h.esc,k,v)).join("")+'<label><input type="checkbox" name="confirm" value="yes" required>内容・権限・公開範囲を確認しました</label><button>'+h.esc(label)+'</button></form>';
  const items=rows.map(r=>{
   const available=r.state==="submitted"&&r.expires_at>Math.floor(Date.now()/1000)+120;
@@ -58,7 +60,28 @@ async function reviewerPage(env,h){
   const result=(await env.DB.prepare("SELECT id,state,member_id,updated_at FROM media_publication_jobs WHERE state IN ('preparing','prepared','pushing') ORDER BY updated_at,id LIMIT 50").all()).results;
   jobs='<h2>公開処理・結果照合</h2>'+ (result.map(j=>'<article><strong>'+h.esc(j.member_id)+'</strong><p>'+h.esc(j.state)+'</p>'+(j.state==="pushing"?form("reconcile",{job:j.id},"公開結果を照合（再送しない）"):form("recover",{job:j.id},"未送信ジョブを解除"))+'</article>').join("")||"<p>確認待ちのジョブはありません。</p>");
  }
- return h.page("reviews","",200,'<p><a href="/admin/reviews">既存審査へ戻る</a></p><h2>プロフィール画像審査'+(h.mediaGit?"":"（テスト）")+'</h2><p>'+(h.mediaGit?"承認すると公開GitHubに反映します。結果不明時は公開結果を照合してください。":"閲覧専用。実公開は無効です。")+'</p>'+(!registry&&h.mediaGit?'<p>公開台帳取得不可。承認停止中です。</p>':"")+(items||"<p>審査待ちはありません。</p>")+jobs);
+ return h.page("reviews","",200,'<p><a href="/admin/reviews">既存審査へ戻る</a></p><h2>プロフィール画像審査'+(h.mediaGit?"":"（テスト）")+'</h2><p>'+(h.mediaGit?"承認すると公開GitHubに反映します。結果不明時は公開結果を照合してください。":"閲覧専用。実公開は無効です。")+'</p>'+(!registry&&h.mediaGit?'<p>公開台帳取得不可。承認停止中です。</p>':"")+proxyForm+(items||"<p>審査待ちはありません。</p>")+jobs);
+}
+async function proxyUpload(request,env,url,session,h){
+ if(!h.proxyEnabled||!h.mediaGit)return h.json({error:"Proxy unavailable"},403);
+ if(!await h.limit(env.DB,"media-proxy:"+session.id,10))return h.json({error:"Too many requests"},429);
+ const form=await parseMutation(request,url,h,true);if(form instanceof Response)return form;
+ const owner=ownForm(form,"owner"),slot=ownForm(form,"slot"),reason=ownForm(form,"reason"),file=ownForm(form,"image"),kind=profileSlotKind(slot);
+ if(typeof owner!=="string"||!UUID.test(owner)||!kind||typeof reason!=="string"||!reason.trim()||reason.length>300||ownForm(form,"rights")!=="yes"||!file||typeof file.arrayBuffer!=="function"||file.size<24||file.size>MEDIA_POLICY.kinds[kind])return h.json({error:"Invalid proxy submission"},400);
+ const account=await env.DB.prepare("SELECT id,member_id FROM accounts WHERE id=? AND role='member' AND status='active'").bind(owner).first();
+ if(!account)return h.json({error:"Member unavailable"},404);
+ const matches=(await h.publishedMembers(env)).filter(m=>m.id===account.member_id&&m.published===true&&m.isRetired!==true);
+ if(matches.length!==1)return h.json({error:"Profile unavailable"},404);
+ const bytes=new Uint8Array(await file.arrayBuffer()),mime=h.imageMime(bytes,MEDIA_POLICY.kinds[kind]);
+ if(!mime||mime!==file.type)return h.json({error:"Invalid image"},400);
+ try{
+ if(!await h.proxySessionValid())return h.json({error:"Forbidden"},403);
+ const row=await reserveProxyProfileMedia(env.DB,session.id,owner,matches[0],{slot,mime,size:bytes.length,sha256:await mediaSha256(bytes),reason});
+ await putReservedMedia(env.MEDIA_KV,row,bytes);
+ if(!await h.proxySessionValid())return h.json({error:"Submission needs reconciliation"},503);
+ const next=await transitionMedia(env.DB,{id:row.id,revision:row.revision,from:"reserved",to:"submitted",actor:session.id});
+ return next?h.redirect("/admin/media"):h.json({error:"Submission needs reconciliation"},503);
+ }catch{return h.json({error:"Proxy submission unavailable or limit reached"},409);}
 }
 async function adminMutation(request,env,url,session,h){
  if(!h.mediaGit)return h.json({error:"Not found"},404);
@@ -104,6 +127,7 @@ export async function handleMediaIntake(request,env,url,session,h){
    return new Response(bytes,{headers:{"Content-Type":row.mime,"Cache-Control":"private, no-store","X-Content-Type-Options":"nosniff","Content-Security-Policy":"default-src 'none'; sandbox","Cross-Origin-Resource-Policy":"same-origin","Referrer-Policy":"no-referrer","X-Robots-Tag":"noindex, nofollow"}});
   }
  }
+ if(admin&&request.method==="POST"&&p==="/admin/media/proxy-upload")return proxyUpload(request,env,url,session,h);
  if(admin&&request.method==="POST"&&["/admin/media/approve","/admin/media/reject","/admin/media/reconcile","/admin/media/recover"].includes(p))return adminMutation(request,env,url,session,h);
  if(request.method!=="POST"||!["/media/upload","/media/withdraw"].includes(p)||admin)return h.json({error:"Not found"},404);
  if(!await h.limit(env.DB,"media-mutation:"+session.id,10))return h.json({error:"Too many requests"},429);

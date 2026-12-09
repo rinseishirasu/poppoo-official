@@ -57,3 +57,14 @@ export async function reserveProfileMedia(db,actor,member,{slot,mime,size,sha256
  if(!row)throw Error("MEDIA_RESERVATION_FAILED");
  return row;
 }
+
+// Proxy reservation records the true administrator actor; owner remains member.
+export async function reserveProxyProfileMedia(db,actor,owner,member,{slot,mime,size,sha256,reason}){
+ if(!idOk(actor)||!idOk(owner)||actor===owner||!isMember(member)||typeof reason!=="string"||reason.trim().length<1||reason.length>300)throw Error("MEDIA_PROXY_INVALID");
+ const kind=profileSlotKind(slot),id=crypto.randomUUID(),v={id,owner,kind,mime,size,sha256,expiresAt:Math.floor(Date.now()/1000)+MEDIA_POLICY.retentionSeconds};
+ if(mediaMetadataError(v))throw Error("INVALID_MEDIA_METADATA");
+ const base=await profileSlotBase(member,slot);
+ const row=await db.prepare("INSERT INTO media_requests(id,owner_id,kind,mime,size_bytes,sha256,created_at,expires_at,updated_at,actor_id,profile_slot,profile_member_id,profile_base_sha,profile_proxy_actor,profile_proxy_reason) VALUES(?,?,?,?,?,?,unixepoch(),unixepoch()+2592000,unixepoch(),?,?,?,?,?,?) RETURNING id,owner_id AS owner,kind,mime,size_bytes AS size,sha256,state,expires_at AS expiresAt,revision").bind(id,owner,kind,mime,size,sha256,actor,slot,member.id,base,actor,reason.trim()).first();
+ if(!row)throw Error("MEDIA_PROXY_RESERVATION_FAILED");
+ return row;
+}
