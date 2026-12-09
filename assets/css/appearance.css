@@ -174,3 +174,9 @@ html[data-poppoo-color-scheme="dark"][data-poppoo-design="renewal"] main.pop-pro
 html[data-poppoo-color-scheme="dark"][data-poppoo-design="renewal"] main.pop-profile .member-themed :is(.profile-identity-label,.profile-intro .lead,.profile-member-link span){color:var(--pop-ui-muted)}
 html[data-poppoo-color-scheme="dark"][data-poppoo-design="renewal"] main.pop-profile .member-themed :is(.profile-section .eyebrow,.profile-section .text-link,.pop-share-heading){color:var(--pop-ui-action)}
 html[data-poppoo-color-scheme="dark"][data-poppoo-design="renewal"] main.pop-profile .member-themed :is(.profile-index a,.profile-member-link){background:var(--pop-ui-soft);color:var(--pop-ui-text);border-color:var(--pop-ui-line)}
+
+/* HF18: the directory ID selector otherwise wins over the generic heading rule. */
+html[data-poppoo-color-scheme="dark"][data-poppoo-design="renewal"] main #talent-grid .talent-card h3,
+html[data-poppoo-color-scheme="dark"][data-poppoo-design="renewal"] main .pop-member-card .card-body h3{color:var(--pop-ui-text)}
+html[data-poppoo-color-scheme="dark"][data-poppoo-design="renewal"] main :is(#talent-grid .talent-card p,.pop-member-card .card-body p){color:var(--pop-ui-muted)}
+html[data-poppoo-color-scheme="light"][data-poppoo-design="renewal"] main :is(#talent-grid .talent-card p,.pop-member-card .card-body p){color:var(--pop-ui-muted)}

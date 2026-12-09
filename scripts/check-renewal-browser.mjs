@@ -689,6 +689,10 @@ try{
    for(const selector of [".profile-intro h1",".profile-identity-label",".profile-intro .lead"])await checkRenderedContrast(selector);
    assert.equal(await page.locator(".profile-top").evaluate(el=>getComputedStyle(el,"::before").content),"none");
    assert.equal(await page.locator(".profile-top").evaluate(el=>getComputedStyle(el).backgroundImage),"none");
+   await open("talents.html",width);
+   await page.locator("#talent-grid .talent-card h3").first().waitFor();
+   await checkRenderedContrast("#talent-grid .talent-card h3");
+   await checkRenderedContrast("#talent-grid .talent-card .card-body p");
   }
  }
  upcomingMembers=identityMembers;

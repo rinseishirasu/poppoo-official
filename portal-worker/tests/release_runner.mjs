@@ -75,6 +75,8 @@ const seoFiles=[{filename:"lang-en.html",status:"modified"}];
 const compare={ahead_by:1,behind_by:0,merge_base_commit:{sha:releaseSha},files:seoFiles};
 const bot={sha:seoSha,parents:[{sha:releaseSha}],author:{login:"github-actions[bot]"},committer:{login:"github-actions[bot]"},commit:{message:"Refresh SEO metadata"},files:seoFiles};
 assert.ok(isAllowedSEOCommit(releaseSha,seoSha,compare,bot));
+const sitemapOnly=[{filename:"sitemap.xml",status:"modified"}];
+assert.ok(isAllowedSEOCommit(releaseSha,seoSha,{...compare,files:sitemapOnly},{...bot,files:sitemapOnly}));
 assert.ok(!isAllowedSEOCommit(releaseSha,seoSha,{...compare,ahead_by:2},bot));
 assert.ok(!isAllowedSEOCommit(releaseSha,seoSha,compare,{...bot,author:{login:"other"}}));
 assert.ok(!isAllowedSEOCommit(releaseSha,seoSha,compare,{...bot,files:[{filename:"data/talents.json",status:"modified"}]}));

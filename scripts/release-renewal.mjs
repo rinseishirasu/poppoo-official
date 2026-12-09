@@ -130,7 +130,7 @@ const bool=(b,name)=>{const r=b.find(x=>x.name===name);if(!r)return "false";dema
 // A single allowlisted generated-language commit is permitted only with matching
 // bot identity, parent and successful SEO workflow. Other drift fails closed.
 const PAGES_WORKFLOW=426837622,SEO_WORKFLOW=430399236;
-const SEO_FILES=new Set(["lang-en.html","lang-id.html","lang-ko.html","lang-th.html","lang-zh-Hans.html","lang-zh-Hant.html"]);
+const SEO_FILES=new Set(["sitemap.xml","lang-en.html","lang-id.html","lang-ko.html","lang-th.html","lang-zh-Hans.html","lang-zh-Hant.html"]);
 export function isAllowedSEOCommit(sha,head,comparison,commit){
  return SHA.test(head)&&comparison.ahead_by===1&&comparison.behind_by===0&&comparison.merge_base_commit?.sha===sha
   &&commit.sha===head&&commit.parents?.length===1&&commit.parents[0].sha===sha
