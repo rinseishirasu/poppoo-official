@@ -83,3 +83,15 @@ console.log("PASS Phase 3-C1a optional LOOKBOOK metadata and legacy fallback");
  assert.equal(upcoming.anniversaryDaysRemaining("2027-02-29","2027-02-28"),null);
  assert.equal(upcoming.anniversaryDaysRemaining("2026-12-09","2026-12-10"),null);
  console.log("PASS M08/M09 JST time boundaries, public eligibility, collaboration and anniversary countdown");
+
+ // M11: approval is explicit, never inferred from a past schedule.
+ const collabContract=site.slice(site.indexOf("// M11 contract:"),site.indexOf("// M08/M09: JST calendar arithmetic"));
+ const collabHistory=new Function("const originalPublicRecord=x=>x;"+scheduleContract+calendarDate+collabContract+";return publicMemberCollaborationHistory")();
+ const partner={id:"partner",name:"Partner",published:true};
+ const oldCollab={published:true,format:"collab",memberIds:["fixture","partner"],date:"2026-12-08",title:"Approved collab",guests:[{name:"Guest",url:"https://example.invalid"}]};
+ const historyRows=[oldCollab,{...oldCollab,collabHistoryApproved:true},{...oldCollab,date:"2026-12-10",collabHistoryApproved:true},{...oldCollab,published:false,collabHistoryApproved:true}];
+ const history=collabHistory(liveMember,historyRows,[liveMember,partner],"2026-12-10");
+ assert.equal(history.length,1);assert.equal(history[0].title,"Approved collab");assert.equal(history[0].participants.length,3);
+ assert.equal(collabHistory({...liveMember,hiddenSections:["collab"]},historyRows,[liveMember,partner],"2026-12-10").length,0);
+ assert.equal(collabHistory(liveMember,historyRows,[liveMember,{...partner,published:false}],"2026-12-10")[0].participants.some(p=>p.id==="partner"),false);
+ console.log("PASS M11 explicit collaboration approval and public participation selection");
