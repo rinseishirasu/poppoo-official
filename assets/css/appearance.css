@@ -236,3 +236,31 @@ html[data-poppoo-design="renewal"] main :is(#home-talents,#talent-grid,.home-mos
 html[data-poppoo-design="renewal"] main :is(#home-talents,#talent-grid) .pop-member-arrow{
  background:var(--pop-ui-surface);color:var(--pop-ui-action);
 }
+
+/* HF35: shared, profile and article disclosure controls use a single component. */
+html[data-poppoo-design="renewal"] main :is(.pop-page-share-disclosure,.profile-share-disclosure){
+ min-width:0;max-width:100%;box-sizing:border-box;border:1px solid var(--pop-ui-line);
+ border-radius:12px;padding:0;background:var(--pop-ui-surface);color:var(--pop-ui-text);
+}
+html[data-poppoo-design="renewal"] main :is(.pop-page-share-disclosure,.profile-share-disclosure)>summary{
+ display:flex;align-items:center;gap:10px;min-height:44px;box-sizing:border-box;
+ padding:12px 14px;border:0;border-radius:11px;list-style:none;
+ background:var(--pop-ui-soft);color:var(--pop-ui-text);font-size:.9rem;font-weight:700;
+ line-height:1.55;overflow-wrap:anywhere;cursor:pointer;
+}
+html[data-poppoo-design="renewal"] main :is(.pop-page-share-disclosure,.profile-share-disclosure)>summary::-webkit-details-marker{display:none}
+html[data-poppoo-design="renewal"] main :is(.pop-page-share-disclosure,.profile-share-disclosure)>summary::after{
+ content:"";width:9px;height:9px;border-right:2px solid currentColor;border-bottom:2px solid currentColor;
+ transform:rotate(45deg);margin-left:auto;flex:none;align-self:center;
+}
+html[data-poppoo-design="renewal"] main :is(.pop-page-share-disclosure,.profile-share-disclosure)[open]>summary{
+ border-radius:11px 11px 0 0;border-bottom:1px solid var(--pop-ui-line);
+}
+html[data-poppoo-design="renewal"] main :is(.pop-page-share-disclosure,.profile-share-disclosure)[open]>summary::after{transform:rotate(225deg)}
+html[data-poppoo-design="renewal"] main :is(.pop-page-share-disclosure,.profile-share-disclosure)>summary:focus-visible{
+ outline:2px solid var(--pop-ui-focus);outline-offset:-3px;
+}
+html[data-poppoo-design="renewal"] main :is(.pop-page-share-disclosure,.profile-share-disclosure) .pop-share-panel{
+ padding:14px;margin:0;border:0;background:transparent;
+}
+html[data-poppoo-design="renewal"] main .pop-page-share-wrap{padding-top:16px;padding-bottom:24px}

@@ -773,6 +773,35 @@ try{
  upcomingMembers=hf34Members;config=hf34Config;
  await page.locator("#site-footer [data-poppoo-appearance-select]").selectOption("system");
  console.log("PASS HF34 square icon geometry and theme surfaces on TOP, grid and list, portrait/wide/empty fixtures");
+ // HF35: share utility stays after CMS sections; all three disclosures share one accessible component.
+ const shareConfig=config;
+ config=[{published:true,renewalCms:{version:1,layout:{order:custom,hidden:["about","events"]}}}];
+ for(const scheme of ["dark","light"]){
+  await page.locator("#site-footer [data-poppoo-appearance-select]").selectOption(scheme);
+  for(const width of [320,1440]){
+   for(const [file,selector] of [["index.html",".pop-page-share-disclosure"],["talent.html?id="+fixtureMember.id,"#profile-share-disclosure"],["news-detail.html?id=fixture-news","#news-share-disclosure"]]){
+    await open(file,width);
+    const disclosure=page.locator(selector),summary=disclosure.locator("summary");
+    await summary.waitFor();
+    if(file==="index.html"){
+     await page.waitForFunction(()=>document.querySelector("main.renewal-home")?.dataset.cmsLayout==="custom");
+     assert.equal(await page.locator("main.renewal-home").evaluate(el=>el.lastElementChild.classList.contains("pop-page-share-wrap")),true);
+    }
+    const geometry=await summary.evaluate(el=>{const s=getComputedStyle(el),box=el.getBoundingClientRect();return {height:box.height,radius:parseFloat(s.borderTopLeftRadius),padding:parseFloat(s.paddingLeft),list:s.listStyleType,arrow:getComputedStyle(el,"::after").content};});
+    assert.ok(geometry.height>=44&&geometry.radius>=8&&geometry.padding>=10,JSON.stringify(geometry));
+    assert.equal(geometry.list,"none");assert.notEqual(geometry.arrow,"none");
+    await checkRenderedContrast(selector+" summary");
+    await summary.focus();await page.keyboard.press("Enter");assert.equal(await disclosure.getAttribute("open"),"");
+    await checkRenderedContrast(selector+" .pop-share-heading");
+    await checkRenderedContrast(selector+" .pop-share-copy");
+    await summary.click();assert.equal(await disclosure.getAttribute("open"),null);
+   }
+  }
+ }
+ config=shareConfig;
+ await page.locator("#site-footer [data-poppoo-appearance-select]").selectOption("system");
+ console.log("PASS HF35 share placement and accessible disclosures in both themes and widths");
+
 
 
 
