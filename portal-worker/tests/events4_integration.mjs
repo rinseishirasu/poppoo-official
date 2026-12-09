@@ -105,7 +105,7 @@ r=await normal("/admin/events/master-recover",{jobId:job.id,confirm:"yes"},paren
  const view=(path,t)=>req(path,{headers:{Cookie:"__Host-poppoo_session="+t}});
  r=await view("/events",memberToken);let html=await r.text();ok("expiry member list excludes past and retains future",r.status===200&&!html.includes(past.title)&&html.includes("Ambiguous correction"));
  r=await view("/events?master="+expired.id,memberToken);html=await r.text();ok("expiry direct selection cannot display historical master",r.status===200&&!html.includes(past.title));
- r=await view("/events?q="+encodeURIComponent(past.title),memberToken);html=await r.text();ok("expiry catalog search excludes past",r.status===200&&!html.includes(past.title));
+ r=await view("/events?q="+encodeURIComponent(past.title),memberToken);html=await r.text();ok("expiry catalog search excludes past",r.status===200&&!html.includes("<h3>"+past.title+"</h3>")&&!html.includes("/events?master="+expired.id)&&html.includes("該当するイベントはありません。"));
  r=await view("/admin/events?master="+expired.id,parent);html=await r.text();ok("expiry admin history remains accessible",r.status===200&&html.includes(past.title));
  ok("expiry read filters do not delete data",sql.prepare("SELECT count(*) n FROM participation_events WHERE master_id=?").get(expired.id).n===1);
 }
