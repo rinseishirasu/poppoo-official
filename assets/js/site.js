@@ -648,6 +648,27 @@ function normalizedMemberProfile(t){
  return {...t,bio,likes,avatarImages};
 }
 
+// Phase 3-C1: optional LOOKBOOK metadata; dates are descriptive, not publication gates.
+function lookbookCategoryValid(value){
+ return typeof value==="string"&&value.length<=40&&value.trim()===value&&!/[\u0000-\u001f\u007f]/.test(value);
+}
+function lookbookPublishedDateValid(value){
+ if(typeof value!=="string")return false;
+ if(value==="")return true;
+ if(!/^\d{4}-\d{2}-\d{2}$/.test(value)||value.startsWith("0000"))return false;
+ const date=new Date(value+"T00:00:00Z");
+ return Number.isFinite(date.getTime())&&date.toISOString().slice(0,10)===value;
+}
+function lookbookMetadataError(entries){
+ if(!Array.isArray(entries))return "";
+ for(const entry of entries){
+  if(!entry||typeof entry!=="object")continue;
+  if(Object.hasOwn(entry,"category")&&!lookbookCategoryValid(entry.category))return "衣装カテゴリーは40文字以内で入力してください。";
+  if(Object.hasOwn(entry,"publishedDate")&&!lookbookPublishedDateValid(entry.publishedDate))return "LOOKBOOKの公開日が不正です。";
+ }
+ return "";
+}
+
 // The image list controls membership and order. Captions follow the image path.
 function memberLookbook(member) {
  const captions = new Map();
@@ -657,7 +678,9 @@ function memberLookbook(member) {
  return member.avatarImages.map(src => {
   const caption = captions.get(src);
   return {src, title: typeof caption?.title === "string" ? caption.title : "",
-   description: typeof caption?.description === "string" ? caption.description : ""};
+   description: typeof caption?.description === "string" ? caption.description : "",
+   ...(lookbookCategoryValid(caption?.category)&&caption.category?{category:caption.category}:{}),
+   ...(lookbookPublishedDateValid(caption?.publishedDate)&&caption.publishedDate?{publishedDate:caption.publishedDate}:{})};
  });
 }
 function lookbookLabel(entry,index) {
