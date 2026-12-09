@@ -1,6 +1,7 @@
 (() => {
 "use strict";
-const labels={member:"メンバー",news:"ニュース",schedule:"配信予定",anniversary:"記念日",activity:"活動実績",work:"作品",info:"基本情報"};
+const labels={member:"メンバー",news:"ニュース",schedule:"配信予定",anniversary:"記念日",activity:"活動実績",work:"作品",event:"イベント一覧",project:"公式企画",info:"基本情報"};
+const kindLabel=k=>k==="event"?publicUiText("events",publicLanguage):k==="project"?publicUiText("projects",publicLanguage):publicText(labels[k]);
 const normalize=value=>String(value??"").normalize("NFKC").toLocaleLowerCase("ja-JP").replace(/[ァ-ヶ]/g,ch=>String.fromCharCode(ch.charCodeAt(0)-96)).trim();
 const text=value=>typeof value==="string"?value.trim():"";
 const strings=value=>Array.isArray(value)?value.filter(x=>typeof x==="string"):typeof value==="string"?[value]:[];
@@ -9,7 +10,7 @@ const published=items=>(Array.isArray(items)?items:[]).filter(x=>x&&x.published=
 const validId=id=>typeof id==="string"&&/^[A-Za-z0-9_-]+$/.test(id);
 const validDate=d=>typeof d==="string"&&/^\d{4}-\d{2}-\d{2}$/.test(d)&&Number.isFinite(Date.parse(d))&&new Date(d).toISOString().slice(0,10)===d;
 function buildIndex(sets,today){
- const rows=[],add=(kind,title,detail,href,keywords=[],date="")=>{if(!title)return;rows.push({kind,title,detail,href,date,hay:normalize([title,detail,labels[kind],publicText(labels[kind]),...keywords].join(" ")),titleKey:normalize(title)})};
+ const rows=[],add=(kind,title,detail,href,keywords=[],date="")=>{if(!title)return;rows.push({kind,title,detail,href,date,hay:normalize([title,detail,labels[kind],kindLabel(kind),...keywords].join(" ")),titleKey:normalize(title)})};
  const members=displayPublicMembers(published(sets.talents).filter(t=>validId(t.id)&&text(t.name)));
  const names=new Map(members.map(t=>[t.id,t.name]));
  for(const t of members){
@@ -36,6 +37,12 @@ function buildIndex(sets,today){
  }
  for(const r of publicActivityRecords(members,sets.events))add("activity",r.title,[r.name,r.date,r.description].filter(Boolean).join(" ・ "),"activity.html?member="+encodeURIComponent(r.memberId)+"&q="+encodeURIComponent(r.title),[r.name,r.description],r.dateKey);
  for(const w of publicMemberWorks(members,today))add("work",w.title,[w.memberName,publicText(MEMBER_WORK_CATEGORIES[w.category]),w.description.slice(0,140)].filter(Boolean).join(" ・ "),"contents.html?member="+encodeURIComponent(w.memberId)+"&q="+encodeURIComponent(w.title),[w.memberName,MEMBER_WORK_CATEGORIES[w.category],w.description],w.date);
+ if(typeof publicActiveEvents==="function"){
+ const eventGroups=new Map();
+ for(const e of publicActiveEvents(sets.events||[],members,Date.now())){const key=publicEventKey(e);if(!eventGroups.has(key))eventGroups.set(key,[]);eventGroups.get(key).push(e);}
+ for(const [key,rows] of eventGroups){const e=rows[0],date=scheduleJstDay(Date.parse(e.start)),participants=rows.map(x=>names.get(x.memberId)).filter(Boolean);add("event",e.title,[publicDateLabel(date),...participants,text(e.organizer)].filter(Boolean).join(" ・ "),"events.html?event="+encodeURIComponent(key),[...participants,...rows.map(x=>text(x.title)),text(e.organizer)],date);}
+ }
+ for(const p of publicOfficialProjects(sets.projects,today))add("project",p.title,p.summary,"projects.html#project-"+encodeURIComponent(p.id),[p.summary],p.date);
  const settings=displayPublicRecord("settings",published(sets.settings)[0])||{};
  const basic=[
  ["ぽっぽーについて","REALITYで活動する配信者の交流コミュニティ","about.html#about-us",[text(settings.aboutLead),"架空事務所 ぽっぽー Vライバー 個性 専属 マネジメント"]],
@@ -67,20 +74,20 @@ async function start(){
  const form=document.getElementById("site-search-form");if(!form)return;
  const input=document.getElementById("site-search-input"),status=document.getElementById("site-search-status"),result=document.getElementById("site-search-results"),more=document.getElementById("site-search-more"),wrap=document.getElementById("site-search-more-wrap"),buttons=[...document.querySelectorAll("[data-search-kind]")];
  const params=new URLSearchParams(location.search);input.value=(params.get("q")||"").slice(0,160);let query=input.value.trim(),kind="all",limit=15;
- const keys=["talents","news","schedule","settings","events"],sets={},failures=[];
+ const keys=["talents","news","schedule","settings","events","projects"],sets={},failures=[];
  await Promise.all(keys.map(async key=>{try{const r=await fetch("data/"+key+".json",{cache:"no-cache"});if(!r.ok)throw Error();const a=await r.json();if(!Array.isArray(a))throw Error();sets[key]=a}catch{sets[key]=[];failures.push(key)}}));
  // Search uses public data only, even if a CMS preview is open elsewhere.
  const today=new Date(Date.now()+9*3600000).toISOString().slice(0,10),index=buildIndex(sets,today);
  const warning=failures.length?" 一部の情報を取得できませんでした。":"";
  const render=()=>{
- const list=findResults(index,query,kind);status.textContent=publicLanguage!=="ja"&&!publicEnglish?((query?publicFormat("search",query,list.length):kind==="all"?publicText("キーワードを入力するか、検索対象を選んでください。"):publicFormat("searchKind",publicText(labels[kind]),list.length))+(failures.length?" "+publicFormat("partial"):"")):publicEnglish?(query?list.length+" results for “"+query+"”":kind==="all"?"Enter a keyword or select a category.":publicText(labels[kind])+": "+list.length+" results")+(failures.length?" Some data could not be loaded.":""):query?"「"+query+"」の検索結果 "+list.length+"件"+warning:(kind==="all"?publicText("キーワードを入力するか、検索対象を選んでください。"):"検索対象："+labels[kind]+" "+list.length+"件")+warning;
- buttons.forEach(b=>{const k=b.dataset.searchKind;const n=findResults(index,query,k).length;b.textContent=(k==="all"?publicText("すべて"):publicText(labels[k]))+" ("+n+")";b.setAttribute("aria-pressed",String(k===kind))});
+ const list=findResults(index,query,kind);status.textContent=publicLanguage!=="ja"&&!publicEnglish?((query?publicFormat("search",query,list.length):kind==="all"?publicText("キーワードを入力するか、検索対象を選んでください。"):publicFormat("searchKind",kindLabel(kind),list.length))+(failures.length?" "+publicFormat("partial"):"")):publicEnglish?(query?list.length+" results for “"+query+"”":kind==="all"?"Enter a keyword or select a category.":kindLabel(kind)+": "+list.length+" results")+(failures.length?" Some data could not be loaded.":""):query?"「"+query+"」の検索結果 "+list.length+"件"+warning:(kind==="all"?publicText("キーワードを入力するか、検索対象を選んでください。"):"検索対象："+labels[kind]+" "+list.length+"件")+warning;
+ buttons.forEach(b=>{const k=b.dataset.searchKind;const n=findResults(index,query,k).length;b.textContent=(k==="all"?publicText("すべて"):kindLabel(k))+" ("+n+")";b.setAttribute("aria-pressed",String(k===kind))});
  result.replaceChildren();wrap.hidden=true;
  if(!query&&kind==="all"){const p=document.createElement("p");p.className="empty-state";p.textContent=publicText("メンバー名、ニュース、配信タイトル、誕生日などを入力して検索してください。");result.append(p);return}
  if(!list.length){const p=document.createElement("p");p.className="empty-state";p.textContent=publicText("条件に一致する情報がありません。別のキーワードをお試しください。");result.append(p);return}
  for(const item of list.slice(0,limit)){
  const a=document.createElement("a");a.className="pop-search-result";a.href=item.href;
- const badge=document.createElement("span");badge.className="pop-search-kind";badge.textContent=publicText(labels[item.kind]);
+ const badge=document.createElement("span");badge.className="pop-search-kind";badge.textContent=kindLabel(item.kind);
  const h=document.createElement("h2");h.textContent=item.title;
  const p=document.createElement("p");p.textContent=item.detail;
  a.append(badge,h,p);result.append(a);

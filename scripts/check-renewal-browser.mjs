@@ -19,7 +19,7 @@ try{
  const members=JSON.parse(await fs.readFile(path.join(root,"data/talents.json"),"utf8"));
  const news=JSON.parse(await fs.readFile(path.join(root,"data/news.json"),"utf8"));
  const member=members.find(x=>x.published===true),article=news.find(x=>x.published===true);
- const routes=["index.html","talents.html","schedule.html","news.html","anniversary.html","about.html","audition.html","contact.html","policy.html","favorites.html","search.html","activity.html",...(member?["talent.html?id="+encodeURIComponent(member.id)]:[]),...(article?["news-detail.html?id="+encodeURIComponent(article.id)]:[])];
+ const routes=["index.html","talents.html","schedule.html","news.html","anniversary.html","about.html","audition.html","contact.html","policy.html","favorites.html","search.html","activity.html","events.html","projects.html",...(member?["talent.html?id="+encodeURIComponent(member.id)]:[]),...(article?["news-detail.html?id="+encodeURIComponent(article.id)]:[])];
  const context=await browser.newContext({viewport:{width:320,height:800},reducedMotion:"reduce",colorScheme:"light",locale:"ja-JP"});
  await context.route("**/*",route=>route.request().url().startsWith(base+"/")?route.continue():route.abort());
  const page=await context.newPage(),errors=[];
@@ -558,6 +558,79 @@ try{
   assert.notEqual(await worksCards.first().locator('a[target="_blank"]').textContent(),"作品を見る（外部サイト）");
  }
  console.log("PASS Phase 3 F6 public works search and six translated interfaces");
+
+ // Phase 4-G: shared schedule ordering, local favorites, event expiry, project approval projection, anniversary view.
+ upcomingMembers=[fixtureMember,{id:"phase4-partner",name:"Phase4 Partner",published:true,profileFormat:2},{id:"phase4-retired",name:"Retired participant",published:true,isRetired:true},{id:"phase4-private",name:"Private participant",published:false}];
+ await page.evaluate(id=>localStorage.setItem("poppoo-favorites-v1",JSON.stringify([id])),fixtureMember.id);
+ const sched=[
+ {id:"phase4-tba",memberId:fixtureMember.id,date:jstToday,time:"",title:"TBA fixture",published:true},
+ {id:"phase4-evening",memberId:"phase4-partner",date:jstToday,time:"21:00",title:"Evening fixture",published:true},
+ {id:"phase4-morning",memberIds:[fixtureMember.id,"phase4-partner"],format:"collab",guests:[{name:"External guest",url:""}],date:jstToday,time:"08:00",title:"Morning fixture",published:true},
+ {id:"phase4-private-slot",memberId:fixtureMember.id,date:jstToday,time:"07:00",title:"Private schedule fixture",published:false}];
+ await context.route("**/data/schedule.json*",route=>route.fulfill({contentType:"application/json",body:JSON.stringify(sched)}));
+ await open("schedule.html?period=today",320);
+ assert.deepEqual(await page.locator("#schedule-list .schedule-title").allTextContents(),["Morning fixture","Evening fixture","TBA fixture"]);
+ assert.match(await page.locator("#schedule-list .schedule-is-collab").textContent(),/External guest/);
+ await page.locator("#schedule-favorite-filter").click();
+ assert.deepEqual(await page.locator("#schedule-list .schedule-title").allTextContents(),["Morning fixture","TBA fixture"]);
+ await page.locator('[data-schedule-view="week"]').click();
+ assert.equal(await page.locator("#schedule-calendar").isVisible(),true);
+ assert.deepEqual(await page.locator("#schedule-list .schedule-title").allTextContents(),["Morning fixture","TBA fixture"]);
+ await open("index.html",320);
+ assert.match(await page.locator("#home-today-link").getAttribute("href"),/period=today/);
+ assert.match(await page.locator("#home-today-list").textContent(),/Morning fixture/);
+ console.log("PASS Phase 4-A/B schedule sorting, collaboration and local favorites");
+ const instant=Date.now(),eventFixture={id:"phase4-entry-a",masterId:"phase4-master",memberId:fixtureMember.id,title:"Approved event fixture",published:true,style:"serious",kind:"app",start:new Date(instant-3600000).toISOString(),end:new Date(instant+3600000).toISOString(),masterImage:"assets/images/event-masters/phase4-master.png"};
+ const endedEvent={...eventFixture,id:"phase4-ended",masterId:"phase4-ended-master",title:"Approved result fixture",start:new Date(instant-7200000).toISOString(),end:new Date(instant-60000).toISOString(),result:"Approved result details",resultActivityApproved:true};
+ let eventRows=[eventFixture,{...eventFixture,id:"phase4-entry-b",memberId:"phase4-partner"},{...eventFixture,id:"phase4-retired-entry",memberId:"phase4-retired"},{...eventFixture,id:"phase4-private-entry",memberId:"phase4-private"},{...eventFixture,id:"phase4-hidden-entry",published:false,title:"Unpublished event fixture"},endedEvent];
+ await context.route("**/data/events.json*",route=>route.fulfill({contentType:"application/json",body:JSON.stringify(eventRows)}));
+ await context.route("**/"+eventFixture.masterImage,route=>route.fulfill({contentType:"image/png",body:imageFixture}));
+ await open("events.html",320);
+ assert.equal(await page.locator(".participation-event-group").count(),1);
+ assert.equal(await page.locator(".participation-card").count(),2);
+ assert.equal(await page.locator(".participation-card .participation-image").first().getAttribute("src"),eventFixture.masterImage);
+ assert.match(await page.locator(".participation-countdown").first().textContent(),/開催終了まで/);
+ assert.doesNotMatch(await page.locator("#participation-events").textContent(),/Retired participant|Private participant|Unpublished event fixture|Approved result fixture/);
+ await open("events.html?event=master-phase4-master",1440,"en");
+ assert.equal(await page.locator("#events-page-title").textContent(),eventFixture.title);
+ assert.equal(await page.locator(".participation-card").count(),2);
+ assert.match(await page.locator(".participation-countdown").first().textContent(),/Ends in/);
+ await open("activity.html",320);
+ assert.match(await page.locator("#activity-timeline").textContent(),/Approved result details/);
+ await open("search.html?q=Approved%20event%20fixture",320);
+ await page.locator('[data-search-kind="event"]').click();assert.equal(await page.locator(".pop-search-result").count(),1);
+ assert.match(await page.locator(".pop-search-result").getAttribute("href"),/events\.html\?event=master-phase4-master/);
+ await open("events.html?event=master-phase4-ended-master",320);
+ assert.equal(await page.locator(".participation-card").count(),0);
+ console.log("PASS Phase 4-C/D event grouping, image, countdown, expiry, approved activity and search");
+ const proj={id:"phase4-project",title:"Approved project fixture",summary:"Public project summary",date:jstToday,published:true,body:"PRIVATE_INTERNAL_BODY"};
+ await context.route("**/data/projects.json*",route=>route.fulfill({contentType:"application/json",body:JSON.stringify([proj,{...proj,id:"phase4-private-project",published:false,title:"Private project fixture"},{...proj,id:"phase4-future-project",date:jstTomorrow,title:"Future project fixture"}])}));
+ await open("projects.html",320);
+ assert.equal(await page.locator("#projects-grid .project-public-card").count(),1);
+ assert.doesNotMatch(await page.locator("#projects-grid").textContent(),/PRIVATE_INTERNAL_BODY|Private project fixture|Future project fixture/);
+ config=[{published:true,renewalCms:{version:1,layout:{order,hidden:[]}}}];
+ await open("index.html",320);assert.equal(await page.locator("#home-projects .project-public-card").count(),1);
+ config=[{published:true,renewalCms:{version:1,layout:{order,hidden:["projects"]}}}];
+ await open("index.html",320);assert.equal(await page.locator("#home-projects").isVisible(),false);
+ await open("search.html?q=Approved%20project%20fixture",320);
+ await page.locator('[data-search-kind="project"]').click();assert.equal(await page.locator(".pop-search-result").count(),1);
+ assert.match(await page.locator(".pop-search-result").getAttribute("href"),/projects\.html#project-phase4-project/);
+ console.log("PASS Phase 4-E approved project directory, TOP visibility and search");
+ upcomingMembers=[{...fixtureMember,birthday:"02-29"}];
+ await open("anniversary.html?month=2027-03",320);
+ assert.match(await page.locator("#anniversary-list").textContent(),/2月29日/);
+ await page.locator("#anniversary-view-list").click();assert.equal(await page.locator("#anniversary-overview").isVisible(),false);
+ assert.equal(new URL(page.url()).searchParams.get("view"),"list");
+ await page.locator("#anniversary-month-picker").fill("2028-02");await page.locator("#anniversary-month-picker").dispatchEvent("change");
+ assert.equal(await page.locator("#anniversary-month-picker").inputValue(),"2028-02");
+ assert.equal(await page.locator("#anniversary-date-29").count(),1);
+ await page.locator("#anniversary-view-both").click();assert.equal(await page.locator("#anniversary-overview").isVisible(),true);
+ await page.locator('[data-anniversary-date="2028-02-29"].anniversary-day').click();
+ assert.equal(await page.locator('[data-anniversary-date="2028-02-29"].anniversary-day').getAttribute("aria-pressed"),"true");
+ assert.equal(await page.locator("#anniversary-date-29").evaluate(el=>el.classList.contains("anniversary-date-selected")),true);
+ console.log("PASS Phase 4-F list/calendar, month jump, leap year and date selection");
+ await page.evaluate(()=>localStorage.removeItem("poppoo-favorites-v1"));
+
 
  await context.close();
 }finally{await browser?.close();await new Promise(resolve=>server.close(resolve))}

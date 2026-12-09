@@ -705,7 +705,7 @@ function publicOfficialProjects(records,today){
  return rows.filter(p=>p?.published===true&&typeof p.id==="string"&&/^[A-Za-z0-9_-]{1,100}$/.test(p.id)&&!duplicates.has(p.id)&&typeof p.title==="string"&&!!p.title.trim()&&p.title.length<=150&&typeof p.summary==="string"&&!!p.summary.trim()&&p.summary.length<=1500&&validDate(p.date)&&p.date<=today).map(p=>({id:p.id,title:p.title.trim(),summary:p.summary.trim(),date:p.date})).sort((a,b)=>b.date.localeCompare(a.date)||a.id.localeCompare(b.id));
 }
 function publicProjectCard(project){
- const card=document.createElement("article");card.className="pop-ui-panel project-public-card";
+ const card=document.createElement("article");card.className="pop-ui-panel project-public-card";card.id="project-"+project.id;
  const date=document.createElement("time");date.dateTime=project.date;date.textContent=publicDateLabel(project.date);
  const title=document.createElement("h3");title.textContent=project.title;
  const description=document.createElement("p");description.textContent=project.summary;
