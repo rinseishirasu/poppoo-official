@@ -511,5 +511,35 @@ try{
  assert.deepEqual(reducedDraft.works,[fixtureWork]);assert.deepEqual(workAdminErrors,[]);
  await workAdmin.evaluate(()=>{localStorage.removeItem("poppoo-admin-draft-v1");localStorage.removeItem("poppoo-admin-draft-v1-baseline")});await workAdmin.close();
  console.log("PASS M13 F2 work editor local draft, consent, add, remove and existing data preservation");
+ // M13/P03 F4/F5: works directory, TOP, member tab and visibility.
+ const imagePath="assets/images/common/00000000-0000-4000-8000-000000000003.png";
+ await context.route("**/"+imagePath,route=>route.fulfill({contentType:"image/png",body:imageFixture}));
+ const video={...fixtureWork,id:"00000000-0000-4000-8000-000000000004",category:"video",title:"Fixture video",date:jstToday,thumbnailImage:imagePath};
+ const work2={...fixtureWork,id:"00000000-0000-4000-8000-000000000005",title:"Second member work"};
+ const privateWork={...fixtureWork,id:"00000000-0000-4000-8000-000000000006",title:"Private work",published:false};
+ const futureWork={...fixtureWork,id:"00000000-0000-4000-8000-000000000007",title:"Future work",date:jstTomorrow};
+ upcomingMembers=[{...fixtureMember,works:[fixtureWork,video,privateWork,futureWork]},{id:"directory-partner",name:"Partner",published:true,works:[work2]},{id:"hidden-work-member",name:"Hidden works",published:true,hiddenSections:["works"],works:[work2]}];
+ await open("contents.html",320);
+ const worksCards=page.locator("#works-grid .work-card");await worksCards.first().waitFor();
+ assert.equal(await worksCards.count(),3);assert.match(await worksCards.first().textContent(),/Fixture video/);
+ assert.equal(await worksCards.first().locator("img").getAttribute("src"),imagePath);
+ assert.doesNotMatch(await page.locator("#works-grid").textContent(),/Private work|Future work|Hidden works/);
+ await page.locator("#works-category").selectOption("music");assert.equal(await worksCards.count(),2);
+ await page.locator("#works-member").selectOption(fixtureMember.id);assert.equal(await worksCards.count(),1);
+ assert.equal(new URL(page.url()).searchParams.get("member"),fixtureMember.id);
+ await page.locator("#works-reset").click();assert.equal(await worksCards.count(),3);
+ await page.locator("#works-search").fill("Fixture video");assert.equal(await worksCards.count(),1);
+ const workExternal=worksCards.locator('a[target="_blank"]');assert.equal(await workExternal.getAttribute("rel"),"noopener noreferrer");
+ await open("contents.html?member="+fixtureMember.id,1440,"en");assert.equal(await worksCards.count(),2);
+ await open("talent.html?id="+fixtureMember.id+"#profile-works",320);
+ assert.equal(await page.locator("#profile-tab-works").getAttribute("aria-selected"),"true");
+ assert.equal(await page.locator(".profile-works .work-card").count(),2);
+ await open("index.html",320);
+ assert.equal(await page.locator("#home-contents .work-card").count(),3);
+ upcomingMembers=[{...fixtureMember,works:[fixtureWork],hiddenSections:["works"]}];
+ await open("talent.html?id="+fixtureMember.id,320);assert.equal(await page.locator(".profile-works").count(),0);
+ await open("contents.html",320);assert.equal(await worksCards.count(),0);
+ await open("index.html",320);assert.equal(await page.locator("#home-contents").isVisible(),false);
+ console.log("PASS M13/P03 directory filtering, profile and TOP integration, hidden and future works");
  await context.close();
 }finally{await browser?.close();await new Promise(resolve=>server.close(resolve))}
