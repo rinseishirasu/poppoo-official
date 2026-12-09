@@ -1,0 +1,10 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+const js=fs.readFileSync(new URL("../assets/js/admin.js",import.meta.url),"utf8"),html=fs.readFileSync(new URL("../admin.html",import.meta.url),"utf8");
+assert.match(html,/name="poppoo-media-intake-mode" content="legacy"/);
+assert.match(js,/function uploadTalentImage\(input\)\{\s*if\(cmsKVRequired\(\)\)/);
+assert.match(js,/upload\.onchange=async\(\)=>\{\s*if\(cmsKVRequired\(\)\)/);
+assert.match(js,/\$\("cms-media-upload"\)\.onclick=async\(\)=>\{if\(cmsKVRequired\(\)\)/);
+assert.ok(js.includes("entry?.src===path"));
+assert.ok(js.includes('掲載許諾と公開承認を確認しましたか？'));
+console.log("PASS CMS upload cutover gate for profile/news/home/banner/library and legacy rights check (static contract)");

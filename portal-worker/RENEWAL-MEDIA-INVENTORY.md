@@ -48,3 +48,5 @@ MM-E4b 公式素材の非公開永続KV画像登録、下書き/承認/公開版
 MM-E4c1 CMS固定パス一時KV・公開ジョブ契約（0082）。既存CMS直書き経路は未接続。E4c2でHTTP/実Git/UI接続。
 
 MM-E4c2 ポータル管理者向けCMS画像受付/承認/照合と実Gitアダプターを接続。静的Web ADMIN切替は未完。
+
+MM-E4c3 Web ADMIN切替ガードとポータル導線を登録。kv-requiredで全対象の直書きUI/処理停止、既定legacy。自動パス返却なし。正式切替E7/E8。

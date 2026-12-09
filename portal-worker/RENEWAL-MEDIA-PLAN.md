@@ -70,3 +70,6 @@ saveEvent（本人・運営代理/CMS共通）、eventImage、eventPublishへKV�
 
 ## MM-E4c2 ポータルCMS画像管理接続
 /admin/cms-mediaに管理者提出、非公開プレビュー、承認、公開パス、未送信解除、送信結果照合を接続。既存Origin/CSRF/セッション/容量上限を使用。実Gitアダプターは固定パス衝突を検査し非強制main更新と祖先確認を実施するコードを登録。機能フラグOFF、実公開なし。静的Web ADMINからの接続と旧直接アップロード停止はE4c3以降。CI未確認。
+
+## MM-E4c3 Web ADMIN切替導線
+静的HTMLのpoppoo-media-intake-modeを追加（既定legacy、正式切替時kv-required）。kv-requiredではプロフィール/NEWS/TOP/バナー/ライブラリの直接アップロードを停止し、ポータル画像管理へ別タブ遷移、承認済み公開パスを既存ライブラリで再選択（バナーはパス入力）。認証情報を共有しない。旧ライブラリ直接アップロードにも掲載許諾確認、LOOKBOOKオブジェクト参照検出修正。自動パス返却・CMS内一括申請は未実装。ブラウザの開発試験未確認、静的meta切替は本番ゲートまで行わない。
