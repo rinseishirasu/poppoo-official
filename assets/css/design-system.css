@@ -277,3 +277,11 @@ html[data-poppoo-design="renewal"] .renewal-home .home-today-time{display:grid;g
 html[data-poppoo-design="renewal"] .renewal-home .home-today-time small,.renewal-home .home-today-card p{color:var(--pop-ui-muted);margin:0}
 html[data-poppoo-design="renewal"] .renewal-home .home-today-card h3{font-size:1rem;margin:0 0 6px}
 html[data-poppoo-design="renewal"] .renewal-home .home-today-list>.empty-state{grid-column:1/-1}
+
+/* Official X reserved region; no visible placeholder until configured. */
+html[data-poppoo-design="renewal"] .home-official-x[hidden],html[data-poppoo-design="renewal"] .home-official-x-timeline[hidden]{display:none!important}
+html[data-poppoo-design="renewal"] .home-official-x{margin-top:20px;min-width:0;display:grid;justify-items:start;gap:12px}
+html[data-poppoo-design="renewal"] .home-official-x h3,html[data-poppoo-design="renewal"] .home-official-x p{margin:0;overflow-wrap:anywhere}
+html[data-poppoo-design="renewal"] .home-official-x-note,html[data-poppoo-design="renewal"] .home-official-x-handle{color:var(--pop-ui-muted)}
+html[data-poppoo-design="renewal"] .home-official-x-timeline{width:100%;max-width:640px;overflow:hidden;min-width:0}
+html[data-poppoo-design="renewal"] .home-official-x-timeline iframe{max-width:100%}

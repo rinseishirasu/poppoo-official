@@ -925,6 +925,21 @@ function renewalCmsConfiguration(settings,now=Date.now()){
  return result;
 }
 async function loadRenewalCmsConfiguration(now=Date.now()){return renewalCmsConfiguration(await loadPublicData("data/settings.json"),now)}
+
+/* Official X: public profile only, no remote requests before visitor consent. */
+function officialXProfile(value){
+ if(typeof value!=="string"||!/^https:\/\/(?:www\.)?(?:x\.com|twitter\.com)\/[A-Za-z0-9_]{1,15}\/?$/i.test(value))return "";
+ const id=new URL(value).pathname.split("/")[1];
+ if(["home","explore","search","settings","messages","notifications","compose","intent","i","login","signup","share","privacy","tos","help","about","download","jobs"].includes(id.toLowerCase()))return "";
+ return "https://x.com/"+id;
+}
+function officialXError(item){
+ if(item.officialXUrl!==undefined&&item.officialXUrl!==""&&!officialXProfile(item.officialXUrl))return "公式Xは公開プロフィールのHTTPS URLを入力してください。";
+ if(item.officialXEmbed!==undefined&&typeof item.officialXEmbed!=="boolean")return "公式Xの埋め込み設定が不正です。";
+ if(item.officialXEmbed===true&&!officialXProfile(item.officialXUrl))return "タイムライン表示には公式XのURLが必要です。";
+ return "";
+}
+
 /* End Phase 2-A public CMS contract. */
 
 /* Phase 2-B: TOP layout and public schedule selection. */
@@ -1001,10 +1016,43 @@ if(current!=="admin.html"&&mainContent){
  }
 }
 
+
+const officialXLabels={
+ ja:["ぽっぽー公式X","公式Xを見る","タイムラインを表示","表示するとXに接続します。","読み込めない場合は公式Xをご覧ください。"],
+ en:["POPPŌ on X","Open official X","Show timeline","Showing the timeline connects to X.","If it is unavailable, open the official profile."],
+ ko:["POPPŌ 공식 X","공식 X 보기","타임라인 표시","표시하면 X에 연결됩니다.","표시되지 않으면 공식 X를 확인하세요."],
+ "zh-Hant":["POPPŌ 官方 X","查看官方 X","顯示時間軸","顯示時將連線至 X。","若無法顯示，請查看官方 X。"],
+ "zh-Hans":["POPPŌ 官方 X","查看官方 X","显示时间线","显示时将连接至 X。","若无法显示，请查看官方 X。"],
+ id:["X resmi POPPŌ","Buka X resmi","Tampilkan linimasa","Menampilkan linimasa akan terhubung ke X.","Jika tidak tersedia, buka profil resmi."],
+ th:["X ทางการของ POPPŌ","เปิด X ทางการ","แสดงไทม์ไลน์","การแสดงไทม์ไลน์จะเชื่อมต่อกับ X","หากไม่แสดง โปรดเปิดโปรไฟล์ทางการ"]
+};
+function renderOfficialX(settings){
+ const root=document.getElementById("home-official-x");if(!root||!Array.isArray(settings))return;
+ const active=settings.filter(x=>x?.published===true);if(active.length!==1)return;
+ const item=active[0],href=officialXProfile(item.officialXUrl);if(!href||officialXError(item))return;
+ const words=officialXLabels[publicLanguage]||officialXLabels.ja;
+ const head=document.createElement("h3");head.id="home-official-x-title";head.textContent=words[0];
+ const link=document.createElement("a");link.className="pop-link outline";link.href=href;link.target="_blank";link.rel="noopener noreferrer";link.textContent=words[1]+" ↗";
+ const handle=document.createElement("p");handle.className="home-official-x-handle";handle.textContent="@"+href.split("/").pop();
+ root.replaceChildren(head,handle,link);root.hidden=false;
+ if(item.officialXEmbed!==true)return;
+ const note=document.createElement("p");note.className="home-official-x-note";note.textContent=words[3];
+ const button=document.createElement("button");button.type="button";button.className="btn secondary";button.textContent=words[2];
+ const frame=document.createElement("div");frame.className="home-official-x-timeline";frame.hidden=true;
+ root.append(note,button,frame);
+ button.onclick=()=>{
+  button.disabled=true;frame.hidden=false;note.textContent=words[4];
+  const timeline=document.createElement("a");timeline.className="twitter-timeline";timeline.href=href;timeline.textContent=words[1];timeline.dataset.height="420";timeline.dataset.theme=document.documentElement.dataset.poppooColorScheme==="dark"?"dark":"light";timeline.dataset.dnt="true";frame.append(timeline);
+  if(window.twttr?.widgets?.load){window.twttr.widgets.load(frame);return}
+  const script=document.createElement("script");script.src="https://platform.twitter.com/widgets.js";script.async=true;script.onerror=()=>{frame.hidden=true};document.head.append(script);
+ };
+}
+
 /* Optional public site settings; static content remains the default. */
 (async()=>{
  if(current==="admin.html")return;
- const s=(await loadPublicData("data/settings.json")).find(x=>x?.published===true);if(!s)return;
+ const settings=await loadPublicData("data/settings.json");if(current==="index.html")renderOfficialX(settings);
+ const s=settings.find(x=>x?.published===true);if(!s)return;
  const set=(selector,key)=>{const el=document.querySelector(selector);if(el&&typeof s[key]==="string"&&s[key].trim()){el.textContent=s[key];el.lang=contentLanguage("settings",s,key);el.style.whiteSpace="pre-line"}};
  if(current==="about.html"){
  const fields={"運営者名":"operator","代表者":"representative","盛り上げ会長":"chair","設立・活動開始":"founded","活動拠点":"base"};

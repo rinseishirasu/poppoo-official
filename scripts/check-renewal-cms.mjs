@@ -3,7 +3,7 @@ import fs from "node:fs";
 const read=p=>fs.readFileSync(new URL("../"+p,import.meta.url),"utf8");
 const site=read("assets/js/site.js"),admin=read("assets/js/admin.js");
 const core=site.slice(site.indexOf("/* Phase 2-A: public CMS contract"),site.indexOf("/* End Phase 2-A public CMS contract."));
-const {renewalCmsError:err,renewalCmsConfiguration:resolve,RENEWAL_CMS_SECTIONS:sections,cmsSafeLink:link,cmsTimestamp:stamp}=new Function(core+";return {renewalCmsError,renewalCmsConfiguration,RENEWAL_CMS_SECTIONS,cmsSafeLink,cmsTimestamp}")();
+const {renewalCmsError:err,renewalCmsConfiguration:resolve,RENEWAL_CMS_SECTIONS:sections,cmsSafeLink:link,cmsTimestamp:stamp,officialXProfile:xProfile,officialXError:xError}=new Function(core+";return {renewalCmsError,renewalCmsConfiguration,RENEWAL_CMS_SECTIONS,cmsSafeLink,cmsTimestamp,officialXProfile,officialXError}")();
 const startAt="2026-12-01T00:00:00Z",endAt="2026-12-31T00:00:00Z",now=Date.parse(startAt);
 const b={id:"a",title:"News",alt:"News banner",image:"assets/images/home/a.png",url:"news.html",sortOrder:2,startAt,endAt,published:true};
 const t={id:"winter",theme:"winter",startAt,endAt,published:true};
@@ -37,3 +37,8 @@ assert.ok(Number.isNaN(stamp("2026-02-29T00:00:00Z")));
 assert.ok(admin.includes("renewalCmsError(item.renewalCms)")&&admin.includes("obj.renewalCms=JSON.parse"));
 assert.ok(admin.includes('item.renewalCms!==undefined&&item.published!==true'));
 console.log("PASS public CMS defaults, approval, exact dates, schedule boundaries, protected layout, safe URLs/images, seasonal conflicts, immutability and CMS preservation");
+
+assert.equal(xProfile("https://twitter.com/Fixture_123/"),"https://x.com/Fixture_123");
+for(const v of ["https://evil.example/foo","https://x.com/home","https://x.com/foo/status/123","http://x.com/foo","https://x.com/foo?x=1","https://x.com@evil.example/foo"])assert.equal(xProfile(v),"");
+assert.equal(xError({officialXUrl:"",officialXEmbed:false}),"");assert.ok(xError({officialXEmbed:true}));assert.ok(xError({officialXUrl:"https://x.com/home"}));
+console.log("PASS official X profile validation");

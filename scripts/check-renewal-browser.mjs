@@ -116,6 +116,8 @@ try{
  assert.equal(await page.locator("#home-today-title").textContent(),"Today's streams");
  assert.equal(await page.locator("#home-today-list .home-today-card").count(),1);
  assert.match(await page.locator("#home-today-list").textContent(),/Visible fixture/);
+ assert.equal(await page.locator(".home-today-time strong").textContent(),"09:00");
+ assert.equal(await page.locator("#home-official-x").isVisible(),false);
  assert.doesNotMatch(await page.locator("#home-today-list").textContent(),/Private fixture|Missing member/);
  config=[{published:true,renewalCms:{version:1,layout:{order,hidden:["news"]}}}];
  await open("index.html",320);
@@ -126,7 +128,9 @@ try{
  assert.equal(await page.locator('[data-cms-section="news"]').isVisible(),true);
  const adminPage=await context.newPage(),adminErrors=[];
  adminPage.on("pageerror",e=>adminErrors.push(e.message));
+ await adminPage.setViewportSize({width:1280,height:800});
  await adminPage.goto(base+"/admin.html",{waitUntil:"networkidle"});
+ if(!await adminPage.locator("#cms-sidebar").isVisible())await adminPage.locator("#cms-sidebar-toggle").click();
  await adminPage.locator('[data-kind="settings"]').click();
  const editor=adminPage.locator("[data-renewal-layout-editor]");
  await editor.waitFor();
@@ -138,7 +142,21 @@ try{
  assert.equal(await editor.locator('[data-layout-visible="events"]').isChecked(),false);
  assert.equal(await adminPage.locator("#publish-button").isDisabled(),true);
  assert.deepEqual(adminErrors,[]);
+ assert.equal(await adminPage.locator('[name="officialXUrl"]').inputValue(),"");
  await adminPage.close();
+ // Official X: only local mocked data; no real account or external network requests.
+ config=[{published:true,officialXUrl:"https://x.com/fixture_only",officialXEmbed:true}];
+ await open("index.html",320,"en");
+ assert.equal(await page.locator("#home-official-x").isVisible(),true);
+ assert.equal(await page.locator("#home-official-x a").first().getAttribute("href"),"https://x.com/fixture_only");
+ assert.equal(await page.locator('script[src="https://platform.twitter.com/widgets.js"]').count(),0);
+ await page.locator("#home-official-x button").click();
+ assert.equal(await page.locator('script[src="https://platform.twitter.com/widgets.js"]').count(),1);
+ assert.equal(await page.locator("#home-official-x a").first().isVisible(),true);
+ config=[{published:true,officialXUrl:"https://evil.example/fixture"}];
+ await open("index.html",320);
+ assert.equal(await page.locator("#home-official-x").isVisible(),false);
+ console.log("PASS official X optional profile and consent-triggered widget fallback");
  console.log("PASS Phase 2-B custom and fallback layout, required routes, public today list, localized labels, admin controls");
 
  await context.close();
