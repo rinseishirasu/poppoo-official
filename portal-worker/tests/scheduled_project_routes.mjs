@@ -214,6 +214,9 @@ await mod.runScheduledNewsPublications(on);assert.equal(patches,patchBefore+1);
 const newsRecover={action:"recover",id:interrupted.id,revision:String(interrupted.revision),confirm:"yes"};
 assert.equal((await newsPost(newsRecover,parent,recEnv)).status,409);
 clock+=901;
+// The virtual clock exceeds the original fixture session expiry. Preserve the production guard.
+assert.equal((await newsPost(newsRecover,parent,recEnv)).status,403);
+sql.prepare("UPDATE sessions SET expires_at=? WHERE token_hash=?").run(clock+1800,hash(parent));
 assert.equal((await newsPost(newsRecover,memberToken,recEnv)).status,403);
 assert.equal((await newsPost(newsRecover,parent,recEnv)).status,303);
 assert.equal(head,fenceSha);assert.equal(patches,patchBefore+2);
