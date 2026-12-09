@@ -861,6 +861,14 @@ function nextAnniversaryEvents(records,today){
  for(const record of records)for(let year=Math.max(start,record.year||start);year<=Math.max(start,record.year||start)+8&&year<10000;year++){const event=anniversaryOccurrence(record,year);if(event&&event.date>=today){out.push(event);break}}
  return out.sort((a,b)=>a.date.localeCompare(b.date)||a.name.localeCompare(b.name,"ja"));
 }
+// M11 contract: a past schedule alone is never proof of a completed collaboration.
+function publicMemberCollaborationHistory(member,rows,members,today){
+ if(!member||member.published!==true||member.isRetired===true||member.hiddenSections?.includes?.("collab")||!scheduleCalendarDate(today))return [];
+ return (Array.isArray(rows)?rows:[]).filter(s=>s?.collabHistoryApproved===true&&scheduleIsPublic(s,members)&&scheduleFormat(s)==="collab"&&scheduleCalendarDate(s.date)&&s.date<today&&scheduleParticipantIds(s,members).includes(member.id)&&typeof s.title==="string"&&s.title.trim()).map(s=>({
+  date:s.date,title:s.title.trim(),platform:typeof s.platform==="string"?s.platform:"",participants:scheduleParticipants(s,members).filter(p=>p.guest||members.some(t=>t.id===p.id&&t.published===true&&t.isRetired!==true)).map(p=>({name:p.name,id:p.id||"",guest:p.guest===true})),url:scheduleGuestUrl(s.url)
+ })).sort((a,b)=>b.date.localeCompare(a.date));
+}
+
 // M08/M09: JST calendar arithmetic; scheduled time never implies live status.
 function nextPublicMemberSchedule(member,rows,members,now=Date.now()){
  if(!member||member.published!==true||member.isRetired===true||member.hiddenSections?.includes?.("schedule")||!Number.isFinite(now))return null;
