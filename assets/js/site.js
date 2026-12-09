@@ -636,8 +636,11 @@ function preserveRenewalProfileFields(next,previous){
 /* End Phase 3-A profile extension contract. */
 /* M13/P03 shared work metadata contract v1. */
 const MEMBER_WORK_CATEGORIES=Object.freeze({video:"動画",music:"歌・音楽",voice:"ボイス",art:"イラスト",other:"その他"});
+function memberWorkThumbnailValid(path){
+ return typeof path==="string"&&/^assets\/images\/common\/[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}\.(png|jpg|webp)$/.test(path);
+}
 function memberWorkError(row){
- if(!row||typeof row!=="object"||Array.isArray(row)||Object.keys(row).length!==7||!["id","category","title","description","date","url","published"].every(k=>Object.hasOwn(row,k)))return "作品データの形式が不正です。";
+ if(!row||typeof row!=="object"||Array.isArray(row)||Object.keys(row).length!==(Object.hasOwn(row,"thumbnailImage")?8:7)||!["id","category","title","description","date","url","published"].every(k=>Object.hasOwn(row,k))||Object.hasOwn(row,"thumbnailImage")&&!memberWorkThumbnailValid(row.thumbnailImage))return "作品データの形式が不正です。";
  if(typeof row.id!=="string"||!/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(row.id)||typeof row.published!=="boolean"||!Object.hasOwn(MEMBER_WORK_CATEGORIES,row.category))return "作品ID・カテゴリー・公開設定が不正です。";
  if(typeof row.title!=="string"||!row.title.trim()||row.title!==row.title.trim()||row.title.length>120||/[\x00-\x1f\x7f]/.test(row.title)||typeof row.description!=="string"||row.description.length>1000||/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(row.description))return "作品名・説明文が不正です。";
  if(typeof row.date!=="string"||!/^\d{4}-\d{2}-\d{2}$/.test(row.date)||row.date.startsWith("0000"))return "作品公開日が不正です。";
@@ -661,7 +664,7 @@ function publicMemberWorks(members,today){
  const result=[];
  for(const member of Array.isArray(members)?members:[]){
   if(member?.published!==true||member.isRetired===true||member.hiddenSections?.includes?.("works")||typeof member.id!=="string"||!/^[A-Za-z0-9_-]{1,100}$/.test(member.id)||typeof member.name!=="string"||!member.name.trim()||memberWorksError(member.works))continue;
-  for(const work of member.works||[])if(work.published===true&&work.date<=today)result.push({id:work.id,memberId:member.id,memberName:member.name,category:work.category,title:work.title,description:work.description,date:work.date,url:work.url});
+  for(const work of member.works||[])if(work.published===true&&work.date<=today)result.push({id:work.id,memberId:member.id,memberName:member.name,category:work.category,title:work.title,description:work.description,date:work.date,url:work.url,...(memberWorkThumbnailValid(work.thumbnailImage)?{thumbnailImage:work.thumbnailImage}:{})});
  }
  return result.sort((a,b)=>b.date.localeCompare(a.date)||a.memberId.localeCompare(b.memberId)||a.id.localeCompare(b.id));
 }
