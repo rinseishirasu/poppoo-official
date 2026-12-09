@@ -25,7 +25,7 @@ assert.match(await (await call("/media")).text(),/data-media-intake/);
 assert.equal((await call("/admin/media",session)).status,403);
 assert.equal((await submit(session,"no")).status,400);
 assert.equal((await submit(session,"yes","b".repeat(64))).status,403);
-assert.equal((await submit(session,"yes",token,new Uint8Array(24))).status,400);
+const bad=await submit(session,"yes",token,new Uint8Array(24));assert.equal(bad.status,400);const detail=await bad.json();assert.equal(detail.maxDimension,2048);assert.equal(detail.maxBytes,5242880);assert.match(detail.message,/端末内/);
 assert.equal(values.size,0);
 assert.equal((await submit()).status,303);assert.equal(values.size,1);
 const row=sql.prepare("SELECT id,state,revision FROM media_requests").get();

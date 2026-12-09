@@ -39,7 +39,7 @@ async function memberPage(env,session,h){
  const member=matches.length===1?matches[0]:null;
  const options=Object.entries(profileSlots).filter(([slot])=>{if(active.has(slot)||!member)return false;try{profileSlotSnapshot(member,slot);return true}catch{return false}}).map(([slot,label])=>'<option value="'+h.esc(slot)+'">'+h.esc(label)+'（最大'+(slot==="icon"?2:5)+'MiB）</option>').join("");
  const items=rows.map(r=>'<article><strong>'+h.esc(slotLabel(r.slot))+' / '+h.esc(labels[r.state]||r.state)+'</strong><p>'+h.esc(Math.ceil(r.size_bytes/1024))+' KiB / '+h.esc(formatDate(r.expires_at))+'</p>'+((r.state==="submitted"||r.state==="processing")&&r.expires_at>Math.floor(Date.now()/1000)?'<img loading="lazy" class="avatar-preview" src="/media/image?id='+encodeURIComponent(r.id)+'" alt="提出画像">':"")+(r.state==="submitted"?'<form method="post" action="/media/withdraw">'+hidden(h.esc,"id",r.id)+hidden(h.esc,"revision",r.revision)+'<button>取り下げる</button></form>':"")+'</article>').join("");
- return h.page("avatars","",200,'<p><a href="/avatars">現在の公開画像・旧申請へ戻る</a></p><h2>プロフィール画像申請'+(h.mediaGit?"":"（テスト）")+'</h2><p class="portal-notice">非公開KVへ一時保存。PNG/JPG/WebP、アイコン2MiB、ヘッダー・LOOKBOOK 5MiB以下、縦横2048px以内。ヘッダー推奨1600×600。30日間保管。LOOKBOOKの差し替え時は現在の衣装名・説明文を引き継ぎます。'+(h.mediaGit?"運営承認後に公開します。":"現在は公開処理を行いません。")+'</p>'+(old.length?'<p>旧D1申請のある枠は審査・取り下げ完了まで新規申請できません。</p>':"")+(options?'<form method="post" action="/media/upload" enctype="multipart/form-data" data-media-intake="true"><label>申請枠<select name="slot" required><option value="">選択してください</option>'+options+'</select></label><label>画像<input type="file" name="image" accept="image/png,image/jpeg,image/webp" required></label><button type="button" data-compress>端末内で画像を圧縮する</button><p data-compress-status role="status"></p><img class="avatar-preview" data-local-preview hidden alt="選択画像のプレビュー"><label><input type="checkbox" name="rights" value="yes" required>掲載許諾・権利・選択した画像枠（LOOKBOOKの説明文引継ぎを含む）を確認しました</label><button>非公開で申請する</button></form>':'<p>現在申請可能な枠がありません。旧申請・公開画像の状態を確認してください。</p>')+'<h2>申請履歴</h2>'+(items||"<p>申請はありません。</p>"));
+ return h.page("avatars","",200,'<p><a href="/avatars">現在の公開画像・旧申請へ戻る</a></p><h2>プロフィール画像申請'+(h.mediaGit?"":"（テスト）")+'</h2><p class="portal-notice">非公開KVへ一時保存。PNG/JPG/WebP、アイコン2MiB、ヘッダー・LOOKBOOK 5MiB以下、縦横2048px以内。ヘッダー推奨1600×600。選択した画像を端末内で自動確認し、必要に応じて寸法とメタデータを調整します。確認後に申請してください。30日間保管。LOOKBOOKの差し替え時は現在の衣装名・説明文を引き継ぎます。'+(h.mediaGit?"運営承認後に公開します。":"現在は公開処理を行いません。")+'</p>'+(old.length?'<p>旧D1申請のある枠は審査・取り下げ完了まで新規申請できません。</p>':"")+(options?'<form method="post" action="/media/upload" enctype="multipart/form-data" data-media-intake="true"><label>申請枠<select name="slot" required><option value="">選択してください</option>'+options+'</select></label><label>画像<input type="file" name="image" accept="image/png,image/jpeg,image/webp" required></label><button type="button" data-compress>端末内で画像を圧縮する</button><p data-compress-status role="status"></p><img class="avatar-preview" data-local-preview hidden alt="選択画像のプレビュー"><label><input type="checkbox" name="rights" value="yes" required>掲載許諾・権利・選択した画像枠（LOOKBOOKの説明文引継ぎを含む）を確認しました</label><button>非公開で申請する</button></form>':'<p>現在申請可能な枠がありません。旧申請・公開画像の状態を確認してください。</p>')+'<h2>申請履歴</h2>'+(items||"<p>申請はありません。</p>"));
 }
 async function reviewerPage(env,h){
  const rows=(await env.DB.prepare("SELECT r.id,r.state,r.size_bytes,r.expires_at,r.revision,COALESCE(r.profile_slot,'header') AS slot,COALESCE(r.profile_member_id,a.member_id) AS member_id,a.member_id AS current_member_id,a.status AS account_status FROM media_requests r LEFT JOIN accounts a ON a.id=r.owner_id WHERE r.kind IN ('header','icon','lookbook') AND r.state IN ('submitted','processing') ORDER BY r.created_at,r.id LIMIT 100").all()).results;
@@ -113,7 +113,7 @@ export async function handleMediaIntake(request,env,url,session,h){
  if(request.method==="GET"){
   if(p==="/media")return memberPage(env,session,h);
   if(p==="/admin/media")return reviewerPage(env,h);
-  if(p==="/media/compress.js")return mediaCompressionResponse();
+  if(p==="/media/compress.js")return mediaCompressionResponse(h.imageMime);
   if(p==="/media/image"||p==="/admin/media/image"){
    const id=url.searchParams.get("id");
    if(!UUID.test(id||""))return h.json({error:"Not found"},404);
@@ -149,7 +149,7 @@ export async function handleMediaIntake(request,env,url,session,h){
  if(!member)return h.json({error:"Profile unavailable"},404);
  try{profileSlotSnapshot(member,slot)}catch{return h.json({error:"Profile slot unavailable or legacy images need review"},409)}
  const bytes=new Uint8Array(await file.arrayBuffer()),mime=h.imageMime(bytes,slotMax);
- if(!mime||file.type!==mime)return h.json({error:"Unsupported image structure, dimensions or metadata"},400);
+ if(!mime||file.type!==mime)return h.json({error:"Unsupported image structure, dimensions or metadata",message:"画像の形式・寸法・メタデータが受付条件に合いません。画像申請画面で再選択し、端末内での調整後に申請してください。",maxDimension:2048,maxBytes:slotMax},400);
  const sha256=await mediaSha256(bytes);
  let row;try{row=await reserveProfileMedia(env.DB,session.id,member,{slot,mime,size:bytes.byteLength,sha256})}catch(e){
   if(/MEDIA_(?:ACTIVE_REQUEST_EXISTS|MEMBER_LIMIT|STORAGE_LIMIT|FORBIDDEN|LEGACY_SLOT_PENDING|PROFILE_TARGET_REQUIRED)|UNIQUE constraint/.test(String(e?.message)))return h.json({error:"Submission unavailable or limit reached"},409);

@@ -103,3 +103,4 @@ jobs:
       - run: npm install --no-save --package-lock=false playwright@1.56.1
       - run: npx playwright install --with-deps chromium
       - run: node scripts/check-renewal-browser.mjs
+      - run: node scripts/check-media-compression-browser.mjs

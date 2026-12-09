@@ -6108,7 +6108,7 @@ async function handleRequest(request,env){
  if(request.method==="GET"&&path==="/media/compress.js"){
  const session=await readSession(db,cookie(request));
  if(!session||!["member","admin"].includes(session.role)||session.role==="member"&&!memberModeEnabled(env))return json({error:"Forbidden"},403);
- return (await import("./media-compression.mjs")).mediaCompressionResponse();
+ return (await import("./media-compression.mjs")).mediaCompressionResponse(imageMime);
  }
  if(mediaIntakePaths.has(path)){step="media-intake";return await mediaIntakeRoute(request,env,url);}
  if(request.method==="GET"&&path==="/admin/media-migration/cutover")return await mediaCutoverPage(env,await readSession(db,cookie(request)));

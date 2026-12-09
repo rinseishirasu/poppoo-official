@@ -9,48 +9,64 @@ const logic=String.raw`(()=>{
  const slot=form.querySelector("[name=slot]"),maxSize=()=>profile?(slot?.value==="icon"?2097152:5242880):limits[path];
  let compress=form.querySelector("[data-compress]"),status=form.querySelector("[data-compress-status]"),preview=form.querySelector("[data-local-preview]");
  if(!compress){
- compress=document.createElement("button");compress.type="button";compress.textContent="端末内で画像を圧縮する";
- status=document.createElement("p");status.setAttribute("role","status");
- preview=document.createElement("img");preview.className="avatar-preview";preview.alt="選択画像のプレビュー";preview.hidden=true;
- input.closest("label")?.after(compress,status,preview);
+  compress=document.createElement("button");compress.type="button";compress.textContent="端末内で画像を圧縮する";
+  status=document.createElement("p");status.setAttribute("role","status");
+  preview=document.createElement("img");preview.className="avatar-preview";preview.alt="選択画像のプレビュー";preview.hidden=true;
+  input.closest("label")?.after(compress,status,preview);
  }
  if(!status||!preview)continue;
- let currentUrl="",busy=false,version=0;
+ if(profile)compress.textContent="端末内で画像を再調整する";
+ let currentUrl="",busy=false,version=0,verified=null;
  const clear=()=>{if(currentUrl)URL.revokeObjectURL(currentUrl);currentUrl="";preview.hidden=true;preview.removeAttribute("src")};
  const show=file=>{clear();if(!file||!mimeTypes.includes(file.type)||file.size>20*1048576)return;currentUrl=URL.createObjectURL(file);preview.src=currentUrl;preview.hidden=false;};
  const info=()=>{const f=input.files[0];status.textContent=f?"選択中："+Math.ceil(f.size/1024)+" KiB / 上限 "+Math.ceil(maxSize()/1024)+" KiB":"";};
- input.addEventListener("change",()=>{version++;show(input.files[0]);info()});
- slot?.addEventListener("change",()=>{version++;info()});
- compress.addEventListener("click",async()=>{
- const file=input.files[0],v=version;if(!file||busy)return;
- if(!mimeTypes.includes(file.type)||file.size>20*1048576){status.textContent="20MiB以下のPNG/JPG/WebPを選択してください。";return;}
- busy=true;compress.disabled=true;let bitmap;
- try{
- bitmap=await createImageBitmap(file);
- if(!bitmap.width||!bitmap.height||bitmap.width*bitmap.height>32000000)throw Error("dimensions");
- let scale=Math.min(1,2048/bitmap.width,2048/bitmap.height,Math.sqrt(4194304/(bitmap.width*bitmap.height))),blob=null;
- const canvas=document.createElement("canvas"),ctx=canvas.getContext("2d");if(!ctx)throw Error("canvas");
- // Bound both encoding attempts and canvas dimensions; no automatic upload.
- for(let n=0;n<4&&!blob;n++){
- canvas.width=Math.max(1,Math.floor(bitmap.width*scale));canvas.height=Math.max(1,Math.floor(bitmap.height*scale));
- ctx.clearRect(0,0,canvas.width,canvas.height);ctx.drawImage(bitmap,0,0,canvas.width,canvas.height);
- for(const quality of [.88,.72,.55]){
- const candidate=await new Promise(r=>canvas.toBlob(r,"image/webp",quality));
- if(candidate?.type==="image/webp"&&candidate.size<=maxSize()){blob=candidate;break;}
+ const valid=async file=>{if(!file||!mimeTypes.includes(file.type)||file.size>maxSize()||!inspect)return false;return inspect(new Uint8Array(await file.arrayBuffer()),maxSize())===file.type};
+ async function prepare(force=false){
+  const file=input.files[0],v=++version;verified=null;
+  if(!file){busy=false;compress.disabled=false;info();return;}
+  if(!mimeTypes.includes(file.type)||file.size>20*1048576){busy=false;compress.disabled=false;status.textContent="20MiB以下のPNG/JPEG/WebP静止画を選択してください。";return;}
+  busy=true;compress.disabled=true;status.textContent="端末内で画像の形式・寸法・メタデータを確認しています…";let bitmap;
+  try{
+   if(!force&&await valid(file)){if(version!==v)return;verified=input.files[0];status.textContent="受付条件を確認済み："+Math.ceil(file.size/1024)+" KiB。元の画像を維持します。";return;}
+   if(version!==v)return;
+   bitmap=await createImageBitmap(file);
+   if(version!==v)return;
+   if(!bitmap.width||!bitmap.height||bitmap.width*bitmap.height>32000000)throw Error("dimensions");
+   let scale=Math.min(1,2048/bitmap.width,2048/bitmap.height,Math.sqrt(4194304/(bitmap.width*bitmap.height))),blob=null;
+   const canvas=document.createElement("canvas"),ctx=canvas.getContext("2d");if(!ctx)throw Error("canvas");
+   for(let n=0;n<4&&!blob;n++){
+    if(version!==v)return;
+    canvas.width=Math.max(1,Math.floor(bitmap.width*scale));canvas.height=Math.max(1,Math.floor(bitmap.height*scale));
+    ctx.clearRect(0,0,canvas.width,canvas.height);ctx.drawImage(bitmap,0,0,canvas.width,canvas.height);
+    const formats=file.type==="image/png"&&!force?[["image/png",1],["image/webp",.88],["image/webp",.72],["image/webp",.55]]:[["image/webp",.88],["image/webp",.72],["image/webp",.55],["image/png",1]];
+    for(const [type,quality] of formats){
+     const candidate=await new Promise(r=>canvas.toBlob(r,type,quality));
+     if(version!==v)return;
+     if(candidate&&await valid(candidate)){blob=candidate;break;}
+    }
+    scale*=.75;
+   }
+   if(!blob)throw Error("compression");
+   if(version!==v)return;
+   const dt=new DataTransfer();dt.items.add(new File([blob],"prepared."+(blob.type==="image/png"?"png":"webp"),{type:blob.type}));input.files=dt.files;
+   verified=input.files[0];show(verified);status.textContent="画像調整済み："+Math.ceil(blob.size/1024)+" KiB。プレビューを確認してから申請してください。";
+  }catch{if(version===v)status.textContent="画像を調整できませんでした。PNG/JPEG/WebPの静止画に書き出して再選択してください。";}
+  finally{bitmap?.close();if(version===v){busy=false;compress.disabled=false;}}
  }
- scale*=.75;
- }
- if(!blob)throw Error("compression");
- if(version!==v)return;
- const dt=new DataTransfer();dt.items.add(new File([blob],"compressed.webp",{type:blob.type}));input.files=dt.files;
- show(input.files[0]);status.textContent="圧縮済み："+Math.ceil(blob.size/1024)+" KiB。プレビューを確認してください。";
- }catch{status.textContent="圧縮できませんでした。端末で静止画に書き出して再選択してください。";}
- finally{bitmap?.close();busy=false;compress.disabled=false;}
- });
+ input.addEventListener("change",()=>{version++;verified=null;busy=false;compress.disabled=false;show(input.files[0]);info();if(profile)void prepare()});
+ slot?.addEventListener("change",()=>{version++;verified=null;busy=false;compress.disabled=false;info();if(profile&&input.files[0])void prepare()});
+ compress.addEventListener("click",()=>{if(input.files[0]&&!busy)void prepare(true)});
  form.addEventListener("submit",e=>{
- const f=input.files[0];if(busy||f&&(!mimeTypes.includes(f.type)||f.size>maxSize())||input.required&&!f){e.preventDefault();status.textContent="圧縮処理の終了を待ち、指定の上限以下の画像を選択してください。";}
+  const f=input.files[0];
+  if(busy||f&&(!mimeTypes.includes(f.type)||f.size>maxSize())||input.required&&!f){e.preventDefault();status.textContent="画像の確認・調整が完了するまでお待ちください。";return;}
+  if(profile&&f&&verified!==f){e.preventDefault();void prepare();return;}
  });
- window.addEventListener("pagehide",clear);
+ window.addEventListener("pagehide",()=>{version++;clear()});
  }
 })();`;
-export function mediaCompressionResponse(){return new Response("const limits=Object.freeze("+JSON.stringify(compressionLimits)+");\n"+logic,{headers:{"Content-Type":"text/javascript; charset=utf-8","Cache-Control":"private, no-store","X-Content-Type-Options":"nosniff","Cross-Origin-Resource-Policy":"same-origin"}});}
+// The exact server validator is serialized into the authenticated local script.
+ // Its result is only a convenience: every server upload still validates the bytes.
+export function mediaCompressionResponse(imageMime){
+ const validator=typeof imageMime==="function"?"("+imageMime.toString()+")":"null";
+ return new Response("const limits=Object.freeze("+JSON.stringify(compressionLimits)+");\nconst inspect="+validator+";\n"+logic,{headers:{"Content-Type":"text/javascript; charset=utf-8","Cache-Control":"private, no-store","X-Content-Type-Options":"nosniff","Cross-Origin-Resource-Policy":"same-origin"}});
+}
