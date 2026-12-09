@@ -655,6 +655,18 @@ function memberWorksError(rows){
 }
 /* End M13/P03 shared work metadata contract. */
 
+// Public works are derived only from approved member records, with no unpublished payload.
+function publicMemberWorks(members,today){
+ if(typeof today!=="string"||!scheduleCalendarDate(today))return [];
+ const result=[];
+ for(const member of Array.isArray(members)?members:[]){
+  if(member?.published!==true||member.isRetired===true||member.hiddenSections?.includes?.("works")||typeof member.id!=="string"||!/^[A-Za-z0-9_-]{1,100}$/.test(member.id)||typeof member.name!=="string"||!member.name.trim()||memberWorksError(member.works))continue;
+  for(const work of member.works||[])if(work.published===true&&work.date<=today)result.push({id:work.id,memberId:member.id,memberName:member.name,category:work.category,title:work.title,description:work.description,date:work.date,url:work.url});
+ }
+ return result.sort((a,b)=>b.date.localeCompare(a.date)||a.memberId.localeCompare(b.memberId)||a.id.localeCompare(b.id));
+}
+
+
 
 function normalizedMemberProfile(t){
  if(!t||typeof t!=="object")return t;
