@@ -79,6 +79,11 @@ function publicFavoriteMembers(members,ids){const selected=new Set(validFavorite
  const homeSettings=homeMain?await loadPublicData("data/settings.json"):[];
  const homeLayout=homeMain?renewalHomeLayout(homeSettings,home):null;
  if(homeMain&&homeLayout){applyRenewalHomeLayout(homeMain,homeLayout);renderRenewalBanners(homeSettings)}
+ const homeWorks=document.getElementById("home-contents");
+ if(homeWorks&&!homeLayout?.hidden.includes("contents")&&!datasetFailed("data/talents.json")){
+  const rows=publicMemberWorks(talents,todayJST).slice(0,4);
+  if(rows.length){homeWorks.classList.add("pop-section","home-renewal-section");const wrap=document.createElement("div");wrap.className="container";const head=document.createElement("div");head.className="pop-heading";const title=document.createElement("h2");title.textContent=publicText("作品一覧");const link=document.createElement("a");link.className="home-section-link";link.href="contents.html";link.textContent=publicText("一覧を見る →");head.append(title,link);const grid=document.createElement("div");grid.className="works-grid";grid.append(...rows.map(publicWorkCard));wrap.append(head,grid);homeWorks.replaceChildren(wrap);homeWorks.hidden=false;}
+ }
  const todayList=document.getElementById("home-today-list");
  if(todayList){
   const labels=renewalHomeLabels[publicLanguage]||renewalHomeLabels.ja;
@@ -382,6 +387,8 @@ function publicFavoriteMembers(members,ids){const selected=new Set(validFavorite
     lookSelect.addEventListener("change",updateLooks);updateLooks();
    }
    if(anniversarySection&&!hidden.has("facts"))profile.querySelector(".profile-details > .profile-section .eyebrow")&&[...profile.querySelectorAll(".profile-details > .profile-section")].find(s=>s.querySelector(".eyebrow")?.textContent==="PROFILE")?.insertAdjacentHTML("beforeend",anniversarySection);
+   const works=publicMemberWorks([t],todayJST);
+   if(works.length){const section=document.createElement("section");section.className="profile-section profile-works";section.id="profile-works";const eyebrow=document.createElement("span");eyebrow.className="eyebrow";eyebrow.textContent="CONTENTS";const title=document.createElement("h2");title.textContent=publicText("作品一覧");const grid=document.createElement("div");grid.className="works-grid";grid.append(...works.slice(0,6).map(publicWorkCard));const link=document.createElement("a");link.className="text-link";link.href="contents.html?member="+encodeURIComponent(t.id);link.textContent=publicText("一覧を見る →");section.append(eyebrow,title,grid,link);profile.querySelector(".profile-details").append(section);}
    const sections=[...profile.querySelectorAll(".profile-details > .profile-section")];
    const sectionIds=new Map();
    sections.forEach(section=>{if(section.id)return;const key=(section.querySelector(".eyebrow")?.textContent||"section").trim().toLowerCase().replace(/[^a-z0-9]+/g,"-").replace(/^-|-$/g,"")||"section";const count=(sectionIds.get(key)||0)+1;sectionIds.set(key,count);section.id="profile-"+key+(count>1?"-"+count:"")});
@@ -394,9 +401,10 @@ function publicFavoriteMembers(members,ids){const selected=new Set(validFavorite
     {id:"gallery",label:"アバターギャラリー"},
     {id:"voice",label:"ボイスプロフィール"},
     {id:"fan",label:"ファン情報"},
+    {id:"works",label:"作品一覧"},
     {id:"news",label:"関連するお知らせ"}
    ];
-   const groupForSection=section=>section.matches(".avatar-lookbook")?"gallery":section.matches(".profile-voices")?"voice":section.matches(".fan-information")?"fan":section.matches(".profile-news")?"news":section.matches(".profile-schedule,.profile-participation-events,.activity-information,.profile-collab-history")||section.id==="activity-achievements"?"activity":"about";
+   const groupForSection=section=>section.matches(".avatar-lookbook")?"gallery":section.matches(".profile-voices")?"voice":section.matches(".fan-information")?"fan":section.matches(".profile-works")?"works":section.matches(".profile-news")?"news":section.matches(".profile-schedule,.profile-participation-events,.activity-information,.profile-collab-history")||section.id==="activity-achievements"?"activity":"about";
    const tabList=document.createElement("div");tabList.className="profile-renewal-tabs";tabList.setAttribute("role","tablist");tabList.setAttribute("aria-label",publicText("プロフィール内メニュー"));
    const detailsRoot=profile.querySelector(".profile-details");detailsRoot.className="profile-tab-panels";
    for(const group of tabGroups){
