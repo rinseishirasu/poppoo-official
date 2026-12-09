@@ -213,3 +213,26 @@ html[data-poppoo-color-scheme="dark"][data-poppoo-design="renewal"] main .policy
 html[data-poppoo-color-scheme="dark"][data-poppoo-design="renewal"] main .policy-footer-note{border-color:var(--pop-ui-line)}
 html[data-poppoo-color-scheme="dark"][data-poppoo-design="renewal"] main .policy-footer-note p{color:var(--pop-ui-muted)}
 html[data-poppoo-color-scheme="dark"][data-poppoo-design="renewal"] main .policy-footer-note a{color:var(--pop-ui-action)}
+
+/* HF34: square icon-first member cards; override fixed legacy flex bases.
+   Center crop only the listing thumbnail, never the stored image or profile LOOKBOOK. */
+html[data-poppoo-design="renewal"] main :is(#home-talents,#talent-grid) .pop-member-card{
+ border:1px solid var(--pop-ui-line);background:var(--pop-ui-surface);overflow:hidden;
+}
+html[data-poppoo-design="renewal"] main :is(#home-talents,#talent-grid) .pop-member-card .pop-member-art,
+html[data-poppoo-design="renewal"] main.renewal-home .home-mosaic-grid .home-mosaic-member .pop-member-art{
+ position:relative;display:grid;place-items:center;box-sizing:border-box;
+ width:100%;height:auto;min-height:0;max-height:none;aspect-ratio:1/1;flex:0 0 auto;
+ padding:0;border:0;border-radius:0;overflow:hidden;isolation:isolate;background:var(--pop-ui-soft);
+}
+html[data-poppoo-design="renewal"] main :is(#home-talents,#talent-grid) .pop-member-card .pop-member-art>img,
+html[data-poppoo-design="renewal"] main.renewal-home .home-mosaic-grid .home-mosaic-member .pop-member-art>img{
+ position:absolute;inset:0;display:block;width:100%;height:100%;max-width:none;max-height:none;min-height:0;
+ object-fit:cover;object-position:center;padding:0;border-radius:0;
+}
+html[data-poppoo-design="renewal"] main :is(#home-talents,#talent-grid,.home-mosaic-grid) .pop-member-art .pop-member-placeholder{
+ color:var(--pop-ui-text);
+}
+html[data-poppoo-design="renewal"] main :is(#home-talents,#talent-grid) .pop-member-arrow{
+ background:var(--pop-ui-surface);color:var(--pop-ui-action);
+}
