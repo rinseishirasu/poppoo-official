@@ -1201,6 +1201,8 @@ function applyRenewalHomeLayout(main,layout){
  for(const key of layout.order){const el=sections.get(key);if(!el)continue;el.classList.toggle("cms-layout-hidden",layout.hidden.includes(key));main.append(el)}
  // A legacy notice stays immediately below the hero, regardless of section ordering.
  const notice=main.querySelector(":scope > .pop-home-notice");if(notice)sections.get("hero")?.after(notice);
+ // Sharing is a utility, not a CMS-managed content section. Keep it below all reordered sections.
+ const share=main.querySelector(":scope > .pop-page-share-wrap");if(share)main.append(share);
  main.dataset.cmsLayout=layout.explicit?"custom":"default";
 }
 

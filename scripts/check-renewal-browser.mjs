@@ -727,6 +727,82 @@ try{
  upcomingMembers=badgeMembers;
  await page.locator("#site-footer [data-poppoo-appearance-select]").selectOption("system");
  console.log("PASS HF20-HF23 management roles and representative member badges in both schemes and viewports");
+ // HF34: actual icon geometry, including non-square originals and empty icons.
+ const hf34Members=upcomingMembers;
+ const hf34Config=config;
+ const hf34Path="assets/images/talents/hf34-landscape.png";
+ const hf34PNG=Buffer.from(await page.evaluate(()=>{const c=document.createElement("canvas");c.width=320;c.height=160;const ctx=c.getContext("2d");ctx.fillStyle="#77aacc";ctx.fillRect(0,0,320,160);return c.toDataURL("image/png").split(",")[1]}),"base64");
+ await context.route("**/"+hf34Path,r=>r.fulfill({contentType:"image/png",body:hf34PNG}));
+ upcomingMembers=[
+  {...fixtureMember,iconImage:portraitPath,imageColor:"#FFFFFF"},
+  {id:"hf34-wide",name:"Fixture wide",published:true,iconImage:hf34Path,imageColor:"#E9E3F4"},
+  {id:"hf34-empty",name:"Fixture empty",published:true,imageColor:"#142F56"}
+ ];
+ config=[{published:true,renewalCms:{version:1,layout:{order,hidden:[]}}}];
+ async function verifyCardArt(selector){
+  await page.locator(selector+" .pop-member-art").first().waitFor();
+  await page.locator(selector+" img").evaluateAll(els=>els.forEach(el=>el.loading="eager"));
+  await page.waitForFunction(s=>[...document.querySelectorAll(s+" .pop-member-art>img")].every(img=>img.complete&&img.naturalWidth>0),selector);
+  const frames=await page.locator(selector+" .pop-member-art").evaluateAll(els=>els.map(el=>{
+   const box=el.getBoundingClientRect(),style=getComputedStyle(el),img=el.querySelector(":scope>img"),i=img?.getBoundingClientRect(),card=el.closest(".pop-member-card"),cardStyle=card&&getComputedStyle(card);
+   return {w:box.width,h:box.height,bg:style.backgroundColor,gradient:style.backgroundImage,fit:img&&getComputedStyle(img).objectFit,iw:i?.width,ih:i?.height,naturalWidth:img?.naturalWidth,naturalHeight:img?.naturalHeight,border:cardStyle?.borderTopColor,line:getComputedStyle(document.documentElement).getPropertyValue("--pop-ui-line").trim(),theme:getComputedStyle(document.documentElement).getPropertyValue("--pop-ui-soft").trim()};
+  }));
+  assert.ok(frames.length>=3,selector);
+  const rgb=async v=>page.evaluate(value=>{const el=document.createElement("span");el.style.color=value;document.body.append(el);const result=getComputedStyle(el).color;el.remove();return result},v);
+  for(const f of frames){
+   assert.ok(f.w>0&&Math.abs(f.w-f.h)<=1,JSON.stringify({selector,...f}));
+   assert.equal(f.gradient,"none");assert.equal(f.bg,await rgb(f.theme));
+   if(f.border)assert.equal(f.border,await rgb(f.line));
+   if(f.fit){assert.equal(f.fit,"cover");assert.ok(Math.abs(f.iw-f.w)<=1&&Math.abs(f.ih-f.h)<=1,JSON.stringify(f));}
+  }
+  assert.ok(frames.some(f=>f.naturalWidth===320&&f.naturalHeight===160),"rectangular image fixture");
+  await checkRenderedContrast(selector+" .pop-member-placeholder");
+ }
+ for(const scheme of ["dark","light"]){
+  await page.locator("#site-footer [data-poppoo-appearance-select]").selectOption(scheme);
+  for(const width of [320,375,1440]){
+   await open("index.html",width);
+   await verifyCardArt("#home-talents");
+   await open("talents.html",width);
+   await page.locator('[data-member-view="grid"]').click();
+   await verifyCardArt("#talent-grid");
+   await page.locator('[data-member-view="list"]').click();
+   await verifyCardArt("#talent-grid");
+  }
+ }
+ upcomingMembers=hf34Members;config=hf34Config;
+ await page.locator("#site-footer [data-poppoo-appearance-select]").selectOption("system");
+ console.log("PASS HF34 square icon geometry and theme surfaces on TOP, grid and list, portrait/wide/empty fixtures");
+ // HF35: share utility stays after CMS sections; all three disclosures share one accessible component.
+ const shareConfig=config;
+ config=[{published:true,renewalCms:{version:1,layout:{order:custom,hidden:["about","events"]}}}];
+ for(const scheme of ["dark","light"]){
+  await page.locator("#site-footer [data-poppoo-appearance-select]").selectOption(scheme);
+  for(const width of [320,1440]){
+   for(const [file,selector] of [["index.html",".pop-page-share-disclosure"],["talent.html?id="+fixtureMember.id,"#profile-share-disclosure"],["news-detail.html?id=fixture-news","#news-share-disclosure"]]){
+    await open(file,width);
+    const disclosure=page.locator(selector),summary=disclosure.locator("summary");
+    await summary.waitFor();
+    if(file==="index.html"){
+     await page.waitForFunction(()=>document.querySelector("main.renewal-home")?.dataset.cmsLayout==="custom");
+     assert.equal(await page.locator("main.renewal-home").evaluate(el=>el.lastElementChild.classList.contains("pop-page-share-wrap")),true);
+    }
+    const geometry=await summary.evaluate(el=>{const s=getComputedStyle(el),box=el.getBoundingClientRect();return {height:box.height,radius:parseFloat(s.borderTopLeftRadius),padding:parseFloat(s.paddingLeft),list:s.listStyleType,arrow:getComputedStyle(el,"::after").content};});
+    assert.ok(geometry.height>=44&&geometry.radius>=8&&geometry.padding>=10,JSON.stringify(geometry));
+    assert.equal(geometry.list,"none");assert.notEqual(geometry.arrow,"none");
+    await checkRenderedContrast(selector+" summary");
+    await summary.focus();await page.keyboard.press("Enter");assert.equal(await disclosure.getAttribute("open"),"");
+    await checkRenderedContrast(selector+" .pop-share-heading");
+    await checkRenderedContrast(selector+" .pop-share-copy");
+    await summary.click();assert.equal(await disclosure.getAttribute("open"),null);
+   }
+  }
+ }
+ config=shareConfig;
+ await page.locator("#site-footer [data-poppoo-appearance-select]").selectOption("system");
+ console.log("PASS HF35 share placement and accessible disclosures in both themes and widths");
+
+
 
 
 

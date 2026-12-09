@@ -4,7 +4,7 @@ import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {pathToFileURL} from "node:url";
 import {request,health,poll,waitPublished,bindingList,bindingDigest,validateReleaseBindings,buildReleaseSchemas,loadMigrations,identifySchema,schemaSql,normalHealth,ensureNotBusy,multipart,source,git} from "./release-renewal.mjs";
-const BASE="3adcdc2430effc216b5f322506eacbef6d253922",REPO="rinseishirasu/poppoo-official",WORKER="poppoo-member-portal",SHA=/^[a-f0-9]{40}$/,UUID=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/,CFID=/^[a-f0-9]{32}$/;
+const BASE="07e0d9cd988e5a26af3c6ab439db83bef4de868a",REPO="rinseishirasu/poppoo-official",WORKER="poppoo-member-portal",SHA=/^[a-f0-9]{40}$/,UUID=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/,CFID=/^[a-f0-9]{32}$/;
 const allowed=new Set([".github/workflows/integrated-check.yml","portal-worker/RENEWAL-RELEASE-RUNBOOK.md","portal-worker/index.js","portal-worker/media-compression.mjs","portal-worker/tests/media_compression.mjs","scripts/check-media-compression-browser.mjs","scripts/release-hotfix5.mjs","scripts/Release-Hotfix5.ps1","portal-worker/tests/hotfix5_runner.mjs"]);
 const demand=(c,e)=>{if(!c)throw Error(e)};
 export function verifyDiff(files){demand(Array.isArray(files)&&files.length>0&&new Set(files.map(f=>f.filename)).size===files.length&&files.every(f=>allowed.has(f.filename)&&["added","modified"].includes(f.status)),"HOTFIX_SCOPE_UNEXPECTED");}
