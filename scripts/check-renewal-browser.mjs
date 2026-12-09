@@ -420,5 +420,23 @@ try{
  await open("talents.html",1440,"en");
  assert.equal(await page.locator(".member-next-stream").count(),0);
  console.log("PASS M08/M09 next public schedule, JST birthday today, hidden fields and responsive cards");
+ // M10: public-only on-device card generation.
+ upcomingMembers=[{...fixtureMember,nameEn:"Roman Fixture",catchphrase:"Fixture caption",iconImage:portraitPath}];
+ await open("talent.html?id="+fixtureMember.id,320);
+ await page.locator("#profile-share-disclosure summary").click();
+ await page.locator(".profile-card-create").click();
+ const cardCanvas=page.locator(".digital-profile-card canvas"),cardDownload=page.locator(".profile-card-download");
+ assert.equal(await cardCanvas.isVisible(),true);
+ assert.equal(await cardCanvas.evaluate(c=>c.width===1200&&c.height===630),true);
+ assert.match(await cardDownload.getAttribute("href"),/^data:image\/png;base64,/);
+ assert.equal(await cardDownload.getAttribute("download"),"poppoo-"+fixtureMember.id+".png");
+ assert.match(await page.locator(".digital-profile-card .text-link").getAttribute("href"),/share-member-directory-a\.html$/);
+ upcomingMembers=[{...fixtureMember,hiddenSections:["nameEn","card"]}];
+ await open("talent.html?id="+fixtureMember.id,320);
+ assert.equal(await page.locator(".digital-profile-card").count(),0);
+ upcomingMembers=[{...fixtureMember,published:false}];
+ await open("talent.html?id="+fixtureMember.id,320);
+ assert.equal(await page.locator(".digital-profile-card").count(),0);
+ console.log("PASS M10 local PNG generation, canonical link and visibility");
  await context.close();
 }finally{await browser?.close();await new Promise(resolve=>server.close(resolve))}
