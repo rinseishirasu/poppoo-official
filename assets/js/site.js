@@ -740,6 +740,46 @@ function sharePageHtml(kind,item){
  const tags=[meta("description",desc),meta("og:title",title,true),meta("og:description",desc,true),meta("og:type",member?"website":"article",true),meta("og:url",url,true),meta("og:image",image,true),meta("og:image:alt",imagePath==="assets/image/poppoo-icon.png"?"ぽっぽー公式アイコン":name+"の掲載画像",true),meta("og:site_name","架空事務所 ぽっぽー",true),meta("og:locale","ja_JP",true),meta("twitter:card",member||imagePath==="assets/image/poppoo-icon.png"?"summary":"summary_large_image"),meta("twitter:title",title),meta("twitter:description",desc),meta("twitter:image",image),meta("twitter:image:alt",imagePath==="assets/image/poppoo-icon.png"?"ぽっぽー公式アイコン":name+"の掲載画像")].join("\n");
  return {path,content:'<!doctype html>\n<html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#f6f6f6"><title>'+e(title)+'</title>\n'+tags+'\n'+structured+'\n<link rel="canonical" href="'+e(url)+'"><link rel="icon" href="assets/image/poppoo-icon.png"><link rel="stylesheet" href="assets/css/style.css"><link rel="stylesheet" href="assets/css/renewal.css"></head><body><header id="site-header"></header><main class="'+klass+'"><section class="page-hero detail-breadcrumb"><div class="container"><div class="breadcrumbs"><a href="index.html">TOP</a> / <a href="'+list+'">'+heading+'</a></div></div></section><section class="content"><div class="container"><div id="'+detail+'"><article class="detail-article"><h1>'+e(name)+'</h1><p>'+e(desc)+'</p><p class="small">詳細情報を読み込み中...</p><noscript><p>詳しい情報を表示するにはJavaScriptを有効にしてください。</p></noscript></article></div></div></section></main><footer id="site-footer" class="site-footer"></footer><script src="assets/js/site.js"></script><script src="assets/js/pages.js"></script></body></html>\n'};
 }
+// M10: public-only card data; no private metadata, uploads or external image requests.
+function publicProfileCardData(member){
+ if(!member||member.published!==true||member.isRetired===true||member.hiddenSections?.includes?.("card")||typeof member.name!=="string"||!member.name.trim())return null;
+ const path=shareDetailPath("talents",member.id);if(!path)return null;
+ const clean=(value,max)=>typeof value==="string"?Array.from(value.replace(/[\x00-\x1f\x7f]/g," ").trim()).slice(0,max).join(""):"";
+ const icon=typeof member.iconImage==="string"&&/^assets\/(?:image|images)\/[A-Za-z0-9_./-]+\.(?:png|jpe?g|webp|gif)$/i.test(member.iconImage)&&!member.iconImage.split("/").includes("..")?member.iconImage:"";
+ return {id:member.id,name:clean(member.name,120),nameEn:clean(publicRenewalProfile(member).nameEn,120),catchphrase:clean(member.catchphrase,160),icon,href:SHARE_BASE+path};
+}
+function mountDigitalProfileCard(target,member){
+ const data=publicProfileCardData(member);
+ if(!target||!data||window.parent!==window||new URLSearchParams(location.search).has("cmsPreview"))return;
+ const section=document.createElement("section");section.className="digital-profile-card";
+ const heading=document.createElement("h3");heading.textContent=publicText("デジタルプロフィールカード");
+ const description=document.createElement("p");description.textContent=publicText("公開プロフィールから共有用PNGを作成します。");
+ const button=document.createElement("button");button.type="button";button.className="btn secondary profile-card-create";button.textContent=publicText("プロフィールカードを作成");
+ const status=document.createElement("p");status.className="profile-card-status";status.setAttribute("role","status");
+ const preview=document.createElement("canvas");preview.width=1200;preview.height=630;preview.hidden=true;preview.setAttribute("aria-label",data.name+" "+publicText("プロフィールカード"));
+ const download=document.createElement("a");download.className="btn profile-card-download";download.textContent=publicText("PNGを保存");download.download="poppoo-"+data.id+".png";download.hidden=true;
+ const official=document.createElement("a");official.className="text-link";official.href=data.href;official.textContent=publicText("公開プロフィールへのリンク");
+ const fit=(ctx,text,maxWidth)=>{const chars=Array.from(text);while(chars.length&&ctx.measureText(chars.join("")+(chars.length<Array.from(text).length?"…":"")).width>maxWidth)chars.pop();return chars.join("")+(chars.length<Array.from(text).length?"…":"")};
+ button.addEventListener("click",()=>{
+  try{
+   const ctx=preview.getContext("2d");if(!ctx)throw Error("Canvas unavailable");
+   ctx.fillStyle="#f3f8ff";ctx.fillRect(0,0,1200,630);ctx.fillStyle="#173e69";ctx.fillRect(0,0,1200,124);
+   ctx.fillStyle="#ffffff";ctx.font="bold 42px sans-serif";ctx.fillText("POPPŌ  /  MEMBER PROFILE",50,78);
+   ctx.fillStyle="#dbe9f7";ctx.fillRect(48,172,300,300);ctx.fillStyle="#173e69";ctx.font="bold 120px sans-serif";ctx.textAlign="center";ctx.fillText(Array.from(data.name)[0]||"P",198,362);ctx.textAlign="left";
+   const source=target.closest(".talent-profile-card")?.querySelector(".profile-avatar img");
+   if(data.icon&&source?.complete&&source.naturalWidth>0&&new URL(source.src,location.href).href===new URL(data.icon,location.href).href&&new URL(source.src,location.href).origin===location.origin){
+    const side=Math.min(source.naturalWidth,source.naturalHeight);ctx.drawImage(source,(source.naturalWidth-side)/2,(source.naturalHeight-side)/2,side,side,48,172,300,300);
+   }
+   ctx.fillStyle="#173e69";ctx.font="bold 52px sans-serif";ctx.fillText(fit(ctx,data.name,790),380,244);
+   ctx.font="28px sans-serif";ctx.fillStyle="#45617c";if(data.nameEn)ctx.fillText(fit(ctx,data.nameEn,790),380,294);
+   ctx.font="30px sans-serif";if(data.catchphrase)ctx.fillText(fit(ctx,data.catchphrase,790),380,375);
+   ctx.fillStyle="#173e69";ctx.font="bold 26px sans-serif";ctx.fillText("架空事務所 ぽっぽー",48,545);ctx.font="20px sans-serif";ctx.fillText(fit(ctx,data.href,1100),48,585);
+   download.href=preview.toDataURL("image/png");preview.hidden=false;download.hidden=false;status.textContent=publicText("プロフィールカードを作成しました。");
+  }catch{preview.hidden=true;download.hidden=true;download.removeAttribute("href");status.textContent=publicText("画像を作成できませんでした。公開URLをご利用ください。")}
+ });
+ section.append(heading,description,button,status,preview,download,official);target.append(section);
+}
+
 // Share public URLs only; no third-party widgets or tracking scripts.
 function publicShareLinks(url,title){
  const q=encodeURIComponent, text=title+"\n"+url;
