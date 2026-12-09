@@ -154,3 +154,12 @@ html[data-poppoo-color-scheme="dark"][data-poppoo-design="renewal"] main .prose{
 html[data-poppoo-color-scheme="dark"][data-poppoo-design="renewal"] main .prose :is(p,li){color:var(--pop-ui-muted)}
 html[data-poppoo-color-scheme="dark"][data-poppoo-design="renewal"] main .prose :is(h2,h3,h4){color:var(--pop-ui-text);border-color:var(--pop-ui-line)}
 html[data-poppoo-color-scheme="dark"][data-poppoo-design="renewal"] main .prose a{color:var(--pop-ui-action)}
+
+/* HF17: activity achievements nested inside the profile used a legacy light canvas. */
+html[data-poppoo-color-scheme="dark"][data-poppoo-design="renewal"] main .profile-achievement{
+ background:var(--pop-ui-soft);color:var(--pop-ui-text);border-color:var(--pop-ui-line);
+}
+html[data-poppoo-color-scheme="dark"][data-poppoo-design="renewal"] main :is(.profile-achievement h3,.activity-record h3){color:var(--pop-ui-text)}
+html[data-poppoo-color-scheme="dark"][data-poppoo-design="renewal"] main :is(.profile-achievement time,.profile-achievement p,.activity-record-date,.activity-record p){color:var(--pop-ui-muted)}
+html[data-poppoo-color-scheme="dark"][data-poppoo-design="renewal"] main :is(.activity-record-body,.activity-year-heading){border-color:var(--pop-ui-line)}
+html[data-poppoo-color-scheme="light"][data-poppoo-design="renewal"] main .profile-achievement time{color:var(--pop-ui-muted)}

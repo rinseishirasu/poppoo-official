@@ -640,6 +640,32 @@ try{
  await open("events.html?event=master-phase4-ended-master",320);
  assert.equal(await page.locator(".participation-card").count(),0);
  console.log("PASS Phase 4-C/D event grouping, image, countdown, expiry, approved activity and search");
+ // HF17: reproduce nested profile achievements with explicit records and approved event results.
+ const previousActivityMembers=upcomingMembers;
+ upcomingMembers=upcomingMembers.map(m=>m.id===fixtureMember.id?{...m,achievements:[{date:"2026-10-05",title:"Fixture profile achievement",description:"15th place"}]}:m);
+ for(const scheme of ["dark","light"]){
+  await page.locator("#site-footer [data-poppoo-appearance-select]").selectOption(scheme);
+  for(const width of [320,1440]){
+   await open("talent.html?id="+encodeURIComponent(fixtureMember.id)+"#activity-achievements",width);
+   await page.locator("#profile-tab-activity").click();
+   const cards=page.locator(".profile-achievement");
+   assert.equal(await cards.count(),2);
+   assert.match(await page.locator("#activity-achievements").textContent(),/Fixture profile achievement/);
+   assert.match(await page.locator("#activity-achievements").textContent(),/Approved result details/);
+   for(const selector of [".profile-achievement h3",".profile-achievement time",".profile-achievement p"])await checkRenderedContrast(selector);
+   if(scheme==="dark"){
+    const bg=await cards.first().evaluate(el=>getComputedStyle(el).backgroundColor);
+    assert.equal(bg,"rgb(34, 52, 75)","dark profile achievement surface");
+   }
+   await open("activity.html?member="+encodeURIComponent(fixtureMember.id),width);
+   assert.match(await page.locator("#activity-timeline").textContent(),/Fixture profile achievement/);
+   for(const selector of [".activity-record h3",".activity-record-date",".activity-record p",".activity-member-label",".activity-record .text-link"])await checkRenderedContrast(selector);
+  }
+ }
+ await page.locator("#site-footer [data-poppoo-appearance-select]").selectOption("system");
+ upcomingMembers=previousActivityMembers;
+ console.log("PASS HF17 profile achievements and activity timeline, both record sources, light/dark and mobile/desktop");
+
  const proj={id:"phase4-project",title:"Approved project fixture",summary:"Public project summary",date:jstToday,published:true,body:"PRIVATE_INTERNAL_BODY"};
  await context.route("**/data/projects.json*",route=>route.fulfill({contentType:"application/json",body:JSON.stringify([proj,{...proj,id:"phase4-private-project",published:false,title:"Private project fixture"},{...proj,id:"phase4-future-project",date:jstTomorrow,title:"Future project fixture"}])}));
  await open("projects.html",320);
