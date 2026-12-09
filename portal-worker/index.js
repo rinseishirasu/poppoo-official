@@ -1,5 +1,5 @@
 // Portal authentication: initial administrator and login.
-const PORTAL_REVISION="renewal-update-dev2c";
+const PORTAL_REVISION="renewal-update-dev2d";
 // Renewal configuration: only explicitly listed optional features may be consolidated.
 const GROUPED_FEATURE_KEYS=Object.freeze([
  "PORTAL_ACCOUNT_LINK_AUTH_ENABLED",

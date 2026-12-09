@@ -1,0 +1,64 @@
+import assert from "node:assert/strict";
+import fs from "node:fs/promises";
+import path from "node:path";
+import {fileURLToPath} from "node:url";
+import http from "node:http";
+import {chromium} from "playwright";
+const root=path.resolve(fileURLToPath(new URL("../",import.meta.url))),types={".html":"text/html; charset=utf-8",".css":"text/css",".js":"text/javascript",".json":"application/json",".png":"image/png",".jpg":"image/jpeg",".jpeg":"image/jpeg",".webp":"image/webp",".svg":"image/svg+xml",".mp3":"audio/mpeg"};
+const server=http.createServer(async(req,res)=>{
+ try{const pathname=decodeURIComponent(new URL(req.url,"http://localhost").pathname),file=path.resolve(root,"."+pathname);
+  if(!file.startsWith(root+path.sep)){res.writeHead(403);res.end();return}
+  const bytes=await fs.readFile(file);res.writeHead(200,{"Content-Type":types[path.extname(file)]||"application/octet-stream"});res.end(bytes);
+ }catch{res.writeHead(404);res.end()}
+});
+await new Promise(resolve=>server.listen(0,"127.0.0.1",resolve));
+const base="http://127.0.0.1:"+server.address().port;
+let browser;
+try{
+ browser=await chromium.launch({headless:true});
+ const members=JSON.parse(await fs.readFile(path.join(root,"data/talents.json"),"utf8"));
+ const news=JSON.parse(await fs.readFile(path.join(root,"data/news.json"),"utf8"));
+ const member=members.find(x=>x.published===true),article=news.find(x=>x.published===true);
+ const routes=["index.html","talents.html","schedule.html","news.html","anniversary.html","about.html","audition.html","contact.html","policy.html","favorites.html","search.html","activity.html",...(member?["talent.html?id="+encodeURIComponent(member.id)]:[]),...(article?["news-detail.html?id="+encodeURIComponent(article.id)]:[])];
+ const context=await browser.newContext({viewport:{width:320,height:800},reducedMotion:"reduce",locale:"ja-JP"});
+ await context.route("**/*",route=>route.request().url().startsWith(base+"/")?route.continue():route.abort());
+ const page=await context.newPage(),errors=[];
+ page.on("pageerror",e=>errors.push(e.message));
+ async function open(file,width,lang="ja"){
+  await page.setViewportSize({width,height:800});
+  const url=new URL(file,base+"/");url.searchParams.set("lang",lang);
+  const response=await page.goto(url.href,{waitUntil:"networkidle"});
+  assert.equal(response.status(),200,file);
+  await page.waitForFunction(()=>document.documentElement.dataset.poppooDesign==="renewal"&&!!document.querySelector("#site-header .nav")&&Array.from(document.styleSheets).some(s=>s.href?.endsWith("/design-system.css")));
+  await page.evaluate(()=>document.fonts.ready);
+  const bounds=await page.evaluate(()=>({viewport:document.documentElement.clientWidth,scroll:document.documentElement.scrollWidth,header:document.querySelector("#site-header").getBoundingClientRect().width}));
+  assert.ok(bounds.scroll<=bounds.viewport+2,JSON.stringify({file,width,lang,bounds}));
+  assert.ok(bounds.header<=bounds.viewport+2,"header overflow");
+  assert.deepEqual(errors,[],file+" runtime errors");
+  console.log("PASS "+file+" "+width+"px "+lang);
+ }
+ for(const file of routes)await open(file,320);
+ for(const file of ["index.html","talents.html","schedule.html",...(member?["talent.html?id="+encodeURIComponent(member.id)]:[])])await open(file,375);
+ for(const lang of ["en","ko","zh-Hant","zh-Hans","id","th"])await open("index.html",320,lang);
+ for(const width of [768,1280,1440])await open("index.html",width);
+ await open("index.html",320);
+ const toggle=page.locator("#site-header .menu-toggle"),nav=page.locator("#main-navigation");
+ await toggle.click();assert.equal(await toggle.getAttribute("aria-expanded"),"true");
+ const group=nav.locator("details").first();await group.locator("summary").click();assert.equal(await group.getAttribute("open"),"");
+ const expanded=await nav.boundingBox();assert.ok(expanded&&expanded.x>=-1&&expanded.x+expanded.width<=321,"mobile expanded navigation overflow");
+ await page.keyboard.press("Escape");assert.equal(await group.getAttribute("open"),null);
+ await page.keyboard.press("Escape");assert.equal(await toggle.getAttribute("aria-expanded"),"false");
+ const sizes=await page.locator("#site-header .menu-toggle, #site-header .pop-search-link").evaluateAll(els=>els.map(el=>({w:el.getBoundingClientRect().width,h:el.getBoundingClientRect().height})));
+ assert.ok(sizes.every(s=>s.w>=44&&s.h>=44),"touch targets");
+ const mode=await page.evaluate(()=>({scroll:getComputedStyle(document.documentElement).scrollBehavior,animation:getComputedStyle(document.querySelector(".pop-hero-copy")).animationName}));
+ assert.equal(mode.scroll,"auto");assert.equal(mode.animation,"none");
+ await page.emulateMedia({reducedMotion:"no-preference"});
+ await page.evaluate(()=>document.querySelector(".pop-hero-copy").classList.add("pop-reveal-active"));
+ assert.equal(await page.locator(".pop-hero-copy").evaluate(el=>getComputedStyle(el).animationName),"popRenewalEnter");
+ await page.emulateMedia({reducedMotion:"reduce"});
+ await page.waitForFunction(()=>!document.querySelector(".pop-reveal-active"));
+ assert.equal(await page.locator(".pop-hero-copy").evaluate(el=>getComputedStyle(el).animationName),"none");
+ assert.deepEqual(errors,[]);
+ console.log("PASS mobile menu keyboard/touch, reduced motion and runtime preference switching");
+ await context.close();
+}finally{await browser?.close();await new Promise(resolve=>server.close(resolve))}
