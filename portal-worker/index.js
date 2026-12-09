@@ -350,42 +350,67 @@ function lookbookTextValid(title,description){
 }
 function lookbookEditable(rows){return rows.length>0&&rows.length<=LOOKBOOK_EDIT_LIMIT&&rows.every(x=>lookbookTextValid(x.title,x.description));}
 const lookbookRevision=member=>digest(JSON.stringify({version:1,entries:lookbookBase(member)}));
+function lookbookCategoryValid(value){
+ return typeof value==="string"&&value.length<=40&&value.trim()===value&&!/[\u0000-\u001f\u007f]/.test(value);
+}
+function lookbookPublishedDateValid(value){
+ if(typeof value!=="string")return false;
+ if(value==="")return true;
+ if(!/^\d{4}-\d{2}-\d{2}$/.test(value)||value.startsWith("0000"))return false;
+ const date=new Date(value+"T00:00:00Z");
+ return Number.isFinite(date.getTime())&&date.toISOString().slice(0,10)===value;
+}
+function lookbookBaseV2(member){
+ const prior=new Map((Array.isArray(member.lookbook)?member.lookbook:[]).filter(x=>x&&typeof x.src==="string").map(x=>[x.src,x]));
+ return lookbookBase(member).map(row=>{const old=prior.get(row.src);return {...row,category:old?.category??"",publishedDate:old?.publishedDate??""}});
+}
+const lookbookRevisionV2=member=>digest(JSON.stringify({version:2,entries:lookbookBaseV2(member)}));
+const lookbookMetadataValid=row=>lookbookCategoryValid(row.category)&&lookbookPublishedDateValid(row.publishedDate);
 function lookbookPatchValid(member,value){
  const base=lookbookBase(member);
- return lookbookEditable(base)&&!!value&&typeof value==="object"&&!Array.isArray(value)&&Object.keys(value).length===2&&typeof value.base==="string"&&/^[a-f0-9]{64}$/.test(value.base)&&Array.isArray(value.entries)&&value.entries.length===base.length&&value.entries.every((x,i)=>x&&typeof x==="object"&&!Array.isArray(x)&&Object.keys(x).length===3&&x.src===base[i].src&&lookbookTextValid(x.title,x.description));
+ const v2=value?.version===2;
+ return lookbookEditable(base)&&!!value&&typeof value==="object"&&!Array.isArray(value)&&Object.keys(value).length===(v2?3:2)&&(v2||!Object.hasOwn(value,"version"))&&typeof value.base==="string"&&/^[a-f0-9]{64}$/.test(value.base)&&Array.isArray(value.entries)&&value.entries.length===base.length&&value.entries.every((x,i)=>x&&typeof x==="object"&&!Array.isArray(x)&&Object.keys(x).length===(v2?5:3)&&x.src===base[i].src&&lookbookTextValid(x.title,x.description)&&(v2?lookbookMetadataValid(x):!Object.hasOwn(x,"category")&&!Object.hasOwn(x,"publishedDate")));
+}
+async function lookbookPatchRevisionMatches(member,patch){
+ return lookbookPatchValid(member,patch)&&patch.base===(patch.version===2?await lookbookRevisionV2(member):await lookbookRevision(member));
 }
 async function lookbookEditor(member,patch){
- const base=lookbookBase(member);
+ const base=lookbookBaseV2(member);
  if(!base.length)return '<h3>LOOKBOOK</h3><p>公開アバター画像がありません。画像管理から画像を提出してください。</p>';
- if(!lookbookEditable(base))return '<h3>LOOKBOOK</h3><p>現在の登録内容は運営管理画面で編集してください。</p>';
- const revision=await lookbookRevision(member);
- const rows=lookbookPatchValid(member,patch)&&patch.base===revision?patch.entries:base;
- return '<h3>LOOKBOOK（衣装情報）</h3><p>掲載済み画像の衣装名と説明を編集できます。空欄の衣装名はLOOK番号で表示されます。変更は運営承認後に公開されます。</p><input type="hidden" name="lookbook_revision" value="'+esc(revision)+'">'+rows.map((row,i)=>{
+ if(!lookbookEditable(base)||!base.every(lookbookMetadataValid))return '<h3>LOOKBOOK</h3><p>現在の登録内容は運営管理画面で編集してください。</p>';
+ const revision=await lookbookRevisionV2(member);
+ const rows=await lookbookPatchRevisionMatches(member,patch)?base.map((row,i)=>({...row,...patch.entries[i]})):base;
+ return '<h3>LOOKBOOK（衣装情報）</h3><p>掲載済み画像の衣装名・説明・カテゴリー・公開日を編集できます。公開日は記録用で、予約公開ではありません。空欄の衣装名はLOOK番号で表示されます。変更は運営承認後に公開されます。</p><input type="hidden" name="lookbook_revision" value="'+esc(revision)+'">'+rows.map((row,i)=>{
   const url=publicAvatar(row.src);
-  return '<details open><summary>LOOK '+String(i+1).padStart(2,"0")+'</summary>'+(url?'<img class="avatar-preview" src="'+esc(url)+'" alt="掲載中のアバター画像">':'')+'<label>衣装名・表示名<input name="lookbook_title_'+i+'" maxlength="'+LOOKBOOK_TITLE_MAX+'" value="'+esc(row.title)+'"></label><label>説明文<textarea name="lookbook_description_'+i+'" maxlength="'+LOOKBOOK_DESCRIPTION_MAX+'">'+esc(row.description)+'</textarea></label></details>';
+  return '<details open><summary>LOOK '+String(i+1).padStart(2,"0")+'</summary>'+(url?'<img class="avatar-preview" src="'+esc(url)+'" alt="掲載中のアバター画像">':'')+'<label>衣装名・表示名<input name="lookbook_title_'+i+'" maxlength="'+LOOKBOOK_TITLE_MAX+'" value="'+esc(row.title)+'"></label><label>説明文<textarea name="lookbook_description_'+i+'" maxlength="'+LOOKBOOK_DESCRIPTION_MAX+'">'+esc(row.description)+'</textarea></label><label>衣装カテゴリー（任意）<input name="lookbook_category_'+i+'" maxlength="40" value="'+esc(row.category)+'"></label><label>公開日（任意）<input type="date" name="lookbook_date_'+i+'" value="'+esc(row.publishedDate)+'"></label></details>';
  }).join("");
 }
 function lookbookDetail(rows){
  if(!Array.isArray(rows))return '<p>衣装情報の形式が不正です。</p>';
- return rows.map((x,i)=>'<p><strong>LOOK '+String(i+1).padStart(2,"0")+'</strong></p><pre>'+esc(x?.title||"（自動表示）")+'\n'+esc(x?.description||"（説明なし）")+'</pre>').join("");
+ return rows.map((x,i)=>'<p><strong>LOOK '+String(i+1).padStart(2,"0")+'</strong></p><pre>'+esc(x?.title||"（自動表示）")+'\n'+esc(x?.description||"（説明なし）")+(Object.hasOwn(x||{},"category")?'\nカテゴリー：'+esc(x.category||"（空欄）"):"")+(Object.hasOwn(x||{},"publishedDate")?'\n公開日：'+esc(x.publishedDate||"（空欄）"):"")+'</pre>').join("");
 }
 async function readLookbookSubmission(member,form){
- const looks=lookbookBase(member);
- if(!lookbookEditable(looks))return form.get("lookbook_revision")===null?{ok:true}:{ok:false,status:409,error:"LOOKBOOK changed; reopen editor"};
- const revision=await lookbookRevision(member);
- if(form.get("lookbook_revision")!==revision)return {ok:false,status:409,error:"LOOKBOOK changed; reopen editor"};
+ const current=lookbookBaseV2(member),old=lookbookBase(member);
+ const submitted=form.get("lookbook_revision");
+ if(!lookbookEditable(current)||!current.every(lookbookMetadataValid))return submitted===null?{ok:true}:{ok:false,status:409,error:"LOOKBOOK changed; reopen editor"};
+ const v2=submitted===await lookbookRevisionV2(member),looks=v2?current:old;
+ const revision=v2?await lookbookRevisionV2(member):await lookbookRevision(member);
+ if(submitted!==revision)return {ok:false,status:409,error:"LOOKBOOK changed; reopen editor"};
  const entries=[];
  for(let i=0;i<looks.length;i++){
   const title=form.get("lookbook_title_"+i),description=form.get("lookbook_description_"+i);
   if(!lookbookTextValid(title,description))return {ok:false,status:400,error:"Invalid LOOKBOOK title or description"};
-  entries.push({src:looks[i].src,title:title.trim(),description:description.replace(/\r\n/g,"\n").trim()});
+  const entry={src:looks[i].src,title:title.trim(),description:description.replace(/\r\n/g,"\n").trim()};
+  if(v2){const category=form.get("lookbook_category_"+i),publishedDate=form.get("lookbook_date_"+i);if(typeof category!=="string"||!lookbookCategoryValid(category.trim())||!lookbookPublishedDateValid(publishedDate))return {ok:false,status:400,error:"Invalid LOOKBOOK category or date"};entry.category=category.trim();entry.publishedDate=publishedDate;}
+  else if(form.get("lookbook_category_"+i)!==null||form.get("lookbook_date_"+i)!==null)return {ok:false,status:409,error:"LOOKBOOK changed; reopen editor"};
+  entries.push(entry);
  }
- return JSON.stringify(entries)===JSON.stringify(looks)?{ok:true}:{ok:true,patch:{base:revision,entries}};
+ return JSON.stringify(entries)===JSON.stringify(looks)?{ok:true}:{ok:true,patch:{...(v2?{version:2}:{}),base:revision,entries}};
 }
 async function profilePatchRevisionMatches(member,patch,revision){
  const current=await profileRevisionV4(member)===revision;
  const oldV3=!Object.hasOwn(patch,"nameEn")&&await profileRevisionV3(member)===revision;
- if(Object.hasOwn(patch,"lookbook"))return (current||oldV3)&&lookbookPatchValid(member,patch.lookbook)&&patch.lookbook.base===await lookbookRevision(member);
+ if(Object.hasOwn(patch,"lookbook"))return (current||oldV3&&patch.lookbook?.version!==2)&&await lookbookPatchRevisionMatches(member,patch.lookbook);
  if(current||oldV3)return true;
  // Only old-schema keys can be approved against an old revision.
  if(Object.keys(patch).some(k=>k!=="links"&&!LEGACY_PROFILE_FIELDS.some(([key])=>key===k)))return false;
@@ -400,7 +425,7 @@ function applyProfilePatch(member,patch,legacy=false){
  }
  for(const [k,v] of Object.entries(patch)){
  if(k==="links"){if(!validateProfileLinks(v))throw Error("Invalid links");updated.links=v;continue;}
- if(k==="lookbook"){if(legacy||!lookbookPatchValid(member,v))throw Error("Invalid LOOKBOOK patch");const prior=new Map((Array.isArray(member.lookbook)?member.lookbook:[]).filter(x=>x&&typeof x.src==="string").map(x=>[x.src,x]));updated.lookbook=v.entries.map(({src,title,description})=>{const old=prior.get(src);return {src,title,description,...(old&&Object.hasOwn(old,"category")?{category:old.category}:{}),...(old&&Object.hasOwn(old,"publishedDate")?{publishedDate:old.publishedDate}:{})}});continue;}
+ if(k==="lookbook"){if(legacy||!lookbookPatchValid(member,v))throw Error("Invalid LOOKBOOK patch");const prior=new Map((Array.isArray(member.lookbook)?member.lookbook:[]).filter(x=>x&&typeof x.src==="string").map(x=>[x.src,x]));updated.lookbook=v.entries.map(({src,title,description,category,publishedDate})=>{const old=prior.get(src);return {src,title,description,...(v.version===2?{category,publishedDate}:{...(old&&Object.hasOwn(old,"category")?{category:old.category}:{}),...(old&&Object.hasOwn(old,"publishedDate")?{publishedDate:old.publishedDate}:{})})}});continue;}
  const field=profileEditableFields(member).find(([key])=>key===k);
  if(!field||!profileFieldValid(k,v,field[2]))throw Error("Invalid or legacy profile patch field");
  if(legacy){const old=LEGACY_PROFILE_FIELDS.find(([key])=>key===k);if(!old||typeof v!=="string"||v.length>old[2])throw Error("Invalid legacy profile field");}
@@ -418,7 +443,7 @@ async function profilePage(env,session,message="",status=200){
  const open=await db.prepare("SELECT id,base_revision,patch_json,status FROM profile_requests WHERE account_id=? AND status IN ('draft','pending') ORDER BY created_at DESC,id DESC LIMIT 1").bind(session.id).first();
  const draft=open?.status==="draft"?open:null;
  const patch=draft?JSON.parse(draft.patch_json):{};
- const stale=draft&&(draft.base_revision!==revision||Object.hasOwn(patch,"lookbook")&&(!lookbookPatchValid(member,patch.lookbook)||patch.lookbook.base!==await lookbookRevision(member)));
+ const stale=draft&&(draft.base_revision!==revision||Object.hasOwn(patch,"lookbook")&&!await lookbookPatchRevisionMatches(member,patch.lookbook));
  const values={...base,...Object.fromEntries(profileEditableFields(member).filter(([k,,max])=>Object.hasOwn(patch,k)&&profileFieldValid(k,patch[k],max)).map(([k])=>[k,patch[k]]))};
  const editor=open?.status==="pending"?'<p class="portal-notice">審査中の申請があります。取り下げるまで新規申請はできません。</p>':stale?'<p class="portal-notice">公開プロフィールが変更されています。下書きを取り下げてから編集し直してください。</p>':'<form method="post" action="/profile/save"><input type="hidden" name="revision" value="'+esc(revision)+'"><input type="hidden" name="request_id" value="'+esc(draft?.id||"")+'"><input type="hidden" name="draft_version" value="'+esc(draft?await digest(draft.patch_json):"")+'">'+profileEditableFields(member).map(field=>profileFieldEditor(field,values[field[0]])).join("")+profileLinksEditor(profileLinkBase(member),Object.hasOwn(patch,"links")?patch.links:profileLinkBase(member))+await lookbookEditor(member,patch.lookbook)+'<p>変更内容はD1に保存され、公式サイトには反映されません。</p><button name="action" value="draft">下書き保存</button><p></p><button name="action" value="pending">審査へ提出</button></form>';
  const history=rows.length?rows.map(row=>{
@@ -3141,7 +3166,7 @@ async function reviewPage(env){
  const p=(await Promise.all(profiles.results.map(async row=>{
  const m=member(row.member_id),patch=JSON.parse(row.patch_json);
  const record=publicationRecordPatch(patch);
- const changes=record?recordPatchDetail(record):profileHistoryFields.filter(([k])=>Object.hasOwn(patch,k)).map(([k,label])=>'<p><strong>'+esc(label)+'</strong></p><small>現在</small><pre>'+esc(m?profilePatchText(k,Object.hasOwn(profileValues(m),k)?profileValues(m)[k]:m[k]):"（現在の情報を取得できません）")+'</pre><small>申請内容</small><pre>'+esc(profilePatchText(k,patch[k]))+'</pre>').join("")+(Object.hasOwn(patch,"links")?'<h3>公式リンク</h3><small>現在</small>'+(m?profileLinksDetail(profileLinkBase(m)):'<p>現在の情報を取得できません。</p>')+'<small>申請内容</small>'+profileLinksDetail(patch.links):"")+(Object.hasOwn(patch,"lookbook")?'<h3>LOOKBOOK（衣装情報）</h3><small>現在</small>'+(m?lookbookDetail(lookbookBase(m)):'<p>現在の情報を取得できません。</p>')+'<small>申請内容</small>'+lookbookDetail(patch.lookbook?.entries):"");
+ const changes=record?recordPatchDetail(record):profileHistoryFields.filter(([k])=>Object.hasOwn(patch,k)).map(([k,label])=>'<p><strong>'+esc(label)+'</strong></p><small>現在</small><pre>'+esc(m?profilePatchText(k,Object.hasOwn(profileValues(m),k)?profileValues(m)[k]:m[k]):"（現在の情報を取得できません）")+'</pre><small>申請内容</small><pre>'+esc(profilePatchText(k,patch[k]))+'</pre>').join("")+(Object.hasOwn(patch,"links")?'<h3>公式リンク</h3><small>現在</small>'+(m?profileLinksDetail(profileLinkBase(m)):'<p>現在の情報を取得できません。</p>')+'<small>申請内容</small>'+profileLinksDetail(patch.links):"")+(Object.hasOwn(patch,"lookbook")?'<h3>LOOKBOOK（衣装情報）</h3><small>現在</small>'+(m?lookbookDetail(lookbookBaseV2(m)):'<p>現在の情報を取得できません。</p>')+'<small>申請内容</small>'+lookbookDetail(patch.lookbook?.entries):"");
  let revisionMatches=false;
  try{revisionMatches=m?(record?await recordRevision(m,record)===row.base_revision:await profilePatchRevisionMatches(m,patch,row.base_revision)):false;}catch{}
  if(record?.operation==="remove-badge"&&!badgeRemovalEnabled(env))revisionMatches=false;
