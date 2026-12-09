@@ -12,8 +12,8 @@
 | 工程 | 内容 | 状態 |
 |---|---|---|
 | MM-A | 保存ポリシー・メタデータ/容量判定・KVアダプター・mock試験 | CI #153合格 |
-| MM-B | D1予約/状態/容量の原子制約・権限・期限・監査、移行リハーサル | 0071・コード登録・CI待ち |
-| MM-C | 本人申請UI・画像実体検査・圧縮・認証付きプレビュー・審査UI | 未着手 |
+| MM-B | D1予約/状態/容量の原子制約・権限・期限・監査、移行リハーサル | CI #154合格 |
+| MM-C | 本人申請UI・画像実体検査・圧縮・認証付きプレビュー・審査UI | ヘッダー受付・閲覧コード登録、CI待ち |
 | MM-D | 既存公開ジョブ連携、承認・再試行・照合・削除・期限管理 | 未着手 |
 | MM-E | 既存BLOB互換・段階移行、無料枠・CPU/メモリ実測、統合CI | 未着手 |
 ## 実環境前ゲート
@@ -22,3 +22,6 @@ KV namespace/binding、Freeプラン確認、他KV使用量、Worker binding/環
 
 ## MM-B 実装境界
 0071_media_requests.sql、media-requests.mjs、media_requests_sqlite.py を追加。未解放行（終端状態含む）で容量を計上。削除成功確認後かTTL経過後に解放（120秒の保守的な猶予、KVの実反映を保証するものではない）。同時予約はSQLiteトリガー、更新はrevision CAS。本人のみ予約・提出・取下げ、初期審査は既存active adminに限定し、その他の運営権限はMM-Cで接続検討。履歴保持、ID再利用禁止。actor=NULLは信頼された内部処理専用。外部公開成功確認・削除実行・予約中書込の排他・孤立データ回復・実行中ジョブの期限対策はMM-C/Dで実装。初期アダプターはまだルートから呼ばない。既存のD1 BLOBと本番Healthは変更しない。実KV/D1確認はMM-E。
+
+## MM-C 実装境界
+新規 /media・/admin/media をテストモードかつPORTAL_MEDIA_INTAKE_ENABLED=true、MEDIA_KV bindingありの場合のみ公開。旧/avatar・審査URLとD1 BLOB経路は維持。ヘッダー1種類、1人1件の処理中申請を原子的INSERT条件で制限、5MiB、既存静止画構造検証の上限のみ引上げ、2048px/4194304画素の制約維持。PNG/JPEG/WebPの構造検査であって完全デコード/CRC/無害化ではない。端末内圧縮は任意で、WebPへ再描画、プレビューと確認。クライアント圧縮のブラウザ実機検証、Worker CPU/メモリ実測は未実施。本人/active adminによるプレビュー、CSRF、Origin、容量制限、保存後CAS、取得後状態再確認、no-store。MM-Dまでは承認・公開・差し戻し・KV削除なし。取り下げは終端状態のみ、容量は保持。失敗/孤立予約の回復はMM-D。機能フラグとKV bindingは実環境未設定。テストはSQLiteとmock KVのみ。実際のWorkers bundling/Cloudflare実環境での実測はMM-E。

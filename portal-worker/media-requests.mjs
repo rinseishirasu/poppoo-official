@@ -13,8 +13,8 @@ export async function reserveMedia(db,actor,{kind,mime,size,sha256}){
  const id=crypto.randomUUID(),v={id,owner:actor,kind,mime,size,sha256,expiresAt:Math.floor(Date.now()/1000)+MEDIA_POLICY.retentionSeconds};
  if(mediaMetadataError(v))throw Error("INVALID_MEDIA_METADATA");
  // Trigger enforces capacity and active account atomically, not advisory snapshots.
- const row=await db.prepare("INSERT INTO media_requests(id,owner_id,kind,mime,size_bytes,sha256,created_at,expires_at,updated_at,actor_id) VALUES(?,?,?,?,?,?,unixepoch(),unixepoch()+2592000,unixepoch(),?) RETURNING id,owner_id AS owner,kind,mime,size_bytes AS size,sha256,state,expires_at AS expiresAt,revision").bind(id,actor,kind,mime,size,sha256,actor).first();
- if(!row)throw Error("MEDIA_RESERVATION_FAILED");
+ const row=await db.prepare("INSERT INTO media_requests(id,owner_id,kind,mime,size_bytes,sha256,created_at,expires_at,updated_at,actor_id) SELECT ?,?,?,?,?,?,unixepoch(),unixepoch()+2592000,unixepoch(),? WHERE ?<>'header' OR NOT EXISTS(SELECT 1 FROM media_requests WHERE owner_id=? AND kind='header' AND state IN ('reserved','submitted','processing')) RETURNING id,owner_id AS owner,kind,mime,size_bytes AS size,sha256,state,expires_at AS expiresAt,revision").bind(id,actor,kind,mime,size,sha256,actor,kind,actor).first();
+ if(!row)throw Error("MEDIA_ACTIVE_REQUEST_EXISTS");
  return row;
 }
 export async function mediaForOwner(db,actor,id){
