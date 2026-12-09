@@ -1,0 +1,10 @@
+import assert from "node:assert/strict";
+import {MEDIA_POLICY} from "../media-storage.mjs";
+const conservativeFreeBytes=1_000_000_000,combined=MEDIA_POLICY.maxReservedBytes,privateLimit=150*1048576;
+assert.equal(combined,786432000);
+assert.ok(privateLimit<combined);
+assert.ok(combined<=conservativeFreeBytes*.8);
+assert.equal(conservativeFreeBytes-combined,213568000);
+assert.equal(MEDIA_POLICY.maxPerMember,10);
+assert.equal(MEDIA_POLICY.retentionSeconds,2592000);
+console.log(JSON.stringify({mode:"static-policy-only",combinedBytes:combined,privateSubsetBytes:privateLimit,nominalHeadroomBytes:conservativeFreeBytes-combined,accountUsage:null,workerCpuMs:null,releaseGate:"NOT_MEASURED"}));

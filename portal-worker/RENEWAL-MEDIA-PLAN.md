@@ -112,3 +112,6 @@ CI #177 の MEDIA CENTER 構文エラーを修正。0084で新プロフィール
 
 ## MM-E7b CMS直接画像アップロード廃止
 開発ブランチのadmin.htmlをkv-requiredに変更し、admin.jsのプロフィール/LOOKBOOK/NEWS/TOP/バナー/ライブラリ画像の直接Git PUT処理と画像ファイル入力を削除。ポータルへの導線・承認済み公開パス再利用・音声アップロードを保持。metaを改変しても旧画像書込処理は存在しない。既存GitHub管理者権限そのものは変更しない。media-route-inventory.jsonを現実装に更新。静的試験および隔離ブラウザ試験を追加。CI #185 test合格、browser確認時実行中。変更はdevelopmentのみ、本番未変更。
+
+## MM-E8a リリースゲート・無料枠評価準備
+RENEWAL-MEDIA-RELEASE-GATE.md を追加。Cloudflare公式仕様を2026-12-09確認、750MiB台帳はアカウント全体実使用量と異なる。70%警告/80%計画上限は独自基準。無料枠の実測、CPU、subrequests、実端末、残存分類、正式承認、不可逆切替順を記録。静的容量計算試験追加（実測とは区別）。本番未変更、CI未確認。
