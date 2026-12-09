@@ -206,3 +206,10 @@ html[data-poppoo-design="renewal"] main :is(#talent-grid,.talent-profile-card,#h
 
 /* HF22: the policy index number had a legacy light surface in dark mode. */
 html[data-poppoo-color-scheme="dark"][data-poppoo-design="renewal"] main .policy-number{background:var(--pop-ui-soft);color:var(--pop-ui-text);border-color:var(--pop-ui-line)}
+
+/* HF32: the legacy policy wrapper must not show white between dark cards. */
+html[data-poppoo-color-scheme="dark"][data-poppoo-design="renewal"] main .policy-articles{background:transparent;border-color:transparent;box-shadow:none}
+html[data-poppoo-color-scheme="dark"][data-poppoo-design="renewal"] main .policy-article{border-color:var(--pop-ui-line)}
+html[data-poppoo-color-scheme="dark"][data-poppoo-design="renewal"] main .policy-footer-note{border-color:var(--pop-ui-line)}
+html[data-poppoo-color-scheme="dark"][data-poppoo-design="renewal"] main .policy-footer-note p{color:var(--pop-ui-muted)}
+html[data-poppoo-color-scheme="dark"][data-poppoo-design="renewal"] main .policy-footer-note a{color:var(--pop-ui-action)}

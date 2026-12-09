@@ -784,6 +784,9 @@ try{
   await checkRenderedContrast("#news-list .news-card .pill");
   await open("policy.html",width);
   await checkRenderedContrast(".policy-number");
+  const policySurface=await page.locator(".policy-articles").evaluate(el=>({background:getComputedStyle(el).backgroundColor,border:getComputedStyle(el).borderTopColor,children:el.querySelectorAll(".policy-article").length}));
+  assert.equal(policySurface.background,"rgba(0, 0, 0, 0)");assert.equal(policySurface.border,"rgba(0, 0, 0, 0)");assert.equal(policySurface.children,9);
+  await checkRenderedContrast(".policy-footer-note p,.policy-footer-note a");
   await open("index.html",width);
   await checkRenderedContrast(".home-news-category");
   await open("news-detail.html?id=fixture-news",width);
