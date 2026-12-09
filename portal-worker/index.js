@@ -2715,11 +2715,18 @@ function validPublicProjectRecord(row){
  return !!row&&Object.keys(row).sort().join(",")==="date,id,published,summary,title"&&safeId(row.id)&&row.published===true&&typeof row.title==="string"&&!!row.title.trim()&&row.title.length<=150&&typeof row.summary==="string"&&!!row.summary.trim()&&row.summary.length<=1500&&typeof row.date==="string"&&/^\d{4}-\d{2}-\d{2}$/.test(row.date)&&Number.isFinite(Date.parse(row.date))&&new Date(row.date).toISOString().slice(0,10)===row.date;
 }
 const projectPublicationRow=(db,id)=>db.prepare("SELECT * FROM official_project_publications WHERE project_id=?").bind(id).first();
+const scheduledProjectReasons={stale:"元の企画または公開情報が変更されました",authority:"予約者のシステム管理権限が無効です",conflict:"別の公開処理と競合しました",prepare_failed:"公開候補の確定前に停止しました",verified_not_published:"Git履歴照合により未反映を確認しました"};
+async function scheduledProjectRecoverySummary(env){
+ const db=env.DB;if(!await scheduledProjectSchema(db))return "";
+ const rows=(await db.prepare("SELECT r.project_id,r.state,r.due_at,r.reason,r.candidate_sha,p.state AS lock_state,p.commit_sha AS lock_sha FROM scheduled_project_publications r LEFT JOIN official_project_publications p ON p.project_id=r.project_id WHERE r.state IN ('processing','blocked') OR (r.state='queued' AND r.due_at<=unixepoch()) ORDER BY CASE r.state WHEN 'processing' THEN 0 WHEN 'queued' THEN 1 ELSE 2 END,r.updated_at DESC,r.id LIMIT 101").all()).results;
+ return '<section><h3>公開予約・要確認一覧</h3><p>期限到来後の予約、処理中、停止済みの履歴を表示します。停止済みは内容と許諾を再確認して新規予約してください。</p>'+rows.slice(0,100).map(r=>'<article><strong>'+esc(r.state==="queued"?"予定時刻超過・実行待ち":scheduledProjectLabels[r.state])+'</strong><p>企画ID：'+esc(r.project_id)+' / '+esc(noticeDateInput(r.due_at).replace("T"," "))+' JST</p>'+(r.reason?'<p>停止理由：'+esc(scheduledProjectReasons[r.reason]||"要確認")+'</p>':"")+(r.state==="processing"?'<p>候補SHA：'+esc(r.candidate_sha||"未記録")+'</p><p>'+esc(r.lock_state==="publishing"&&r.lock_sha===r.candidate_sha?"既存公開ロックと一致。下の復旧処理を使用してください。":"台帳不一致：手動で調査し、再実行しないでください。")+'</p>':"")+'<p><a href="/admin/projects?id='+encodeURIComponent(r.project_id)+'">企画の予約履歴を確認</a></p></article>').join("")+(rows.length>100?"<p>表示上限100件。残りは各企画で確認してください。</p>":"")+(rows.length?"":"<p>要確認の予約はありません。</p>")+'</section>';
+}
 async function projectRecoveryPage(env,session){
  const db=env.DB;if(!await systemAdmin(db,session))return json({error:"Forbidden"},403);
  let rows=[];try{rows=(await db.prepare("SELECT project_id,revision,commit_sha,updated_at FROM official_project_publications WHERE state='publishing' ORDER BY updated_at LIMIT 100").all()).results;}catch{return json({error:"Project publication schema unavailable"},503);}
- const enabled=reconciliationReady(env);
- return page("admin","",200,adminBack+'<h2>公式企画公開ジョブ復旧</h2><p>保守・公開停止・復旧モードが必要です。15分以上経過し、Git履歴から安全性を確認できる場合のみ確定または解除します。</p><p>復旧モード：'+(enabled?"有効":"無効")+'</p>'+rows.map(j=>'<article><p>企画ID：'+esc(j.project_id)+' / 更新：'+esc(j.updated_at)+'</p><p>候補：'+esc(j.commit_sha||"未記録")+'</p>'+(enabled?'<form method="post" action="/admin/projects/recovery">'+hInput("id",j.project_id)+hInput("revision",j.revision)+'<label><input type="checkbox" name="confirm" value="yes" required> 中断処理の終了を確認し、安全な場合のみ復旧する</label><button>照合・復旧</button></form>':"")+'</article>').join("")+(rows.length?"":"<p>保留ジョブはありません。</p>"),session.role);
+ const enabled=reconciliationReady(env),reservationSummary=await scheduledProjectRecoverySummary(env);
+ if(!await systemAdmin(db,session))return json({error:"Forbidden"},403);
+ return page("admin","",200,adminBack+reservationSummary+'<h2>公式企画公開ジョブ復旧</h2><p>保守・公開停止・復旧モードが必要です。15分以上経過し、Git履歴から安全性を確認できる場合のみ確定または解除します。</p><p>復旧モード：'+(enabled?"有効":"無効")+'</p>'+rows.map(j=>'<article><p>企画ID：'+esc(j.project_id)+' / 更新：'+esc(j.updated_at)+'</p><p>候補：'+esc(j.commit_sha||"未記録")+'</p>'+(enabled?'<form method="post" action="/admin/projects/recovery">'+hInput("id",j.project_id)+hInput("revision",j.revision)+'<label><input type="checkbox" name="confirm" value="yes" required> 中断処理の終了を確認し、安全な場合のみ復旧する</label><button>照合・復旧</button></form>':"")+'</article>').join("")+(rows.length?"":"<p>保留ジョブはありません。</p>"),session.role);
 }
 async function recoverProjectPublication(env,session,request,f){
  const db=env.DB,id=f.get("id"),rev=f.get("revision"),back="/admin/projects/recovery";
@@ -2727,7 +2734,8 @@ async function recoverProjectPublication(env,session,request,f){
  if(!safeId(id)||!/^[1-9]\d{0,8}$/.test(rev||""))return json({error:"Invalid recovery request"},400);
  const j=await db.prepare("SELECT * FROM official_project_publications WHERE project_id=? AND revision=? AND state='publishing' AND updated_at<=datetime('now','-15 minutes')").bind(id,Number(rev)).first();
  if(!j)return json({error:"Job unavailable or not stale"},409);
- const auth=[session.id,await digest(cookie(request))];
+ const auth=[session.id,await digest(cookie(request))],liveGuard=projectSessionGuard+" AND "+ADMIN_GUARD;
+ if(["id","revision","confirm"].some(k=>f.getAll(k).length!==1))return json({error:"Invalid recovery fields"},400);
  let decision=j.commit_sha===null?"cancel-prepared":"stop";
  if(shaValid(j.commit_sha)){
   let head=await recoveryGitHead(env);const candidate=await recoveryGitRead(env,"/git/commits/"+j.commit_sha);
@@ -2747,11 +2755,12 @@ async function recoverProjectPublication(env,session,request,f){
   }
   if(decision==="finish"){
    if(!await systemAdmin(db,session))return json({error:"Forbidden"},403);
-   await finishProjectPublic(db,id,j.revision,j.commit_sha);return redirect(back);
+   const done=await db.prepare("UPDATE official_project_publications SET published=pending_public,state='idle',pending_public=NULL,commit_sha=NULL,last_commit_sha=?,revision=revision+1,updated_at=CURRENT_TIMESTAMP WHERE project_id=? AND revision=? AND state='publishing' AND commit_sha=? AND "+liveGuard+" RETURNING 1 AS affected").bind(j.commit_sha,id,j.revision,j.commit_sha,...auth,session.id).all();
+   return oneAffected(done)?redirect(back):json({error:"Job or authority changed; keep locked"},409);
   }
  }
  if(!["cancel-prepared","cancel-diverged"].includes(decision))return json({error:"Cannot prove safe cancellation; keep locked"},409);
- const changed=await db.prepare("UPDATE official_project_publications SET state='idle',pending_public=NULL,commit_sha=NULL,revision=revision+1,updated_at=CURRENT_TIMESTAMP WHERE project_id=? AND revision=? AND state='publishing' AND commit_sha IS ? AND "+projectSessionGuard+" RETURNING 1 AS affected").bind(id,j.revision,j.commit_sha,...auth).all();
+ const changed=await db.prepare("UPDATE official_project_publications SET state='idle',pending_public=NULL,commit_sha=NULL,revision=revision+1,updated_at=CURRENT_TIMESTAMP WHERE project_id=? AND revision=? AND state='publishing' AND commit_sha IS ? AND "+liveGuard+" RETURNING 1 AS affected").bind(id,j.revision,j.commit_sha,...auth,session.id).all();
  return oneAffected(changed)?redirect(back):json({error:"Job changed; keep locked"},409);
 }
 // A11b: reservations are private D1 snapshots, never Git writes.
@@ -2797,15 +2806,19 @@ export async function runScheduledProjectPublications(env){
   await db.prepare("UPDATE official_project_publications SET state='idle',pending_public=NULL,revision=revision+1,updated_at=CURRENT_TIMESTAMP WHERE project_id=? AND revision=? AND state='publishing' AND actor_id=? AND commit_sha IS NULL AND EXISTS(SELECT 1 FROM scheduled_project_publications WHERE id=? AND state='processing' AND candidate_sha IS NULL)").bind(project,revision,actor,id).run();
  }
 }
+async function scheduledProjectOwnsLock(db,id,revision){
+ if(!await scheduledProjectSchema(db))return false;
+ return !!await db.prepare("SELECT 1 FROM scheduled_project_publications WHERE project_id=? AND publication_revision+1=? AND state='processing'").bind(id,revision).first();
+}
 const scheduledProjectLabels={queued:"公開予約済み",processing:"公開処理中・照合待ち",published:"公開済み",cancelled:"予約取消済み",blocked:"公開停止・要確認"};
 async function scheduledProjectPanel(env,p){
  const db=env.DB;if(!await scheduledProjectSchema(db))return "";
  const rows=(await db.prepare("SELECT id,title,summary,due_at,state,revision,project_revision,publication_revision,reason FROM scheduled_project_publications WHERE project_id=? ORDER BY CASE WHEN state IN ('queued','processing') THEN 0 ELSE 1 END,updated_at DESC,id LIMIT 20").bind(p.id).all()).results;
  const active=rows.some(r=>["queued","processing"].includes(r.state)),pr=await projectPublicationRow(db,p.id);
  const consent='<label><input type="checkbox" name="confirm" value="yes" required> 公開内容・権利・掲載許諾を確認しました</label>';
- const history=rows.map(r=>'<article><strong>'+esc(scheduledProjectLabels[r.state])+'</strong><p>公開予定：'+esc(noticeDateInput(r.due_at).replace("T"," "))+' JST</p><p>'+esc(r.title)+'</p><pre>'+esc(r.summary)+'</pre>'+((r.state==="queued"&&(r.project_revision!==p.revision||r.publication_revision!==(pr?.revision??0)))?'<p class="portal-notice">元の企画・公開情報が変更されています。予約を取り消して確認し直してください。</p>':"")+(r.state==="queued"?'<form method="post" action="/admin/projects">'+hInput("id",p.id)+hInput("action","public-reservation-cancel")+hInput("reservationId",r.id)+hInput("reservationRevision",r.revision)+'<label><input type="checkbox" name="confirm" value="yes" required> この予約を取り消す</label><button>予約取消</button></form>':"")+'</article>').join("");
+ const history=rows.map(r=>'<article><strong>'+esc(scheduledProjectLabels[r.state])+'</strong><p>公開予定：'+esc(noticeDateInput(r.due_at).replace("T"," "))+' JST</p><p>'+esc(r.title)+'</p><pre>'+esc(r.summary)+'</pre>'+(r.reason?'<p>停止理由：'+esc(scheduledProjectReasons[r.reason]||"要確認")+'</p>':"")+(r.state==="processing"?'<p><a href="/admin/projects/recovery">公開予約・復旧センター</a></p>':"")+((r.state==="queued"&&(r.project_revision!==p.revision||r.publication_revision!==(pr?.revision??0)))?'<p class="portal-notice">元の企画・公開情報が変更されています。予約を取り消して確認し直してください。</p>':"")+(r.state==="queued"?'<form method="post" action="/admin/projects">'+hInput("id",p.id)+hInput("action","public-reservation-cancel")+hInput("reservationId",r.id)+hInput("reservationRevision",r.revision)+'<label><input type="checkbox" name="confirm" value="yes" required> この予約を取り消す</label><button>予約取消</button></form>':"")+'</article>').join("");
  const create=!active&&p.state!=="cancelled"&&pr?.state!=="publishing"&&await projectPublicationAvailable(env)?'<form method="post" action="/admin/projects">'+hInput("id",p.id)+hInput("revision",p.revision)+hInput("publicationRevision",pr?.revision??0)+hInput("action","public-reserve")+inputField("publicTitle","公開用タイトル",150,p.title)+textField("publicSummary","公開用概要",1500)+'<label>公開予定日時（日本時間）<input type="datetime-local" name="dueAt" required></label>'+consent+'<button>公開を予約</button></form>':"";
- return '<section><h3>公開予約管理</h3><p>公開前の内容はD1に保持し、GitHubには送信しません。'+(await scheduledProjectExecutionReady(env)?'自動公開が有効です（定期実行・サイト反映には遅延が生じます）。':'自動公開は停止中です。')+'予約の変更は取消後に再登録してください。</p><p>即時公開や企画変更があった場合、予約時の改訂と一致しなくなります。</p>'+create+(history||"<p>予約履歴はありません。</p>")+'</section>';
+ return '<section><h3>公開予約管理</h3><p>公開前の内容はD1に保持し、GitHubには送信しません。'+(await scheduledProjectExecutionReady(env)?'自動公開が有効です（定期実行・サイト反映には遅延が生じます）。':'自動公開は停止中です。')+'予約の変更は取消後に再登録してください。</p><p><a href="/admin/projects/recovery">公開予約・復旧センター</a></p><p>即時公開や企画変更があった場合、予約時の改訂と一致しなくなります。</p>'+create+(history||"<p>予約履歴はありません。</p>")+'</section>';
 }
 async function mutateScheduledProject(env,session,form,auth){
  const db=env.DB,id=form.get("id"),action=form.get("action");
@@ -2829,7 +2842,8 @@ async function mutateScheduledProject(env,session,form,auth){
 }
 async function projectPublicPanel(env,p){
  if(!await projectPublicationAvailable(env))return '<p class="portal-notice">公式HP掲載機能は現在利用できません。</p>';
- const row=await projectPublicationRow(env.DB,p.id),h=hInput("id",p.id)+hInput("revision",p.revision)+hInput("publicationRevision",row?.revision??0),consent='<label><input type="checkbox" name="confirm" value="yes" required> 公開内容・権利・掲載許諾を確認しました</label>';
+ const row=await projectPublicationRow(env.DB,p.id),scheduledLock=row?.state==="publishing"&&await scheduledProjectOwnsLock(env.DB,p.id,row.revision),h=hInput("id",p.id)+hInput("revision",p.revision)+hInput("publicationRevision",row?.revision??0),consent='<label><input type="checkbox" name="confirm" value="yes" required> 公開内容・権利・掲載許諾を確認しました</label>';
+ if(scheduledLock&&!row.commit_sha)return '<section><h3>予約公開処理中</h3><p>未送信候補の解除は保守・復旧モードでのみ可能です。</p><p><a href="/admin/projects/recovery">公開予約・復旧センター</a></p></section>';
  if(row?.state==="publishing")return '<section><h3>公式HP掲載処理中</h3><p>照合が終わるまで再公開・企画状態変更はできません。</p><p><a href="/admin/projects/recovery">中断ジョブの復旧画面</a></p><form method="post" action="/admin/projects">'+h+hInput("action",row.commit_sha?"public-reconcile":"public-recover")+consent+'<button>'+(row.commit_sha?"公開結果を照合":"未送信ジョブを取り消す")+'</button></form></section>';
  if(p.state==="cancelled"&&!row?.published)return "";
  return '<section><h3>公式HP掲載管理</h3><p>'+(row?.published?"掲載中（更新または取り下げ可能）":"未掲載")+'。公開用タイトル・概要だけが公開されます。内部本文・応募者・運営項目は公開されません。</p>'+(p.state==="cancelled"?"":'<form method="post" action="/admin/projects">'+h+hInput("action","public-publish")+inputField("publicTitle","公開用タイトル",150,p.title)+textField("publicSummary","公開用概要",1500)+consent+'<button>確認済み企画を公開</button></form>')+(row?.published?'<form method="post" action="/admin/projects">'+h+hInput("action","public-unpublish")+consent+'<button>公式HPから掲載を取り下げる</button></form><p>企画を中止する場合は先に掲載を取り下げてください。</p>':"")+'</section>';
@@ -2849,9 +2863,11 @@ async function mutateProjectPublic(env,session,form,auth){
   if(row?.state!=="publishing"||!shaValid(row.commit_sha))return json({error:"No reconcilable project job"},409);
   const c=await gitCall(env,"/compare/"+row.commit_sha+"...main");
   if(c.behind_by!==0||!["ahead","identical"].includes(c.status)||c.merge_base_commit?.sha!==row.commit_sha)return json({error:"Publication unconfirmed; job remains locked"},409);
-  await finishProjectPublic(db,id,row.revision,row.commit_sha);return redirect(back);
+  const done=await db.prepare("UPDATE official_project_publications SET published=pending_public,state='idle',pending_public=NULL,commit_sha=NULL,last_commit_sha=?,revision=revision+1,updated_at=CURRENT_TIMESTAMP WHERE project_id=? AND revision=? AND state='publishing' AND commit_sha=? AND "+projectSessionGuard+" AND "+ADMIN_GUARD+" RETURNING 1 AS affected").bind(row.commit_sha,id,row.revision,row.commit_sha,...auth,session.id).all();
+  return oneAffected(done)?redirect(back):json({error:"Job or authority changed; keep locked"},409);
  }
  if(action==="public-recover"){
+  if(await scheduledProjectOwnsLock(db,id,Number(pr)))return json({error:"Scheduled reservation requires maintenance recovery"},409);
   const stopped=await db.prepare("UPDATE official_project_publications SET state='idle',pending_public=NULL,revision=revision+1,updated_at=CURRENT_TIMESTAMP WHERE project_id=? AND revision=? AND state='publishing' AND commit_sha IS NULL AND "+projectSessionGuard+" RETURNING 1 AS affected").bind(id,Number(pr),...auth).all();
   return oneAffected(stopped)?redirect(back):json({error:"Job changed; keep locked"},409);
  }

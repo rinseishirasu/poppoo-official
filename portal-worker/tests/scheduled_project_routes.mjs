@@ -101,3 +101,26 @@ assert.equal((await post({id:third,action:"public-reconcile",revision:"1",public
 assert.equal(sql.prepare("SELECT state FROM scheduled_project_publications WHERE project_id=?").get(third).state,"published");
 assert.equal(sql.prepare("PRAGMA foreign_key_check").all().length,0);
 console.log("PASS A11c due boundary, opt-in, maintenance, concurrent claim, stale job, ambiguous ref and reconciliation");
+
+const fourth=uid(53);clock=Math.floor(Date.now()/1000);
+sql.prepare("INSERT INTO official_projects(id,title,body,deadline,actor_id) VALUES(?,?,?,?,?)").run(fourth,"Fourth","Internal",clock+86400,admin);
+assert.equal((await post({...fields,id:fourth})).status,303);
+clock=Date.parse(due+":00+09:00")/1000+1;
+sql.prepare("UPDATE scheduled_project_publications SET state='processing',revision=revision+1 WHERE project_id=?").run(fourth);
+clock=Math.floor(Date.now()/1000);
+assert.equal((await post({id:fourth,action:"public-recover",revision:"1",publicationRevision:"1",confirm:"yes"})).status,409);
+r=await get(path+"?id="+fourth);assert.match(await r.text(),/保守・復旧モードでのみ可能/);
+r=await get("/admin/projects/recovery");assert.equal(r.status,200);let recoveryHtml=await r.text();assert.match(recoveryHtml,/公開予約・要確認一覧/);assert.match(recoveryHtml,/元の企画または公開情報が変更されました/);assert.match(recoveryHtml,/既存公開ロックと一致/);assert.equal(recoveryHtml.includes("PRIVATE_RESERVATION"),false);
+assert.equal((await get("/admin/projects/recovery",memberToken)).status,403);
+const recEnv={...env,PORTAL_MAINTENANCE:"true",PORTAL_PUBLICATION_ENABLED:"false",PORTAL_RECOVERY_ENABLED:"true"};
+const recoveryPost=(data,t=parent,e=recEnv)=>worker.fetch(new Request(base+"/admin/projects/recovery",{method:"POST",headers:{Origin:base,"Sec-Fetch-Site":"same-origin",Cookie:cookie(t)},body:new URLSearchParams({...data,csrf})}),e);
+const recover={id:fourth,revision:"1",confirm:"yes"};
+assert.equal((await recoveryPost(recover,parent,env)).status,403);
+assert.equal((await recoveryPost(recover)).status,409);
+sql.prepare("UPDATE official_project_publications SET updated_at=datetime('now','-16 minutes') WHERE project_id=?").run(fourth);
+assert.equal((await recoveryPost(recover,memberToken)).status,403);
+assert.equal((await recoveryPost(recover)).status,303);
+assert.equal(sql.prepare("SELECT reason FROM scheduled_project_publications WHERE project_id=?").get(fourth).reason,"prepare_failed");
+assert.equal((await recoveryPost(recover)).status,409);
+assert.equal(patches,2);
+console.log("PASS A11d1 recovery summary, private reasons, processing lock, maintenance/stale guard and terminal state");
