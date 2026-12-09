@@ -407,9 +407,65 @@ async function readLookbookSubmission(member,form){
  }
  return JSON.stringify(entries)===JSON.stringify(looks)?{ok:true}:{ok:true,patch:{...(v2?{version:2}:{}),base:revision,entries}};
 }
+// M13 F1: one work operation per profile request, private until operator approval.
+function worksEditable(member){
+ return member?.published===true&&member.isRetired!==true&&!member.hiddenSections?.includes?.("works")&&!memberWorksError(member.works);
+}
+const worksBase=member=>member.works??[];
+const worksRevision=member=>digest(JSON.stringify({version:1,memberId:member.id,works:worksBase(member)}));
+function workPatchValid(member,value){
+ if(!worksEditable(member)||!value||typeof value!=="object"||Array.isArray(value)||value.version!==1||typeof value.base!=="string"||!/^[a-f0-9]{64}$/.test(value.base)||!["add","edit","remove"].includes(value.operation)||typeof value.id!=="string"||!/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(value.id))return false;
+ const rows=worksBase(member),exists=rows.some(row=>row.id===value.id);
+ if(value.operation==="remove")return exists&&Object.keys(value).length===4;
+ if(Object.keys(value).length!==5||value.row?.id!==value.id||value.row.published!==true||memberWorkError(value.row))return false;
+ return value.operation==="add"?!exists&&rows.length<50:exists;
+}
+async function workPatchRevisionMatches(member,value){return workPatchValid(member,value)&&value.base===await worksRevision(member);}
+function applyWorkPatch(member,value){
+ if(!workPatchValid(member,value))throw Error("Invalid work patch");
+ const rows=worksBase(member);
+ if(value.operation==="remove")return rows.filter(row=>row.id!==value.id);
+ const row={id:value.row.id,category:value.row.category,title:value.row.title,description:value.row.description,date:value.row.date,url:value.row.url,published:true};
+ return value.operation==="add"?[...rows,row]:rows.map(old=>old.id===value.id?row:old);
+}
+function workDetail(row){
+ if(!row||memberWorkError(row))return '<p>作品情報の形式が不正です。</p>';
+ return '<p><strong>'+esc(row.title)+'</strong> / '+esc(MEMBER_WORK_CATEGORIES[row.category])+' / '+esc(row.date)+'</p><pre>'+esc(row.description)+'</pre><p>'+esc(row.url)+'</p>';
+}
+function workPatchDetail(member,value,compare=false){
+ if(!value||!["add","edit","remove"].includes(value.operation))return '<p>作品申請の形式が不正です。</p>';
+ const labels={add:"作品の追加",edit:"作品の変更",remove:"作品の掲載削除"};
+ const old=member&&Array.isArray(member.works)?member.works.find(row=>row.id===value.id):null;
+ return '<h3>'+labels[value.operation]+'</h3>'+(compare&&old?'<small>現在</small>'+workDetail(old):"")+(value.operation==="remove"?'<p>対象作品ID：'+esc(value.id)+'</p>':'<small>申請内容</small>'+workDetail(value.row));
+}
+async function worksEditor(member,patch){
+ if(!worksEditable(member))return '<h3>作品情報</h3><p>現在は作品申請を利用できません。運営へご相談ください。</p>';
+ const rows=worksBase(member),current=await workPatchRevisionMatches(member,patch)?patch:null,row=current?.row||{};
+ const options=[["none","作品を変更しない"],...(rows.length<50?[["add","作品を追加する"]]:[]),...(rows.length?[["edit","作品を変更する"],["remove","作品の掲載を削除する"]]:[])];
+ const select=(key,items,value)=>'<select name="'+key+'">'+items.map(([id,label])=>'<option value="'+esc(id)+'"'+(id===value?' selected':'')+'>'+esc(label)+'</option>').join("")+'</select>';
+ return '<h3>作品情報</h3><p>1回の申請で作品1件を追加・変更・掲載削除できます。申請中の作品はD1に保存し、承認後に公開データへ登録します。承認後は未来日でも公開リポジトリに情報が保存されるため、公開してよい情報のみ入力してください。</p><input type="hidden" name="work_revision" value="'+esc(await worksRevision(member))+'"><details><summary>登録済み作品（'+rows.length+'件）</summary>'+rows.map(workDetail).join("")+'</details><label>操作'+select("work_action",options,current?.operation||"none")+'</label><label>変更・削除する作品'+select("work_id",[["","選択してください"],...rows.map(r=>[r.id,r.title+" / "+r.date])],current?.operation==="add"?"":current?.id||"")+'</label><p>追加・変更の場合は以下の項目をすべて入力してください。削除の場合は不要です。</p><label>作品カテゴリー'+select("work_category",Object.entries(MEMBER_WORK_CATEGORIES),row.category||"video")+'</label><label>作品名<input name="work_title" maxlength="120" value="'+esc(row.title||"")+'"></label><label>作品説明<textarea name="work_description" maxlength="1000">'+esc(row.description||"")+'</textarea></label><label>作品公開日<input name="work_date" type="date" value="'+esc(row.date||"")+'"></label><label>作品URL（HTTPS）<input name="work_url" maxlength="500" type="url" value="'+esc(row.url||"")+'"></label><label><input type="checkbox" name="work_confirm" value="yes"'+(current?' checked':'')+'>公開範囲と作品の掲載権利を確認しました（作品申請時のみ必須）</label>';
+}
+async function readWorkSubmission(member,form){
+ const operation=form.get("work_action");
+ if(operation===null||operation==="none")return {ok:true};
+ if(!worksEditable(member)||form.get("work_revision")!==await worksRevision(member))return {ok:false,status:409,error:"Works changed; reopen editor"};
+ if(!["add","edit","remove"].includes(operation)||form.get("work_confirm")!=="yes")return {ok:false,status:400,error:"Confirm work publication and rights"};
+ const id=operation==="add"?crypto.randomUUID():form.get("work_id");
+ const value={version:1,base:await worksRevision(member),operation,id};
+ if(operation!=="remove"){
+  const fields=["category","title","description","date","url"],row={id};
+  for(const field of fields){const input=form.get("work_"+field);if(typeof input!=="string")return {ok:false,status:400,error:"Invalid work field"};row[field]=input.replace(/\r\n/g,"\n").trim();}
+  value.row={...row,published:true};
+ }
+ if(!workPatchValid(member,value))return {ok:false,status:400,error:"Invalid work request"};
+ if(operation==="edit"&&JSON.stringify(applyWorkPatch(member,value))===JSON.stringify(worksBase(member)))return {ok:true};
+ return {ok:true,patch:value};
+}
+
 async function profilePatchRevisionMatches(member,patch,revision){
  const current=await profileRevisionV4(member)===revision;
- const oldV3=!Object.hasOwn(patch,"nameEn")&&await profileRevisionV3(member)===revision;
+ const oldV3=!Object.hasOwn(patch,"nameEn")&&!Object.hasOwn(patch,"workChange")&&await profileRevisionV3(member)===revision;
+ if(Object.hasOwn(patch,"workChange")&&(!current||!await workPatchRevisionMatches(member,patch.workChange)))return false;
  if(Object.hasOwn(patch,"lookbook"))return (current||oldV3&&patch.lookbook?.version!==2)&&await lookbookPatchRevisionMatches(member,patch.lookbook);
  if(current||oldV3)return true;
  // Only old-schema keys can be approved against an old revision.
@@ -424,6 +480,7 @@ function applyProfilePatch(member,patch,legacy=false){
  const n=normalizedMemberProfile(member);updated.bio=n.bio;updated.likes=n.likes;updated.avatarImages=n.avatarImages;updated.profileFormat=2;
  }
  for(const [k,v] of Object.entries(patch)){
+ if(k==="workChange"){if(legacy)throw Error("Invalid legacy work patch");updated.works=applyWorkPatch(member,v);continue;}
  if(k==="links"){if(!validateProfileLinks(v))throw Error("Invalid links");updated.links=v;continue;}
  if(k==="lookbook"){if(legacy||!lookbookPatchValid(member,v))throw Error("Invalid LOOKBOOK patch");const prior=new Map((Array.isArray(member.lookbook)?member.lookbook:[]).filter(x=>x&&typeof x.src==="string").map(x=>[x.src,x]));updated.lookbook=v.entries.map(({src,title,description,category,publishedDate})=>{const old=prior.get(src);return {src,title,description,...(v.version===2?{category,publishedDate}:{...(old&&Object.hasOwn(old,"category")?{category:old.category}:{}),...(old&&Object.hasOwn(old,"publishedDate")?{publishedDate:old.publishedDate}:{})})}});continue;}
  const field=profileEditableFields(member).find(([key])=>key===k);
@@ -443,13 +500,13 @@ async function profilePage(env,session,message="",status=200){
  const open=await db.prepare("SELECT id,base_revision,patch_json,status FROM profile_requests WHERE account_id=? AND status IN ('draft','pending') ORDER BY created_at DESC,id DESC LIMIT 1").bind(session.id).first();
  const draft=open?.status==="draft"?open:null;
  const patch=draft?JSON.parse(draft.patch_json):{};
- const stale=draft&&(draft.base_revision!==revision||Object.hasOwn(patch,"lookbook")&&!await lookbookPatchRevisionMatches(member,patch.lookbook));
+ const stale=draft&&(draft.base_revision!==revision||Object.hasOwn(patch,"lookbook")&&!await lookbookPatchRevisionMatches(member,patch.lookbook)||Object.hasOwn(patch,"workChange")&&!await workPatchRevisionMatches(member,patch.workChange));
  const values={...base,...Object.fromEntries(profileEditableFields(member).filter(([k,,max])=>Object.hasOwn(patch,k)&&profileFieldValid(k,patch[k],max)).map(([k])=>[k,patch[k]]))};
- const editor=open?.status==="pending"?'<p class="portal-notice">審査中の申請があります。取り下げるまで新規申請はできません。</p>':stale?'<p class="portal-notice">公開プロフィールが変更されています。下書きを取り下げてから編集し直してください。</p>':'<form method="post" action="/profile/save"><input type="hidden" name="revision" value="'+esc(revision)+'"><input type="hidden" name="request_id" value="'+esc(draft?.id||"")+'"><input type="hidden" name="draft_version" value="'+esc(draft?await digest(draft.patch_json):"")+'">'+profileEditableFields(member).map(field=>profileFieldEditor(field,values[field[0]])).join("")+profileLinksEditor(profileLinkBase(member),Object.hasOwn(patch,"links")?patch.links:profileLinkBase(member))+await lookbookEditor(member,patch.lookbook)+'<p>変更内容はD1に保存され、公式サイトには反映されません。</p><button name="action" value="draft">下書き保存</button><p></p><button name="action" value="pending">審査へ提出</button></form>';
+ const editor=open?.status==="pending"?'<p class="portal-notice">審査中の申請があります。取り下げるまで新規申請はできません。</p>':stale?'<p class="portal-notice">公開プロフィールが変更されています。下書きを取り下げてから編集し直してください。</p>':'<form method="post" action="/profile/save"><input type="hidden" name="revision" value="'+esc(revision)+'"><input type="hidden" name="request_id" value="'+esc(draft?.id||"")+'"><input type="hidden" name="draft_version" value="'+esc(draft?await digest(draft.patch_json):"")+'">'+profileEditableFields(member).map(field=>profileFieldEditor(field,values[field[0]])).join("")+profileLinksEditor(profileLinkBase(member),Object.hasOwn(patch,"links")?patch.links:profileLinkBase(member))+await lookbookEditor(member,patch.lookbook)+await worksEditor(member,patch.workChange)+'<p>変更内容はD1に保存され、公式サイトには反映されません。</p><button name="action" value="draft">下書き保存</button><p></p><button name="action" value="pending">審査へ提出</button></form>';
  const history=rows.length?rows.map(row=>{
  const patch=JSON.parse(row.patch_json);
  const record=publicationRecordPatch(patch);
- const details=record?recordPatchDetail(record):profileHistoryFields.filter(([k])=>Object.hasOwn(patch,k)).map(([k,label])=>'<p><strong>'+esc(label)+'</strong></p><pre>'+esc(profilePatchText(k,patch[k]))+'</pre>').join("")+(Object.hasOwn(patch,"links")?'<h3>公式リンク</h3>'+profileLinksDetail(patch.links):"")+(Object.hasOwn(patch,"lookbook")?'<h3>LOOKBOOK（衣装情報）</h3>'+lookbookDetail(patch.lookbook?.entries):"");
+ const details=record?recordPatchDetail(record):profileHistoryFields.filter(([k])=>Object.hasOwn(patch,k)).map(([k,label])=>'<p><strong>'+esc(label)+'</strong></p><pre>'+esc(profilePatchText(k,patch[k]))+'</pre>').join("")+(Object.hasOwn(patch,"links")?'<h3>公式リンク</h3>'+profileLinksDetail(patch.links):"")+(Object.hasOwn(patch,"lookbook")?'<h3>LOOKBOOK（衣装情報）</h3>'+lookbookDetail(patch.lookbook?.entries):"")+(Object.hasOwn(patch,"workChange")?workPatchDetail(member,patch.workChange):"");
  return '<article><strong>'+esc(profileStatus[row.status]||row.status)+'</strong> <small>'+esc(displayJst(row.updated_at))+'</small><details><summary>変更内容を見る</summary>'+details+'</details>'+(row.review_note?'<p>運営コメント：'+esc(row.review_note)+'</p>':"")+(["draft","pending","returned"].includes(row.status)?'<form method="post" action="/profile/withdraw"><input type="hidden" name="id" value="'+esc(row.id)+'"><button>この申請を取り下げる</button></form>':"")+'</article>';
  }).join(""):"<p>申請履歴はまだありません。</p>";
  return page("profile",message,status,'<p><a href="/">ダッシュボードに戻る</a></p><div class="portal-hero"><small>PROFILE REQUEST</small><h2>'+esc(member.name)+'</h2><p>プロフィールの変更内容を運営へ申請します。</p></div><p class="portal-notice">活動名（日本語等の主表記）・期生・役職・ぽっぽー加入日・公開設定・ボイス音源は運営管理です。英字表記は申請できます。画像は画像管理、活動実績・その他の記念日は活動記録から申請できます。ボイスの文字起こしは音源掲載済みの場合に編集できます。個人情報を入力しないでください。</p><h2>プロフィール編集</h2>'+editor+'<h2>申請履歴（最新30件）</h2>'+history);
@@ -476,6 +533,7 @@ async function saveProfile(env,session,form){
  const lookbook=await readLookbookSubmission(member,form);
  if(!lookbook.ok)return json({error:lookbook.error},lookbook.status);
  if(lookbook.patch)patch.lookbook=lookbook.patch;
+ const work=await readWorkSubmission(member,form);if(!work.ok)return json({error:work.error},work.status);if(work.patch)patch.workChange=work.patch;
  if(!Object.keys(patch).length)return profilePage(env,session,"変更された項目がありません。",400);
  const id=form.get("request_id")||"",payload=JSON.stringify(patch);
  let result;
@@ -3187,7 +3245,7 @@ async function reviewPage(env){
  const p=(await Promise.all(profiles.results.map(async row=>{
  const m=member(row.member_id),patch=JSON.parse(row.patch_json);
  const record=publicationRecordPatch(patch);
- const changes=record?recordPatchDetail(record):profileHistoryFields.filter(([k])=>Object.hasOwn(patch,k)).map(([k,label])=>'<p><strong>'+esc(label)+'</strong></p><small>現在</small><pre>'+esc(m?profilePatchText(k,Object.hasOwn(profileValues(m),k)?profileValues(m)[k]:m[k]):"（現在の情報を取得できません）")+'</pre><small>申請内容</small><pre>'+esc(profilePatchText(k,patch[k]))+'</pre>').join("")+(Object.hasOwn(patch,"links")?'<h3>公式リンク</h3><small>現在</small>'+(m?profileLinksDetail(profileLinkBase(m)):'<p>現在の情報を取得できません。</p>')+'<small>申請内容</small>'+profileLinksDetail(patch.links):"")+(Object.hasOwn(patch,"lookbook")?'<h3>LOOKBOOK（衣装情報）</h3><small>現在</small>'+(m?lookbookDetail(lookbookBaseV2(m)):'<p>現在の情報を取得できません。</p>')+'<small>申請内容</small>'+lookbookDetail(patch.lookbook?.entries):"");
+ const changes=record?recordPatchDetail(record):profileHistoryFields.filter(([k])=>Object.hasOwn(patch,k)).map(([k,label])=>'<p><strong>'+esc(label)+'</strong></p><small>現在</small><pre>'+esc(m?profilePatchText(k,Object.hasOwn(profileValues(m),k)?profileValues(m)[k]:m[k]):"（現在の情報を取得できません）")+'</pre><small>申請内容</small><pre>'+esc(profilePatchText(k,patch[k]))+'</pre>').join("")+(Object.hasOwn(patch,"links")?'<h3>公式リンク</h3><small>現在</small>'+(m?profileLinksDetail(profileLinkBase(m)):'<p>現在の情報を取得できません。</p>')+'<small>申請内容</small>'+profileLinksDetail(patch.links):"")+(Object.hasOwn(patch,"lookbook")?'<h3>LOOKBOOK（衣装情報）</h3><small>現在</small>'+(m?lookbookDetail(lookbookBaseV2(m)):'<p>現在の情報を取得できません。</p>')+'<small>申請内容</small>'+lookbookDetail(patch.lookbook?.entries):"")+(Object.hasOwn(patch,"workChange")?workPatchDetail(m,patch.workChange,true):"");
  let revisionMatches=false;
  try{revisionMatches=m?(record?await recordRevision(m,record)===row.base_revision:await profilePatchRevisionMatches(m,patch,row.base_revision)):false;}catch{}
  if(record?.operation==="remove-badge"&&!badgeRemovalEnabled(env))revisionMatches=false;
