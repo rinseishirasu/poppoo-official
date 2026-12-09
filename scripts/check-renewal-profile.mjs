@@ -62,3 +62,24 @@ assert.equal(metadata.lookbookMetadataError([look]),"");
 assert.equal(metadata.lookbookPublishedDateValid(""),true);
 assert.equal(metadata.lookbookPublishedDateValid("0000-01-01"),false);
 console.log("PASS Phase 3-C1a optional LOOKBOOK metadata and legacy fallback");
+
+ // M08/M09: deterministic JST boundaries using the existing schedule and annual-date contracts.
+ const scheduleContract=site.slice(site.indexOf("function scheduleParticipantIds("),site.indexOf("function scheduleParticipantError("));
+ const upcomingContract=site.slice(site.indexOf("// M08/M09: JST calendar arithmetic"),site.indexOf("// Shared public activity records:"));
+ const calendarDate=site.split("\n").find(line=>line.startsWith("function scheduleCalendarDate("));
+ const upcoming=new Function("const originalPublicRecord=x=>x;"+scheduleContract+calendarDate+upcomingContract+";return {nextPublicMemberSchedule,anniversaryDaysRemaining}")();
+ const liveMember={id:"fixture",name:"Fixture",published:true};
+ const slot=(date,time,title,extra={})=>({date,time,title,memberId:liveMember.id,published:true,...extra});
+ const now=Date.parse("2026-12-09T15:30:00Z");
+ const rows=[slot("2026-12-09","23:59","Yesterday"),slot("2026-12-10","00:29","Past"),slot("2026-12-10","","Unknown today"),slot("2026-12-10","00:31","Private",{published:false}),slot("2026-12-10","00:45","Next"),slot("2026-12-10","24:00","Invalid"),slot("2026-12-11","","Unknown tomorrow")];
+ assert.equal(upcoming.nextPublicMemberSchedule(liveMember,rows,[liveMember],now).title,"Next");
+ assert.equal(upcoming.nextPublicMemberSchedule(liveMember,[rows[6]],[liveMember],now).title,"Unknown tomorrow");
+ assert.equal(upcoming.nextPublicMemberSchedule({...liveMember,hiddenSections:["schedule"]},rows,[liveMember],now),null);
+ assert.equal(upcoming.nextPublicMemberSchedule({...liveMember,isRetired:true},rows,[liveMember],now),null);
+ assert.equal(upcoming.nextPublicMemberSchedule(liveMember,[slot("2026-12-10","00:40","Collab",{memberId:"",memberIds:["other","fixture"]})],[liveMember],now).title,"Collab");
+ assert.equal(upcoming.anniversaryDaysRemaining("2027-01-01","2026-12-31"),1);
+ assert.equal(upcoming.anniversaryDaysRemaining("2027-03-01","2027-02-28"),1);
+ assert.equal(upcoming.anniversaryDaysRemaining("2028-02-29","2028-02-29"),0);
+ assert.equal(upcoming.anniversaryDaysRemaining("2027-02-29","2027-02-28"),null);
+ assert.equal(upcoming.anniversaryDaysRemaining("2026-12-09","2026-12-10"),null);
+ console.log("PASS M08/M09 JST time boundaries, public eligibility, collaboration and anniversary countdown");
