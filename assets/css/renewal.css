@@ -719,3 +719,17 @@
 .pop-profile .lookbook-category{display:inline-block;max-width:100%;overflow-wrap:anywhere;font-size:.76rem;font-weight:700;padding:3px 8px;margin:0 0 6px;border-radius:6px;background:var(--member-soft,#e7eff8);color:var(--member-ink,#234b72)}
 .pop-profile .lookbook-caption .lookbook-date{font-size:.75rem;opacity:.85}
 .pop-profile .avatar-lookbook-item[hidden]{display:none!important}
+
+/* Phase 3-C2: native audio controls remain available on all supported browsers. */
+.pop-profile .profile-voice-item{display:flex;flex-direction:column;gap:12px;padding:16px;background:var(--pop-ui-surface,#fff);color:var(--pop-ui-text,#253b55);border-color:var(--pop-ui-border,var(--member-border,#cad8e5));border-radius:14px}
+.pop-profile .profile-voice-heading{min-width:0;display:flex;flex-direction:column;gap:4px}
+.pop-profile .profile-voice-heading h3{margin:0;overflow-wrap:anywhere}
+.pop-profile .profile-voice-number{font-size:.7rem;font-weight:800;letter-spacing:.12em;color:var(--pop-ui-muted,#52677e)}
+.pop-profile .profile-voice-meta{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;font-size:.8rem}
+.pop-profile .profile-voice-state{color:var(--pop-ui-text,#253b55);font-weight:700}
+.pop-profile .profile-voice-time{font-variant-numeric:tabular-nums;color:var(--pop-ui-muted,#52677e)}
+.pop-profile .profile-voice-restart{margin-inline-start:auto;min-height:44px;max-width:100%;padding:6px 12px;border:1px solid var(--pop-ui-border,#cad8e5);border-radius:8px;background:var(--pop-ui-soft,#e7eff8);color:var(--pop-ui-text,#253b55);font:inherit;cursor:pointer}
+.pop-profile .profile-voice-restart:disabled{opacity:.5;cursor:default}
+.pop-profile .profile-voice-restart:focus-visible{outline:3px solid var(--pop-ui-focus,#397bbc);outline-offset:2px}
+.pop-profile .profile-voice-error{color:var(--pop-ui-danger,#a32130)}
+.pop-profile .profile-voice-transcript{border-top:1px solid var(--pop-ui-border,#cad8e5)}
