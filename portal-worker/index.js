@@ -2753,6 +2753,40 @@ async function recoverProjectPublication(env,session,request,f){
  const changed=await db.prepare("UPDATE official_project_publications SET state='idle',pending_public=NULL,commit_sha=NULL,revision=revision+1,updated_at=CURRENT_TIMESTAMP WHERE project_id=? AND revision=? AND state='publishing' AND commit_sha IS ? AND "+projectSessionGuard+" RETURNING 1 AS affected").bind(id,j.revision,j.commit_sha,...auth).all();
  return oneAffected(changed)?redirect(back):json({error:"Job changed; keep locked"},409);
 }
+// A11b: reservations are private D1 snapshots, never Git writes.
+async function scheduledProjectSchema(db){
+ try{return !!await db.prepare("SELECT 1 AS ready FROM sqlite_master WHERE type='table' AND name='scheduled_project_publications' AND EXISTS(SELECT 1 FROM sqlite_master WHERE type='trigger' AND name='scheduled_project_transition_guard')").first();}catch{return false;}
+}
+const scheduledProjectLabels={queued:"公開予約済み",processing:"公開処理中・照合待ち",published:"公開済み",cancelled:"予約取消済み",blocked:"公開停止・要確認"};
+async function scheduledProjectPanel(env,p){
+ const db=env.DB;if(!await scheduledProjectSchema(db))return "";
+ const rows=(await db.prepare("SELECT id,title,summary,due_at,state,revision,project_revision,publication_revision,reason FROM scheduled_project_publications WHERE project_id=? ORDER BY CASE WHEN state IN ('queued','processing') THEN 0 ELSE 1 END,updated_at DESC,id LIMIT 20").bind(p.id).all()).results;
+ const active=rows.some(r=>["queued","processing"].includes(r.state)),pr=await projectPublicationRow(db,p.id);
+ const consent='<label><input type="checkbox" name="confirm" value="yes" required> 公開内容・権利・掲載許諾を確認しました</label>';
+ const history=rows.map(r=>'<article><strong>'+esc(scheduledProjectLabels[r.state])+'</strong><p>公開予定：'+esc(noticeDateInput(r.due_at).replace("T"," "))+' JST</p><p>'+esc(r.title)+'</p><pre>'+esc(r.summary)+'</pre>'+((r.state==="queued"&&(r.project_revision!==p.revision||r.publication_revision!==(pr?.revision??0)))?'<p class="portal-notice">元の企画・公開情報が変更されています。予約を取り消して確認し直してください。</p>':"")+(r.state==="queued"?'<form method="post" action="/admin/projects">'+hInput("id",p.id)+hInput("action","public-reservation-cancel")+hInput("reservationId",r.id)+hInput("reservationRevision",r.revision)+'<label><input type="checkbox" name="confirm" value="yes" required> この予約を取り消す</label><button>予約取消</button></form>':"")+'</article>').join("");
+ const create=!active&&p.state!=="cancelled"&&pr?.state!=="publishing"&&await projectPublicationAvailable(env)?'<form method="post" action="/admin/projects">'+hInput("id",p.id)+hInput("revision",p.revision)+hInput("publicationRevision",pr?.revision??0)+hInput("action","public-reserve")+inputField("publicTitle","公開用タイトル",150,p.title)+textField("publicSummary","公開用概要",1500)+'<label>公開予定日時（日本時間）<input type="datetime-local" name="dueAt" required></label>'+consent+'<button>公開を予約</button></form>':"";
+ return '<section><h3>公開予約管理</h3><p>公開前の内容はD1に保持し、GitHubには送信しません。開発段階のため自動公開処理は未接続です。予約の変更は取消後に再登録してください。</p><p>即時公開や企画変更があった場合、予約時の改訂と一致しなくなります。</p>'+create+(history||"<p>予約履歴はありません。</p>")+'</section>';
+}
+async function mutateScheduledProject(env,session,form,auth){
+ const db=env.DB,id=form.get("id"),action=form.get("action");
+ if(!await systemAdmin(db,session)||!await scheduledProjectSchema(db))return json({error:"Reservation unavailable"},403);
+ if(!safeId(id)||form.get("confirm")!=="yes"||["id","action","confirm"].some(k=>form.getAll(k).length!==1))return json({error:"Invalid or unconfirmed reservation"},400);
+ const back="/admin/projects?id="+encodeURIComponent(id),guard=projectSessionGuard+" AND "+ADMIN_GUARD;
+ if(action==="public-reservation-cancel"){
+  const rid=form.get("reservationId"),rev=form.get("reservationRevision");
+  if(!safeId(rid)||!/^[1-9]\d{0,8}$/.test(rev||"")||["reservationId","reservationRevision"].some(k=>form.getAll(k).length!==1))return json({error:"Invalid reservation"},400);
+  const changed=await db.prepare("UPDATE scheduled_project_publications SET state='cancelled',revision=revision+1,updated_at=unixepoch() WHERE id=? AND project_id=? AND revision=? AND state='queued' AND "+guard+" RETURNING 1 AS affected").bind(rid,id,Number(rev),...auth,session.id).all();
+  return oneAffected(changed)?redirect(back):json({error:"Reservation changed or no longer cancellable"},409);
+ }
+ if(action!=="public-reserve"||!await projectPublicationAvailable(env))return json({error:"Publication unavailable"},403);
+ if(["revision","publicationRevision","publicTitle","publicSummary","dueAt"].some(k=>form.getAll(k).length!==1))return json({error:"Invalid reservation fields"},400);
+ const rev=form.get("revision"),pr=form.get("publicationRevision"),title=getText(form,"publicTitle",150,true),summary=getText(form,"publicSummary",1500,true),due=noticeDate(form.get("dueAt")||"");
+ if(!/^[1-9]\d{0,8}$/.test(rev||"")||!/^\d{1,9}$/.test(pr||"")||!title||!summary||!Number.isInteger(due)||due<=now()||due>now()+366*86400)return json({error:"Invalid reservation content or time"},400);
+ try{
+  const changed=await db.prepare("INSERT INTO scheduled_project_publications(id,project_id,project_revision,publication_revision,actor_id,title,summary,due_at) SELECT ?,?,?,?,?,?,?,? WHERE "+guard+" AND (SELECT COUNT(*) FROM scheduled_project_publications WHERE state IN ('queued','processing'))<100 ON CONFLICT DO NOTHING RETURNING 1 AS affected").bind(crypto.randomUUID(),id,Number(rev),Number(pr),session.id,title,summary,due,...auth,session.id).all();
+  return oneAffected(changed)?redirect(back):json({error:"Reservation conflict or capacity limit"},409);
+ }catch{return json({error:"Reservation conflict or source changed"},409);}
+}
 async function projectPublicPanel(env,p){
  if(!await projectPublicationAvailable(env))return '<p class="portal-notice">公式HP掲載機能は現在利用できません。</p>';
  const row=await projectPublicationRow(env.DB,p.id),h=hInput("id",p.id)+hInput("revision",p.revision)+hInput("publicationRevision",row?.revision??0),consent='<label><input type="checkbox" name="confirm" value="yes" required> 公開内容・権利・掲載許諾を確認しました</label>';
@@ -2823,7 +2857,7 @@ async function officialProjectsPage(env,session,url,admin){
  if(admin){
  actions+=(p.state==="open"?action({action:"close",id:p.id,revision:p.revision},"受付終了"):"")+(p.state!=="cancelled"?action({action:"cancel",id:p.id,revision:p.revision},"企画中止"):"");
  if(selected){
- actions+=await projectPublicPanel(env,p);
+ actions+=await projectPublicPanel(env,p)+await scheduledProjectPanel(env,p);
  const entries=(await db.prepare("SELECT e.account_id,e.state,e.revision,a.member_id,a.status FROM official_project_entries e JOIN accounts a ON a.id=e.account_id WHERE e.project_id=? ORDER BY e.created_at,e.account_id LIMIT 501").bind(p.id).all()).results;
  if(entries.length>500)return json({error:"Project capacity exceeded"},503);
  actions+="<h3>参加申請一覧</h3>"+(entries.map(e=>'<article><strong>'+esc(e.member_id)+'</strong><p>'+esc(projectEntryLabels[e.state])+'</p>'+(e.state==="pending"&&p.state!=="cancelled"&&e.status==="active"?action({action:"accept",id:p.id,account:e.account_id,revision:e.revision},"参加承認")+action({action:"decline",id:p.id,account:e.account_id,revision:e.revision},"不承認"):"")+'</article>').join("")||"<p>申請はありません。</p>");
@@ -2846,6 +2880,7 @@ async function officialProjectsPage(env,session,url,admin){
 async function saveOfficialProject(env,session,request,form,admin){
  if(!officialProjectsEnabled(env)||!session||(admin?!await systemAdmin(env.DB,session):session.role!=="member"))return json({error:"Forbidden"},403);
  const db=env.DB,id=form.get("id"),action=form.get("action"),rev=form.get("revision"),auth=[session.id,await digest(cookie(request))];
+ if(["public-reserve","public-reservation-cancel"].includes(action)){if(!admin)return json({error:"Forbidden"},403);return await mutateScheduledProject(env,session,form,auth);}
  if(["public-publish","public-unpublish","public-reconcile","public-recover"].includes(action)){if(!admin)return json({error:"Forbidden"},403);return await mutateProjectPublic(env,session,form,auth);}
  if(["save-item","remove-item"].includes(action)){
   if(!admin)return json({error:"Forbidden"},403);
