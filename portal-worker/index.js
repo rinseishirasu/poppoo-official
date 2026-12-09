@@ -2656,10 +2656,49 @@ function validPublicProjectRecord(row){
  return !!row&&Object.keys(row).sort().join(",")==="date,id,published,summary,title"&&safeId(row.id)&&row.published===true&&typeof row.title==="string"&&!!row.title.trim()&&row.title.length<=150&&typeof row.summary==="string"&&!!row.summary.trim()&&row.summary.length<=1500&&typeof row.date==="string"&&/^\d{4}-\d{2}-\d{2}$/.test(row.date)&&Number.isFinite(Date.parse(row.date))&&new Date(row.date).toISOString().slice(0,10)===row.date;
 }
 const projectPublicationRow=(db,id)=>db.prepare("SELECT * FROM official_project_publications WHERE project_id=?").bind(id).first();
+async function projectRecoveryPage(env,session){
+ const db=env.DB;if(!await systemAdmin(db,session))return json({error:"Forbidden"},403);
+ let rows=[];try{rows=(await db.prepare("SELECT project_id,revision,commit_sha,updated_at FROM official_project_publications WHERE state='publishing' ORDER BY updated_at LIMIT 100").all()).results;}catch{return json({error:"Project publication schema unavailable"},503);}
+ const enabled=reconciliationReady(env);
+ return page("admin","",200,adminBack+'<h2>公式企画公開ジョブ復旧</h2><p>保守・公開停止・復旧モードが必要です。15分以上経過し、Git履歴から安全性を確認できる場合のみ確定または解除します。</p><p>復旧モード：'+(enabled?"有効":"無効")+'</p>'+rows.map(j=>'<article><p>企画ID：'+esc(j.project_id)+' / 更新：'+esc(j.updated_at)+'</p><p>候補：'+esc(j.commit_sha||"未記録")+'</p>'+(enabled?'<form method="post" action="/admin/projects/recovery">'+hInput("id",j.project_id)+hInput("revision",j.revision)+'<label><input type="checkbox" name="confirm" value="yes" required> 中断処理の終了を確認し、安全な場合のみ復旧する</label><button>照合・復旧</button></form>':"")+'</article>').join("")+(rows.length?"":"<p>保留ジョブはありません。</p>"),session.role);
+}
+async function recoverProjectPublication(env,session,request,f){
+ const db=env.DB,id=f.get("id"),rev=f.get("revision"),back="/admin/projects/recovery";
+ if(!reconciliationReady(env)||!await systemAdmin(db,session)||f.get("confirm")!=="yes")return json({error:"Recovery mode and system administrator confirmation required"},403);
+ if(!safeId(id)||!/^[1-9]\d{0,8}$/.test(rev||""))return json({error:"Invalid recovery request"},400);
+ const j=await db.prepare("SELECT * FROM official_project_publications WHERE project_id=? AND revision=? AND state='publishing' AND updated_at<=datetime('now','-15 minutes')").bind(id,Number(rev)).first();
+ if(!j)return json({error:"Job unavailable or not stale"},409);
+ const auth=[session.id,await digest(cookie(request))];
+ let decision=j.commit_sha===null?"cancel-prepared":"stop";
+ if(shaValid(j.commit_sha)){
+  let head=await recoveryGitHead(env);const candidate=await recoveryGitRead(env,"/git/commits/"+j.commit_sha);
+  if(candidate.sha!==j.commit_sha||candidate.parents?.length!==1||!shaValid(candidate.parents[0].sha))return json({error:"Cannot verify candidate"},409);
+  const parent=candidate.parents[0].sha,job={state:"ready",commit_sha:j.commit_sha};
+  let comparison=await recoveryGitRead(env,"/compare/"+j.commit_sha+"..."+head.sha);
+  decision=masterRecoveryDecision(job,comparison,head.sha,parent);
+  if(decision==="retry"){
+   if(!await systemAdmin(db,session))return json({error:"Forbidden"},403);
+   head=await fenceMasterCandidate(env,id,head,"official project");
+   comparison=await recoveryGitRead(env,"/compare/"+j.commit_sha+"..."+head.sha);
+   decision=masterRecoveryDecision(job,comparison,head.sha,parent);
+  }
+  if(decision==="cancel-diverged"){
+   const ancestry=await recoveryGitRead(env,"/compare/"+parent+"..."+head.sha);
+   if(ancestry.behind_by!==0||!["ahead","identical"].includes(ancestry.status)||ancestry.merge_base_commit?.sha!==parent||(await recoveryGitHead(env)).sha!==head.sha)decision="stop";
+  }
+  if(decision==="finish"){
+   if(!await systemAdmin(db,session))return json({error:"Forbidden"},403);
+   await finishProjectPublic(db,id,j.revision,j.commit_sha);return redirect(back);
+  }
+ }
+ if(!["cancel-prepared","cancel-diverged"].includes(decision))return json({error:"Cannot prove safe cancellation; keep locked"},409);
+ const changed=await db.prepare("UPDATE official_project_publications SET state='idle',pending_public=NULL,commit_sha=NULL,revision=revision+1,updated_at=CURRENT_TIMESTAMP WHERE project_id=? AND revision=? AND state='publishing' AND commit_sha IS ? AND "+projectSessionGuard+" RETURNING 1 AS affected").bind(id,j.revision,j.commit_sha,...auth).all();
+ return oneAffected(changed)?redirect(back):json({error:"Job changed; keep locked"},409);
+}
 async function projectPublicPanel(env,p){
  if(!await projectPublicationAvailable(env))return '<p class="portal-notice">公式HP掲載機能は現在利用できません。</p>';
  const row=await projectPublicationRow(env.DB,p.id),h=hInput("id",p.id)+hInput("revision",p.revision)+hInput("publicationRevision",row?.revision??0),consent='<label><input type="checkbox" name="confirm" value="yes" required> 公開内容・権利・掲載許諾を確認しました</label>';
- if(row?.state==="publishing")return '<section><h3>公式HP掲載処理中</h3><p>照合が終わるまで再公開・企画状態変更はできません。</p><form method="post" action="/admin/projects">'+h+hInput("action",row.commit_sha?"public-reconcile":"public-recover")+consent+'<button>'+(row.commit_sha?"公開結果を照合":"未送信ジョブを取り消す")+'</button></form></section>';
+ if(row?.state==="publishing")return '<section><h3>公式HP掲載処理中</h3><p>照合が終わるまで再公開・企画状態変更はできません。</p><p><a href="/admin/projects/recovery">中断ジョブの復旧画面</a></p><form method="post" action="/admin/projects">'+h+hInput("action",row.commit_sha?"public-reconcile":"public-recover")+consent+'<button>'+(row.commit_sha?"公開結果を照合":"未送信ジョブを取り消す")+'</button></form></section>';
  if(p.state==="cancelled"&&!row?.published)return "";
  return '<section><h3>公式HP掲載管理</h3><p>'+(row?.published?"掲載中（更新または取り下げ可能）":"未掲載")+'。公開用タイトル・概要だけが公開されます。内部本文・応募者・運営項目は公開されません。</p>'+(p.state==="cancelled"?"":'<form method="post" action="/admin/projects">'+h+hInput("action","public-publish")+inputField("publicTitle","公開用タイトル",150,p.title)+textField("publicSummary","公開用概要",1500)+consent+'<button>確認済み企画を公開</button></form>')+(row?.published?'<form method="post" action="/admin/projects">'+h+hInput("action","public-unpublish")+consent+'<button>公式HPから掲載を取り下げる</button></form><p>企画を中止する場合は先に掲載を取り下げてください。</p>':"")+'</section>';
 }
@@ -3640,7 +3679,8 @@ async function adminRecoveryCenter(env,session){
  ["プロフィール・画像","publication_jobs","state='processing'","/admin/reviews"],
  ["コラボ配信","collab_publication_jobs","state='processing'","/admin/operations"],
  ["参加イベント","participation_events","state='publishing'","/admin/events"],
- ["イベントマスター","event_master_jobs","state IN ('prepared','ready','applying')","/admin/events"]
+ ["イベントマスター","event_master_jobs","state IN ('prepared','ready','applying')","/admin/events"],
+ ["公式企画","official_project_publications","state='publishing'","/admin/projects/recovery"]
  ];
  const results=await Promise.all(groups.map(async ([label,table,where,href])=>{
  let data=null;
@@ -3836,12 +3876,12 @@ async function recoveryGitHead(env){
  if(c.sha!==ref.object.sha||!shaValid(c.tree?.sha))throw Error("Invalid recovery commit");
  return {sha:c.sha,tree:c.tree.sha};
 }
-async function fenceMasterCandidate(env,id,head){
- if(!reconciliationReady(env)||!safeId(id)||!shaValid(head.sha)||!shaValid(head.tree))throw Error("Recovery fence unavailable");
+async function fenceMasterCandidate(env,id,head,kind="event master"){
+ if(!reconciliationReady(env)||!["event master","official project"].includes(kind)||!safeId(id)||!shaValid(head.sha)||!shaValid(head.tree))throw Error("Recovery fence unavailable");
  const latest=await recoveryGitHead(env);
  if(latest.sha!==head.sha||latest.tree!==head.tree)throw Error("Recovery head changed");
  const post=(path,method,body)=>gitFetchJson("event-recovery-fence",gitRoot+path,{method,redirect:"manual",headers:{...githubHeaders(env),"Content-Type":"application/json"},body:JSON.stringify(body)});
- const fence=await post("/git/commits","POST",{message:"Fence interrupted event master job "+id,tree:head.tree,parents:[head.sha]});
+ const fence=await post("/git/commits","POST",{message:"Fence interrupted "+kind+" job "+id,tree:head.tree,parents:[head.sha]});
  if(!shaValid(fence.sha))throw Error("Invalid recovery fence");
  const verified=await recoveryGitRead(env,"/git/commits/"+fence.sha);
  if(verified.sha!==fence.sha||verified.tree?.sha!==head.tree||verified.parents?.length!==1||verified.parents[0].sha!==head.sha)throw Error("Fence tree or parent mismatch");
@@ -5620,7 +5660,7 @@ async function handleRequest(request,env){
  const state=await portalHealth(env);
  return json(state,state.schemaReady?200:503);
  }
- if(env.PORTAL_MAINTENANCE==="true"&&!(request.method==="GET"&&["/","/admin","/admin/accounts","/admin/reviews","/admin/operations","/admin/audit","/admin/diagnostics","/admin/system-monitor","/admin/recovery-center","/admin/incidents","/admin/config-history","/account","/admin/events"].includes(path))&&!(request.method==="POST"&&["/login","/logout","/admin/incidents","/admin/config-history","/admin/reconcile","/admin/collab-reconcile","/admin/events/reconcile","/admin/events/master-reconcile","/admin/events/master-recover"].includes(path)))return json({error:"Maintenance mode"},503);
+ if(env.PORTAL_MAINTENANCE==="true"&&!(request.method==="GET"&&["/","/admin","/admin/accounts","/admin/reviews","/admin/operations","/admin/audit","/admin/diagnostics","/admin/system-monitor","/admin/recovery-center","/admin/incidents","/admin/config-history","/account","/admin/events","/admin/projects/recovery"].includes(path))&&!(request.method==="POST"&&["/login","/logout","/admin/incidents","/admin/config-history","/admin/reconcile","/admin/collab-reconcile","/admin/events/reconcile","/admin/events/master-reconcile","/admin/events/master-recover","/admin/projects/recovery"].includes(path)))return json({error:"Maintenance mode"},503);
  if(request.method==="GET"&&["/media-center","/admin/media-center"].includes(path)){
  const session=await readSession(db,cookie(request)),admin=path.startsWith("/admin/");
  if(!mediaIntakeEnabled(env)||session?.role!==(admin?"admin":"member")||(!admin&&!memberModeEnabled(env)))return json({error:"Forbidden"},403);
@@ -5737,6 +5777,7 @@ async function handleRequest(request,env){
  if(request.method==="GET"&&path==="/member-support/reflections")return await memberReflectionPage(env,await readSession(db,cookie(request)),url);
  if(request.method==="GET"&&path==="/activity/summary")return await memberActivitySummary(env,await readSession(db,cookie(request)),url);
  if(request.method==="GET"&&path==="/staff/updates")return await departmentUpdatesPage(env,await readSession(db,cookie(request)),url);
+ if(request.method==="GET"&&path==="/admin/projects/recovery")return await projectRecoveryPage(env,await readSession(db,cookie(request)));
  if(request.method==="GET"&&["/projects","/admin/projects"].includes(path))return await officialProjectsPage(env,await readSession(db,cookie(request)),url,path.startsWith("/admin/"));
  if(request.method==="GET"&&["/staff/notices","/admin/staff-notices"].includes(path))return await staffNoticePage(env,await readSession(db,cookie(request)),url,path.startsWith("/admin/"));
  if(request.method==="GET"&&path==="/staff/support-desk")return await staffSupportDesk(env,await readSession(db,cookie(request)),url);
@@ -5763,7 +5804,7 @@ async function handleRequest(request,env){
  if(request.method==="GET"&&path==="/admin/management")return managementAdminPage(env,await readSession(db,cookie(request)));
  if(request.method==="GET"&&path==="/admin/administrators"){const session=await readSession(db,cookie(request));return administratorsPage(env,session);}
  if(request.method==="GET"&&(path==="/admin"||path==="/admin/accounts")){const session=await readSession(db,cookie(request));if(!session)return redirect("/");if(session.role!=="admin")return json({error:"Forbidden"},403);return path==="/admin"?await adminOverview(env,session):await adminPage(db,"",200,memberModeEnabled(env),"",productionReady(env)&&await systemAdmin(db,session)); }
- if(request.method!=="POST"||!["/lifecycle/detail","/admin/lifecycle/detail","/setup","/login","/logout","/admin/accounts","/admin/suspend","/admin/invite","/admin/account-delete","/admin/administrators","/admin/account-links","/admin/account-links/recovery","/staff/work","/staff/work/note","/staff/meetings","/staff/requests","/staff/resources","/staff/notices","/admin/staff-notices","/projects","/admin/projects","/member-support/reflections","/account/link","/account/switch","/admin/organization","/admin/management","/management/contact","/management/meeting-outcome","/management/followups","/management/goals","/activate","/profile/save","/profile/withdraw","/avatars/upload","/avatars/withdraw","/schedule/save","/schedule/delete","/schedule/collab","/activity/save","/activity/delete","/activity/publish","/notices/read","/notices/target-read","/collab-board/create","/collab-board/edit","/collab-board/join","/collab-board/withdraw","/collab-board/review","/collab-board/state","/admin/collab-board/state","/surveys/answer","/admin/surveys/create","/admin/surveys/state","/admin/surveys/edit","/admin/surveys/delete","/applications/submit","/applications/withdraw","/admin/notice-create","/admin/notice-toggle","/admin/notice-metadata","/admin/notice-target-save","/admin/notice-delete","/admin/application-review","/admin/collab-publish","/admin/collab-reconcile","/admin/review","/admin/reconcile","/account/password","/account/discord/save","/account/discord/delete","/account/discord/test","/communication-center/read","/member-support/goals/save","/member-support/goals/state","/member-support/goals/event","/member-support/requests/create","/member-support/requests/reply","/member-support/requests/state","/admin/member-support/requests/reply","/admin/member-support/requests/state","/admin/member-support/requests/route","/admin/member-support/delegate","/staff/support-desk","/staff/partners","/member-voice","/admin/member-voice","/achievements","/admin/achievements","/admin/achievements/image-save","/admin/incidents","/admin/retention","/admin/config-history","/management/handover","/admin/recurring","/admin/organization/hierarchy","/member-support/plan","/admin/member-support/resources/save","/admin/member-support/resources/state","/admin/member-support/resources/image-save","/admin/cms-media/upload","/admin/cms-media/publish","/admin/cms-media/reconcile","/admin/cms-media/recover","/admin/cms-media/cleanup","/admin/media-migration/stage","/admin/media-migration/finalize","/admin/media-migration/stage-event","/admin/media-migration/finalize-event","/admin/media-migration/stage-profile","/admin/media-migration/finalize-profile","/admin/media-migration/recovery","/admin/member-support/assign","/admin/reset-account","/admin/member-email","/admin/notification-retry","/messages/send","/messages/read","/admin/messages/send","/admin/messages/read","/messages/read-all","/admin/messages/read-all","/admin/tasks/save","/events/save","/events/withdraw","/admin/events/master-create","/admin/events/master-link","/admin/events/master-edit","/admin/events/master-merge","/admin/events/master-reconcile","/admin/events/master-recover","/admin/events/media-cleanup","/admin/events/master-image-save","/admin/events/connect","/admin/events/bulk-add","/admin/events/add","/admin/events/edit","/admin/events/publish","/admin/events/return","/admin/events/remove","/admin/events/reconcile"].includes(path))return json({error:"Not found"},404);
+ if(request.method!=="POST"||!["/lifecycle/detail","/admin/lifecycle/detail","/setup","/login","/logout","/admin/accounts","/admin/suspend","/admin/invite","/admin/account-delete","/admin/administrators","/admin/account-links","/admin/account-links/recovery","/staff/work","/staff/work/note","/staff/meetings","/staff/requests","/staff/resources","/staff/notices","/admin/staff-notices","/projects","/admin/projects","/admin/projects/recovery","/member-support/reflections","/account/link","/account/switch","/admin/organization","/admin/management","/management/contact","/management/meeting-outcome","/management/followups","/management/goals","/activate","/profile/save","/profile/withdraw","/avatars/upload","/avatars/withdraw","/schedule/save","/schedule/delete","/schedule/collab","/activity/save","/activity/delete","/activity/publish","/notices/read","/notices/target-read","/collab-board/create","/collab-board/edit","/collab-board/join","/collab-board/withdraw","/collab-board/review","/collab-board/state","/admin/collab-board/state","/surveys/answer","/admin/surveys/create","/admin/surveys/state","/admin/surveys/edit","/admin/surveys/delete","/applications/submit","/applications/withdraw","/admin/notice-create","/admin/notice-toggle","/admin/notice-metadata","/admin/notice-target-save","/admin/notice-delete","/admin/application-review","/admin/collab-publish","/admin/collab-reconcile","/admin/review","/admin/reconcile","/account/password","/account/discord/save","/account/discord/delete","/account/discord/test","/communication-center/read","/member-support/goals/save","/member-support/goals/state","/member-support/goals/event","/member-support/requests/create","/member-support/requests/reply","/member-support/requests/state","/admin/member-support/requests/reply","/admin/member-support/requests/state","/admin/member-support/requests/route","/admin/member-support/delegate","/staff/support-desk","/staff/partners","/member-voice","/admin/member-voice","/achievements","/admin/achievements","/admin/achievements/image-save","/admin/incidents","/admin/retention","/admin/config-history","/management/handover","/admin/recurring","/admin/organization/hierarchy","/member-support/plan","/admin/member-support/resources/save","/admin/member-support/resources/state","/admin/member-support/resources/image-save","/admin/cms-media/upload","/admin/cms-media/publish","/admin/cms-media/reconcile","/admin/cms-media/recover","/admin/cms-media/cleanup","/admin/media-migration/stage","/admin/media-migration/finalize","/admin/media-migration/stage-event","/admin/media-migration/finalize-event","/admin/media-migration/stage-profile","/admin/media-migration/finalize-profile","/admin/media-migration/recovery","/admin/member-support/assign","/admin/reset-account","/admin/member-email","/admin/notification-retry","/messages/send","/messages/read","/admin/messages/send","/admin/messages/read","/messages/read-all","/admin/messages/read-all","/admin/tasks/save","/events/save","/events/withdraw","/admin/events/master-create","/admin/events/master-link","/admin/events/master-edit","/admin/events/master-merge","/admin/events/master-reconcile","/admin/events/master-recover","/admin/events/media-cleanup","/admin/events/master-image-save","/admin/events/connect","/admin/events/bulk-add","/admin/events/add","/admin/events/edit","/admin/events/publish","/admin/events/return","/admin/events/remove","/admin/events/reconcile"].includes(path))return json({error:"Not found"},404);
  const origin=request.headers.get("Origin");
  if(origin!==url.origin||["cross-site","same-site"].includes(request.headers.get("Sec-Fetch-Site")))return json({error:"Cross-origin request rejected"},403);
 
@@ -5789,6 +5830,7 @@ async function handleRequest(request,env){
  if(path==="/admin/account-links")return mutateAccountLinkRequest(env,await readSession(db,cookie(request)),form);
  if(path==="/member-support/plan")return await saveMonthlyPlan(env,await readSession(db,cookie(request)),request,form);
  if(path==="/member-support/reflections")return await saveMemberReflection(env,await readSession(db,cookie(request)),request,form);
+ if(path==="/admin/projects/recovery")return await recoverProjectPublication(env,await readSession(db,cookie(request)),request,form);
  if(path==="/projects"||path==="/admin/projects")return await saveOfficialProject(env,await readSession(db,cookie(request)),request,form,path.startsWith("/admin/"));
  if(path==="/staff/notices"||path==="/admin/staff-notices")return await saveStaffNotice(env,await readSession(db,cookie(request)),request,form,path.startsWith("/admin/"));
  if(path==="/admin/organization/hierarchy")return await saveHierarchy(env,await readSession(db,cookie(request)),request,form);

@@ -185,3 +185,19 @@ ok("confirmed withdrawal reconciles",(await normal(projectAdmin,{action:"public-
 ok("withdrawn project can cancel",(await normal(projectAdmin,{action:"cancel",id:publicProject.id,revision:"1"},parent,opsEnv)).status===303);
 ok("cancelled project cannot publish",(await normal(projectAdmin,{...projectForm,revision:"2",publicationRevision:String(sql.prepare("SELECT revision FROM official_project_publications WHERE project_id=?").get(publicProject.id).revision)},parent,opsEnv)).status===409);
 ok("public project audit and foreign key integrity",sql.prepare("SELECT COUNT(*) n FROM audit_log WHERE target_id=? AND action IN ('official.project.public.publish','official.project.public.withdraw')").get(publicProject.id).n===2&&sql.prepare("PRAGMA foreign_key_check").all().length===0);
+
+const interruptedProject={...project,id:uid(971),title:"Recovery fixture"};
+ok("interrupted project created",(await normal(projectAdmin,interruptedProject,parent,opsEnv)).status===303);
+failRefBefore=true;
+ok("unconfirmed project candidate retained",(await normal(projectAdmin,{...projectForm,id:interruptedProject.id},parent,opsEnv)).status===409);
+const interrupted=sql.prepare("SELECT * FROM official_project_publications WHERE project_id=?").get(interruptedProject.id);
+ok("candidate held without public change",interrupted.state==="publishing"&&!!interrupted.commit_sha&&publicData("projects").length===0);
+const recoveryEnv={...opsEnv,PORTAL_MAINTENANCE:"true",PORTAL_RECOVERY_ENABLED:"true",PORTAL_PUBLICATION_ENABLED:"false"};
+const recoveryPath="/admin/projects/recovery",recoverForm={id:interruptedProject.id,revision:String(interrupted.revision),confirm:"yes"};
+ok("project recovery blocked without mode",(await normal(recoveryPath,recoverForm,parent,opsEnv)).status===403);
+ok("project recovery blocks fresh jobs",(await normal(recoveryPath,recoverForm,parent,recoveryEnv)).status===409);
+sql.prepare("UPDATE official_project_publications SET updated_at=datetime('now','-16 minutes') WHERE project_id=?").run(interruptedProject.id);
+ok("project recovery rejects member",(await normal(recoveryPath,recoverForm,memberToken,recoveryEnv)).status===403);
+ok("project recovery fences unconfirmed candidate",(await normal(recoveryPath,recoverForm,parent,recoveryEnv)).status===303);
+ok("recovery does not publish candidate",publicData("projects").length===0&&sql.prepare("SELECT state FROM official_project_publications WHERE project_id=?").get(interruptedProject.id).state==="idle");
+ok("recovered project can cancel",(await normal(projectAdmin,{action:"cancel",id:interruptedProject.id,revision:"1"},parent,opsEnv)).status===303);
