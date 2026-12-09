@@ -560,7 +560,7 @@ function profileLinkError(links){
 }
 
 function formObject(){
- const obj={};
+ let obj={};
  for(const [key,,type] of SCHEMAS[current]){
   const el=$("content-form").elements.namedItem(key);if(!el&&!["memberSelect","newsMembers","cohort","cohortPolicy"].includes(type))continue;
   if(type==="newsMembers")obj[key]=Array.from($("content-form").querySelectorAll('input[name="memberIds"]:checked')).map(e=>e.value);
@@ -584,7 +584,7 @@ function formObject(){
   else if(type==="links"){obj[key]=parseProfileLinks(el.value);const url=$("content-form").elements.namedItem("reality_membership_url")?.value.trim();if(url)obj[key].push({label:REALITY_MEMBERSHIP_LABEL,url});}
   else obj[key]=el.value.trim();
  }
- if(current==="talents"){for(const [key,,transcript] of VOICE_SLOTS){for(const field of [key,transcript])if(!obj[field]&&data.talents[editing]?.[field]===undefined)delete obj[field]}obj.profileFormat=2;const old=data.talents[editing];if(old&&Array.isArray(old.hiddenSections))obj.hiddenSections=[...new Set([...obj.hiddenSections,...old.hiddenSections.filter(k=>["message","credit"].includes(k))])];}
+ if(current==="talents"){for(const [key,,transcript] of VOICE_SLOTS){for(const field of [key,transcript])if(!obj[field]&&data.talents[editing]?.[field]===undefined)delete obj[field]}obj.profileFormat=2;const old=data.talents[editing];if(old&&Array.isArray(old.hiddenSections))obj.hiddenSections=[...new Set([...obj.hiddenSections,...old.hiddenSections.filter(k=>["message","credit"].includes(k))])];obj=preserveRenewalProfileFields(obj,old);}
  if(current==="schedule"){const form=$("content-form");obj.memberIds=JSON.parse(form.elements.namedItem("scheduleMemberIds").value||"[]");obj.guests=JSON.parse(form.elements.namedItem("scheduleGuests").value||"[]");obj.format=form.elements.namedItem("scheduleFormat").value;obj.memberId=obj.memberIds[0]||"";obj.talent=data.talents.find(t=>t?.id===obj.memberId)?.name||"";}
  const translationRows=[...$("content-form").querySelectorAll("[data-translation-lang]")].map(el=>[el.dataset.translationLang,el.dataset.translationKey,el.value]);
  // Preserve the public CMS contract when editing unrelated site settings.
@@ -622,6 +622,7 @@ function validateDataset(kind,items){
   if(kind==="settings"&&cohortPolicyError(item.openCohorts))return cohortPolicyError(item.openCohorts);
   if(kind==="settings"&&officialXError(item))return officialXError(item);
   if(kind==="settings"){const error=renewalCmsError(item.renewalCms);if(error)return (i+1)+"件目: "+error;if(item.renewalCms!==undefined&&item.published!==true)return "公開CMS設定は公開承認済みサイト設定にのみ登録できます。";}
+  if(kind==="talents"&&renewalProfileError(item))return (i+1)+"件目: "+renewalProfileError(item);
   if(kind==="talents"&&item.memberDisplayOrder!==undefined&&item.memberDisplayOrder!==""&&!/^[1-9][0-9]{0,3}$/.test(String(item.memberDisplayOrder)))return "メンバー掲載順は1〜9999の整数で入力してください。";
   if(kind==="talents"&&["isRetired","hideNewMemberBadge"].some(key=>item[key]!==undefined&&typeof item[key]!=="boolean"))return "メンバー管理設定が不正です。";
   if(kind==="talents"&&item.isRetired===true&&(item.published===true||item.isManagement===true))return "退会済みメンバーは公開設定と運営メンバー設定を解除してください。";
@@ -743,6 +744,7 @@ $("content-form").addEventListener("submit",e=>{
  if(previous?.scheduleSource==="member"&&obj.scheduleSource==="admin"&&!confirm("この予定は運営管理へ切り替わり、本人の編集・削除が停止されます。よろしいですか？"))return;
  if(obj.scheduleSource==="member"){delete obj.memberIds;delete obj.guests;delete obj.format;}
  }
+ if(current==="talents"&&renewalProfileError(obj)){status("保存できません: "+renewalProfileError(obj));return}
  if(current==="talents"){const voiceError=memberVoiceError(obj);if(voiceError){status("保存できません: "+voiceError);return}const error=profileLinkError(obj.links);if(error){status("保存できません: "+error);const field=$("content-form").elements.namedItem("links"),group=field?.closest("[data-profile-group]");if(group&&group.hidden)$("cms-profile-tabs").children[Number(group.dataset.profileGroup)]?.click();field?.focus();return}}
  if(current==="talents"&&editing>=0&&data.talents[editing]?.id!==obj.id){status("登録済みメンバーのIDは関連ニュース・配信予定との紐づけを保つため変更できません。");return}
  if(current==="talents"&&obj.anniversaries?.some(x=>{const m=x.date.match(/^(?:(\d{4})[-/])?(\d{1,2})(?:月|[-/])(\d{1,2})日?$/);if(!m||!x.title)return true;const d=new Date(Date.UTC(Number(m[1]||2000),Number(m[2])-1,Number(m[3])));return d.getUTCMonth()!==Number(m[2])-1||d.getUTCDate()!==Number(m[3])})){status("その他の記念日の日付・名称が不正です。");return}

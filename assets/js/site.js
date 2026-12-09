@@ -604,6 +604,37 @@ function memberVoiceError(t){
  for(const [key,label,transcript] of VOICE_SLOTS){if(t[key]!==undefined&&t[key]!==""&&!validVoicePath(t.id,t[key]))return label+"の保存先が正しくありません。";if(t[transcript]!==undefined&&(typeof t[transcript]!=="string"||t[transcript].length>2000))return label+"の文字起こしは2000文字以内で入力してください。";}return "";
 }
 function publicMemberVoices(t){if(!t||t.published!==true||t.hiddenSections?.includes?.("voice"))return [];return VOICE_SLOTS.filter(([key])=>validVoicePath(t.id,t[key])).map(([key,label,transcript])=>({label,path:t[key],text:typeof t[transcript]==="string"?t[transcript].trim():""}))}
+/* Phase 3-A: optional profile extension contract v1. */
+const RENEWAL_PROFILE_FIELDS=Object.freeze(["nameEn","headerImage"]);
+function renewalProfileNameValid(value){
+ return typeof value==="string"&&(value===""||value.length<=120&&value.trim()===value&&/\p{Script=Latin}/u.test(value)&&/^[\p{Script=Latin}\p{M}0-9 ._'’\-]+$/u.test(value));
+}
+function renewalProfileHeaderValid(id,path){
+ if(typeof id!=="string"||!/^[A-Za-z0-9_-]{1,100}$/.test(id)||typeof path!=="string")return false;
+ if(path==="")return true;
+ const prefix="assets/images/talents/"+id+"-header-";
+ return path.startsWith(prefix)&&/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}\.(png|jpg|webp)$/.test(path.slice(prefix.length));
+}
+function renewalProfileError(member){
+ if(!member||typeof member!=="object"||Array.isArray(member))return "プロフィール形式が不正です。";
+ if(Object.hasOwn(member,"nameEn")&&!renewalProfileNameValid(member.nameEn))return "活動名の英字表記は120文字以内の英字表記で入力してください。";
+ if(Object.hasOwn(member,"headerImage")&&!renewalProfileHeaderValid(member.id,member.headerImage))return "ヘッダー画像の保存先が不正です。";
+ return "";
+}
+function publicRenewalProfile(member){
+ const empty={nameEn:"",headerImage:""};
+ if(!member||member.published!==true||member.isRetired===true||typeof member.id!=="string"||!/^[A-Za-z0-9_-]{1,100}$/.test(member.id)||typeof member.name!=="string"||!member.name.trim())return empty;
+ const hidden=Array.isArray(member.hiddenSections)?member.hiddenSections:[];
+ return {nameEn:!hidden.includes("nameEn")&&renewalProfileNameValid(member.nameEn)?member.nameEn:"",headerImage:!hidden.includes("header")&&renewalProfileHeaderValid(member.id,member.headerImage)?member.headerImage:""};
+}
+function preserveRenewalProfileFields(next,previous){
+ const result={...next};
+ for(const key of RENEWAL_PROFILE_FIELDS)if(!Object.hasOwn(result,key)&&previous&&Object.hasOwn(previous,key))result[key]=previous[key];
+ if(previous&&Array.isArray(previous.hiddenSections)&&Array.isArray(result.hiddenSections))result.hiddenSections=[...new Set([...result.hiddenSections,...previous.hiddenSections.filter(k=>k==="nameEn"||k==="header")])];
+ return result;
+}
+/* End Phase 3-A profile extension contract. */
+
 function normalizedMemberProfile(t){
  if(!t||typeof t!=="object")return t;
  const hidden=new Set(Array.isArray(t.hiddenSections)?t.hiddenSections:[]);

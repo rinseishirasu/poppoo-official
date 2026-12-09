@@ -24,6 +24,7 @@ jobs:
       - run: node --check assets/js/admin.js
       - run: node --check assets/js/pages.js
       - run: node scripts/check-member-update.mjs
+      - run: node scripts/check-renewal-profile.mjs
       - run: node scripts/check-schedule-update.mjs
       - run: node scripts/check-admin-update.mjs
       - run: node --check --input-type=module < portal-worker/index.js
