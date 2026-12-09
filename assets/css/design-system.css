@@ -305,3 +305,15 @@ html[data-poppoo-design="renewal"][data-poppoo-color-scheme="dark"][data-poppoo-
 html[data-poppoo-design="renewal"][data-poppoo-color-scheme="dark"][data-poppoo-season="autumn"]{--pop-brand-soft:#403026;--pop-brand-accent:#e2ad7d;--pop-season-line:#91694e}
 html[data-poppoo-design="renewal"][data-poppoo-color-scheme="dark"][data-poppoo-season="winter"]{--pop-brand-soft:#283652;--pop-brand-accent:#a8bee9;--pop-season-line:#596f9d}
 html[data-poppoo-design="renewal"][data-poppoo-season]:not([data-poppoo-season="default"]) main :is(.pop-hero-expanded,.page-hero){border-bottom:3px solid var(--pop-season-line)}
+
+/* Phase 2-E: public information navigation, approved history, category shortcuts. */
+html[data-poppoo-design="renewal"] :is(.public-info-index,.public-info-summary,.news-category-shortcuts){margin:0 0 20px;min-width:0}
+html[data-poppoo-design="renewal"] .public-info-index{padding:16px;border:1px solid var(--pop-ui-line);border-radius:var(--pop-ui-radius-md);background:var(--pop-ui-surface);color:var(--pop-ui-text)}
+html[data-poppoo-design="renewal"] .public-info-links{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px;min-width:0}
+html[data-poppoo-design="renewal"] .public-info-links>a{display:inline-flex;align-items:center;min-height:44px;padding:8px 12px;max-width:100%;overflow-wrap:anywhere;border:1px solid var(--pop-ui-line);border-radius:8px;background:var(--pop-ui-surface);color:var(--pop-ui-action)}
+html[data-poppoo-design="renewal"] .public-info-links>button[aria-pressed="true"]{background:var(--pop-ui-action);color:var(--pop-ui-on-action);border-color:var(--pop-ui-action)}
+html[data-poppoo-design="renewal"] .news-category-shortcuts[hidden]{display:none!important}
+html[data-poppoo-design="renewal"] .public-history article{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,2fr);gap:16px;border-left:3px solid var(--pop-ui-action);padding:12px 16px;background:var(--pop-ui-soft);border-radius:8px;overflow-wrap:anywhere}
+html[data-poppoo-design="renewal"] .public-history h3{margin:0 0 8px}
+html[data-poppoo-design="renewal"] .pop-brand :is(section,div)[id^="about-"],html[data-poppoo-design="renewal"] .pop-brand [id^="join-"],html[data-poppoo-design="renewal"] .policy-article{scroll-margin-top:110px}
+@media(max-width:600px){html[data-poppoo-design="renewal"] .public-history article{grid-template-columns:minmax(0,1fr)}}

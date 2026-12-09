@@ -129,6 +129,8 @@ function publicFavoriteMembers(members,ids){const selected=new Set(validFavorite
  if(homeT)homeT.querySelectorAll(".pop-member-art img").forEach(img=>{const fallback=()=>{const node=document.createElement("span");node.className="pop-member-placeholder";node.setAttribute("aria-hidden","true");node.textContent=img.alt?.slice(0,1)||"P";img.replaceWith(node)};img.addEventListener("error",fallback,{once:true});if(img.complete&&!img.naturalWidth)fallback()});
  const rail=document.querySelector("#home-talents");if(rail&&!datasetFailed("data/talents.json")){const controls=document.querySelector("#home-member-controls");if(controls){const buttons=controls.querySelectorAll("button");const move=dir=>rail.scrollBy({left:dir*rail.clientWidth*.8,behavior:matchMedia("(prefers-reduced-motion: reduce)").matches?"auto":"smooth"});buttons[0].onclick=()=>move(-1);buttons[1].onclick=()=>move(1);const update=()=>{buttons[0].disabled=rail.scrollLeft<2;buttons[1].disabled=rail.scrollLeft+rail.clientWidth>=rail.scrollWidth-2};rail.addEventListener("scroll",update,{passive:true});window.addEventListener("resize",update);update()}}
  const fillOptions=(el,values)=>{if(el)[...new Set(values.filter(v=>typeof v==="string"&&v.trim()))].sort((a,b)=>a.localeCompare(b,"ja")).forEach(v=>{const o=document.createElement("option");o.value=v;o.textContent=v;el.append(o)})};
+ const historyNews=document.getElementById("about-history-news");
+ if(historyNews){const item=published(news).find(n=>n.id==="poppoo-establishment-20261125");if(item){const a=document.createElement("a");a.className="text-link";a.href="news-detail.html?id="+encodeURIComponent(item.id);if(publicLanguage!=="ja")a.href=publicLanguageUrl(new URL(a.href),publicLanguage).href;a.textContent=item.title;historyNews.append(a)}}
  const nl=document.querySelector("#news-list");
  if(nl&&!markUnavailable(nl,"news","お知らせ")){
  const all=published(news).sort((a,b)=>String(b.date||"").localeCompare(String(a.date||""))),cat=document.querySelector("#news-category"),q=document.querySelector("#news-search"),year=document.querySelector("#news-year"),sort=document.querySelector("#news-sort"),count=document.querySelector("#news-count"),more=document.querySelector("#news-more"),pagination=document.querySelector("#news-pagination"),reset=document.querySelector("#news-reset");
@@ -138,6 +140,11 @@ function publicFavoriteMembers(members,ids){const selected=new Set(validFavorite
  if(memberFilter){for(const t of linkedMembers){const o=document.createElement("option");o.value=t.id;o.textContent=t.name;memberFilter.append(o)}if(linkedMembers.some(t=>t.id===requested)){memberFilter.value=requested;const advanced=document.querySelector("#news-advanced");if(advanced)advanced.open=true;}}
  const yearOf=n=>/^\d{4}-\d{2}-\d{2}$/.test(n.date||"")?n.date.slice(0,4):"";
  fillOptions(cat,all.map(n=>newsCategory(n.category)));fillOptions(year,all.map(yearOf));
+ const shortcutRoot=document.getElementById("news-category-shortcuts"),shortcutList=document.getElementById("news-category-buttons");
+ if(shortcutRoot&&shortcutList&&cat&&all.length){
+  const categories=[...cat.options].map(o=>({value:o.value,label:o.value?publicText(o.value):publicInfoLabel("all")}));
+  for(const option of categories){const b=document.createElement("button");b.type="button";b.className="btn secondary";b.dataset.newsShortcut=option.value;b.textContent=option.label+" ("+(option.value?all.filter(n=>newsCategory(n.category)===option.value).length:all.length)+")";b.onclick=()=>{cat.value=option.value;changed()};shortcutList.append(b)}shortcutRoot.hidden=false;
+ }
  const advanced=document.querySelector("#news-advanced"),active=document.querySelector("#news-active-filters"),fields=[["q",q,"検索"],["member",memberFilter,"メンバー"],["category",cat,"カテゴリー"],["year",year,"掲載年"],["sort",sort,"表示順"]];
  if(!isHome){for(const [key,el] of fields){const value=params.get(key);if(!el||value===null)continue;if(el.tagName==="SELECT"){if([...el.options].some(o=>o.value===value))el.value=value}else el.value=value;}if(advanced&&fields.slice(1).some(([key,el])=>el?.value&&(key!=="sort"||el.value!=="new")))advanced.open=true;}
  const syncFilters=()=>{if(isHome)return;
@@ -152,6 +159,7 @@ function publicFavoriteMembers(members,ids){const selected=new Set(validFavorite
  if(count)count.textContent=publicFormat("showing",Math.min(limit,list.length),list.length)??(publicEnglish?"Showing "+Math.min(limit,list.length)+" of "+list.length+" results":list.length+"件中 "+Math.min(limit,list.length)+"件を表示");
  nl.innerHTML=list.length?list.slice(0,limit).map(n=>isHome?'<a class="home-news-row" href="news-detail.html?id='+encodeURIComponent(n.id)+'"><div class="home-news-meta"><time datetime="'+escapeHtml(n.date||"")+'">'+dateLabel(n.date)+'</time><span class="home-news-category">'+escapeHtml(publicText(newsCategory(n.category)))+'</span></div><strong>'+escapeHtml(n.title||publicText("お知らせ"))+'</strong><span aria-hidden="true">→</span></a>':newsCard(n)).join(""):'<div class="empty-state">'+(all.length?publicText("条件に一致するお知らせはありません。"):publicText("現在、お知らせはありません。"))+'</div>';
  if(pagination)pagination.hidden=list.length<=limit;syncFilters();
+ if(shortcutList)for(const b of shortcutList.querySelectorAll("[data-news-shortcut]"))b.setAttribute("aria-pressed",String(b.dataset.newsShortcut===(cat?.value||"")));
  };
  const changed=()=>{limit=isHome?3:pageSize;render()};
  [cat,year,sort,memberFilter].forEach(el=>el?.addEventListener("change",changed));q?.addEventListener("input",changed);

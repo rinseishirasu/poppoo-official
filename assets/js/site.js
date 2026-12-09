@@ -1106,6 +1106,20 @@ function applyRenewalSeason(settings){
  window.setInterval(()=>{if(!document.hidden)update()},60000);
 }
 
+
+/* Phase 2-E: new headings translated without changing existing policy text. */
+const publicInfoLabels={
+ ja:["サイト利用ガイドライン","ページ内のご案内","参加前にご確認ください","沿革","架空事務所 ぽっぽー設立","カテゴリーから探す","すべて"],
+ en:["Site usage guidelines","On this page","Before joining","History","Poppoo established","Browse by category","All"],
+ ko:["사이트 이용 가이드라인","페이지 안내","참가 전 확인 사항","연혁","POPPŌ 설립","카테고리별 검색","전체"],
+ "zh-Hant":["網站使用指南","頁面導覽","參加前請確認","沿革","POPPŌ 成立","依類別瀏覽","全部"],
+ "zh-Hans":["网站使用指南","页面导航","参加前请确认","沿革","POPPŌ 成立","按类别浏览","全部"],
+ id:["Panduan penggunaan situs","Dalam halaman ini","Sebelum bergabung","Sejarah","POPPŌ didirikan","Telusuri kategori","Semua"],
+ th:["แนวทางการใช้เว็บไซต์","ภายในหน้านี้","ก่อนเข้าร่วม","ประวัติ","ก่อตั้ง POPPŌ","ค้นหาตามหมวดหมู่","ทั้งหมด"]
+};
+function publicInfoLabel(key){const keys=["guidelines","pageIndex","beforeJoin","history","established","browseCategory","all"];return (publicInfoLabels[publicLanguage]||publicInfoLabels.ja)[keys.indexOf(key)]||key}
+for(const el of document.querySelectorAll("[data-info-label]"))el.textContent=publicInfoLabel(el.dataset.infoLabel);
+
 /* Optional public site settings; static content remains the default. */
 (async()=>{
  if(current==="admin.html")return;
