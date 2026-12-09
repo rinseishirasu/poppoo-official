@@ -13,7 +13,7 @@ const origin="http://127.0.0.1:"+server.address().port;
 const browser=await engine.launch({headless:true});
 try{
  const page=await browser.newPage();const errors=[];page.on("pageerror",e=>errors.push(e.message));
- await page.route("**/*",r=>r.request().url().startsWith(origin+"/")?r.continue():r.abort());
+ await page.route("**/*",r=>{const url=r.request().url();return url.startsWith(origin+"/")||url.startsWith("blob:"+origin+"/")||url.startsWith("data:image/")?r.continue():r.abort()});
  await page.goto(origin+"/");
  await page.setContent('<form action="/media/upload" method="post" enctype="multipart/form-data"><label>Slot<select name="slot"><option value="header">Header</option><option value="icon">Icon</option></select></label><label>Image<input name="image" type="file" required></label><button type="button" data-compress>Prepare</button><p data-compress-status></p><img data-local-preview hidden><button type="submit">Submit</button></form>');
  await page.addScriptTag({content:src});
@@ -44,10 +44,11 @@ try{
  await page.waitForFunction(()=>document.querySelector("[data-compress-status]").textContent.includes("調整できません"));
  await page.locator('button[type="submit"]').click();assert.equal(await page.evaluate(()=>window.submissions),1);
  // Force the two APIs which commonly differ on mobile to fail.
- await page.evaluate(()=>{window.createImageBitmap=async()=>{throw Error("fixture unavailable")};window.DataTransfer=function(){throw Error("fixture assignment unavailable")}});
+ await page.evaluate(()=>{window.createImageBitmap=async()=>{throw Error("fixture unavailable")};window.DataTransfer=function(){throw Error("fixture assignment unavailable")};window.originalCreateObjectURL=URL.createObjectURL;URL.createObjectURL=()=>("blob:"+location.origin+"/00000000-0000-4000-8000-000000000000")});
  await input.setInputFiles({name:"mobile-metadata.png",mimeType:"image/png",buffer:metadata});
  await page.waitForFunction(()=>/画像調整済み|調整できません/.test(document.querySelector("[data-compress-status]").textContent));
  assert.match(await status.textContent(),/画像調整済み/,"mobile fallback diagnostic");
+ await page.evaluate(()=>{URL.createObjectURL=window.originalCreateObjectURL;delete window.originalCreateObjectURL});
  const formImage=await page.evaluate(async()=>{const f=new FormData(document.querySelector("form")).get("image");return {name:f.name,type:f.type,bytes:Array.from(new Uint8Array(await f.arrayBuffer()))}});
  assert.ok(formImage.name.startsWith("prepared."));assert.equal(parser(Uint8Array.from(formImage.bytes),5242880),formImage.type);
  assert.equal(await input.evaluate(el=>el.files[0].name),"mobile-metadata.png");
