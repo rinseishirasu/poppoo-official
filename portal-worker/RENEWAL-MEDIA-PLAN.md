@@ -1,0 +1,21 @@
+# POPPŌ MEDIA MANAGEMENT UPDATE — 開発計画 v1
+採用: Workers Free + 非公開Workers KV + D1メタデータ + 既存GitHub公開リポジトリ。R2/外部有料サービスなし。正式リリースまでmain・本番Worker・D1・KV変更なし。58項目の補助共通基盤であり分母は変更しない。
+## 方針
+- Free枠: KV 1GB/アカウント、1値25MiB、read 100k/day、write/delete/list各1k/day。超過は失敗。Workers Free CPU 10ms、128MBメモリ。5MiBでの画像検証、ハッシュ、公開処理は実測が必要。実測不合格時は画像圧縮、上限引下げ、処理分離を優先し、有料移行しない。
+- PNG/JPEG/WebP。アイコン2MiB、ヘッダー/LOOKBOOK/作品/イベント/企画/バナー5MiB、バッジ1MiB。クライアント圧縮は補助、サーバー側で形式・実体・寸法・メタデータを検証する。アニメーション・SVG・過大画素・不正構造を拒否。現MM-Aはメタデータとハッシュ検証のみ。
+- 30日保管、同時申請10枚/人、最大750MiB（他KV利用も考慮して実環境の上限を下げ得る）。33人×3枚×5MiB=495MiB。容量はD1で一意予約、競合下の原子的制約が必要。読み込み結果による容量計算・KVのlist依存を禁止。予約中/審査中/公開処理中/削除待ちを計上。期限・削除確認後に解放し、他namespaceの容量もリリース前確認。
+- サーバー発行の一意UUIDキー、画像本体はKVに非公開。公開プレビューは認証済み本人/対象審査権限者のみ、no-store、D1状態再確認、CSRF、取得・送信量制限、MIME固定、nosniff。KVは結果整合性なので未取得時に承認しない。クライアントから任意キー・権限・SHAを信用しない。
+- D1予約→画像実体検証・SHA算出→KV put→D1 submitted。失敗/孤立予約は照合・回復。取り下げ・却下・期限切れ・公開確定後の削除は冪等、再利用キー禁止。公開処理中の期限切れ対策、公開成功とDB更新の競合・障害復旧はMM-D。
+- 既存のD1画像提出のpending/processingを破壊せず段階移行。既存公開画像はGitHubのまま。D1からの既存BLOB削除は公開/取り下げ等の最終状態と移行照合後。新しい画像本体をD1に保存しない。段階移行中に旧経路が残る点は明示する。
+- 保存期間30日はユーザーへの表示期限とし、KV TTL切れ/削除の反映遅延を考慮。失敗した処理の画像が消滅しても公開データは勝手に更新しない。
+## 工程
+| 工程 | 内容 | 状態 |
+|---|---|---|
+| MM-A | 保存ポリシー・メタデータ/容量判定・KVアダプター・mock試験 | コード登録・CI待ち |
+| MM-B | D1予約/状態/容量の原子制約・権限・期限・監査、移行リハーサル | 未着手 |
+| MM-C | 本人申請UI・画像実体検査・圧縮・認証付きプレビュー・審査UI | 未着手 |
+| MM-D | 既存公開ジョブ連携、承認・再試行・照合・削除・期限管理 | 未着手 |
+| MM-E | 既存BLOB互換・段階移行、無料枠・CPU/メモリ実測、統合CI | 未着手 |
+## 実環境前ゲート
+KV namespace/binding、Freeプラン確認、他KV使用量、Worker binding/環境変数上限、実測、管理者権限、公開失敗・再試行・画像期限切れを検証。MM-Aは独立したモジュールであり、呼出し元の権限・D1予約・実体検証をまだ提供しない。実際の申請ルートには未接続。バケット作成/契約変更/本番操作は未実施。
+資料: https://developers.cloudflare.com/kv/platform/pricing/ ; https://developers.cloudflare.com/kv/platform/limits/ ; https://developers.cloudflare.com/kv/concepts/how-kv-works/ ; https://developers.cloudflare.com/workers/platform/limits/
