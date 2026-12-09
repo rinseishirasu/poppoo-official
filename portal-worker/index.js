@@ -400,7 +400,7 @@ function applyProfilePatch(member,patch,legacy=false){
  }
  for(const [k,v] of Object.entries(patch)){
  if(k==="links"){if(!validateProfileLinks(v))throw Error("Invalid links");updated.links=v;continue;}
- if(k==="lookbook"){if(legacy||!lookbookPatchValid(member,v))throw Error("Invalid LOOKBOOK patch");updated.lookbook=v.entries.map(({src,title,description})=>({src,title,description}));continue;}
+ if(k==="lookbook"){if(legacy||!lookbookPatchValid(member,v))throw Error("Invalid LOOKBOOK patch");const prior=new Map((Array.isArray(member.lookbook)?member.lookbook:[]).filter(x=>x&&typeof x.src==="string").map(x=>[x.src,x]));updated.lookbook=v.entries.map(({src,title,description})=>{const old=prior.get(src);return {src,title,description,...(old&&Object.hasOwn(old,"category")?{category:old.category}:{}),...(old&&Object.hasOwn(old,"publishedDate")?{publishedDate:old.publishedDate}:{})}});continue;}
  const field=profileEditableFields(member).find(([key])=>key===k);
  if(!field||!profileFieldValid(k,v,field[2]))throw Error("Invalid or legacy profile patch field");
  if(legacy){const old=LEGACY_PROFILE_FIELDS.find(([key])=>key===k);if(!old||typeof v!=="string"||v.length>old[2])throw Error("Invalid legacy profile field");}
