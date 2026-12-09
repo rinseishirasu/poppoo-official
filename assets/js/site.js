@@ -821,6 +821,22 @@ function nextAnniversaryEvents(records,today){
  for(const record of records)for(let year=Math.max(start,record.year||start);year<=Math.max(start,record.year||start)+8&&year<10000;year++){const event=anniversaryOccurrence(record,year);if(event&&event.date>=today){out.push(event);break}}
  return out.sort((a,b)=>a.date.localeCompare(b.date)||a.name.localeCompare(b.name,"ja"));
 }
+// M08/M09: JST calendar arithmetic; scheduled time never implies live status.
+function nextPublicMemberSchedule(member,rows,members,now=Date.now()){
+ if(!member||member.published!==true||member.isRetired===true||member.hiddenSections?.includes?.("schedule")||!Number.isFinite(now))return null;
+ const local=new Date(now+9*3600000).toISOString(),today=local.slice(0,10),clock=local.slice(11,16);
+ return (Array.isArray(rows)?rows:[]).filter(s=>{
+  if(!scheduleIsPublic(s,members)||!scheduleParticipantIds(s,members).includes(member.id)||!scheduleCalendarDate(s.date)||s.date<today)return false;
+  const timed=typeof s.time==="string"&&/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(s.time);
+  if(s.time&&!timed)return false;
+  return s.date>today||timed&&s.time>=clock;
+ }).sort((a,b)=>a.date.localeCompare(b.date)||String(a.time||"99:99").localeCompare(String(b.time||"99:99")))[0]||null;
+}
+function anniversaryDaysRemaining(date,today){
+ const target=scheduleCalendarDate(date),start=scheduleCalendarDate(today);
+ return target&&start&&target>=start?Math.round((target-start)/86400000):null;
+}
+
 // Shared public activity records: preserve existing CMS fields and visibility.
 function activityDateKey(value){
  const raw=typeof value==="string"?value.trim():"",m=raw.match(/^(\d{4})(?:[-/](\d{1,2})(?:[-/](\d{1,2}))?)?$/);
