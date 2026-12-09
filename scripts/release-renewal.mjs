@@ -114,7 +114,7 @@ export function migrationQuery(m,ledger){
 const multipart=(name,value)=>{const f=new FormData();f.append(name,new Blob([JSON.stringify(value)],{type:"application/json"}));return f;};
 async function request(base,token,path,{method="GET",body,label="API"}={}){
  const headers={Authorization:"Bearer "+token,Accept:"application/json"};
- if(base.includes("github.com")){headers["X-GitHub-Api-Version"]="2022-11-28";headers.Accept="application/vnd.github+json";}
+ if(base.includes("github.com")){headers["X-GitHub-Api-Version"]="2022-11-28";headers.Accept="application/vnd.github+json";if(method==="GET")headers["Cache-Control"]="no-cache";}
  if(body!==undefined&&!(body instanceof FormData)){headers["Content-Type"]="application/json";body=JSON.stringify(body);}
  let response;try{response=await fetch(base+path,{method,headers,body,redirect:"error",signal:AbortSignal.timeout(120000)});}catch{throw Error(label+"_NETWORK_OR_TIMEOUT");}
  // Never log response bodies; they may contain settings or credentials.
@@ -147,10 +147,12 @@ export function successfulMainRun(r,sha,id,name){
 export function deployJobSucceeded(jobs){
  return Array.isArray(jobs)&&jobs.some(j=>j.name==="deploy"&&j.status==="completed"&&j.conclusion==="success"&&j.steps?.some(s=>s.name==="Deploy"&&s.status==="completed"&&s.conclusion==="success"));
 }
-async function publishedMain(gh,main,sha){
+export function isStaleAncestorRead(sha,head,c){return SHA.test(head)&&head!==sha&&c.status==="behind"&&c.ahead_by===0&&c.behind_by>0&&c.merge_base_commit?.sha===head&&c.base_commit?.sha===sha;}
+export async function publishedMain(gh,main,sha){
  const head=await main();demand(SHA.test(head),"MAIN_HEAD_INVALID");
  if(head!==sha){
   const comparison=await gh("/compare/"+sha+"..."+head,{label:"SEO_COMPARE"});
+  if(isStaleAncestorRead(sha,head,comparison))return null;
   const commit=await gh("/commits/"+head,{label:"SEO_COMMIT"});
   demand(isAllowedSEOCommit(sha,head,comparison,commit),"MAIN_CHANGED_UNEXPECTEDLY");
   const seo=await gh("/actions/workflows/"+SEO_WORKFLOW+"/runs?head_sha="+sha+"&branch=main&event=push",{label:"SEO_RUNS"});

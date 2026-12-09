@@ -1,0 +1,12 @@
+import assert from "node:assert/strict";
+import {verifyJournal,verifiedAncestry} from "../../scripts/verify-hotfix2.mjs";
+const oldVersion="00000000-0000-0000-0000-000000000001",version="00000000-0000-0000-0000-000000000002";
+const rows=[{step:"HOTFIX_WORKER_UPLOAD_START",oldVersion},{step:"HOTFIX_WORKER_HEALTH_OK",version},{step:"HOTFIX_MAIN_FAST_FORWARD_START"}];
+assert.equal(verifyJournal(rows),version);
+assert.throws(()=>verifyJournal(rows.slice(0,2)),/JOURNAL_STAGE/);
+assert.throws(()=>verifyJournal([...rows,{step:"UNKNOWN"}]),/JOURNAL_STAGE/);
+assert.throws(()=>verifyJournal([{...rows[0],oldVersion:version},...rows.slice(1)]),/JOURNAL_VERSION/);
+const a="a".repeat(40),b="b".repeat(40);
+assert.ok(verifiedAncestry(a,b,{status:"ahead",behind_by:0,merge_base_commit:{sha:a}}));
+assert.ok(!verifiedAncestry(a,b,{status:"diverged",behind_by:1,merge_base_commit:{sha:a}}));
+console.log("PASS read-only HOTFIX2 journal and ancestry guard");
