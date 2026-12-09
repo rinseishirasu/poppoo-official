@@ -709,3 +709,13 @@
 .pop-profile .profile-tab-panel{min-width:0;margin-top:0}
 .pop-profile .profile-renewal-tabs[hidden],.pop-profile .profile-renewal-tabs button[hidden],.pop-profile .profile-tab-panel[hidden]{display:none!important}
 @media(max-width:480px){.pop-profile .profile-renewal-tabs{gap:5px;padding:6px;margin:12px 0}.pop-profile .profile-renewal-tabs button{flex-basis:100px;font-size:.78rem;padding:6px}}
+
+/* Phase 3-C1b: LOOKBOOK optional metadata and filter. */
+.pop-profile .lookbook-filter{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;margin:0 0 16px;color:var(--pop-ui-text,#253b55)}
+.pop-profile .lookbook-filter label{font-size:.85rem;font-weight:700}
+.pop-profile .lookbook-filter select{min-height:44px;min-width:0;max-width:100%;flex:1 1 150px;padding:8px;border:1px solid var(--pop-ui-border,#cbd8e5);border-radius:8px;color:var(--pop-ui-text,#253b55);background:var(--pop-ui-surface,#fff);font:inherit}
+.pop-profile .lookbook-filter select:focus-visible{outline:3px solid var(--pop-ui-focus,#397bbc);outline-offset:2px}
+.pop-profile .lookbook-filter-count{font-size:.8rem;font-variant-numeric:tabular-nums}
+.pop-profile .lookbook-category{display:inline-block;max-width:100%;overflow-wrap:anywhere;font-size:.76rem;font-weight:700;padding:3px 8px;margin:0 0 6px;border-radius:6px;background:var(--member-soft,#e7eff8);color:var(--member-ink,#234b72)}
+.pop-profile .lookbook-caption .lookbook-date{font-size:.75rem;opacity:.85}
+.pop-profile .avatar-lookbook-item[hidden]{display:none!important}
