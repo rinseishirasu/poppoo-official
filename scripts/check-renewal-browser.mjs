@@ -455,5 +455,25 @@ try{
  await open("talent.html?id="+fixtureMember.id,320);
  assert.equal(await historyCards.count(),0);
  console.log("PASS M11b approved historical collaborations, partner visibility and profile deep link");
+ // M12: approved fan information, dedicated tab and visibility.
+ upcomingMembers=[{...fixtureMember,fanName:"Fixture Fans",oshiMark:"🚄💙",streamTag:"#FixtureStream",fanArtTag:"#FixtureArt"}];
+ await open("talent.html?id="+fixtureMember.id+"#profile-fan-information",320);
+ assert.equal(await page.locator("#profile-tab-fan").getAttribute("aria-selected"),"true");
+ assert.equal(await page.locator(".profile-fan-item").count(),4);
+ assert.equal(await page.locator(".profile-fan-value").nth(2).textContent(),"#FixtureStream");
+ await page.locator('[data-fan-copy="streamTag"]').click();
+ await page.waitForFunction(()=>document.querySelector(".profile-fan-status")?.textContent.trim().length>0);
+ await page.locator("#profile-tab-about").click();
+ assert.equal(await page.locator(".fan-information").isVisible(),false);
+ await open("talent.html?id="+fixtureMember.id+"#profile-panel-fan",1440,"en");
+ assert.equal(await page.locator(".fan-information").isVisible(),true);
+ upcomingMembers=[{...upcomingMembers[0],hiddenSections:["fan"]}];
+ await open("talent.html?id="+fixtureMember.id,320);
+ assert.equal(await page.locator("#profile-tab-fan").isVisible(),false);
+ assert.equal(await page.locator(".profile-fan-item").count(),0);
+ upcomingMembers=[fixtureMember];
+ await open("talent.html?id="+fixtureMember.id,320);
+ assert.equal(await page.locator("#profile-tab-fan").isVisible(),false);
+ console.log("PASS M12 fan information tab, copy action, hidden and empty fields");
  await context.close();
 }finally{await browser?.close();await new Promise(resolve=>server.close(resolve))}
