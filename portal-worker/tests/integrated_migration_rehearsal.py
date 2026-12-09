@@ -150,3 +150,50 @@ with closing(sqlite3.connect(":memory:")) as perf:
           "page bytes",perf.execute("PRAGMA page_size").fetchone()[0])
     check_integrity(perf)
     print("PASS RC4 populated workload: 24 members, 24000 activities, 48000 synthetic audit rows plus policy audit, 1000 policy history rows")
+
+
+# MM-E8b: exercise the *real* combined schema, not the reduced per-domain
+# fixtures. All inputs are synthetic. No Cloudflare/GitHub writes or credentials.
+with closing(sqlite3.connect(":memory:")) as media:
+    media.executescript((ROOT / "install-v1.sql").read_text(encoding="utf-8"))
+    apply(media, 10, 70)
+    media.executemany(
+        "INSERT INTO accounts(id,email,role,status,member_id,password_hash) VALUES(?,?,?,?,?,'fixture')",
+        [("media-admin","media-admin@example.invalid","admin","active",None),
+         ("media-member","media-member@example.invalid","member","active","fixture-member")]
+    )
+    image = bytes(range(32))
+    media.execute("INSERT INTO avatar_requests(account_id,slot,id,mime,image_data) VALUES(?,?,?,?,?)",
+                  ("media-member","icon","legacy-avatar","image/png",image))
+    payload = '{"title":"Fixture","imageData":"YWJjZA==","imageMime":"image/png"}'
+    media.execute("INSERT INTO participation_events(id,account_id,member_id,payload,state,actor_id) VALUES(?,?,?,?,?,?)",
+                  ("legacy-event","media-member","fixture-member",payload,"private","media-member"))
+    media.commit()
+    for version in range(71, 92):
+        apply(media, version, version)
+        check_integrity(media)
+    assert media.execute("SELECT image_data FROM avatar_requests WHERE id='legacy-avatar'").fetchone() == (image,)
+    assert media.execute("SELECT payload FROM participation_events WHERE id='legacy-event'").fetchone() == (payload,)
+    assert media.execute("SELECT stopped,activated_at FROM media_legacy_write_policy").fetchone() == (0,None)
+    assert media.execute("SELECT reserved_bytes,reserved_count,private_bytes,private_count FROM media_total_capacity").fetchone() == (0,0,0,0)
+    remaining = dict(media.execute("SELECT kind,reason FROM legacy_media_remaining"))
+    assert remaining["profile"] == "consent-or-review"
+    assert remaining["event"] in ("eligible","domain-lock")
+    # Check the cutover on the complete schema, not production.
+    media.execute("UPDATE media_legacy_write_policy SET stopped=1,activated_at=unixepoch() WHERE singleton=1")
+    for q, args in [
+        ("INSERT INTO avatar_requests(account_id,slot,id,mime,image_data) VALUES(?,?,?,?,?)",
+         ("media-member","avatar1","new-legacy-avatar","image/png",image)),
+        ("UPDATE participation_events SET payload=json_set(payload,'$.imageData','ZWZnaA==') WHERE id='legacy-event'", ()),
+        ("UPDATE media_legacy_write_policy SET stopped=0,activated_at=NULL WHERE singleton=1", ())
+    ]:
+        try:
+            media.execute(q,args)
+        except sqlite3.IntegrityError as exc:
+            assert "MEDIA_LEGACY_WRITE_STOPPED" in str(exc) or "MEDIA_CUTOVER_IRREVERSIBLE" in str(exc), str(exc)
+        else:
+            raise AssertionError("Cutover unexpectedly accepted: " + q)
+    assert media.execute("SELECT image_data FROM avatar_requests WHERE id='legacy-avatar'").fetchone() == (image,)
+    assert media.execute("SELECT payload FROM participation_events WHERE id='legacy-event'").fetchone() == (payload,)
+    check_integrity(media)
+    print("PASS MM-E8b complete schema 0071-0091 upgrade, legacy image preservation, inventory, capacity, cutover and integrity")
