@@ -694,3 +694,28 @@ ok("unified search read only",(await normal("/search",{q:"test"},memberToken,e))
  sql.prepare("UPDATE login_limits SET window_until=? WHERE bucket_hash=?").run(t-1,key);
  response=await normal("/admin/organization",valid);ok("hotfix expired window resets without bypassing password",response.status===403&&sql.prepare("SELECT attempts FROM login_limits WHERE bucket_hash=?").get(key).attempts===1);
 }
+
+{
+ const bulkPos=uid(9960);addPos.run(bulkPos,d.id,"一括権限検証",admin);
+ const multi=(path,fields,keys,token=parent,e=workEnv)=>{
+  const body=new URLSearchParams({...fields,csrf});keys.forEach(k=>body.append("selection",k));
+  return req(path,{method:"POST",headers:{Origin:base,"Sec-Fetch-Site":"same-origin",Cookie:"__Host-poppoo_session="+token+"; __Host-poppoo_csrf="+csrf},body},e);
+ };
+ const fields={kind:"bulkPermissions",id:bulkPos,positionRevision:"1",current:pwd,confirm:"yes"},keys=["workPermission|task|0|1","workPermission|partnership|0|1"];
+ ok("bulk permissions member denied",(await multi("/admin/organization",fields,keys,memberB)).status===403);
+ ok("bulk permissions confirmation required",(await multi("/admin/organization",{...fields,confirm:""},keys)).status===400);
+ ok("bulk permissions wrong password denied",(await multi("/admin/organization",{...fields,current:"wrong"},keys)).status===403);
+ ok("bulk permission invalid kind denied",(await multi("/admin/organization",fields,[keys[0],"system|admin|0|1"])).status===400);
+ const result=await multi("/admin/organization",fields,keys);
+ ok("two role permissions changed",result.status===200&&sql.prepare("SELECT COUNT(*) n FROM department_work_permissions WHERE position_id=? AND enabled=1").get(bulkPos).n===2);
+ ok("stale permission batch denied",(await multi("/admin/organization",fields,keys)).status===409);
+ const targets=[uid(9961),uid(9962)];
+ for(const id of targets)sql.prepare("INSERT INTO accounts(id,email,role,status,password_hash,member_id) VALUES(?,?,'member','active','fixture',?)").run(id,id+"@example.invalid","bulk-"+id);
+ const assign={action:"bulkAssign",manager:b,current:pwd,confirm:"yes"},slots=targets.map(id=>id+"|primary|0");
+ ok("bulk assignments member denied",(await multi("/admin/management",assign,slots,memberToken)).status===403);
+ ok("bulk assignments wrong password denied",(await multi("/admin/management",{...assign,current:"wrong"},slots)).status===403);
+ const assigned=await multi("/admin/management",assign,slots);
+ ok("two primary managers assigned",assigned.status===200&&targets.every(id=>sql.prepare("SELECT manager_id FROM management_assignments WHERE member_id=? AND slot='primary'").get(id)?.manager_id===b));
+ ok("stale assignment batch denied",(await multi("/admin/management",assign,slots)).status===409);
+ ok("batch administration no Git publication",head===initialHead&&sql.prepare("PRAGMA foreign_key_check").all().length===0);
+}

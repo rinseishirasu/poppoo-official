@@ -4874,12 +4874,69 @@ async function managementAdminPage(env,session){
  const meetingMap=new Map(meetingOutcomesEnabled(env)?(await db.prepare("SELECT x.manager_id,SUM(CASE WHEN r.meeting_at>? THEN 1 ELSE 0 END) AS upcoming,SUM(CASE WHEN r.meeting_at<=? THEN 1 ELSE 0 END) AS overdue FROM management_active_assignments x JOIN management_contact_records r ON r.member_id=x.member_id AND r.manager_id=x.manager_id AND r.slot=x.slot AND r.assignment_revision=x.revision LEFT JOIN management_meeting_outcomes o ON o.record_id=r.id WHERE r.kind='meeting' AND o.record_id IS NULL GROUP BY x.manager_id").bind(jstMinute(),jstMinute()).all()).results.map(x=>[x.manager_id,x]):[]);
  const workload=active.map(x=>{const w=workMap.get(x.id),m=meetingMap.get(x.id);return '<li>'+esc(label(x))+'：主担当 '+(w?.primary_n||0)+'名 / 副担当 '+(w?.deputy_n||0)+'名'+(followupsEnabled(env)?' / 未完了相談 '+(caseMap.get(x.id)||0)+'件':"")+(meetingOutcomesEnabled(env)?' / 面談予定 '+(m?.upcoming||0)+'件 / 結果未登録 '+(m?.overdue||0)+'件':"")+'</li>';}).join("");
  if(!await managementAssignmentActor(db,session))return json({error:"Forbidden"},403);
+ const batchAssign=members.length&&active.length?'<details><summary>担当マネージャー一括割当</summary><p>最大5名、1名につき主担当または副担当の1枠。共通の変更先を指定してください。</p><form method="post" action="/admin/management">'+hInput("action","bulkAssign")+'<label>変更先<select name="manager"><option value="">未割当へ変更</option>'+active.filter(x=>system||x.id!==session.id).map(x=>'<option value="'+esc(x.id)+'">'+esc(label(x))+'</option>').join("")+'</select></label>'+members.map(m=>["primary","deputy"].map(slot=>{const old=assignments.find(x=>x.member_id===m.id&&x.slot===slot),who=staff.find(x=>x.id===old?.manager_id);return '<label><input type="checkbox" name="selection" value="'+esc(m.id+"|"+slot+"|"+(old?.revision||0))+'">'+esc(label(m))+" / "+(slot==="primary"?"主担当":"副担当")+"：現在 "+esc(who?label(who):old?.manager_id||"未割当")+'</label>';}).join("")).join("")+batchPasswordFields+'<button>選択枠を順次変更</button></form></details>':"";
  const cards=members.map(m=>'<article><h3>'+esc(label(m))+'</h3>'+row(m,"primary")+row(m,"deputy")+'</article>').join("");
- return page("admin","",200,adminBack+'<p><a href="/admin/management/history">担当変更履歴</a></p><h2>担当マネージャー管理</h2><p>主担当割当 '+covered+' / '+members.length+' 名 / 未割当 '+(members.length-covered)+' 名</p>'+(system?'<details><summary>運営スタッフ任命</summary>'+roster+'</details><details><summary>統括責任者管理</summary>'+supervisors+'</details>':'<p>統括責任者：担当割当のみ操作可能</p>')+'<h2>担当負荷</h2><p>現在の担当期間の件数のみ。相談内容・面談結果は表示しません。件数は負担の目安であり、評価ではありません。</p><ul>'+workload+'</ul><h2 id="assignments">担当割当</h2>'+cards);
+ return page("admin","",200,adminBack+'<p><a href="/admin/management/history">担当変更履歴</a></p><h2>担当マネージャー管理</h2><p>主担当割当 '+covered+' / '+members.length+' 名 / 未割当 '+(members.length-covered)+' 名</p>'+(system?'<details><summary>運営スタッフ任命</summary>'+roster+'</details><details><summary>統括責任者管理</summary>'+supervisors+'</details>':'<p>統括責任者：担当割当のみ操作可能</p>')+'<h2>担当負荷</h2><p>現在の担当期間の件数のみ。相談内容・面談結果は表示しません。件数は負担の目安であり、評価ではありません。</p><ul>'+workload+'</ul><h2 id="assignments">担当割当</h2>'+batchAssign+cards);
 }
-async function mutateManagement(env,session,form,request){
+
+function permissionBatchSpecs(env){
+ return [
+ ...(workEnabled(env)?[{kind:"workPermission",field:"work_kind",table:"department_work_permissions",labels:workKinds}]:[]),
+ ...(meetingsEnabled(env)?[{kind:"meetingPermission",field:"",table:"staff_meeting_permissions",labels:{meeting:"会議記録の閲覧・登録"}}]:[]),
+ ...(requestsEnabled(env)?[{kind:"requestPermission",field:"request_kind",table:"staff_request_permissions",labels:staffRequestKinds}]:[]),
+ ...(resourcesEnabled(env)?[{kind:"resourcePermission",field:"resource_kind",table:"staff_resource_permissions",labels:staffResourceKinds}]:[])
+ ];
+}
+const batchPasswordFields='<label>現在のパスワード<input type="password" name="current" autocomplete="current-password" maxlength="1024" required></label><label><input type="checkbox" name="confirm" value="yes" required> 対象と変更前後を確認しました</label>';
+async function runScopedAdminBatch(env,session,form,request,area){
+ const db=env.DB,org=area==="organization",selected=form.getAll("selection"),current=form.get("current"),rows=[];
+ if(!selected.length||selected.length>5||new Set(selected).size!==selected.length||typeof current!=="string"||!current||encoder.encode(current).length>1024||form.get("confirm")!=="yes")return json({error:"Invalid batch or confirmation"},400);
+ const manager=form.get("manager"),id=form.get("id"),positionRevision=form.get("positionRevision"),system=await systemAdmin(db,session),specs=org?permissionBatchSpecs(env):[];
+ if(org){
+  if(!system||!safeId(id)||!/^[1-9]\d{0,8}$/.test(positionRevision||""))return json({error:"Invalid permission batch"},400);
+  const pos=await db.prepare("SELECT p.revision FROM organization_positions p JOIN organization_departments d ON d.id=p.department_id WHERE p.id=? AND p.enabled=1 AND d.enabled=1").bind(id).first();
+  if(!pos||pos.revision!==Number(positionRevision))return json({error:"Position changed"},409);
+ }else{
+  if(typeof manager!=="string"||manager!==""&&!safeId(manager)||!system&&manager===session.id)return json({error:"Invalid manager"},400);
+  if(manager&&!await db.prepare("SELECT 1 FROM management_active_staff WHERE account_id=?").bind(manager).first())return json({error:"Manager unavailable"},409);
+ }
+ const identities=new Set();
+ for(const selection of selected){
+  const parts=String(selection).split("|");
+  if(org){
+   const [kind,key,rev,enabled]=parts,spec=specs.find(x=>x.kind===kind),identity=kind+"|"+key;
+   if(parts.length!==4||!spec||!Object.hasOwn(spec.labels,key)||!/^\d{1,9}$/.test(rev||"")||!["0","1"].includes(enabled)||identities.has(identity))return json({error:"Invalid permission selection"},400);
+   const old=await db.prepare("SELECT enabled,revision FROM "+spec.table+" WHERE position_id=?"+(spec.field?" AND kind=?":"")).bind(id,...(spec.field?[key]:[])).first();
+   if((old?.revision||0)!==Number(rev)||(old?.enabled||0)===Number(enabled))return json({error:"Permission changed; reload"},409);
+   const f=new URLSearchParams({kind,id,revision:rev,enabled,current});if(spec.field)f.set(spec.field,key);
+   identities.add(identity);rows.push({f,label:spec.labels[key]+" / "+(enabled==="1"?"付与":"解除")});
+  }else{
+   const [member,slot,rev]=parts;
+   if(parts.length!==3||!safeId(member)||!["primary","deputy"].includes(slot)||!/^\d{1,9}$/.test(rev||"")||manager===member||identities.has(member)||!manager&&Number(rev)===0)return json({error:"Invalid assignment selection"},400);
+   const old=await db.prepare("SELECT COALESCE(x.revision,0) AS revision,x.manager_id FROM accounts a LEFT JOIN management_assignments x ON x.member_id=a.id AND x.slot=? WHERE a.id=? AND a.role='member' AND a.status='active'").bind(slot,member).first();
+   if(!old||old.revision!==Number(rev)||(old.manager_id||"")===manager)return json({error:"Assignment changed; reload"},409);
+   identities.add(member);rows.push({f:new URLSearchParams({action:"assign",id:member,slot,revision:rev,manager,current}),label:member+" / "+(slot==="primary"?"主担当":"副担当")});
+  }
+ }
+ const authority=org?"management_system_actors":"management_assignment_actors",back="/admin/"+area;
+ const limited=await administrativeThrottle(db,area+"-admin:"+session.id,org?150:100,back);if(limited)return limited;
+ const actor=await db.prepare("SELECT password_hash FROM accounts WHERE id=? AND EXISTS(SELECT 1 FROM "+authority+" WHERE id=?)").bind(session.id,session.id).first();
+ if(!actor||!await verifyPassword(current,actor.password_hash,env))return json({error:"Current password incorrect"},403);
+ const proof={id:session.id,passwordHash:actor.password_hash,sessionHash:await digest(cookie(request)),authority,...(org?{positionId:id,positionRevision:Number(positionRevision)}:{})};
+ const results=[];let stopped=false;
+ for(const row of rows){
+  if(stopped){results.push([row.label,"未処理"]);continue;}
+  try{
+   const response=await (org?mutateOrganization(env,session,row.f,request,proof):mutateManagement(env,session,row.f,request,proof));
+   stopped=response.status!==303;results.push([row.label,stopped?"処理停止（"+response.status+"）":"変更済み"]);
+  }catch{results.push([row.label,"結果未確認"]);stopped=true;}
+ }
+ return page("admin","",200,adminBack+'<h2>'+ (org?"一括権限変更結果":"一括担当割当結果")+'</h2><p>各操作を個別に確定します。途中停止時は完了済みの変更を取り消しません。再実行前に最新状態を確認してください。</p>'+results.map(([label,status])=>'<article><p>'+esc(label)+'</p><strong>'+esc(status)+'</strong></article>').join("")+'<p><a href="'+back+'">管理画面へ戻る</a></p>',session.role);
+}
+async function mutateManagement(env,session,form,request,proof=null){
  const db=env.DB;
  if(!managementEnabled(env)||!productionReady(env)||!await managementAssignmentActor(db,session))return json({error:"Forbidden"},403);
+ if(!proof&&form.get("action")==="bulkAssign")return await runScopedAdminBatch(env,session,form,request,"management");
  const id=form.get("id"),action=form.get("action"),raw=form.get("revision"),current=form.get("current");
  if(!safeId(id)||!["staff","assign","supervisor"].includes(action)||!/^\d{1,9}$/.test(raw||"")||typeof current!=="string"||encoder.encode(current).length>1024)return json({error:"Invalid management operation"},400);
  const rev=Number(raw),system=await systemAdmin(db,session);
@@ -4887,7 +4944,7 @@ async function mutateManagement(env,session,form,request){
  const authority=action==="assign"?"management_assignment_actors":"management_system_actors";
  const throttled=await administrativeThrottle(db,"management-admin:"+session.id,100,"/admin/management");if(throttled)return throttled;
  const actor=await db.prepare("SELECT password_hash FROM accounts WHERE id=? AND EXISTS(SELECT 1 FROM "+authority+" WHERE id=?)").bind(session.id,session.id).first();
- if(!actor||!await verifyPassword(current,actor.password_hash,env))return json({error:"Current password incorrect"},403);
+ if(!actor||(proof?proof.id!==session.id||proof.passwordHash!==actor.password_hash||proof.authority!==authority||proof.sessionHash!==await digest(cookie(request)):!await verifyPassword(current,actor.password_hash,env)))return json({error:"Current password incorrect"},403);
  const guard="EXISTS(SELECT 1 FROM "+authority+" v JOIN accounts a ON a.id=v.id JOIN sessions s ON s.account_id=v.id WHERE v.id=? AND a.password_hash=? AND s.token_hash=? AND s.expires_at>unixepoch() AND s.created_at>datetime('now','-1 hour'))";
  const args=[session.id,actor.password_hash,await digest(cookie(request))];
  let statement;
@@ -5384,7 +5441,13 @@ async function organizationAdminPage(env,session,params=new URLSearchParams()){
    return form("workPermission",position.id,permission?.revision||0,hInput("work_kind",kind)+hInput("enabled",enabled?0:1),label+(enabled?"の権限を解除":"の権限を付与"));
   }).join("");
  };
- const deptCards=d.map(x=>'<article><h3>'+esc(x.name)+'</h3>'+form("department",x.id,x.revision,catalogFields("部署名",x.name,x.sort_order,x.enabled),"部署を保存")+'<h4>役職</h4>'+p.filter(y=>y.department_id===x.id).map(y=>'<details><summary>'+esc(y.title)+(y.enabled?"":"（停止）")+'</summary>'+form("position",y.id,y.revision,hInput("department",x.id)+catalogFields("役職名",y.title,y.sort_order,y.enabled),"役職を保存")+workForms(y)+meetingForm(y)+requestForms(y)+resourceForms(y)+'</details>').join("")+(x.enabled?form("position","",0,hInput("department",x.id)+catalogFields("新規役職名"),"役職を追加"):"")+'</article>').join("");
+ const bulkPermissionForm=position=>{
+ if(!position.enabled||!d.some(x=>x.id===position.department_id&&x.enabled))return "";
+ const sources={workPermission:permissions,meetingPermission:meetingPermissions,requestPermission:requestPermissions,resourcePermission:resourcePermissions};
+ const options=permissionBatchSpecs(env).flatMap(spec=>Object.entries(spec.labels).map(([key,title])=>{const row=sources[spec.kind].find(x=>x.position_id===position.id&&(!spec.field||x.kind===key)),enabled=row?.enabled===1;return '<label><input type="checkbox" name="selection" value="'+esc(spec.kind+"|"+key+"|"+(row?.revision||0)+"|"+(enabled?0:1))+'">'+esc(title)+"："+(enabled?"付与済み → 解除":"未付与 → 付与")+'</label>';})).join("");
+ return options?'<details><summary>この役職の権限を一括変更</summary><p>最大5項目。システム管理者権限や任命そのものは変更しません。</p><form method="post" action="/admin/organization">'+hInput("kind","bulkPermissions")+hInput("id",position.id)+hInput("positionRevision",position.revision)+options+batchPasswordFields+'<button>選択権限を順次変更</button></form></details>':"";
+ };
+ const deptCards=d.map(x=>'<article><h3>'+esc(x.name)+'</h3>'+form("department",x.id,x.revision,catalogFields("部署名",x.name,x.sort_order,x.enabled),"部署を保存")+'<h4>役職</h4>'+p.filter(y=>y.department_id===x.id).map(y=>'<details><summary>'+esc(y.title)+(y.enabled?"":"（停止）")+'</summary>'+form("position",y.id,y.revision,hInput("department",x.id)+catalogFields("役職名",y.title,y.sort_order,y.enabled),"役職を保存")+bulkPermissionForm(y)+workForms(y)+meetingForm(y)+requestForms(y)+resourceForms(y)+'</details>').join("")+(x.enabled?form("position","",0,hInput("department",x.id)+catalogFields("新規役職名"),"役職を追加"):"")+'</article>').join("");
  const enabledPositions=p.filter(x=>x.enabled&&d.some(y=>y.id===x.department_id&&y.enabled));
  const staffFilter=params.get("staff")||"all";
  if(!["all","active","pending","unassigned"].includes(staffFilter)||params.getAll("staff").length>1)return json({error:"Invalid staff filter"},400);
@@ -5400,9 +5463,10 @@ async function organizationAdminPage(env,session,params=new URLSearchParams()){
  const audit=history.results.map(x=>'<article><strong>'+esc(x.kind)+' / '+esc(x.target_id)+'</strong><p>'+esc(x.old_value||"未設定")+' → '+esc(x.new_value)+'</p><small>'+esc(x.actor_id)+' / Rev '+esc(x.revision)+' / '+esc(displayJst(x.created_at))+'</small></article>').join("");
  return page("admin","",200,adminBack+(organizationAdvanceEnabled(env)?'<p><a href="/admin/organization/hierarchy">部署階層・上位部署設定</a></p>':"")+'<div class="portal-hero"><small>ORGANIZATION CENTER</small><h2>組織・人事管理</h2><p>部署・役職と運営資格は公開プロフィールとは独立しています。</p></div><p>有効部署 '+d.filter(x=>x.enabled).length+' / 運営メンバー '+st.filter(x=>x.active_revision).length+' 名</p><h2>組織一覧</h2>'+(chart||"<p>部署未設定</p>")+'<h2>部署・役職管理</h2>'+form("department","",0,catalogFields("新規部署名"),"部署を追加")+deptCards+'<h2>運営メンバー・兼務管理</h2><p>マネージャー資格を付与済みのアカウントが対象です。</p>'+filterForm+(staffCards||"<p>対象メンバーはいません。</p>")+'<details><summary>変更履歴（最新100件）</summary>'+audit+'</details>');
 }
-async function mutateOrganization(env,session,form,request){
+async function mutateOrganization(env,session,form,request,proof=null){
  const db=env.DB;
  if(!organizationEnabled(env)||!productionReady(env)||!await systemAdmin(db,session))return json({error:"Forbidden"},403);
+ if(!proof&&form.get("kind")==="bulkPermissions")return await runScopedAdminBatch(env,session,form,request,"organization");
  const kind=form.get("kind"),id=form.get("id"),raw=form.get("revision"),enabled=form.get("enabled"),current=form.get("current");
  if(!["department","position","staff","appointment","workPermission","meetingPermission","requestPermission","resourcePermission"].includes(kind)||!/^\d{1,9}$/.test(raw||"")||!["0","1"].includes(enabled)||typeof current!=="string"||encoder.encode(current).length>1024)return json({error:"Invalid organization operation"},400);
  if(kind==="workPermission"&&!workEnabled(env))return json({error:"Forbidden"},403);
@@ -5413,10 +5477,10 @@ async function mutateOrganization(env,session,form,request){
  if((rev===0&&on!==1)||((kind==="department"||kind==="position")?(rev===0?id!=="":!safeId(id)):!safeId(id)))return json({error:"Invalid identifier"},400);
  const throttled=await administrativeThrottle(db,"organization-admin:"+session.id,150,"/admin/organization");if(throttled)return throttled;
  const actor=await db.prepare("SELECT password_hash FROM accounts WHERE id=? AND EXISTS(SELECT 1 FROM management_system_actors WHERE id=?)").bind(session.id,session.id).first();
- if(!actor||!await verifyPassword(current,actor.password_hash,env))return json({error:"Current password incorrect"},403);
+ if(!actor||(proof?proof.id!==session.id||proof.passwordHash!==actor.password_hash||proof.authority!=="management_system_actors"||proof.sessionHash!==await digest(cookie(request))||proof.positionId!==id:!await verifyPassword(current,actor.password_hash,env)))return json({error:"Current password incorrect"},403);
  const guard=`EXISTS(SELECT 1 FROM management_system_actors v JOIN accounts a ON a.id=v.id JOIN sessions s ON s.account_id=v.id
- WHERE v.id=? AND a.password_hash=? AND s.token_hash=? AND s.expires_at>unixepoch() AND s.created_at>datetime('now','-1 hour'))`;
- const args=[session.id,actor.password_hash,await digest(cookie(request))];
+ WHERE v.id=? AND a.password_hash=? AND s.token_hash=? AND s.expires_at>unixepoch() AND s.created_at>datetime('now','-1 hour'))`+(proof?" AND EXISTS(SELECT 1 FROM organization_positions p JOIN organization_departments d ON d.id=p.department_id WHERE p.id=? AND p.revision=? AND p.enabled=1 AND d.enabled=1)":"");
+ const args=[session.id,actor.password_hash,await digest(cookie(request)),...(proof?[proof.positionId,proof.positionRevision]:[])];
  let q;
  if(kind==="department"||kind==="position"){
  const name=getText(form,"name",80,true),sort=form.get("sort"),department=form.get("department");
