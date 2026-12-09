@@ -1,16 +1,21 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import http from "node:http";
 import {chromium,webkit} from "playwright";
 import {mediaCompressionResponse} from "../portal-worker/media-compression.mjs";
 const worker=fs.readFileSync(new URL("../portal-worker/index.js",import.meta.url),"utf8");
 const parser=new Function(worker.slice(worker.indexOf("function imageMime("),worker.indexOf("function publicAvatar("))+";return imageMime")();
 const src=await mediaCompressionResponse(parser).text();
 const engine=process.argv.includes("--webkit")?webkit:chromium;
+const server=http.createServer((req,res)=>{res.writeHead(200,{"Content-Type":"text/html; charset=utf-8"});res.end("<!doctype html><html lang=ja><body></body></html>")});
+await new Promise(resolve=>server.listen(0,"127.0.0.1",resolve));
+const origin="http://127.0.0.1:"+server.address().port;
 const browser=await engine.launch({headless:true});
 try{
  const page=await browser.newPage();const errors=[];page.on("pageerror",e=>errors.push(e.message));
- await page.route("**/*",r=>r.abort());
- await page.setContent('<form action="https://fixture.invalid/media/upload" method="post"><label>Slot<select name="slot"><option value="header">Header</option><option value="icon">Icon</option></select></label><label>Image<input name="image" type="file" required></label><button type="button" data-compress>Prepare</button><p data-compress-status></p><img data-local-preview hidden><button type="submit">Submit</button></form>');
+ await page.route("**/*",r=>r.request().url().startsWith(origin+"/")?r.continue():r.abort());
+ await page.goto(origin+"/");
+ await page.setContent('<form action="/media/upload" method="post" enctype="multipart/form-data"><label>Slot<select name="slot"><option value="header">Header</option><option value="icon">Icon</option></select></label><label>Image<input name="image" type="file" required></label><button type="button" data-compress>Prepare</button><p data-compress-status></p><img data-local-preview hidden><button type="submit">Submit</button></form>');
  await page.addScriptTag({content:src});
  await page.evaluate(()=>{window.submissions=0;document.querySelector("form").addEventListener("submit",e=>{if(!e.defaultPrevented)window.submissions++;e.preventDefault()})});
  const input=page.locator("input[type=file]"),status=page.locator("[data-compress-status]");
@@ -41,7 +46,8 @@ try{
  // Force the two APIs which commonly differ on mobile to fail.
  await page.evaluate(()=>{window.createImageBitmap=async()=>{throw Error("fixture unavailable")};window.DataTransfer=function(){throw Error("fixture assignment unavailable")}});
  await input.setInputFiles({name:"mobile-metadata.png",mimeType:"image/png",buffer:metadata});
- await page.waitForFunction(()=>document.querySelector("[data-compress-status]").textContent.includes("画像調整済み"));
+ await page.waitForFunction(()=>/画像調整済み|調整できません/.test(document.querySelector("[data-compress-status]").textContent));
+ assert.match(await status.textContent(),/画像調整済み/,"mobile fallback diagnostic");
  const formImage=await page.evaluate(async()=>{const f=new FormData(document.querySelector("form")).get("image");return {name:f.name,type:f.type,bytes:Array.from(new Uint8Array(await f.arrayBuffer()))}});
  assert.ok(formImage.name.startsWith("prepared."));assert.equal(parser(Uint8Array.from(formImage.bytes),5242880),formImage.type);
  assert.equal(await input.evaluate(el=>el.files[0].name),"mobile-metadata.png");
@@ -52,4 +58,4 @@ try{
  await page.locator("[data-compress]").click();await page.waitForFunction(()=>document.querySelector("[data-compress-status]").textContent.includes("そのまま申請"));
  await page.locator('button[type="submit"]').click();assert.equal(await page.evaluate(()=>window.submissions),3);
  assert.deepEqual(errors,[]);console.log("PASS HF33 mobile decoding, formdata fallback, original-file retention and server validation",process.argv.includes("--webkit")?"WebKit":"Chromium");
-}finally{await browser.close()}
+}finally{await browser.close();await new Promise(resolve=>server.close(resolve))}
