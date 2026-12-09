@@ -5,7 +5,7 @@ import {DatabaseSync} from "node:sqlite";
 import {createHash,timingSafeEqual} from "node:crypto";
 const root=new URL("../",import.meta.url),read=p=>readFileSync(new URL(p,root),"utf8"),sql=new DatabaseSync(":memory:");
 sql.exec("PRAGMA foreign_keys=ON;");sql.exec(read("install-v1.sql"));
-for(const name of readdirSync(new URL("migrations/",root)).filter(n=>/^00[0-9]{2}_.*\.sql$/.test(n)&&Number(n.slice(0,4))<=95).sort())sql.exec(read("migrations/"+name));
+for(const name of readdirSync(new URL("migrations/",root)).filter(n=>/^00[0-9]{2}_.*\.sql$/.test(n)&&Number(n.slice(0,4))<=96).sort())sql.exec(read("migrations/"+name));
 class Statement{constructor(q,params=[]){this.q=q;this.params=params;}bind(...p){return new Statement(this.q,p);}async first(col){const r=sql.prepare(this.q).get(...this.params);return col?r?.[col]??null:r??null;}async all(){return {success:true,results:sql.prepare(this.q).all(...this.params)};}async run(){const x=sql.prepare(this.q).run(...this.params);return {success:true,meta:{changes:Number(x.changes)}};}}
 const DB={prepare:q=>new Statement(q),async batch(xs){sql.exec("BEGIN");try{const out=[];for(const x of xs)out.push(/\bRETURNING\b/i.test(x.q)||/^\s*SELECT/i.test(x.q)?await x.all():await x.run());sql.exec("COMMIT");return out;}catch(e){sql.exec("ROLLBACK");throw e;}}};
 if(!crypto.subtle.timingSafeEqual)Object.defineProperty(crypto.subtle,"timingSafeEqual",{value:(a,b)=>timingSafeEqual(Buffer.from(a),Buffer.from(b))});
@@ -157,3 +157,25 @@ assert.equal(JSON.parse(contents[0])[0].body,nf.body);assert.match(contents[1],/
 assert.equal(sql.prepare("SELECT state FROM scheduled_news_publications WHERE id=?").get(nr.id).state,"published");
 assert.equal(sql.prepare("PRAGMA foreign_key_check").all().length,0);
 console.log("PASS A11d2 private NEWS reservation, due boundary, opt-in, concurrent claim, atomic three-file publication");
+
+clock=Math.floor(Date.now()/1000);
+assert.equal((await newsPost(nf)).status,303);
+const queuedNews=sql.prepare("SELECT * FROM scheduled_news_publications WHERE state='queued'").get();
+assert.equal((await newsPost({action:"cancel",id:queuedNews.id,revision:"1",confirm:"yes"})).status,303);
+assert.equal(sql.prepare("SELECT state FROM scheduled_news_publications WHERE id=?").get(queuedNews.id).state,"cancelled");
+assert.equal((await newsPost({action:"cancel",id:queuedNews.id,revision:"1",confirm:"yes"})).status,409);
+let diffRows=sql.prepare("SELECT change_field,before_state,after_state FROM audit_log WHERE target_id=? AND action='diff.news.reservation.state'").all(queuedNews.id);
+assert.deepEqual(diffRows.map(x=>[x.change_field,x.before_state,x.after_state]),[["news.reservation.state","queued","cancelled"]]);
+r=await get("/admin/audit?view=changes&target="+queuedNews.id);
+assert.equal(r.status,200);let diffHtml=await r.text();assert.match(diffHtml,/公開予約済み → 予約取消済み/);assert.equal(diffHtml.includes("NEWS_PRIVATE_BODY"),false);
+assert.equal((await get("/admin/audit?view=changes",memberToken)).status,403);
+const ops=uid(54),opsToken="f".repeat(64);
+sql.prepare("INSERT INTO accounts(id,email,role,status,password_hash) VALUES(?,?,'admin','active','PRIVATE_HASH')").run(ops,"private-ops@example.invalid");
+sql.prepare("INSERT OR IGNORE INTO administrator_authority(account_id,level,display_name) VALUES(?,'operations','Fixture')").run(ops);
+sql.prepare("INSERT INTO sessions(token_hash,account_id,expires_at) VALUES(?,?,?)").run(hash(opsToken),ops,expiry);
+r=await get("/admin/audit?target="+queuedNews.id,opsToken);assert.equal(r.status,200);assert.equal((await r.text()).includes("diff.news.reservation.state"),false);
+assert.equal((await get("/admin/audit?view=changes",opsToken)).status,400);
+sql.prepare("UPDATE accounts SET status='suspended' WHERE id=?").run(ops);
+r=await get("/admin/audit?view=changes&target="+ops);diffHtml=await r.text();assert.match(diffHtml,/有効 → 利用停止/);assert.equal(diffHtml.includes("PRIVATE_HASH"),false);assert.equal(diffHtml.includes("private-ops@example.invalid"),false);
+assert.equal(sql.prepare("PRAGMA foreign_key_check").all().length,0);
+console.log("PASS A14 allowlisted state diffs, system-only view, secrets excluded, NEWS cancellation UUID fix");

@@ -2861,7 +2861,7 @@ async function mutateScheduledNews(env,session,request,form){
   return oneAffected(result)?redirect(newsReservationPath):json({error:"Reservation unavailable or capacity reached"},409);
  }
  const id=form.get("id"),revision=form.get("revision");
- if(!safeId(id)||!/^[1-9]\d{0,8}$/.test(revision||"")||["id","revision"].some(k=>form.getAll(k).length!==1))return json({error:"Invalid reservation"},400);
+ if(typeof id!=="string"||!id.startsWith("scheduled-news-")||!safeId(id.slice(15))||!/^[1-9]\d{0,8}$/.test(revision||"")||["id","revision"].some(k=>form.getAll(k).length!==1))return json({error:"Invalid reservation"},400);
  if(action==="cancel"){
   if(!productionReady(env))return json({error:"Unavailable"},403);
   const result=await db.prepare("UPDATE scheduled_news_publications SET state='cancelled',revision=revision+1,updated_at=unixepoch() WHERE id=? AND revision=? AND state='queued' AND "+guard+" RETURNING 1 AS affected").bind(id,Number(revision),...auth).all();
@@ -2878,7 +2878,7 @@ async function mutateScheduledNews(env,session,request,form){
   let comparison=await recoveryGitRead(env,"/compare/"+row.candidate_sha+"..."+head.sha),decision=masterRecoveryDecision({state:"ready",commit_sha:row.candidate_sha},comparison,head.sha,parent);
   if(decision==="retry"){
    if(!await db.prepare("SELECT 1 WHERE "+guard).bind(...auth).first())return json({error:"Forbidden"},403);
-   head=await fenceMasterCandidate(env,id,head,"scheduled news");
+   head=await fenceMasterCandidate(env,id.slice(15),head,"scheduled news");
    comparison=await recoveryGitRead(env,"/compare/"+row.candidate_sha+"..."+head.sha);
    decision=masterRecoveryDecision({state:"ready",commit_sha:row.candidate_sha},comparison,head.sha,parent);
   }
@@ -4033,14 +4033,37 @@ async function adminDiagnosticsPage(env,session){
  }).join("");
  return page("admin","",200,adminBack+'<div class="portal-hero"><small>SYSTEM DIAGNOSTICS</small><h2>データ整合性診断</h2><p>確認日時（JST）：'+esc(displayJst(new Date().toISOString()))+'</p></div><p>読み取り専用の件数診断です。処理中・未割当は直ちに障害を意味しません。取得不可は正常と判定しません。外部公開情報との照合やDB全体の整合性検査は対象外です。</p>'+cards+'<p><a href="/admin/diagnostics">再確認する</a>　<a href="/admin/system-monitor">システム監視・機能設定</a>　<a href="/admin/recovery-center">障害時復旧支援</a></p>');
 }
-async function auditPage(db,params){
- const fields=[["action","操作名","action"],["actor","実行者ID","actor_id"],["target","対象ID","target_id"]],clauses=[],values=[];
- const form='<form method="get" action="/admin/audit">'+fields.map(([key,label])=>'<label>'+label+'（完全一致）<input name="'+key+'" maxlength="100" value="'+esc((params.get(key)||"").slice(0,100))+'"></label>').join("")+'<button>検索</button> <a href="/admin/audit">条件をクリア</a></form>';
+const auditDiffLabels={"account.status":"アカウント状態","administrator.level":"管理権限","profile.state":"プロフィール審査状態","application.state":"申請状態","project.state":"公式企画状態","project.visibility":"公式企画の公開状態","project.reservation.state":"企画公開予約状態","news.reservation.state":"NEWS公開予約状態","notification.enabled":"個人通知の有効状態"};
+const auditDiffValues={
+ "account.status":{active:"有効",invited:"初回設定待ち",suspended:"利用停止"},
+ "administrator.level":{system:"システム管理者",operations:"運営管理者"},
+ "profile.state":{pending:"審査待ち",approved:"承認",returned:"差し戻し",withdrawn:"取り下げ"},
+ "application.state":{pending:"審査待ち",accepted:"承認",returned:"差し戻し",withdrawn:"取り下げ"},
+ "project.state":{open:"受付中",closed:"受付終了",cancelled:"中止"},
+ "project.visibility":{"0":"非公開","1":"公開"},
+ "project.reservation.state":scheduledProjectLabels,"news.reservation.state":scheduledProjectLabels,
+ "notification.enabled":{"0":"停止","1":"有効"}
+};
+async function auditPage(db,params,session){
+ const system=await systemAdmin(db,session),fields=[["action","操作名","action"],["actor","実行者ID","actor_id"],["target","対象ID","target_id"]],clauses=[],values=[];
+ let diffReady=false;
+ if(system){try{await db.prepare("SELECT change_field,before_state,after_state FROM audit_log LIMIT 0").all();diffReady=true;}catch{}}
+ const mode=params.get("view")||"all";
+ const form='<form method="get" action="/admin/audit">'+fields.map(([key,label])=>'<label>'+label+'（完全一致）<input name="'+key+'" maxlength="100" value="'+esc((params.get(key)||"").slice(0,100))+'"></label>').join("")+(diffReady?'<label>記録の種類<select name="view"><option value="all"'+(mode==="all"?" selected":"")+'>すべて</option><option value="changes"'+(mode==="changes"?" selected":"")+'>変更前後がある記録</option></select></label>':"")+'<button>検索</button> <a href="/admin/audit">条件をクリア</a></form>';
+ if(params.getAll("view").length>1||!["all","changes"].includes(mode)||mode==="changes"&&!diffReady)return page("audit","検索条件が不正です。",400,adminBack+form);
  for(const [key,label,column] of fields){const value=(params.get(key)||"").trim();if(value.length>100||params.getAll(key).length>1)return page("audit","検索条件が不正です。",400,adminBack+form);if(value){clauses.push(column+"=?");values.push(value);}}
- const query="SELECT actor_id,action,target_id,created_at FROM audit_log"+(clauses.length?" WHERE "+clauses.join(" AND "):"")+" ORDER BY created_at DESC,id DESC LIMIT 201";
+ if(!system)clauses.push("action NOT LIKE 'diff.%'");
+ if(mode==="changes")clauses.push("change_field IS NOT NULL");
+ const query="SELECT actor_id,action,target_id,created_at"+(diffReady?",change_field,before_state,after_state":"")+" FROM audit_log"+(clauses.length?" WHERE "+clauses.join(" AND "):"")+" ORDER BY created_at DESC,id DESC LIMIT 201";
  const rows=(await (values.length?db.prepare(query).bind(...values):db.prepare(query)).all()).results;
- const list=rows.slice(0,200).map(a=>'<article><strong>'+esc(a.action)+'</strong><p>実行者：'+esc(a.actor_id||"システム・実行者未記録")+' / 対象：'+esc(a.target_id||"")+'</p><small>'+esc(displayJst(a.created_at))+'</small></article>').join("");
- return page("audit","",200,adminBack+'<p>重要操作の記録。パスワードや招待コードは検索条件に入力しないでください。</p>'+form+'<p>表示：'+Math.min(rows.length,200)+'件'+(rows.length>200?'（最新200件まで。条件を絞り込んでください）':'')+'</p>'+(list||"<p>記録はありません。</p>"));
+ const diff=a=>{
+  if(!diffReady||!Object.hasOwn(auditDiffLabels,a.change_field))return "";
+  const labels=auditDiffValues[a.change_field],label=v=>Object.hasOwn(labels,v)?labels[v]:"記録値は表示対象外";
+  return '<p><strong>'+esc(auditDiffLabels[a.change_field])+'</strong>：'+esc(label(a.before_state))+' → '+esc(label(a.after_state))+'</p>';
+ };
+ const list=rows.slice(0,200).map(a=>'<article><strong>'+esc(a.action)+'</strong><p>実行者：'+esc(a.actor_id||"システム・実行者未記録")+' / 対象：'+esc(a.target_id||"")+'</p>'+diff(a)+'<small>'+esc(displayJst(a.created_at))+'</small></article>').join("");
+ if(system&&!await systemAdmin(db,session))return json({error:"Forbidden"},403);
+ return page("audit","",200,adminBack+'<p>重要操作の記録。パスワードや招待コードは検索条件に入力しないでください。</p>'+(diffReady?'<p>変更前後は対応する状態・権限のみ記録します。本文・認証情報・Webhookは対象外。導入前の操作は従来の履歴のみです。</p>':"")+form+'<p>表示：'+Math.min(rows.length,200)+'件'+(rows.length>200?'（最新200件まで。条件を絞り込んでください）':'')+'</p>'+(list||"<p>記録はありません。</p>"));
 }
 async function audit(db,actor,action,target){
  await db.prepare("INSERT INTO audit_log(id,actor_id,action,target_id) VALUES (?,?,?,?)").bind(crypto.randomUUID(),actor,action,target).run();
@@ -6136,7 +6159,7 @@ async function handleRequest(request,env){
  return path==="/admin/activity-report"?await activityReport(env,url):path==="/admin/tasks"?await tasksPage(env,url):path==="/admin/dossier"?await memberDossier(env,url):path.endsWith("/updates")?await messageUpdates(env,session,url):await messagesPage(env,session,url);
  }
  if(request.method==="GET"&&path==="/admin/notifications"){const session=await readSession(db,cookie(request));if(session?.role!=="admin")return json({error:"Forbidden"},403);return await notificationPage(env);}
- if(request.method==="GET"&&path==="/admin/audit"){const session=await readSession(db,cookie(request));if(session?.role!=="admin")return json({error:"Forbidden"},403);return await auditPage(db,new URL(request.url).searchParams);}
+ if(request.method==="GET"&&path==="/admin/audit"){const session=await readSession(db,cookie(request));if(session?.role!=="admin")return json({error:"Forbidden"},403);return await auditPage(db,new URL(request.url).searchParams,session);}
  if(request.method==="GET"&&path==="/setup"){
   if(!env.BOOTSTRAP_SECRET||await db.prepare("SELECT id FROM accounts WHERE role='admin' LIMIT 1").first())return json({error:"Setup unavailable"},404);
   return page("setup");
