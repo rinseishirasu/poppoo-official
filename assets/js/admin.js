@@ -156,12 +156,14 @@ function renderGallery(input){
   const info=document.createElement("div");info.className="admin-image-info";
   const filename=document.createElement("small");filename.textContent=entry.src;
   info.append(filename);
-  for(const [key,caption,tag] of [["title","衣装名・表示名","input"],["description","説明","textarea"]]){
+  for(const [key,caption,tag] of [["title","衣装名・表示名","input"],["description","説明","textarea"],["category","衣装カテゴリー","input"],["publishedDate","公開日","input"]]){
    const label=document.createElement("label"),field=document.createElement(tag);
    label.textContent=(i+1)+"枚目の"+caption+"（任意）";
    field.value=entry[key]||"";
    if(key==="title")field.placeholder="LOOK "+String(i+1).padStart(2,"0");
-   else field.rows=2;
+   else if(key==="description")field.rows=2;
+   else if(key==="category"){field.maxLength=40;field.placeholder="例：通常衣装、季節衣装"}
+   else if(key==="publishedDate")field.type="date";
    field.addEventListener("input",()=>{entry[key]=field.value;input.value=JSON.stringify(values)});
    label.append(field);info.append(label);
   }
@@ -565,8 +567,8 @@ function formObject(){
   else if(type==="gallery"){
    const entries=galleryValues(el);
    obj[key]=entries.map(entry=>entry.src);
-   const captions=entries.map(({src,title="",description=""})=>({src,title:title.trim(),description:description.trim()}))
-    .filter(entry=>entry.title||entry.description);
+   const captions=entries.map(({src,title="",description="",category="",publishedDate=""})=>({src,title:title.trim(),description:description.trim(),...(category.trim()?{category:category.trim()}:{}),...(publishedDate?{publishedDate}:{})}))
+    .filter(entry=>entry.title||entry.description||entry.category||entry.publishedDate);
    if(captions.length||data.talents[editing]?.lookbook!==undefined)obj.lookbook=captions;
    if(data.talents[editing]?.avatarImage!==undefined)obj.avatarImage=obj[key][0]||"";
   }
@@ -613,6 +615,7 @@ function validateDataset(kind,items){
   if(kind==="settings"&&officialXError(item))return officialXError(item);
   if(kind==="settings"){const error=renewalCmsError(item.renewalCms);if(error)return (i+1)+"件目: "+error;if(item.renewalCms!==undefined&&item.published!==true)return "公開CMS設定は公開承認済みサイト設定にのみ登録できます。";}
   if(kind==="talents"&&renewalProfileError(item))return (i+1)+"件目: "+renewalProfileError(item);
+  if(kind==="talents"&&lookbookMetadataError(item.lookbook))return (i+1)+"件目: "+lookbookMetadataError(item.lookbook);
   if(kind==="talents"&&item.memberDisplayOrder!==undefined&&item.memberDisplayOrder!==""&&!/^[1-9][0-9]{0,3}$/.test(String(item.memberDisplayOrder)))return "メンバー掲載順は1〜9999の整数で入力してください。";
   if(kind==="talents"&&["isRetired","hideNewMemberBadge"].some(key=>item[key]!==undefined&&typeof item[key]!=="boolean"))return "メンバー管理設定が不正です。";
   if(kind==="talents"&&item.isRetired===true&&(item.published===true||item.isManagement===true))return "退会済みメンバーは公開設定と運営メンバー設定を解除してください。";
@@ -699,6 +702,7 @@ $("content-form").addEventListener("submit",e=>{
  if(obj.scheduleSource==="member"){delete obj.memberIds;delete obj.guests;delete obj.format;}
  }
  if(current==="talents"&&renewalProfileError(obj)){status("保存できません: "+renewalProfileError(obj));return}
+ if(current==="talents"&&lookbookMetadataError(obj.lookbook)){status("保存できません: "+lookbookMetadataError(obj.lookbook));return}
  if(current==="talents"){const voiceError=memberVoiceError(obj);if(voiceError){status("保存できません: "+voiceError);return}const error=profileLinkError(obj.links);if(error){status("保存できません: "+error);const field=$("content-form").elements.namedItem("links"),group=field?.closest("[data-profile-group]");if(group&&group.hidden)$("cms-profile-tabs").children[Number(group.dataset.profileGroup)]?.click();field?.focus();return}}
  if(current==="talents"&&editing>=0&&data.talents[editing]?.id!==obj.id){status("登録済みメンバーのIDは関連ニュース・配信予定との紐づけを保つため変更できません。");return}
  if(current==="talents"&&obj.anniversaries?.some(x=>{const m=x.date.match(/^(?:(\d{4})[-/])?(\d{1,2})(?:月|[-/])(\d{1,2})日?$/);if(!m||!x.title)return true;const d=new Date(Date.UTC(Number(m[1]||2000),Number(m[2])-1,Number(m[3])));return d.getUTCMonth()!==Number(m[2])-1||d.getUTCDate()!==Number(m[3])})){status("その他の記念日の日付・名称が不正です。");return}
