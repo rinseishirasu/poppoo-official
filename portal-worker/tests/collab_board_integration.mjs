@@ -230,3 +230,19 @@ const beforeBulkHead=head;
 const batchResult=await normal(batchPath,batchForm,parent,opsEnv);
 ok("batch return uses existing review job",batchResult.status===200&&(await batchResult.text()).includes("差し戻し済み")&&sql.prepare("SELECT status FROM profile_requests WHERE id=?").get(bulkId).status==="returned"&&head===beforeBulkHead);
 ok("batch repeat rejected",(await normal(batchPath,batchForm,parent,opsEnv)).status===409);
+
+const bulkApprovalRows=[{id:uid(992),account:b,member:talents[1],text:"Batch approved B"},{id:uid(993),account:c,member:talents[2],text:"Batch approved C"}];
+const bulkKeys=[];
+for(const row of bulkApprovalRows){
+ const base=await profileApi.profileRevisionV4(row.member),patch=JSON.stringify({catchphrase:row.text});
+ sql.prepare("INSERT INTO profile_requests(id,account_id,base_revision,patch_json,status) VALUES(?,?,?,?,?)").run(row.id,row.account,base,patch,"pending");
+ bulkKeys.push(row.id+"|"+hash(JSON.stringify([row.id,row.account,base,patch])));
+}
+const bulkApprove=async(keys,revision,extra={})=>{
+ const f=new URLSearchParams({csrf,decision:"approve",note:"",confirm:"yes",revision,...extra});keys.forEach(k=>f.append("selection",k));
+ return req(batchPath,{method:"POST",headers:{Origin:base,"Sec-Fetch-Site":"same-origin",Cookie:"__Host-poppoo_session="+parent+"; __Host-poppoo_csrf="+csrf},body:f},opsEnv);
+};
+const batchRevision=trees.get(commits.get(head).tree.sha).get("data/talents.json");
+ok("batch stale public registry rejected",(await bulkApprove(bulkKeys,"0".repeat(40))).status===409);
+const approvedBatch=await bulkApprove(bulkKeys,batchRevision);
+ok("two distinct member approvals succeed",approvedBatch.status===200&&bulkApprovalRows.every(row=>sql.prepare("SELECT status FROM profile_requests WHERE id=?").get(row.id).status==="approved"&&publicData("talents").find(x=>x.id===row.member.id).catchphrase===row.text));

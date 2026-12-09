@@ -3428,6 +3428,15 @@ async function bulkProfileReview(env,request,session,form){
   if(!publicationReady(env)||!shaValid(revision))return json({error:"Publication disabled"},403);
   const head=await gitHead(env),dataset=await githubDataset(env,"talents",head.sha);
   if(dataset.sha!==revision)return json({error:"Public profile changed; reload"},409);
+  for(const row of rows){
+   const matches=dataset.data.filter(m=>m.id===row.member_id&&m.published===true&&m.isRetired!==true);
+   if(matches.length!==1)return json({error:"Member unavailable"},409);
+   try{
+    const member=matches[0],patch=JSON.parse(row.patch_json),record=publicationRecordPatch(patch);
+    if(record){if(await recordRevision(member,record)!==row.base_revision||record.operation==="remove-badge"&&!badgeRemovalEnabled(env))throw Error("Stale record");}
+    else{if(!await profilePatchRevisionMatches(member,patch,row.base_revision))throw Error("Stale profile");applyProfilePatch(member,patch,await profileRevisionV4(member)!==row.base_revision&&await profileRevisionV3(member)!==row.base_revision);}
+   }catch{return json({error:"Batch contains unavailable or stale review"},409);}
+  }
   expectedHead=head.sha;
  }
  const results=[];let stop=false;
@@ -3466,6 +3475,7 @@ async function reviewPage(env){
  if(busy)return '<p>公開処理中または結果確認待ちです。</p>';
  return '<form method="post" action="/admin/review">'+hInput("id",row.id)+hInput("kind",kind)+hInput("revision",members.sha)+textField("note","運営コメント（差し戻し時は必須）",1000)+(enabled&&revisionMatches&&row.account_status==="active"&&member(row.member_id)?'<label><input type="checkbox" name="confirm" value="yes">内容・権利・公開範囲を確認しました</label><button name="decision" value="approve">承認して公式サイトに公開</button><p></p>':"")+'<button name="decision" value="return">差し戻す</button></form>';
  };
+ let batchEligible=0,batchApprovable=0;
  const p=(await Promise.all(profiles.results.map(async row=>{
  const m=member(row.member_id),patch=JSON.parse(row.patch_json);
  const record=publicationRecordPatch(patch);
@@ -3473,12 +3483,13 @@ async function reviewPage(env){
  let revisionMatches=false;
  try{revisionMatches=m?(record?await recordRevision(m,record)===row.base_revision:await profilePatchRevisionMatches(m,patch,row.base_revision)):false;}catch{}
  if(record?.operation==="remove-badge"&&!badgeRemovalEnabled(env))revisionMatches=false;
+ if(row.publication_state!=="processing"){batchEligible++;if(enabled&&revisionMatches&&row.account_status==="active"&&m)batchApprovable++;}
  const batchChoice=env.PORTAL_MAINTENANCE!=="true"&&row.publication_state!=="processing"?'<label><input type="checkbox" name="selection" form="bulk-profile-review" value="'+esc(row.id+"|"+await reviewSnapshot(row))+'">一括審査対象に選択</label>':"";
  return '<article><h3>'+esc(m?.name||row.member_id)+'</h3>'+batchChoice+'<details open><summary>変更差分</summary>'+changes+'</details><p><a href="/admin/review-preview?id='+encodeURIComponent(row.id)+'">非公開プレビュー</a></p>'+(!revisionMatches?'<p role="status">申請時の公開内容との整合性を確認できません。承認前に再申請または最新情報の確認が必要です。</p>':"")+form(row,"profile",revisionMatches)+'</article>';
  }))).join("");
  const a=avatars.results.map(row=>'<article><h3>'+esc(member(row.member_id)?.name||row.member_id)+' / '+esc(AVATAR_SLOTS.find(([k])=>k===row.slot)?.[1]||row.slot)+'</h3><img class="avatar-preview" src="/admin/review-image?id='+encodeURIComponent(row.id)+'" alt="審査対象画像">'+form(row,"avatar")+'</article>').join("");
  const history=jobs.results.map(j=>'<article><strong>'+esc(j.kind)+' / '+esc(j.state)+'</strong><p>'+esc(j.request_id)+'</p><small>'+esc(displayJst(j.updated_at))+'</small>'+(j.commit_sha?'<p>Git commit: '+esc(j.commit_sha)+'</p>':"")+(j.note?'<pre>'+esc(j.note)+'</pre>':"")+(j.state==="processing"&&j.commit_sha&&(enabled||reconciliationReady(env))?'<form method="post" action="/admin/reconcile">'+hInput("id",j.request_id)+'<button>GitHubの反映結果を確認</button></form>':"")+'</article>').join("");
- const bulk=env.PORTAL_MAINTENANCE==="true"?"":'<details><summary>プロフィール一括審査</summary><p>各申請の変更差分・権利を個別確認し、対象を選択してください。1回の承認は異なるメンバーの2件まで、差し戻しは5件まで。画像・他の申請種別は個別処理です。</p><form id="bulk-profile-review" method="post" action="/admin/review-bulk">'+hInput("revision",members.sha)+textField("note","共通運営コメント（差し戻し必須）",1000)+'<label><input type="checkbox" name="confirm" value="yes" required> 選択した全申請の内容・権利・公開範囲を確認しました</label>'+(enabled?'<button name="decision" value="approve">選択分を順次承認・公開</button>':"")+'<button name="decision" value="return">選択分を差し戻す</button></form></details>';
+ const bulk=env.PORTAL_MAINTENANCE==="true"||!batchEligible?"":'<details><summary>プロフィール一括審査</summary><p>各申請の変更差分・権利を個別確認し、対象を選択してください。1回の承認は異なるメンバーの2件まで、差し戻しは5件まで。画像・他の申請種別は個別処理です。</p><form id="bulk-profile-review" method="post" action="/admin/review-bulk">'+hInput("revision",members.sha)+textField("note","共通運営コメント（差し戻し必須）",1000)+'<label><input type="checkbox" name="confirm" value="yes" required> 選択した全申請の内容・権利・公開範囲を確認しました</label>'+(batchApprovable?'<button name="decision" value="approve">選択分を順次承認・公開</button>':"")+'<button name="decision" value="return">選択分を差し戻す</button></form></details>';
  return page("reviews","",200,adminBack+registryNotice+bulk+'<p class="portal-notice">'+(enabled?"承認すると公開GitHubへ反映します。":env.PORTAL_MAINTENANCE==="true"?"保守モード：新規公開・差し戻しは停止中です。照合のみ実施できます。":"公開処理は停止中です。差し戻しのみ可能です。")+'</p><h2>プロフィール変更申請</h2>'+(p||"<p>審査待ちはありません。</p>")+'<h2>画像提出</h2>'+(a||"<p>審査待ちはありません。</p>")+(mediaIntakeEnabled(env)?'<p><a href="/admin/media-center">MEDIA CENTER</a> / <a href="/admin/media">プロフィール画像審査</a> / <a href="/admin/cms-media">CMS画像管理</a></p>':'')+'<h2>公開・審査履歴（最新100件）</h2>'+(history||"<p>履歴はありません。</p>"));
 }
 async function adminReviewImage(db,id){
