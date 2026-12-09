@@ -14,7 +14,7 @@
 | MM-A | 保存ポリシー・メタデータ/容量判定・KVアダプター・mock試験 | CI #153合格 |
 | MM-B | D1予約/状態/容量の原子制約・権限・期限・監査、移行リハーサル | CI #154合格 |
 | MM-C | 本人申請UI・画像実体検査・圧縮・認証付きプレビュー・審査UI | CI #157合格（mock/SQLite、端末実測未実施） |
-| MM-D | 既存公開ジョブ連携、承認・再試行・照合・削除・期限管理 | D1 永続ジョブ・公開プロトコル登録、CI待ち。D2接続待ち |
+| MM-D | 既存公開ジョブ連携、承認・再試行・照合・削除・期限管理 | D1 CI #158合格。D2 GitHubアダプター・審査操作・期限処理登録、CI待ち |
 | MM-E | 既存BLOB互換・段階移行、無料枠・CPU/メモリ実測、統合CI | 未着手 |
 ## 実環境前ゲート
 KV namespace/binding、Freeプラン確認、他KV使用量、Worker binding/環境変数上限、実測、管理者権限、公開失敗・再試行・画像期限切れを検証。MM-Aは独立したモジュールであり、呼出し元の権限・D1予約・実体検証をまだ提供しない。実際の申請ルートには未接続。バケット作成/契約変更/本番操作は未実施。
@@ -28,3 +28,6 @@ KV namespace/binding、Freeプラン確認、他KV使用量、Worker binding/環
 
 ## MM-D1 実装境界
 0072_media_publication.sql、media-publication.mjs、media_publication.mjs試験追加。ヘッダー申請の承認時に原子的に公開ジョブを生成しprocessingへ。Gitの親/コミットSHAを記録してからpushingへ移行、非強制ref更新。通信結果不明時はpushingのまま、祖先証明が一致する場合のみpublished。公開前の失敗はCASで解放し再申請不要、pushing以降の自動再送/自動解除は禁止。終端画像の単件削除/TTL解放ヘルパーを追加、120秒猶予とwithdrawnのsubmitted履歴検証。容量は削除成功またはTTL後まで保持。実GitHubアダプター、承認/照合/却下UI、期限切れ・孤立予約の定期処理、権限/アカウント変更の最終確認、実環境での負荷とKV整合性試験はMM-D2/E。D1側では外部公開/削除の成功そのものは証明できないため、信頼されたWorker処理のみ呼出し可。テストはSQLiteとmock Git/KV、実本番書込なし。pushingの未反映が確認されても自動解除せず、管理者調査を要求する。既存のテスト専用受付フラグは変更しない。
+
+## MM-D2 実装境界
+既存GitHub台帳・コミット生成・非強制main更新・祖先照合を専用アダプターから利用。公開は既存productionReady/publicationReadyに加えPORTAL_MEDIA_INTAKE_ENABLEDとPORTAL_MEDIA_PUBLICATION_ENABLEDの両方、およびKV bindingが必要。設定は未変更、既定OFF。テストモードでは実GitHub公開不可。管理者の承認・却下・未送信解除・結果照合をPOST/CSRF/Origin/確認・権限・revisionで制御。公開台帳SHA不一致・非公開/退会メンバー・不明な結果では停止。定期処理は既存scheduled hookに接続し、各回最大1期限切れ、1孤立予約（15分）、1終端容量解放。孤立予約はTTLまで保持、processingは自動解除しない。定期実行の実環境設定・頻度・CPU/無料枠、画像圧縮・KV/D1・GitHubの実環境動作はMM-Eのリリース前ゲート。却下理由の記録・旧画像種別の移行は後続。CIは模擬GitHub/KV、SQLiteであり本番書込みなし。

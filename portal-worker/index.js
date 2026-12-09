@@ -37,6 +37,7 @@ const GROUPED_FEATURE_KEYS=Object.freeze([
  "PORTAL_MANAGEMENT_MEETING_OUTCOMES_ENABLED",
  "PORTAL_MEMBER_CARDS_ENABLED",
  "PORTAL_MEDIA_INTAKE_ENABLED",
+ "PORTAL_MEDIA_PUBLICATION_ENABLED",
  "PORTAL_MEMBER_DISCORD_ENABLED",
  "PORTAL_MEMBER_REFLECTIONS_ENABLED",
  "PORTAL_MEMBER_SUPPORT_ENABLED",
@@ -5154,8 +5155,36 @@ async function switchAccountContext(env,session,request,form){
 
 
 // MM-C is test-only until publication and cleanup are implemented.
-const mediaIntakeEnabled=env=>env.PORTAL_MEDIA_INTAKE_ENABLED==="true"&&env.PORTAL_TEST_MODE==="true"&&env.PORTAL_PRODUCTION_ENABLED!=="true"&&memberModeEnabled(env)&&!!env.MEDIA_KV&&typeof env.MEDIA_KV.put==="function"&&typeof env.MEDIA_KV.get==="function";
-const mediaIntakePaths=new Set(["/media","/media/upload","/media/image","/media/withdraw","/admin/media","/admin/media/image","/media/compress.js"]);
+const mediaTestIntakeEnabled=env=>env.PORTAL_MEDIA_INTAKE_ENABLED==="true"&&env.PORTAL_TEST_MODE==="true"&&env.PORTAL_PRODUCTION_ENABLED!=="true"&&memberModeEnabled(env)&&!!env.MEDIA_KV&&typeof env.MEDIA_KV.put==="function"&&typeof env.MEDIA_KV.get==="function";
+// Both feature flags default OFF. Deployment and activation are a separate release decision.
+const mediaPublicationEnabled=env=>env.PORTAL_MEDIA_INTAKE_ENABLED==="true"&&env.PORTAL_MEDIA_PUBLICATION_ENABLED==="true"&&publicationReady(env)&&!!env.MEDIA_KV&&typeof env.MEDIA_KV.put==="function"&&typeof env.MEDIA_KV.get==="function"&&typeof env.MEDIA_KV.delete==="function";
+const mediaIntakeEnabled=env=>mediaTestIntakeEnabled(env)||mediaPublicationEnabled(env);
+function mediaGitAdapter(env){
+ if(!mediaPublicationEnabled(env))throw Error("Media publication disabled");
+ return {
+  async registry(){const head=await gitHead(env);return githubDataset(env,"talents",head.sha)},
+  async stage({memberId,path,bytes,datasetSha}){
+   if(!mediaPublicationEnabled(env)||!renewalProfileHeaderValid(memberId,path)||!path||!shaValid(datasetSha)||!(bytes instanceof Uint8Array)||bytes.length>5242880)throw Error("Invalid media publication");
+   const head=await gitHead(env),dataset=await githubDataset(env,"talents",head.sha);
+   if(dataset.sha!==datasetSha)throw Error("Public profile changed");
+   const matches=dataset.data.filter(m=>m.id===memberId);
+   if(matches.length!==1||matches[0].published!==true||matches[0].isRetired===true)throw Error("Member unavailable");
+   const member=matches[0],updated={...member,headerImage:path};
+   if(renewalProfileError(updated))throw Error("Invalid profile extension");
+   const commitSha=await buildPublicationCommit(env,head,dataset.data.map(m=>m===member?updated:m),{path,bytes},updated);
+   return {baseSha:head.sha,commitSha};
+  },
+  async head(){return (await gitHead(env)).sha},
+  async publish({baseSha,commitSha,force}){
+   if(!mediaPublicationEnabled(env)||force!==false||!shaValid(baseSha)||!shaValid(commitSha)||baseSha===commitSha)throw Error("Invalid media ref update");
+   if((await gitHead(env)).sha!==baseSha)throw Error("Branch head changed");
+   const result=await gitCall(env,"/git/refs/heads/main","PATCH",{sha:commitSha,force:false});
+   if(result?.object?.sha!==commitSha)throw Error("Unconfirmed ref update");
+  },
+  async compare(commit){if(!shaValid(commit))throw Error("Invalid commit");return gitCall(env,"/compare/"+commit+"...main")}
+ };
+}
+const mediaIntakePaths=new Set(["/media","/media/upload","/media/image","/media/withdraw","/admin/media","/admin/media/image","/admin/media/approve","/admin/media/reject","/admin/media/reconcile","/admin/media/recover","/media/compress.js"]);
 async function mediaIntakeRoute(request,env,url){
  if(!mediaIntakeEnabled(env))return json({error:"Media intake unavailable"},404);
  const session=await readSession(env.DB,cookie(request));
@@ -5163,7 +5192,7 @@ async function mediaIntakeRoute(request,env,url){
  if(session?.role!==(admin?"admin":"member"))return json({error:"Forbidden"},403);
  // The literal dynamic import keeps the existing standalone Worker regression harness compatible.
  const mod=await import("./media-intake.mjs");
- return mod.handleMediaIntake(request,env,url,session,{page,json,esc,limit,csrfCookieValue,equalSecret,publishedMembers,imageMime,redirect});
+ return mod.handleMediaIntake(request,env,url,session,{page,json,esc,limit,csrfCookieValue,equalSecret,publishedMembers,imageMime,redirect,mediaGit:mediaPublicationEnabled(env)?mediaGitAdapter(env):null});
 }
 
 async function handleRequest(request,env){
@@ -5534,5 +5563,5 @@ export default {
  }
  return preserveCsrf(request,response);
  },
- async scheduled(controller,env,ctx){env=resolveFeatureEnvironment(env);if(!env){console.error("Invalid feature configuration; scheduled processing skipped");return;}ctx.waitUntil(Promise.all([deliverNotifications(env).catch(()=>{}),deliverMemberCommunication(env).catch(()=>{}),deliverSharedCommunication(env).catch(()=>{})]));}
+ async scheduled(controller,env,ctx){env=resolveFeatureEnvironment(env);if(!env){console.error("Invalid feature configuration; scheduled processing skipped");return;}ctx.waitUntil(Promise.all([deliverNotifications(env).catch(()=>{}),deliverMemberCommunication(env).catch(()=>{}),deliverSharedCommunication(env).catch(()=>{}),mediaIntakeEnabled(env)?import("./media-maintenance.mjs").then(m=>m.runMediaMaintenance(env.DB,env.MEDIA_KV)).catch(()=>{console.error("Media maintenance failed");}):Promise.resolve()]));}
 };
