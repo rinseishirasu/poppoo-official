@@ -974,7 +974,7 @@ function activityDateKey(value){
  const d=new Date(Date.UTC(y,month-1,day));if(d.getUTCMonth()!==month-1||d.getUTCDate()!==day)return "";
  return m[1]+(m[2]?"-"+String(month).padStart(2,"0"):"-00")+(m[3]?"-"+String(day).padStart(2,"0"):"-00");
 }
-function publicActivityRecords(talents){
+function publicActivityRecords(talents,events=[],now=Date.now()){
  const rows=[];
  for(const t of Array.isArray(talents)?talents:[]){
  if(!t||t.published!==true||typeof t.id!=="string"||!/^[A-Za-z0-9_-]+$/.test(t.id)||typeof t.name!=="string"||!t.name.trim()||t.hiddenSections?.includes?.("achievements"))continue;
@@ -984,6 +984,7 @@ function publicActivityRecords(talents){
  rows.push({memberId:t.id,name:t.name,title:a.title.trim(),description:typeof a.description==="string"?a.description.trim():"",date,dateKey:activityDateKey(date),href:"talent.html?id="+encodeURIComponent(t.id)+"#activity-achievements"});
  }
  }
+ for(const e of Array.isArray(events)?events:[]){if(e?.published!==true||e.cancelled||e.resultActivityApproved!==true||typeof e.title!=="string"||!e.title.trim()||typeof e.result!=="string"||!e.result.trim()||typeof e.end!=="string"||!/(?:Z|[+-]\d{2}:\d{2})$/.test(e.end))continue;const end=Date.parse(e.end);if(!Number.isFinite(end)||end>now)continue;const t=(Array.isArray(talents)?talents:[]).find(x=>x?.id===e.memberId&&x.published===true&&x.isRetired!==true&&!x.hiddenSections?.includes?.("achievements"));if(!t||typeof t.id!=="string"||!/^[A-Za-z0-9_-]+$/.test(t.id)||typeof t.name!=="string"||!t.name.trim())continue;const date=new Date(end+9*3600000).toISOString().slice(0,10);rows.push({memberId:t.id,name:t.name,title:e.title.trim(),description:e.result.trim(),date,dateKey:date,href:"talent.html?id="+encodeURIComponent(t.id)+"#activity-achievements"});}
  return rows.sort((a,b)=>b.dateKey.localeCompare(a.dateKey)||a.name.localeCompare(b.name,"ja"));
 }
 // Only the explicit member-level setting grants public management classification.

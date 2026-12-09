@@ -2,7 +2,7 @@
 "use strict";
 const $=id=>document.getElementById(id),home=$("home-activity-list"),timeline=$("activity-timeline");
 if(!home&&!timeline)return;
-const talents=await loadPublicData("data/talents.json"),records=publicActivityRecords(talents);
+const [talents,events]=await Promise.all([loadPublicData("data/talents.json"),loadPublicData("data/events.json")]),records=publicActivityRecords(talents,events);
 const make=(tag,cls,value)=>{const el=document.createElement(tag);if(cls)el.className=cls;if(value!==undefined)el.textContent=value;return el};
 const empty=(el,msg)=>el.replaceChildren(make("p","empty-state",msg));
 const dateText=r=>r.date?publicDateLabel(r.date):publicText("日付未登録");

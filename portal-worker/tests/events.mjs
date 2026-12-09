@@ -2,10 +2,13 @@
 import {readFileSync} from "node:fs";
 import assert from "node:assert/strict";
 const s=readFileSync(new URL("../index.js",import.meta.url),"utf8");
-const api=new Function(s.replace(/export default /g,"const __worker = ").replace(/export (?=(async )?function )/g,"")+";return {eventPayload,eventLocal,eventForm,eventSummary,imageMime,notificationLink,eventExternalReady,eventOrganizerText,eventExternalNotice,eventNormalize,eventMasterKey,masterFromForm,masterFields,masterForm,bulkIds,bulkEventForm,eventSimilarity,similarEventRows,correctedPublicData,masterRecoveryDecision,masterImagePath,masterImageTreeChanges,cmsChallenge,cmsEventsEnabled,CMS_EVENT_ACTIONS};")();
+const api=new Function(s.replace(/export default /g,"const __worker = ").replace(/export (?=(async )?function )/g,"")+";return {eventResultOptions,eventPayload,eventLocal,eventForm,eventSummary,imageMime,notificationLink,eventExternalReady,eventOrganizerText,eventExternalNotice,eventNormalize,eventMasterKey,masterFromForm,masterFields,masterForm,bulkIds,bulkEventForm,eventSimilarity,similarEventRows,correctedPublicData,masterRecoveryDecision,masterImagePath,masterImageTreeChanges,cmsChallenge,cmsEventsEnabled,CMS_EVENT_ACTIONS};")();
 const data={title:"Test",goal:"Goal",message:"<script>alert(1)</script>",result:"",url:"https://example.invalid/event",start:"2099-12-03T18:00",end:"2099-12-08T23:59",style:"serious",kind:"app"};
 const v=(p={})=>api.eventPayload(new URLSearchParams({...data,...p}));
 const checks=[
+ ["result publication choices independent",()=>{const e={result:"1st",end:"2026-01-02T00:00:00Z",style:"normal"},now=Date.parse("2026-01-03T00:00:00Z"),a=api.eventResultOptions(e,new URLSearchParams({resultOptions:"1",resultNews:"yes"}),now),b=api.eventResultOptions(e,new URLSearchParams({resultOptions:"1",resultActivity:"yes"}),now);return a.news&&!a.activity&&!b.news&&b.activity;}],
+ ["future results never publish",()=>{const x=api.eventResultOptions({result:"1st",end:"2099-01-02T00:00:00Z",style:"serious"},new URLSearchParams({resultOptions:"1",resultNews:"yes",resultActivity:"yes"}),Date.parse("2026-01-01T00:00:00Z"));return !x.news&&!x.activity;}],
+ ["legacy serious result NEWS default retained",()=>{const e={result:"1st",end:"2026-01-02T00:00:00Z",style:"serious"},now=Date.parse("2026-01-03T00:00:00Z");return api.eventResultOptions(e,new URLSearchParams(),now).news&&!api.eventResultOptions(e,new URLSearchParams({resultOptions:"1"}),now).news;}],
  ["CMS challenge exact hex",()=>api.cmsChallenge("a".repeat(64))&&!api.cmsChallenge("x".repeat(64))&&!api.cmsChallenge("a".repeat(63))],
  ["CMS routes explicitly scoped",()=>Object.keys(api.CMS_EVENT_ACTIONS).length===11&&!Object.hasOwn(api.CMS_EVENT_ACTIONS,"account-delete")&&!Object.hasOwn(api.CMS_EVENT_ACTIONS,"master-recover")],
  ["CMS disabled by default",()=>!api.cmsEventsEnabled({})],

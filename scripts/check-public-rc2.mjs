@@ -41,3 +41,10 @@ console.log("PASS public events eligibility, master linkage and countdown bounda
 assert.equal(publicEventImage({...entry,masterImage:"assets/images/event-masters/master-a.webp"}),"assets/images/event-masters/master-a.webp");
 assert.equal(publicEventImage({...entry,masterImage:"https://example.org/image.png"}),"");
 assert.equal(publicEventImage({...entry,image:"assets/images/events/entry-a.png",masterImage:"assets/images/event-masters/master-a.webp"}),"assets/images/events/entry-a.png");
+
+const activitySource=site.slice(site.indexOf("function activityDateKey("),site.indexOf("// Only the explicit member-level"));
+const activities=new Function(activitySource+";return publicActivityRecords")();
+const resultEntry={...entry,end:"2026-12-09T23:59:59Z",result:"1st",resultActivityApproved:true};
+assert.equal(activities([member],[resultEntry],now)[0].description,"1st");
+assert.equal(activities([member],[{...resultEntry,resultActivityApproved:false}, {...resultEntry,end:"2026-12-11T00:00:00Z"}],now).length,0);
+assert.equal(activities([{...member,hiddenSections:["achievements"]}],[resultEntry],now).length,0);

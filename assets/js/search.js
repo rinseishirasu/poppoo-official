@@ -34,7 +34,7 @@ function buildIndex(sets,today){
  const first=people.find(p=>p.id),href="schedule.html?day="+encodeURIComponent(s.date)+(first?"&member="+encodeURIComponent(first.id):"")+"&q="+encodeURIComponent(text(originalPublicRecord(s).title));
  add("schedule",text(s.title)||publicText("配信"),[s.date,text(s.time)||publicText("時間未定"),name,platform,publicText(format)].join(" ・ "),href,[...people.map(p=>p.name),...people.filter(p=>p.id).map(p=>originalPublicRecord(members.find(t=>t.id===p.id))?.name||""),...originalContentText(s,["title"]),platform,format],s.date);
  }
- for(const r of publicActivityRecords(members))add("activity",r.title,[r.name,r.date,r.description].filter(Boolean).join(" ・ "),"activity.html?member="+encodeURIComponent(r.memberId)+"&q="+encodeURIComponent(r.title),[r.name,r.description],r.dateKey);
+ for(const r of publicActivityRecords(members,sets.events))add("activity",r.title,[r.name,r.date,r.description].filter(Boolean).join(" ・ "),"activity.html?member="+encodeURIComponent(r.memberId)+"&q="+encodeURIComponent(r.title),[r.name,r.description],r.dateKey);
  for(const w of publicMemberWorks(members,today))add("work",w.title,[w.memberName,publicText(MEMBER_WORK_CATEGORIES[w.category]),w.description.slice(0,140)].filter(Boolean).join(" ・ "),"contents.html?member="+encodeURIComponent(w.memberId)+"&q="+encodeURIComponent(w.title),[w.memberName,MEMBER_WORK_CATEGORIES[w.category],w.description],w.date);
  const settings=displayPublicRecord("settings",published(sets.settings)[0])||{};
  const basic=[
@@ -67,7 +67,7 @@ async function start(){
  const form=document.getElementById("site-search-form");if(!form)return;
  const input=document.getElementById("site-search-input"),status=document.getElementById("site-search-status"),result=document.getElementById("site-search-results"),more=document.getElementById("site-search-more"),wrap=document.getElementById("site-search-more-wrap"),buttons=[...document.querySelectorAll("[data-search-kind]")];
  const params=new URLSearchParams(location.search);input.value=(params.get("q")||"").slice(0,160);let query=input.value.trim(),kind="all",limit=15;
- const keys=["talents","news","schedule","settings"],sets={},failures=[];
+ const keys=["talents","news","schedule","settings","events"],sets={},failures=[];
  await Promise.all(keys.map(async key=>{try{const r=await fetch("data/"+key+".json",{cache:"no-cache"});if(!r.ok)throw Error();const a=await r.json();if(!Array.isArray(a))throw Error();sets[key]=a}catch{sets[key]=[];failures.push(key)}}));
  // Search uses public data only, even if a CMS preview is open elsewhere.
  const today=new Date(Date.now()+9*3600000).toISOString().slice(0,10),index=buildIndex(sets,today);

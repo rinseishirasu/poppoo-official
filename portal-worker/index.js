@@ -3666,6 +3666,15 @@ const eventExternalReady=e=>e.kind!=="agency"||(eventOrganizerValid(e.organizer)
 const eventOrganizerText=e=>e.organizer?"\n主催："+e.organizer+(e.kind==="agency"?"（外部事務所主催）":""):"";
 const eventExternalNotice=e=>e.kind==="agency"?"\n\n本イベントは外部事務所の主催です。架空事務所 ぽっぽーはメンバーの参加情報をご案内しています。":"";
 
+function eventResultOptions(e,f,now=Date.now()){
+ const ended=typeof e?.result==="string"&&!!e.result.trim()&&Number.isFinite(Date.parse(e.end))&&Date.parse(e.end)<=now;
+ if(!ended)return {news:false,activity:false};
+ return f.get("resultOptions")==="1"?{news:f.get("resultNews")==="yes",activity:f.get("resultActivity")==="yes"}:{news:e.style==="serious",activity:false};
+}
+function eventResultOptionsForm(e){
+ if(!e?.result||!Number.isFinite(Date.parse(e.end))||Date.parse(e.end)>Date.now())return "";
+ return hInput("resultOptions","1")+'<fieldset><legend>イベント結果の掲載先（任意）</legend><label><input type="checkbox" name="resultNews" value="yes"'+(e.style==="serious"?' checked':'')+'> NEWSへ結果のお知らせを掲載</label><label><input type="checkbox" name="resultActivity" value="yes"> メンバーの活動実績に掲載</label><p>承認後に選択した掲載先へ反映します。</p></fieldset>';
+}
 function eventPayload(f){
  const title=getText(f,"title",150,true),goal=getText(f,"goal",200),message=getText(f,"message",1000),result=getText(f,"result",300),url=getText(f,"url",500);
  const start=eventTime(f.get("start")),end=eventTime(f.get("end")),style=f.get("style"),kind=f.get("kind");
@@ -3832,11 +3841,11 @@ function correctedPublicData(events,news,talents,participants,master,common,targ
  const period=eventLocal(e.start).replace("T"," ")+" ～ "+eventLocal(e.end).replace("T"," ")+" JST";
  const body="架空事務所 ぽっぽーのメンバーである"+member.name+"が「"+e.title+"」に参加します。\n\n開催期間："+period+eventOrganizerText(e)+(e.goal?"\n目標："+e.goal:"")+(e.message?"\n\n本人からのメッセージ\n"+e.message:"")+eventExternalNotice(e)+"\n\n皆さまの温かい応援をよろしくお願いいたします。";
  newsReplacements.set(nId,{...prior[0],summary:e.title,body});
- if(e.result){
+ }else if(prior.length||e.newsId)throw Error("Unexpected linked participation news");
+ if(e.result&&(e.resultNewsApproved===true||e.resultNewsApproved===undefined&&e.style==="serious")){
  if(result.length!==1||result[0].published!==true||e.resultNewsId!==resultId)throw Error("Missing result news");
  newsReplacements.set(resultId,{...result[0],summary:e.title+" / "+e.result,body:member.name+"が参加した「"+e.title+"」の結果をお知らせします。"+eventOrganizerText(e)+"\n\n結果："+e.result+eventExternalNotice(e)+"\n\n応援いただいた皆さま、ありがとうございました。"});
  }else if(result.length||e.resultNewsId)throw Error("Unexpected result news");
- }else if(prior.length||result.length||e.newsId||e.resultNewsId)throw Error("Unexpected linked news");
  }
  return {events:events.map(x=>replacements.get(x.id)||x),news:news.map(x=>newsReplacements.get(x.id)||x)};
 }
@@ -4006,14 +4015,15 @@ async function eventsPage(env,session,admin,url){
  if(admin&&selected){const accounts=(await db.prepare("SELECT id,member_id FROM accounts WHERE role='member' AND status='active' ORDER BY member_id").all()).results;const registry=new Map((await publishedMembers(env)).map(m=>[m.id,m.name]));adminAccounts=accounts.filter(a=>registry.has(a.member_id)).map(a=>({id:a.id,name:registry.get(a.member_id)}));}
  const allMasters=new Map((await db.prepare("SELECT * FROM event_masters WHERE merged_into IS NULL").all()).results.map(m=>[m.id,m]));
  const hasMasterImage=admin&&selected?await masterImageRevision(db,selected.id):null;
- const rows=(await (admin?db.prepare("SELECT id,account_id,member_id,master_id,json_remove(payload,'$.imageData') AS payload,state,note,revision,was_public,remove_requested,commit_sha FROM participation_events ORDER BY (state='pending') DESC,updated_at DESC LIMIT 200"):db.prepare("SELECT id,account_id,member_id,master_id,json_remove(payload,'$.imageData') AS payload,state,note,revision,was_public,remove_requested,commit_sha FROM participation_events WHERE account_id=? AND state<>'cancelled' AND "+activeEventSql+" ORDER BY updated_at DESC LIMIT 100").bind(session.id)).all()).results;
+ const eventHistory=!admin&&url.searchParams.get("history")==="1";
+ const rows=(await (admin?db.prepare("SELECT id,account_id,member_id,master_id,json_remove(payload,'$.imageData') AS payload,state,note,revision,was_public,remove_requested,commit_sha FROM participation_events ORDER BY (state='pending') DESC,updated_at DESC LIMIT 200"):db.prepare("SELECT id,account_id,member_id,master_id,json_remove(payload,'$.imageData') AS payload,state,note,revision,was_public,remove_requested,commit_sha FROM participation_events WHERE account_id=? AND state<>'cancelled' AND "+(eventHistory?"julianday(json_extract(payload,'$.end'))<=julianday('now')":activeEventSql)+" ORDER BY updated_at DESC LIMIT 100").bind(session.id)).all()).results;
  const cards=rows.map(row=>{
  const h=hInput("id",row.id)+hInput("revision",row.revision);
  const locked=["publishing","cancelled"].includes(row.state);
  let actions="";
  if(admin){
  if(!row.master_id&&["pending","published","returned"].includes(row.state)&&!row.remove_requested)actions='<form method="post" action="/admin/events/master-link">'+h+'<label><input type="checkbox" name="confirm" value="yes" required> 共通イベント情報を全メンバーに提示できることを確認した</label><button>イベントマスタへ登録・紐付け</button></form>';
- if(row.state==="pending"&&(row.master_id||row.remove_requested))actions+='<form method="post" action="/admin/events/publish">'+h+textField("note","運営コメント（任意）",500)+'<label><input type="checkbox" name="confirm" value="yes" required> 公開内容・主催者名・所属先の掲載規定・掲載許諾を確認した</label><button>承認・公開</button></form>';
+ if(row.state==="pending"&&(row.master_id||row.remove_requested))actions+='<form method="post" action="/admin/events/publish">'+h+textField("note","運営コメント（任意）",500)+eventResultOptionsForm(JSON.parse(row.payload))+'<label><input type="checkbox" name="confirm" value="yes" required> 公開内容・主催者名・所属先の掲載規定・掲載許諾を確認した</label><button>承認・公開</button></form>';
  if(row.state==="pending")actions+='<form method="post" action="/admin/events/return">'+h+textField("note","差し戻し理由",500)+'<button>差し戻す</button></form>';
  if(row.state==="publishing"&&row.commit_sha)actions='<form method="post" action="/admin/events/reconcile">'+h+'<button>公開結果を照合</button></form>';
  if(!locked&&row.master_id)actions+='<details><summary>参加情報を運営が編集</summary>'+eventForm(row,"",allMasters.get(row.master_id),[])+'</details>';
@@ -4021,7 +4031,7 @@ async function eventsPage(env,session,admin,url){
  }else if(!locked){const exactMaster=allMasters.get(row.master_id)||[...allMasters.values()].find(m=>m.event_key===eventMasterKey(JSON.parse(row.payload)))||null;actions='<details><summary>登録内容を編集</summary>'+(!row.master_id&&exactMaster?'<p>既存の共通イベントに紐付けて保存できます。</p>':"")+eventForm(row,affiliation,exactMaster)+'</details><form method="post" action="/events/withdraw">'+h+'<button>'+(row.was_public?"辞退・掲載取り消し申請":"登録を取り下げる")+'</button></form>';}
  return '<article>'+(admin?'<p>メンバーID：'+esc(row.member_id)+'</p>':"")+eventSummary(row,admin)+(row.remove_requested?'<p>掲載取り消し希望</p>':"")+actions+'</article>';
  }).join("");
- return page(admin?"adminEvents":"events","",200,(admin?adminBack:memberBack)+(!admin&&extendedExportEnabled(env)?'<p><a href="/events/export">参加イベントをCSVで保存</a>（詳細・画像・運営コメントを除く）</p>':"")+(admin?'<p>承認された公開申請のみ公式HPへ反映します。ガチ走りはNEWSも同一コミットで作成します。</p><p>'+counts.map(c=>esc(eventStates[c.state])+'：'+esc(c.total)+'件').join(' / ')+'</p>'+masterJobs+(mediaIntakeEnabled(env)?'<details><summary>不要イベント画像の容量回収</summary><p>参照のない永続画像・不要な一時画像を1件ずつ処理します。公開証跡付き画像は復元を確認します。未確定アップロードは対象外です。</p><form method="post" action="/admin/events/media-cleanup"><label><input type="checkbox" name="confirm" value="yes" required> 容量回収を実行する</label><button name="storage" value="private">永続KVを1件処理</button><button name="storage" value="temporary">一時KVを1件処理</button></form></details>':"")+'<details><summary>新規イベントマスタ登録</summary>'+masterForm()+'</details>'+catalog+(selected?'<h2>参加メンバー追加</h2>'+eventForm(null,"",selected,adminAccounts)+bulkEventForm(selected,adminAccounts)+masterManagementForm(selected,[...allMasters.values()])+masterImageForm(selected,hasMasterImage):""):catalog+(selected?'<h2>既存イベントへの参加登録</h2>'+eventForm(null,affiliation,selected):"")+'<details><summary>該当イベントがない場合：新規イベント登録申請</summary>'+eventForm(null,affiliation)+'</details>')+'<h2>'+(admin?'参加イベント一覧':'開催中・開催予定の参加イベント')+'</h2>'+(cards||(admin?'<p>登録はありません。</p>':'<p>開催中・開催予定の参加イベントはありません。</p>')));
+ return page(admin?"adminEvents":"events","",200,(admin?adminBack:memberBack)+(!admin&&extendedExportEnabled(env)?'<p><a href="/events/export">参加イベントをCSVで保存</a>（詳細・画像・運営コメントを除く）</p>':"")+(admin?'<p>承認された公開申請のみ公式HPへ反映します。ガチ走りの参加告知と選択した結果NEWSは同一コミットで作成します。</p><p>'+counts.map(c=>esc(eventStates[c.state])+'：'+esc(c.total)+'件').join(' / ')+'</p>'+masterJobs+(mediaIntakeEnabled(env)?'<details><summary>不要イベント画像の容量回収</summary><p>参照のない永続画像・不要な一時画像を1件ずつ処理します。公開証跡付き画像は復元を確認します。未確定アップロードは対象外です。</p><form method="post" action="/admin/events/media-cleanup"><label><input type="checkbox" name="confirm" value="yes" required> 容量回収を実行する</label><button name="storage" value="private">永続KVを1件処理</button><button name="storage" value="temporary">一時KVを1件処理</button></form></details>':"")+'<details><summary>新規イベントマスタ登録</summary>'+masterForm()+'</details>'+catalog+(selected?'<h2>参加メンバー追加</h2>'+eventForm(null,"",selected,adminAccounts)+bulkEventForm(selected,adminAccounts)+masterManagementForm(selected,[...allMasters.values()])+masterImageForm(selected,hasMasterImage):""):catalog+(selected?'<h2>既存イベントへの参加登録</h2>'+eventForm(null,affiliation,selected):"")+'<details><summary>該当イベントがない場合：新規イベント登録申請</summary>'+eventForm(null,affiliation)+'</details>')+(!admin?'<p><a href="/events'+(eventHistory?'':'?history=1')+'">'+(eventHistory?'開催中・開催予定へ戻る':'終了済みイベント・結果登録')+'</a></p>':"")+'<h2>'+(admin?'参加イベント一覧':eventHistory?'終了済みイベント・結果登録':'開催中・開催予定の参加イベント')+'</h2>'+(cards||(admin||eventHistory?'<p>登録はありません。</p>':'<p>開催中・開催予定の参加イベントはありません。</p>')));
 }
 async function saveEvent(env,session,f,path,admin=false){
  const db=env.DB,id=f.get("id")||"",revision=f.get("revision")||"";
@@ -4136,7 +4146,9 @@ async function eventPublish(env,session,f,path){
  const body="架空事務所 ぽっぽーのメンバーである"+member.name+"が「"+e.title+"」に参加します。\n\n開催期間："+period+eventOrganizerText(e)+(e.goal?"\n目標："+e.goal:"")+(e.message?"\n\n本人からのメッセージ\n"+e.message:"")+eventExternalNotice(e)+"\n\n皆さまの温かい応援をよろしくお願いいたします。";
  nextNews.push({id:newsId,published:true,date:oldNews?.date||jstDate(),category:"イベント参加",memberIds:[row.member_id],title:member.name+" イベント参加のお知らせ",summary:e.title,body});
  }
- if(e.style==="serious"&&e.result&&Date.parse(e.end)<=Date.now()){
+ const resultOptions=eventResultOptions(e,f);
+ if(e.result){item.resultNewsApproved=resultOptions.news;item.resultActivityApproved=resultOptions.activity;}
+ if(resultOptions.news){
  item.resultNewsId=resultId;
  nextNews.push({id:resultId,published:true,date:oldResult?.date||jstDate(),category:"イベント結果",memberIds:[row.member_id],title:member.name+" イベント結果のお知らせ",summary:e.title+" / "+e.result,body:member.name+"が参加した「"+e.title+"」の結果をお知らせします。"+eventOrganizerText(e)+"\n\n結果："+e.result+eventExternalNotice(e)+"\n\n応援いただいた皆さま、ありがとうございました。"});
  }
