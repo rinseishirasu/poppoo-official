@@ -438,5 +438,22 @@ try{
  await open("talent.html?id="+fixtureMember.id,320);
  assert.equal(await page.locator(".digital-profile-card").count(),0);
  console.log("PASS M10 local PNG generation, canonical link and visibility");
+ // M11b: only the explicitly approved historical collaboration appears.
+ upcomingMembers=[fixtureMember,{id:"directory-partner",name:"Partner",published:true,profileFormat:2},{id:"directory-private-partner",name:"Private Partner",published:false,profileFormat:2}];
+ await context.unroute("**/data/schedule.json*");
+ const pastCollab={id:"fixture-collab",published:true,scheduleSource:"admin",format:"collab",date:yesterday,time:"10:00",title:"Approved collaboration",memberId:fixtureMember.id,memberIds:[fixtureMember.id,"directory-partner","directory-private-partner"],guests:[{name:"Approved Guest",url:""}],platform:"REALITY",collabHistoryApproved:true};
+ await context.route("**/data/schedule.json*",route=>route.fulfill({contentType:"application/json",body:JSON.stringify([pastCollab,{...pastCollab,id:"unapproved-collab",title:"Unapproved collaboration",collabHistoryApproved:false},{...pastCollab,id:"future-collab",title:"Future collaboration",date:jstTomorrow}])}));
+ await open("talent.html?id="+fixtureMember.id+"#profile-collab-history",320);
+ const historyCards=page.locator(".profile-collab-item");
+ assert.equal(await historyCards.count(),1);
+ assert.equal(await historyCards.first().isVisible(),true);
+ assert.match(await historyCards.textContent(),/Approved collaboration/);
+ assert.match(await historyCards.textContent(),/Approved Guest/);
+ assert.equal(await historyCards.locator('a[href*="directory-partner"]').count(),1);
+ assert.doesNotMatch(await historyCards.textContent(),/Private Partner|Unapproved collaboration|Future collaboration/);
+ upcomingMembers=[{...fixtureMember,hiddenSections:["collab"]},...upcomingMembers.slice(1)];
+ await open("talent.html?id="+fixtureMember.id,320);
+ assert.equal(await historyCards.count(),0);
+ console.log("PASS M11b approved historical collaborations, partner visibility and profile deep link");
  await context.close();
 }finally{await browser?.close();await new Promise(resolve=>server.close(resolve))}
