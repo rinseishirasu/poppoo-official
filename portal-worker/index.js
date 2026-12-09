@@ -260,7 +260,7 @@ async function memberDashboard(env,session){
 }
 
 // Only these text fields may be requested by members. Identity, roles, publication and images are administrator-controlled.
-const LEGACY_PROFILE_FIELDS=[["catchphrase","キャッチフレーズ",100],["bio","自己紹介",800],["hobbies","趣味",200],["skills","特技",200],["fanName","ファンネーム",60],["oshiMark","推しマーク",60],["streamTag","配信タグ",100],["fanArtTag","ファンアートタグ",100],["message","メッセージ",400],["greeting","挨拶",200],["likes","好きなもの",200],["dislikes","苦手なもの",200],["favoriteFood","好きな食べ物",200],["favoriteWorks","好きな作品",300],["activityGoal","活動目標",400],["regularSchedule","定期配信時間",150],["illustrator","イラストレーター",100],["modeler","モデラー",100],["height","身長",40],["bloodType","血液型",40],["affiliationAgency","所属事務所",150]];
+const LEGACY_PROFILE_FIELDS=[["catchphrase","キャッチフレーズ",100],["bio","自己紹介",800],["hobbies","趣味",200],["skills","特技",200],["fanName","ファンネーム",60],["oshiMark","ファンマーク",60],["streamTag","配信タグ",100],["fanArtTag","ファンアートタグ",100],["message","メッセージ",400],["greeting","挨拶",200],["likes","好きなもの",200],["dislikes","苦手なもの",200],["favoriteFood","好きな食べ物",200],["favoriteWorks","好きな作品",300],["activityGoal","活動目標",400],["regularSchedule","定期配信時間",150],["illustrator","イラストレーター",100],["modeler","モデラー",100],["height","身長",40],["bloodType","血液型",40],["affiliationAgency","所属事務所",150]];
 const legacyProfileValues=m=>Object.fromEntries(LEGACY_PROFILE_FIELDS.map(([k])=>[k,typeof m[k]==="string"?m[k]:""]));
 const profileRevision=async m=>digest(JSON.stringify(legacyProfileValues(m))); // v24 legacy text-only requests
 const PROFILE_LINK_LIMIT=10;
@@ -280,7 +280,7 @@ const PROFILE_FIELDS=[
  ["affiliationAgency","所属事務所（任意）",150,"text"],["imageColor","イメージカラー（任意）",7,"color"],
  ["birthday","誕生日（例：1月1日）",60,"text"],["debutDate","REALITYデビュー日",10,"date"],
  ["activityStatus","活動状況",80,"text"],["tags","主な配信ジャンル（カンマ区切り）",500,"tags"],["regularSchedule","定期配信",150,"text"],
- ["fanName","ファンネーム",60,"text"],["oshiMark","推しマーク",60,"text"],["streamTag","配信タグ",100,"text"],["fanArtTag","ファンアートタグ",100,"text"],
+ ["fanName","ファンネーム",60,"text"],["oshiMark","ファンマーク",60,"text"],["streamTag","配信タグ",100,"text"],["fanArtTag","ファンアートタグ",100,"text"],
  ["voiceIntroText","自己紹介ボイスの文字起こし（任意）",2000,"textarea"],["voiceGreetingText","挨拶ボイスの文字起こし（任意）",2000,"textarea"]
 ];
 const profileEditableFields=m=>PROFILE_FIELDS.filter(([k])=>k!=="voiceIntroText"&&k!=="voiceGreetingText"||typeof m?.[k==="voiceIntroText"?"voiceIntro":"voiceGreeting"]==="string"&&!!m[k==="voiceIntroText"?"voiceIntro":"voiceGreeting"].trim());
