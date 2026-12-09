@@ -36,7 +36,7 @@ export function groupedBindings(bindings,keys){
  flags={...raw.flags};}
  for(const [key,value] of Object.entries(flags))demand(keys.includes(key)&&typeof value==="boolean","INVALID_GROUPED_KEY");
  for(const key of keys){const value=map.get(key);if(value){demand(value.type==="plain_text"&&["true","false"].includes(value.text),"INVALID_LEGACY_FLAG");flags[key]=value.text==="true";}}
- // The three explicit new release features; preserve all other existing values.
+ // The four explicit new release features; preserve all other existing values.
  for(const key of ["PORTAL_MEDIA_INTAKE_ENABLED","PORTAL_MEDIA_PUBLICATION_ENABLED","PORTAL_SCHEDULED_PUBLICATION_ENABLED","PORTAL_OFFICIAL_PROJECTS_ENABLED"])demand(keys.includes(key),"RELEASE_FLAG_MISSING"),flags[key]=true;
  return {version:1,flags};
 }
@@ -45,6 +45,18 @@ function bindingList(existing,overrides={},remove=new Set(),extra=[]){
  for(const [name,text] of Object.entries(overrides))out.push({name,type:"plain_text",text});
  out.push(...extra);
  demand(new Set(out.map(x=>x.name)).size===out.length,"BINDING_COLLISION");return out;
+}
+// Resolve inherited types against the settings snapshot before any mutation.
+export function validateReleaseBindings(existing,planned){
+ const prior=new Map(existing.map(x=>[x.name,x.type]));
+ const resolved=planned.map(x=>x.type==="inherit"?prior.get(x.name):x.type);
+ demand(resolved.every(t=>["plain_text","json","secret_text","d1","kv_namespace"].includes(t)),"PLANNED_BINDING_TYPE_UNKNOWN");
+ demand(resolved.filter(t=>["plain_text","json","secret_text"].includes(t)).length<=64,"VARIABLE_COUNT_LIMIT");
+}
+export function migrationQuery(m,ledger){
+ const sql=m.sql+(ledger?"\nINSERT INTO d1_migrations(name) VALUES ('"+m.name+"');":"");
+ demand(Buffer.byteLength(sql)<=95000,"MIGRATION_TOO_LARGE_FOR_QUERY");
+ return sql;
 }
 const multipart=(name,value)=>{const f=new FormData();f.append(name,new Blob([JSON.stringify(value)],{type:"application/json"}));return f;};
 async function request(base,token,path,{method="GET",body,label="API"}={}){
@@ -123,6 +135,12 @@ async function release(){
  demand(modules.includes("portal-worker/index.js")&&modules.length>=20,"WORKER_MODULES_INCOMPLETE");
  const normal=Object.fromEntries(Object.keys(critical).map(k=>[k,bool(bindings,k)]));
  demand(normal.PORTAL_MAINTENANCE==="false"&&normal.PORTAL_PUBLICATION_ENABLED==="true"&&normal.PORTAL_TEST_MODE==="false"&&normal.PORTAL_RECOVERY_ENABLED==="false","CURRENT_CONTROL_STATE_UNSUPPORTED");
+ // Complete deterministic validation before maintenance, KV creation or SQL writes.
+ const planMigrations=migrations.filter(m=>m.version>current).map(m=>({...m,query:migrationQuery(m,ledger)}));
+ const projected=existingKV?[]:[{type:"kv_namespace",name:"MEDIA_KV",namespace_id:kv}];
+ const projectedOverrides={...critical,PORTAL_FEATURE_FLAGS:JSON.stringify(grouped)};
+ validateReleaseBindings(bindings,bindingList(bindings,critical));
+ validateReleaseBindings(bindings,bindingList(bindings,projectedOverrides,remove,projected));
  const journal=join(tmpdir(),"poppoo-renewal-"+sha+".jsonl");
  const log=step=>{const entry={at:new Date().toISOString(),step};console.log(step);if(apply&&existsSync(journal))appendFileSync(journal,JSON.stringify(entry)+"\n");};
  console.log("PRECHECK_OK",JSON.stringify({commit:sha,ci:run.run_number,baseline:current,migrations:96-current,modules:modules.length,kv:kv?"existing":"create",cron:cron.length?"preserve":"add",backup:"waived",liveMeasurements:"waived",acceptance:"waived"}));
@@ -147,18 +165,16 @@ async function release(){
   // Allow old in-flight requests to settle; independently check tracked jobs again.
   await wait(30000);await busy();demand(await main()===oldMain,"MAIN_CHANGED_DURING_QUIESCE");
   if(!kv){const n=await cf("/storage/kv/namespaces",{method:"POST",body:{title:nsTitle},label:"KV_CREATE"});demand(CFID.test(n.id||""),"KV_CREATE_ID_UNCERTAIN");kv=n.id;log("KV_CREATED");}
-  for(const m of migrations.filter(m=>m.version>current)){
+  for(const m of planMigrations){
    log("MIGRATION_START_"+m.name);
-   const sql=m.sql+(ledger?"\nINSERT INTO d1_migrations(name) VALUES ('"+m.name+"');":"");
-   demand(Buffer.byteLength(sql)<=95000,"MIGRATION_TOO_LARGE_FOR_QUERY");
-   await query(sql);demand(identifySchema(schemas,await rows(schemaSql))===m.version,"SCHEMA_AFTER_MIGRATION_MISMATCH");log("MIGRATION_OK_"+m.name);
+   await query(m.query);demand(identifySchema(schemas,await rows(schemaSql))===m.version,"SCHEMA_AFTER_MIGRATION_MISMATCH");log("MIGRATION_OK_"+m.name);
   }
   demand((await rows("PRAGMA foreign_key_check")).length===0&&JSON.stringify(await counts())===before,"POST_MIGRATION_INTEGRITY");
   demand((await rows("SELECT stopped FROM media_legacy_write_policy WHERE singleton=1"))[0]?.stopped===0,"LEGACY_CUTOFF_NOT_INACTIVE");
   const stoppedSettings=await settings();await latest();
   const overrides={...critical,PORTAL_FEATURE_FLAGS:JSON.stringify(grouped)},extras=existingKV?[]:[{type:"kv_namespace",name:"MEDIA_KV",namespace_id:kv}];
   const newBindings=bindingList(stoppedSettings.bindings,overrides,remove,extras);
-  demand(newBindings.filter(x=>x.type!=="d1"&&x.type!=="kv_namespace").length<=64,"VARIABLE_COUNT_LIMIT");
+  validateReleaseBindings(stoppedSettings.bindings,newBindings);
   const metadata={main_module:"index.js",bindings:newBindings,compatibility_date:original.compatibility_date,compatibility_flags:original.compatibility_flags||[]};
   for(const k of ["usage_model","limits","placement","observability","logpush","tail_consumers","cache_options"])if(original[k]!==undefined&&original[k]!==null)metadata[k]=original[k];
   const form=multipart("metadata",metadata);for(const path of modules){const name=path.split("/").pop();form.append(name,new Blob([source(sha,path)],{type:"application/javascript+module"}),name);}
@@ -175,14 +191,23 @@ async function release(){
   log("MAIN_FAST_FORWARD_START");const pushed=await gh("/git/refs/heads/main",{method:"PATCH",body:{sha,force:false},label:"MAIN_FAST_FORWARD"});demand(pushed.object?.sha===sha,"MAIN_REF_UNCONFIRMED");
   await poll(async()=>{const b=await gh("/pages/builds/latest",{label:"PAGES_BUILD_STATUS"});return b.commit===sha&&b.status==="built";},"PAGES_BUILD_UNCONFIRMED",120);
   demand(await main()===sha,"MAIN_CHANGED_AFTER_PAGES");log("PAGES_DEPLOYED");
-  const latestSettings=await settings();await patch(latestSettings.bindings,normal);
-  await poll(async()=>{const h=await health();return h.revision===REV&&h.schemaReady===true&&h.productionEnabled===true&&h.publicationEnabled===true&&h.maintenanceEnabled===false&&h.scheduledPublicationEnabled===true&&h.auditDiffSchemaReady===true&&h.passwordKdfConfigValid===true&&h.discordEnabled===(normal.PORTAL_DISCORD_ENABLED==="true");},"FINAL_HEALTH_FAILED");
-  maintenanceKnown=false;log("NORMAL_MODE_HEALTH_OK");
-  // The explicit approved release includes the irreversible legacy-write policy.
+  // Keep writers quiesced through the irreversible cutover. Retained legacy
+  // reads are permitted, but unresolved copy work or reservations block it.
+  demand(maintenanceHealth(await health()),"CUTOFF_MAINTENANCE_NOT_READY");
+  await busy();
   demand((await rows("PRAGMA foreign_key_check")).length===0&&JSON.stringify(await counts())===before,"FINAL_INTEGRITY_FAILED");
   demand(identifySchema(schemas,await rows(schemaSql))===96,"FINAL_SCHEMA_FAILED");
+  const pending=await rows("SELECT COUNT(*) AS n FROM legacy_private_migration_pending j JOIN private_media_objects o ON o.id=j.id WHERE o.state IN ('reserved','ready') AND NOT EXISTS(SELECT 1 FROM legacy_private_migration_abandonments a WHERE a.object_id=j.id)");
+  const reserved=await rows("SELECT COUNT(*) AS n FROM private_media_objects WHERE state='reserved'");
+  const copies=await rows("SELECT COUNT(*) AS n FROM legacy_media_remaining WHERE reason='copy-pending'");
+  demand(pending[0]?.n===0&&reserved[0]?.n===0&&copies[0]?.n===0,"LEGACY_COPY_PENDING_REVIEW_REQUIRED");
+  demand(await main()===sha,"MAIN_CHANGED_BEFORE_CUTOFF");
   log("LEGACY_CUTOFF_START");await query("UPDATE media_legacy_write_policy SET stopped=1,activated_at=unixepoch() WHERE singleton=1 AND stopped=0");
   demand((await rows("SELECT stopped FROM media_legacy_write_policy WHERE singleton=1"))[0]?.stopped===1,"CUTOFF_UNCONFIRMED");
+  log("LEGACY_CUTOFF_CONFIRMED");
+  const latestSettings=await settings();await patch(latestSettings.bindings,normal);
+  await poll(async()=>{const h=await health();return h.revision===REV&&h.schemaReady===true&&h.featureConfigurationValid===true&&h.productionEnabled===true&&h.publicationEnabled===true&&h.maintenanceEnabled===false&&h.scheduledPublicationEnabled===true&&h.auditDiffSchemaReady===true&&h.passwordKdfConfigValid===true&&h.discordEnabled===(normal.PORTAL_DISCORD_ENABLED==="true");},"FINAL_HEALTH_FAILED");
+  maintenanceKnown=false;log("NORMAL_MODE_HEALTH_OK");
   demand((await rows("PRAGMA foreign_key_check")).length===0&&(await health()).productionEnabled===true,"FINAL_CUTOFF_HEALTH_FAILED");log("RELEASE_SUCCESS");
  }catch(e){
   if(touched){try{const current=await settings();await patch(current.bindings,critical);await poll(async()=>{const h=await health();return h.maintenanceEnabled===true&&h.publicationEnabled===false;},"STOP_HEALTH_FAILED",12);maintenanceKnown=true;}catch{maintenanceKnown=false;}}

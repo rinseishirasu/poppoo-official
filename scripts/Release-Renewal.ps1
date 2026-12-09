@@ -1,8 +1,10 @@
 param(
  [Parameter(Mandatory=$true)][ValidatePattern('^[0-9a-f]{40}$')][string]$ApprovedCommit,
- [switch]$Apply
+ [switch]$Apply,
+ [switch]$WritersPaused
 )
 $ErrorActionPreference='Stop'
+if($Apply -and -not $WritersPaused){throw 'Stop other CMS/admin/GitHub writers first, then explicitly pass -WritersPaused with -Apply.'}
 $oldCF=$env:CLOUDFLARE_API_TOKEN; $oldGH=$env:GH_TOKEN; $oldAccount=$env:CLOUDFLARE_ACCOUNT_ID
 $root=Join-Path ([System.IO.Path]::GetTempPath()) ('poppoo-renewal-'+[guid]::NewGuid().ToString('N'))
 try {
