@@ -1701,6 +1701,18 @@ function validScheduleDate(s){
  const d=new Date(s+"T00:00:00Z");
  return Number.isFinite(d.getTime())&&d.toISOString().slice(0,10)===s&&s>=jstDate();
 }
+// Phase 4-B: reuse a member's own published solo records as templates.
+function scheduleTemplateCandidate(data,session,id){
+ if(!scheduleUuid(id))return null;
+ const matches=data.filter(s=>s.id===id&&scheduleOwned(s,session));
+ if(matches.length!==1)return null;
+ const source=matches[0];
+ if(typeof source.title!=="string"||typeof source.platform!=="string"||typeof source.time!=="string"||!source.title.trim()||!source.platform.trim()||source.title.length>150||source.platform.length>80||!/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(source.time))return null;
+ return {date:"",time:source.time,title:source.title,platform:source.platform,url:typeof source.url==="string"&&collabUrl(source.url)?source.url:""};
+}
+function scheduleDuplicate(data,member,uniqueName,values,excludeId){
+ return data.some(s=>s.id!==excludeId&&scheduleRelated(s,member,uniqueName)&&s.date===values.date&&s.time===values.time&&String(s.title||"").trim()===values.title&&String(s.platform||"REALITY").trim()===values.platform);
+}
 function scheduleFields(s={}){
  const fields=[["date","配信日","date",10],["time","開始時刻（日本時間）","time",5],["title","配信タイトル","text",150],["platform","配信プラットフォーム","text",80],["url","配信先URL（任意）","url",500]];
  return fields.map(([k,label,type,max])=>'<label>'+label+'<input name="'+k+'" type="'+type+'" maxlength="'+max+'" value="'+esc(typeof s[k]==="string"?s[k]:k==="platform"?"REALITY":"")+'" '+(k==="url"?"":"required")+(k==="date"?' min="'+jstDate()+'"':"")+'></label>').join("");
@@ -1750,7 +1762,7 @@ async function submitCollab(env,session,form){
  if(!oneAffected(result))return json({error:"Request unavailable, already submitted, or pending limit reached"},409);
  return redirect("/applications");
 }
-async function schedulePage(env,session,success=false){
+async function schedulePage(env,session,success=false,params=new URLSearchParams()){
  let data,sha="",member,members=[],legacyCount=0,enabled=publicationReady(env);
  if(enabled){
  const head=await gitHead(env);
@@ -1766,7 +1778,11 @@ async function schedulePage(env,session,success=false){
  const owned=data.filter(s=>scheduleOwned(s,session));
  const legacy=data.filter(s=>scheduleRelated(s,member,legacyCount===1)&&!scheduleOwned(s,session));
  const revision='<input type="hidden" name="revision" value="'+esc(sha)+'">';
- const form=enabled?'<form method="post" action="/schedule/save">'+revision+scheduleFields()+'<button>配信予定を公開登録</button></form>':'<p class="portal-notice">公開登録・更新は現在停止しています。</p>';
+ const templateId=params.get("template")||"",candidate=enabled&&templateId?scheduleTemplateCandidate(data,session,templateId):null;
+ const templates=owned.filter(s=>scheduleTemplateCandidate(data,session,s.id)).sort((a,b)=>String(b.date).localeCompare(String(a.date))||String(b.time).localeCompare(String(a.time))).slice(0,30);
+ const templatePicker=enabled&&templates.length?'<details'+(templateId?' open':'')+'><summary>登録済みの配信予定をテンプレートとして利用</summary><p>本人のソロ配信から入力候補を作成します。日付を選び、内容を確認するまで公開されません。</p><form method="get" action="/schedule"><label>元の配信予定<select name="template" required><option value="">選択してください</option>'+templates.map(s=>'<option value="'+esc(s.id)+'"'+(s.id===templateId?' selected':'')+'>'+esc(s.date+" "+s.time+" "+s.title)+'</option>').join("")+'</select></label><button>入力候補を作成</button></form></details>':"";
+ const templateNotice=templateId?(candidate?'<p class="portal-notice">テンプレートから作成した入力候補です。配信日を指定し、必要に応じて各項目を変更してください。</p>':'<p class="portal-notice" role="status">テンプレートを取得できませんでした。新規登録フォームをご利用ください。</p>'):"";
+ const form=enabled?templatePicker+templateNotice+'<form method="post" action="/schedule/save">'+revision+scheduleFields(candidate||{})+(candidate?'<input type="hidden" name="templateId" value="'+esc(templateId)+'"><label><input type="checkbox" name="templateConfirm" value="yes" required>候補内容と配信日を確認しました</label>':"")+'<button>配信予定を公開登録</button></form>':'<p class="portal-notice">公開登録・更新は現在停止しています。</p>';
  const rows=owned.slice().sort((a,b)=>String(a.date).localeCompare(String(b.date))||String(a.time).localeCompare(String(b.time))).map(s=>'<article><strong>'+esc(s.date)+' '+esc(s.time)+' '+esc(s.title)+'</strong><p>'+esc(s.platform||"")+'</p>'+(enabled?'<details><summary>編集する</summary><form method="post" action="/schedule/save">'+revision+'<input type="hidden" name="id" value="'+esc(s.id)+'">'+scheduleFields(s)+'<button>変更を公開</button></form></details><form method="post" action="/schedule/delete">'+revision+'<input type="hidden" name="id" value="'+esc(s.id)+'"><label><input type="checkbox" name="confirm" value="yes" required>この配信予定を削除する</label><button>公開予定を削除</button></form>':"")+'</article>').join("");
  const old=legacy.map(s=>'<article>'+esc(s.date)+' '+esc(s.time)+' '+esc(s.title)+'<p>'+(scheduleIsCollab(s)?"コラボ配信 / ":"")+'運営登録・閲覧のみ</p></article>').join("");
  return page("schedule",success?"GitHubへの更新が完了しました。公式サイトへの配信には反映時間がかかる場合があります。":"",200,'<p><a href="/">ダッシュボードに戻る</a></p><div class="portal-hero"><small>SCHEDULE</small><h2>'+esc(member.name)+'</h2><p>本人の配信予定を管理します。</p></div><h2>ソロ配信の新規登録</h2>'+form+collabForm(member,members)+'<p><a href="/applications">コラボ配信の申請状況・取り下げ</a></p><h2>本人の登録済み予定</h2>'+(rows||"<p>登録はありません。</p>")+'<h2>既存の公開予定（運営管理）</h2>'+(old||"<p>該当する予定はありません。</p>"));
@@ -1789,6 +1805,10 @@ async function mutateSchedule(env,session,form,path){
  const values=Object.fromEntries(fields.map(k=>[k,form.get(k).trim()]));
  if(!validScheduleDate(values.date)||!/^([01]\d|2[0-3]):[0-5]\d$/.test(values.time)||!values.title||values.title.length>150||!values.platform||values.platform.length>80||values.url.length>500)return json({error:"Invalid schedule"},400);
  if(values.url){try{const u=new URL(values.url);if(!["https:","http:"].includes(u.protocol)||u.username||u.password)throw Error();}catch{return json({error:"Invalid URL"},400);}}
+ const templateId=form.get("templateId");
+ if(templateId!==null&&(id||form.get("templateConfirm")!=="yes"||!scheduleTemplateCandidate(s.data,session,templateId)))return json({error:"Invalid or unconfirmed template"},400);
+ const uniqueName=t.data.filter(m=>m.published===true&&m.name===member.name).length===1;
+ if(scheduleDuplicate(s.data,member,uniqueName,values,id))return json({error:"A matching schedule already exists; reload before registering"},409);
  const item={...(matches[0]||{}),...values,id:id||crypto.randomUUID(),memberId:session.member_id,talent:member.name,published:true,scheduleSource:"member"};
  next=id?s.data.map(x=>x.id===id?item:x):[...s.data,item];
  }
@@ -5620,7 +5640,7 @@ async function handleRequest(request,env){
  return path==="/admin/reviews"?await reviewPage(env):await adminReviewImage(db,url.searchParams.get("id"));
  }
  if(request.method==="GET"&&path==="/admin/operations"){const session=await readSession(db,cookie(request));if(session?.role!=="admin")return json({error:"Forbidden"},403);return await operationsPage(env);}
- if(request.method==="GET"&&path==="/schedule"){const session=await readSession(db,cookie(request));if(!session)return redirect("/");if(session.role!=="member"||!memberModeEnabled(env))return json({error:"Forbidden"},403);step="schedule-read";return await schedulePage(env,session,false);}
+ if(request.method==="GET"&&path==="/schedule"){const session=await readSession(db,cookie(request));if(!session)return redirect("/");if(session.role!=="member"||!memberModeEnabled(env))return json({error:"Forbidden"},403);step="schedule-read";return await schedulePage(env,session,false,url.searchParams);}
  if(request.method==="GET"&&path==="/profile"){const session=await readSession(db,cookie(request));if(!session)return redirect("/");if(session.role!=="member"||!memberModeEnabled(env))return json({error:"Forbidden"},403);return await profilePage(env,session);}
  if(request.method==="GET"&&(path==="/avatars"||path==="/avatars/image")){
  const session=await readSession(db,cookie(request));if(!session)return redirect("/");if(session.role!=="member"||!memberModeEnabled(env))return json({error:"Forbidden"},403);

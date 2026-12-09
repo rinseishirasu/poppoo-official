@@ -30,4 +30,12 @@ test("shared schedule ordering and today link",pages.includes('todayLink.href="s
 test("legacy date links retained",pages.includes('const initialDay=params.get("day")|| (view==="list"?params.get("date"):"")'));
 test("favorite filter is local and separate from URL",html.includes('id="schedule-favorite-filter"')&&pages.includes("scheduleFavoriteMatch(s,favorites)")&&pages.includes("!favoriteStorageOK)onlyFavorites=false")&&!pages.includes('searchParams.set("favorites"'));
 test("collaboration labels retained",pages.includes("schedule-is-collab")&&pages.includes('publicText("外部ゲスト")'));
+const worker=read("portal-worker/index.js"),templateCode=worker.slice(worker.indexOf("const scheduleUuid="),worker.indexOf("async function buildScheduleCommit("))+worker.slice(worker.indexOf("function scheduleTemplateCandidate("),worker.indexOf("function scheduleFields("))+worker.slice(worker.indexOf("function collabUrl("),worker.indexOf("function collabPayload("));
+const templates=new Function(templateCode+";return {scheduleTemplateCandidate,scheduleDuplicate}")();
+const ownId="aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",member={id:"member-a",name:"A"},session={member_id:member.id},base={id:ownId,memberId:member.id,published:true,scheduleSource:"member",date:"2026-12-10",time:"08:00",title:"Morning",platform:"REALITY",url:"https://example.org/"};
+const candidate=templates.scheduleTemplateCandidate([base],session,ownId);
+test("template copies fields but not date or owner metadata",candidate?.date===""&&candidate.time==="08:00"&&candidate.title==="Morning"&&!Object.hasOwn(candidate,"memberId")&&!Object.hasOwn(candidate,"published"));
+test("template rejects other members, collaborations and duplicates",!templates.scheduleTemplateCandidate([base],{member_id:"other"},ownId)&&!templates.scheduleTemplateCandidate([{...base,format:"collab"}],session,ownId)&&!templates.scheduleTemplateCandidate([base,base],session,ownId));
+test("duplicate detection checks related published schedule and excludes current edit",templates.scheduleDuplicate([base],member,true,base,"")&&!templates.scheduleDuplicate([base],member,true,base,ownId)&&!templates.scheduleDuplicate([{...base,published:false}],member,true,base,"")&&!templates.scheduleDuplicate([{...base,memberId:"other"}],member,true,base,""));
+test("template confirmation enforced before save",worker.includes('form.get("templateConfirm")!=="yes"')&&worker.includes('name="templateConfirm"'));
 console.log(checks+" schedule update checks passed");
