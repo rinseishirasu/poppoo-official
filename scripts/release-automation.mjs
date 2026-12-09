@@ -1,0 +1,152 @@
+// Hosted code-only releases: trusted main executes; candidate is read as data only.
+import {openSync,closeSync,appendFileSync,existsSync} from "node:fs";
+import {tmpdir} from "node:os";
+import {join} from "node:path";
+import {pathToFileURL} from "node:url";
+import {request,health,poll,waitPublished,bindingList,bindingDigest,validateReleaseBindings,buildReleaseSchemas,loadMigrations,identifySchema,schemaSql,normalHealth,ensureNotBusy,multipart,source,git} from "./release-renewal.mjs";
+const REPO="rinseishirasu/poppoo-official",WORKER="poppoo-member-portal",SHA=/^[a-f0-9]{40}$/,UUID=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/,CFID=/^[a-f0-9]{32}$/;
+const HF5_PIN="4f511f72da6e34e55b491addf341aed37ffcac86",HF5_BASE="07e0d9cd988e5a26af3c6ab439db83bef4de868a",HF5_BRANCH="development/renewal-hotfix5-automation";
+const hf5Paths=["portal-worker/RENEWAL-RELEASE-RUNBOOK.md","portal-worker/index.js","portal-worker/media-compression.mjs","portal-worker/tests/hotfix5_runner.mjs","portal-worker/tests/media_compression.mjs","scripts/Release-Hotfix5.ps1","scripts/check-media-compression-browser.mjs","scripts/release-hotfix5.mjs"];
+const controls=["PORTAL_MAINTENANCE","PORTAL_PUBLICATION_ENABLED","PORTAL_DISCORD_ENABLED","PORTAL_TEST_MODE","PORTAL_RECOVERY_ENABLED","PORTAL_PRODUCTION_ENABLED"];
+export function controlSnapshot(bindings){return Object.fromEntries(controls.map(k=>{const b=bindings.find(x=>x.name===k);demand(b?.type==="plain_text"&&["true","false"].includes(b.text),"CONTROL_BINDING_MISSING");return [k,b.text]}));}
+export function assertSettingsSame(before,after){demand(before.length===after.length&&bindingDigest(before)===bindingDigest(after)&&JSON.stringify(controlSnapshot(before))===JSON.stringify(controlSnapshot(after)),"HOTFIX_BINDINGS_CHANGED");}
+const demand=(c,e)=>{if(!c)throw Error(e)};
+export function revision(index){
+ const matches=[...index.matchAll(/hotfixRevision:"renewal-hotfix([1-9][0-9]{0,3})"/g)];
+ demand(matches.length===1,"RELEASE_REVISION_INVALID");return Number(matches[0][1]);
+}
+export function verifyCandidate(files,oldIndex,newIndex){
+ const old=revision(oldIndex),next=revision(newIndex);
+ demand(next>old,"RELEASE_REVISION_NOT_ADVANCING");
+ const special=old===2&&next===5;
+ if(special){demand(Array.isArray(files)&&files.length===hf5Paths.length&&new Set(files.map(f=>f.filename)).size===hf5Paths.length&&files.every(f=>hf5Paths.includes(f.filename)&&["added","modified"].includes(f.status)),"RELEASE_HF5_SCOPE");return {previous:"renewal-hotfix2",target:"renewal-hotfix5",branch:HF5_BRANCH};}
+ const allowed=p=>/^portal-worker\/(?:index\.js|[a-z0-9-]+\.mjs|tests\/[a-zA-Z0-9_-]+\.(?:mjs|py)|RENEWAL-RELEASE-RUNBOOK\.md)$/.test(p);
+ demand(Array.isArray(files)&&files.length>0&&files.length<=100&&new Set(files.map(f=>f.filename)).size===files.length&&files.every(f=>allowed(f.filename)&&["added","modified"].includes(f.status))&&files.some(f=>f.filename==="portal-worker/index.js"&&f.status==="modified"),"RELEASE_SCOPE_UNEXPECTED");
+ return {previous:"renewal-hotfix"+old,target:"renewal-hotfix"+next,branch:"development/renewal-hotfix"+next};
+}
+export function verifyPinnedHotfix5(base,sha,read=source){
+ for(const path of hf5Paths){
+  let expected=read(HF5_PIN,path);
+  if(path==="scripts/release-hotfix5.mjs")expected=expected.replace('const BASE="'+HF5_BASE+'"','const BASE="'+base+'"').replace('r.head_branch==="development/renewal-hotfix5"','r.head_branch==="'+HF5_BRANCH+'"');
+  demand(read(sha,path)===expected,"RELEASE_HF5_PIN_MISMATCH");
+ }
+}
+export function validateInvocation({sha,base,mode,paused,enabled,attempt,ref,actor,trigger,actions,event,repository}){
+ demand(actions==="true"&&event==="workflow_dispatch"&&repository===REPO&&ref==="refs/heads/main"&&actor==="rinseishirasu"&&trigger===actor&&attempt==="1","RELEASE_TRUSTED_MANUAL_MAIN_ONLY");
+ demand(SHA.test(base||"")&&["verify","plan","apply"].includes(mode)&&(mode==="verify"?sha==="":SHA.test(sha||"")&&sha!==base),"RELEASE_USAGE");
+ demand(mode!=="apply"||(paused==="true"&&enabled==="true"),"RELEASE_APPLY_NOT_ENABLED_OR_WRITERS_NOT_PAUSED");
+}
+// Both environments independently enforce the allowed API operations.
+// D1 query is POST even for read-only SELECT/PRAGMA; allow only fixed reads.
+const busyQueries=[
+ ["publication_jobs","state='processing'"],["collab_publication_jobs","state='processing'"],
+ ["event_master_jobs","state IN ('prepared','ready','applying')"],["participation_events","state='publishing'"],
+ ["review_notifications","state='sending'"],["message_notifications","state='sending'"],
+ ["member_communication_deliveries","state='sending'"],["communication_shared_deliveries","state='sending'"]
+].map(([t,w])=>"SELECT COUNT(*) AS n FROM "+t+" WHERE "+w);
+const readSql=new Set([schemaSql,"PRAGMA foreign_key_check","SELECT stopped FROM media_legacy_write_policy WHERE singleton=1",...busyQueries]);
+export function assertRequestPolicy({mode,service,path,method="GET",body,sha,target}){
+ demand(["verify","plan","apply"].includes(mode),"RELEASE_API_MODE");
+ const worker="/workers/scripts/"+WORKER;
+ if(service==="cf"){
+  if(method==="GET"&&([worker+"/settings",worker+"/versions",worker+"/deployments",worker+"/schedules"].includes(path)||/^\/d1\/database\/[a-f0-9-]{36}$/.test(path)||/^\/storage\/kv\/namespaces\/[a-f0-9]{32}$/.test(path))&&body===undefined)return;
+  if(method==="POST"&&/^\/d1\/database\/[a-f0-9-]{36}\/query$/.test(path)&&body&&Object.keys(body).length===1&&readSql.has(body.sql))return;
+  if(mode==="apply"&&method==="PUT"&&path===worker&&body instanceof FormData)return;
+ }else if(service==="gh"){
+  if(method==="GET"&&path.startsWith("/")&&!path.startsWith("//")&&body===undefined)return;
+  if(mode==="apply"&&SHA.test(sha||"")&&/^renewal-hotfix[1-9][0-9]{0,3}$/.test(target||"")&&body?.sha===sha){
+   if(method==="POST"&&path==="/git/refs"&&Object.keys(body).length===2&&body.ref==="refs/tags/poppoo-release-attempt/"+target)return;
+   if(method==="PATCH"&&path==="/git/refs/heads/main"&&Object.keys(body).length===2&&body.force===false)return;
+  }
+ }
+ throw Error("RELEASE_API_OPERATION_FORBIDDEN");
+}
+// The same transaction sequence is used in production and in isolated fault-injection tests.
+export async function executeRelease({mode,sha,base,release,version,oldCron,main,candidateHead,latest,checkSettings,ensureIdle,integrity,cron,verifyHealth,createJournal,gh,cf,wp,form,waitPages}){
+ demand(["verify","plan","apply"].includes(mode),"RELEASE_API_MODE");
+ if(mode!=="apply")return {status:mode==="verify"?"verified":"planned"};
+ const unchanged=async code=>{demand(await main()===base&&await candidateHead()===sha&&await latest()===version,code);await checkSettings();await ensureIdle();demand(await cron()===oldCron,"RELEASE_CRON_CHANGED");};
+ await unchanged("HOTFIX_CONCURRENT_CHANGE");
+ const log=createJournal();
+ const lock="refs/tags/poppoo-release-attempt/"+release.target;
+ log("RELEASE_LOCK_START",{commit:sha,base,revision:release.target});
+ const locked=await gh("/git/refs",{method:"POST",body:{ref:lock,sha},label:"RELEASE_ATTEMPT_LOCK"});
+ demand(locked.ref===lock&&locked.object?.sha===sha,"RELEASE_LOCK_UNCONFIRMED");
+ log("RELEASE_LOCK_ACQUIRED");
+ await unchanged("RELEASE_STATE_CHANGED_AFTER_LOCK");
+ log("RELEASE_WORKER_UPLOAD_START",{commit:sha,base});
+ await cf(wp,{method:"PUT",body:form,label:"HOTFIX_WORKER_UPLOAD"});
+ const deployed=await latest();demand(deployed!==version,"HOTFIX_VERSION_NOT_CHANGED");
+ await checkSettings();demand(await cron()===oldCron,"HOTFIX_CRON_CHANGED");
+ await verifyHealth(true);log("RELEASE_WORKER_HEALTH_OK");
+ demand(await main()===base&&await candidateHead()===sha&&await latest()===deployed,"HOTFIX_BEFORE_MAIN_CHANGED");
+ await checkSettings();await ensureIdle();demand(await cron()===oldCron,"HOTFIX_CRON_CHANGED");
+ log("RELEASE_MAIN_FAST_FORWARD_START");
+ const pushed=await gh("/git/refs/heads/main",{method:"PATCH",body:{sha,force:false},label:"HOTFIX_MAIN"});
+ demand(pushed.object?.sha===sha,"HOTFIX_MAIN_UNCONFIRMED");
+ const published=await waitPages();log("RELEASE_PAGES_DEPLOYED",published);
+ await checkSettings();await integrity();
+ demand(await cron()===oldCron&&await latest()===deployed&&await main()===published.head,"HOTFIX_FINAL_STATE_CHANGED");
+ await verifyHealth(false);log("RELEASE_SUCCESS");return {status:"applied",published};
+}
+async function run(){
+ const [approved,mode,paused]=process.argv.slice(2),BASE=process.env.GITHUB_SHA,sha=mode==="verify"?BASE:approved;
+ validateInvocation({sha:approved,base:BASE,mode,paused,enabled:process.env.RELEASE_ENABLED,attempt:process.env.GITHUB_RUN_ATTEMPT,ref:process.env.GITHUB_REF,actor:process.env.GITHUB_ACTOR,trigger:process.env.GITHUB_TRIGGERING_ACTOR,actions:process.env.GITHUB_ACTIONS,event:process.env.GITHUB_EVENT_NAME,repository:process.env.GITHUB_REPOSITORY});
+ demand(Number(process.versions.node.split(".")[0])>=22&&git("rev-parse","HEAD")===BASE&&!git("status","--porcelain","--untracked-files=no")&&git("merge-base",BASE,sha)===BASE,"CHECKOUT_INVALID");
+ let local=[],release;
+ if(mode==="verify"){
+  const current=revision(source(BASE,"portal-worker/index.js"));
+  release={previous:"renewal-hotfix"+current,target:"renewal-hotfix"+current,branch:"main"};
+ }else{
+  local=git("diff","--name-status","--no-renames",BASE,sha).split("\n").map(line=>{const [status,filename,...rest]=line.split("\t");demand(!rest.length&&["A","M"].includes(status),"RELEASE_LOCAL_SCOPE");return {filename,status:status==="A"?"added":"modified"}});
+ release=verifyCandidate(local,source(BASE,"portal-worker/index.js"),source(sha,"portal-worker/index.js"));
+ if(release.branch===HF5_BRANCH)verifyPinnedHotfix5(BASE,sha);
+ for(const f of local){const row=git("ls-tree",sha,"--",f.filename);demand(row.startsWith("100644 blob "),"RELEASE_FILE_MODE_INVALID");}
+ }
+ const account=process.env.CLOUDFLARE_ACCOUNT_ID,ct=process.env.CLOUDFLARE_API_TOKEN,gt=process.env.RELEASE_GITHUB_TOKEN;
+ demand(CFID.test(account||"")&&ct&&gt,"LOCAL_CREDENTIALS_REQUIRED");
+ const call=(service,p,o={})=>{assertRequestPolicy({mode,service,path:p,method:o.method,body:o.body,sha,target:release.target});return service==="cf"?request("https://api.cloudflare.com/client/v4",ct,"/accounts/"+account+p,o):request("https://api.github.com",gt,"/repos/"+REPO+p,o)};
+ const cf=(p,o)=>call("cf",p,o),gh=(p,o)=>call("gh",p,o),wp="/workers/scripts/"+WORKER;
+ const settings=()=>cf(wp+"/settings",{label:"WORKER_SETTINGS"}),main=async()=>(await gh("/git/ref/heads/main",{label:"MAIN_REF"})).object.sha;
+ const latest=async()=>{const [v,d]=await Promise.all([cf(wp+"/versions",{label:"WORKER_VERSIONS"}),cf(wp+"/deployments",{label:"WORKER_DEPLOYMENTS"})]);const a=d.deployments?.[0]?.versions;demand(a?.length===1&&a[0].percentage===100&&a[0].version_id===v.items?.[0]?.id&&UUID.test(a[0].version_id),"WORKER_VERSION_UNCERTAIN");return a[0].version_id;};
+ let ci=null;
+ const candidateHead=async()=>(await gh("/git/ref/heads/"+release.branch,{label:"CANDIDATE_REF"})).object.sha;
+ demand(await main()===BASE,"HOTFIX_MAIN_CHANGED");
+ if(mode!=="verify"){
+  const runs=await gh("/actions/workflows/integrated-check.yml/runs?head_sha="+sha+"&event=push",{label:"CI_RUNS"});
+ ci=runs.workflow_runs?.find(r=>r.head_sha===sha&&r.head_branch===release.branch&&r.status==="completed"&&r.conclusion==="success");demand(ci,"HOTFIX_CI_NOT_GREEN");
+ const jobs=(await gh("/actions/runs/"+ci.id+"/jobs",{label:"CI_JOBS"})).jobs;
+ demand(["test","public-browser","cache-build","mobile-media"].every(n=>jobs.some(j=>j.name===n&&j.conclusion==="success")),"HOTFIX_CI_JOBS_NOT_GREEN");
+ demand(await main()===BASE&&await candidateHead()===sha,"HOTFIX_MAIN_CHANGED");
+ const cmp=await gh("/compare/"+BASE+"..."+sha,{label:"HOTFIX_COMPARE"});demand(cmp.behind_by===0&&cmp.merge_base_commit?.sha===BASE&&cmp.ahead_by>0,"HOTFIX_ANCESTRY");verifyCandidate(cmp.files,source(BASE,"portal-worker/index.js"),source(sha,"portal-worker/index.js"));demand(JSON.stringify(cmp.files.map(f=>f.filename).sort())===JSON.stringify(local.map(f=>f.filename).sort()),"RELEASE_DIFF_MISMATCH");
+ demand(!git("diff","--name-only",BASE,sha,"portal-worker/migrations","portal-worker/install-v1.sql"),"HOTFIX_DB_CHANGE_FORBIDDEN");
+ }
+ const old=await settings(),b=old.bindings,version=await latest(),h=await health();
+ const normal=controlSnapshot(b);demand(normal.PORTAL_MAINTENANCE==="false"&&normal.PORTAL_PRODUCTION_ENABLED==="true"&&normal.PORTAL_PUBLICATION_ENABLED==="true"&&normal.PORTAL_TEST_MODE==="false"&&normal.PORTAL_RECOVERY_ENABLED==="false"&&normalHealth(h,normal)&&h.hotfixRevision===release.previous,"HOTFIX_BASE_HEALTH");
+ demand(b.some(x=>x.name==="PASSWORD_PEPPER"&&x.type==="secret_text")&&b.some(x=>x.name==="GITHUB_PUBLISH_TOKEN"&&x.type==="secret_text"),"HOTFIX_SECRETS_MISSING");
+ const db=b.find(x=>x.name==="DB"&&x.type==="d1"),kv=b.find(x=>x.name==="MEDIA_KV"&&x.type==="kv_namespace");
+ demand(UUID.test(db?.id||"")&&CFID.test(kv?.namespace_id||""),"HOTFIX_BINDINGS_MISSING");
+ demand((await cf("/d1/database/"+db.id,{label:"DB_ID"})).name===WORKER&&(await cf("/storage/kv/namespaces/"+kv.namespace_id,{label:"KV_ID"})).id===kv.namespace_id,"HOTFIX_TARGET_MISMATCH");
+ const rows=async sql=>{const r=await cf("/d1/database/"+db.id+"/query",{method:"POST",body:{sql},label:"D1_READ"});demand(Array.isArray(r)&&r.length&&r.every(x=>x.success===true),"D1_READ_FAILED");return r[0].results;};
+ const schemas=buildReleaseSchemas(source(sha,"portal-worker/install-v1.sql"),loadMigrations(sha));
+ const integrity=async()=>{demand(identifySchema(schemas,await rows(schemaSql))===96&&(await rows("PRAGMA foreign_key_check")).length===0&&(await rows("SELECT stopped FROM media_legacy_write_policy WHERE singleton=1"))[0]?.stopped===1,"HOTFIX_DB_NOT_READY");};
+ await integrity();await ensureNotBusy(rows);
+ const cron=async()=>{const x=(await cf(wp+"/schedules",{label:"CRON_READ"})).schedules;demand(Array.isArray(x)&&x.length>0&&x.every(c=>typeof c.cron==="string"),"HOTFIX_CRON_MISSING");return JSON.stringify(x.map(c=>c.cron).sort())};
+ const oldCron=await cron(),planned=bindingList(b);validateReleaseBindings(b,planned);
+ const modules=git("ls-tree","-r","--name-only",sha,"portal-worker").split("\n").filter(p=>/^portal-worker\/(?:index\.js|[a-z0-9-]+\.mjs)$/.test(p));demand(modules.length>=20&&modules.includes("portal-worker/index.js"),"HOTFIX_MODULES_INCOMPLETE");
+ demand(/^\d{4}-\d{2}-\d{2}$/.test(old.compatibility_date||""),"HOTFIX_METADATA_INVALID");
+ const meta={main_module:"index.js",bindings:planned,compatibility_date:old.compatibility_date,compatibility_flags:old.compatibility_flags||[]};
+ for(const k of ["usage_model","limits","placement","observability","logpush","tail_consumers","cache_options"])if(old[k]!==undefined&&old[k]!==null)meta[k]=old[k];
+ const form=multipart("metadata",meta);for(const p of modules){const n=p.split("/").pop();form.append(n,new Blob([source(sha,p)],{type:"application/javascript+module"}),n);}
+ const journal=join(process.env.RUNNER_TEMP||tmpdir(),"poppoo-release-journal.jsonl");demand(!existsSync(journal),"HOTFIX_PRIOR_ATTEMPT_REVIEW");
+ demand(await main()===BASE&&await latest()===version,"RELEASE_PRECHECK_STATE_CHANGED");assertSettingsSame(b,(await settings()).bindings);demand(await cron()===oldCron,"RELEASE_CRON_CHANGED");
+ console.log(mode==="verify"?"RELEASE_VERIFY_OK":"RELEASE_PRECHECK_OK",JSON.stringify({commit:sha,revision:release.target,ci:ci?.run_number??null,modules:modules.length,migrations:0,settingsWrites:0}));
+ await executeRelease({mode,sha,base:BASE,release,version,oldCron,main,candidateHead,latest,cron,integrity,gh,cf,wp,form,
+  checkSettings:async()=>assertSettingsSame(b,(await settings()).bindings),
+  ensureIdle:()=>ensureNotBusy(rows),
+  verifyHealth:async retry=>{const check=async()=>{const n=await health();return normalHealth(n,normal)&&n.hotfixRevision===release.target};if(retry)await poll(check,"HOTFIX_HEALTH_FAILED");else demand(await check(),"HOTFIX_FINAL_HEALTH_FAILED");},
+  createJournal:()=>{const fd=openSync(journal,"wx");closeSync(fd);return (step,detail={})=>{appendFileSync(journal,JSON.stringify({at:new Date().toISOString(),step,...detail})+"\n");console.log(step);};},
+  waitPages:()=>waitPublished(gh,main,sha)
+ });
+}
+if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href)run().catch(e=>{console.error("RELEASE_STOP:",/^[A-Z0-9_ :()./-]+$/.test(e.message)?e.message:"UNEXPECTED_ERROR_REVIEW_WITHOUT_SECRETS");process.exitCode=1;});
