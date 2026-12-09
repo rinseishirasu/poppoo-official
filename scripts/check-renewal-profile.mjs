@@ -49,3 +49,16 @@ assert.ok(pages.includes('profile.querySelector(".profile-top").before(cover)'))
 assert.ok(css.includes(".profile-renewal-cover.has-image"));
 assert.ok(css.includes(".profile-name-en"));
 console.log("PASS Phase 3-B1 public display wiring and fallback contract");
+
+// Phase 3-C1a: optional metadata follows the listed image, never invents missing data.
+const lookbookContract=site.slice(site.indexOf("// Phase 3-C1: optional LOOKBOOK metadata"),site.indexOf("// Static search metadata."));
+const metadata=new Function(lookbookContract+";return {memberLookbook,lookbookMetadataError,lookbookPublishedDateValid}")();
+const look={src:"first.png",title:"First",description:"Caption",category:"季節衣装",publishedDate:"2024-02-29"};
+assert.deepEqual(metadata.memberLookbook({avatarImages:["first.png","second.png"],lookbook:[look,{src:"orphan.png",category:"Other"}]}),[look,{src:"second.png",title:"",description:""}]);
+assert.deepEqual(metadata.memberLookbook({avatarImages:["first.png"],lookbook:[{...look,category:"A".repeat(41),publishedDate:"2026-02-29"}]}),[{src:"first.png",title:"First",description:"Caption"}]);
+assert.ok(metadata.lookbookMetadataError([{...look,category:"A".repeat(41)}]));
+assert.ok(metadata.lookbookMetadataError([{...look,publishedDate:"2026-02-29"}]));
+assert.equal(metadata.lookbookMetadataError([look]),"");
+assert.equal(metadata.lookbookPublishedDateValid(""),true);
+assert.equal(metadata.lookbookPublishedDateValid("0000-01-01"),false);
+console.log("PASS Phase 3-C1a optional LOOKBOOK metadata and legacy fallback");
