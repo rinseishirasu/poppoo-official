@@ -148,3 +148,9 @@ html[data-poppoo-color-scheme="dark"][data-poppoo-design="renewal"] main .profil
 
 /* HF04: legacy TOP schedule time was #828282 on white (3.84:1). */
 html[data-poppoo-design="renewal"][data-poppoo-color-scheme="light"] main .home-schedule-day .schedule-time{color:var(--pop-ui-muted)}
+
+/* HF04: nested legacy prose retained a white background under dark copy. */
+html[data-poppoo-color-scheme="dark"][data-poppoo-design="renewal"] main .prose{background:var(--pop-ui-surface);color:var(--pop-ui-text);border-color:var(--pop-ui-line)}
+html[data-poppoo-color-scheme="dark"][data-poppoo-design="renewal"] main .prose :is(p,li){color:var(--pop-ui-muted)}
+html[data-poppoo-color-scheme="dark"][data-poppoo-design="renewal"] main .prose :is(h2,h3,h4){color:var(--pop-ui-text);border-color:var(--pop-ui-line)}
+html[data-poppoo-color-scheme="dark"][data-poppoo-design="renewal"] main .prose a{color:var(--pop-ui-action)}
