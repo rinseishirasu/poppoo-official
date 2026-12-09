@@ -59,7 +59,7 @@ jobs:
       - run: node scripts/check-i18n.mjs
 
   public-browser:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
