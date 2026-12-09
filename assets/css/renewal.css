@@ -699,3 +699,13 @@
 .pop-profile .member-themed .profile-renewal-cover+.profile-top.profile-top-compact{border-radius:0 0 20px 20px;border-top:0}
 .pop-profile .profile-name-en{margin:0 0 10px;font-size:clamp(.8rem,1.6vw,1rem);font-weight:600;letter-spacing:.045em;line-height:1.5;overflow-wrap:anywhere;color:inherit;opacity:.85}
 @media(max-width:480px){.pop-profile .profile-renewal-cover{border-radius:14px 14px 0 0}.pop-profile .member-themed .profile-renewal-cover+.profile-top.profile-top-compact{border-radius:0 0 14px 14px}}
+
+/* Phase 3-B3: accessible profile tabs. Keep only the selected panel visible. */
+.pop-profile .profile-renewal-tabs{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:18px 0;padding:8px;border:1px solid var(--pop-ui-border,var(--member-border,#cad8e5));border-radius:14px;background:var(--pop-ui-surface,#fff)}
+.pop-profile .profile-renewal-tabs button{flex:1 1 120px;min-width:0;min-height:44px;padding:9px 12px;border:1px solid transparent;border-radius:9px;background:transparent;color:var(--pop-ui-text,#253b55);font:inherit;font-size:.87rem;font-weight:700;line-height:1.4;overflow-wrap:anywhere;cursor:pointer}
+.pop-profile .profile-renewal-tabs button[aria-selected=true]{background:var(--pop-ui-action,#254d80);color:var(--pop-ui-on-action,#fff);border-color:var(--pop-ui-action,#254d80)}
+.pop-profile .profile-renewal-tabs button:focus-visible,.pop-profile .profile-tab-panel:focus-visible{outline:3px solid var(--pop-ui-focus,#397bbc);outline-offset:2px}
+.pop-profile .profile-tab-panels{min-width:0}
+.pop-profile .profile-tab-panel{min-width:0;margin-top:0}
+.pop-profile .profile-renewal-tabs[hidden],.pop-profile .profile-renewal-tabs button[hidden],.pop-profile .profile-tab-panel[hidden]{display:none!important}
+@media(max-width:480px){.pop-profile .profile-renewal-tabs{gap:5px;padding:6px;margin:12px 0}.pop-profile .profile-renewal-tabs button{flex-basis:100px;font-size:.78rem;padding:6px}}
