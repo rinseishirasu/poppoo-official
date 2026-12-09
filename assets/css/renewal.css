@@ -758,3 +758,12 @@
 .pop-profile .digital-profile-card canvas[hidden],.pop-profile .profile-card-download[hidden]{display:none!important}
 .pop-profile .digital-profile-card .btn{min-height:44px}
 .pop-profile .profile-card-status:empty{display:none}
+
+/* M11: approved collaboration records, in the existing activity panel. */
+.pop-profile .profile-collab-history{grid-column:1/-1}
+.pop-profile .profile-collab-list{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:12px}
+.pop-profile .profile-collab-item{min-width:0;display:flex;flex-direction:column;gap:7px;border:1px solid var(--pop-ui-border,#cad8e5);border-radius:12px;padding:14px;background:var(--pop-ui-surface,#fff);color:var(--pop-ui-text,#253b55);overflow-wrap:anywhere}
+.pop-profile .profile-collab-item h3{margin:0;font-size:1rem}
+.pop-profile .profile-collab-item time,.pop-profile .profile-collab-item small{font-size:.8rem;color:var(--pop-ui-muted,#52677e)}
+.pop-profile .profile-collab-people{display:flex;flex-wrap:wrap;gap:6px}
+.pop-profile .profile-collab-people :is(a,span){border:1px solid var(--pop-ui-border,#cad8e5);border-radius:6px;padding:5px 8px;font-size:.8rem;overflow-wrap:anywhere;max-width:100%}
