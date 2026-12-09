@@ -179,3 +179,45 @@ sql.prepare("UPDATE accounts SET status='suspended' WHERE id=?").run(ops);
 r=await get("/admin/audit?view=changes&target="+ops);diffHtml=await r.text();assert.match(diffHtml,/有効 → 利用停止/);assert.equal(diffHtml.includes("PRIVATE_HASH"),false);assert.equal(diffHtml.includes("private-ops@example.invalid"),false);
 assert.equal(sql.prepare("PRAGMA foreign_key_check").all().length,0);
 console.log("PASS A14 allowlisted state diffs, system-only view, secrets excluded, NEWS cancellation UUID fix");
+
+ // A11 final gate: interrupted NEWS jobs must not republish; maintenance recovery confirms ancestry.
+clock=Math.floor(Date.now()/1000);
+assert.equal((await newsPost(nf)).status,303);
+let pendingNews=sql.prepare("SELECT * FROM scheduled_news_publications WHERE state='queued'").get();
+clock=Date.parse(due+":00+09:00")/1000+1;
+head=initialHead;
+const previousFetch=globalThis.fetch;
+let loseReply=true,commitMap=new Map([[initialHead,{sha:initialHead,tree:{sha:treeSha},parents:[]}]]);
+const fenceSha="f".repeat(40);
+globalThis.fetch=async(input,options={})=>{
+ const url=new URL(input),path=url.pathname.replace("/repos/rinseishirasu/poppoo-official",""),method=options.method||"GET",body=options.body?JSON.parse(options.body):null;
+ if(path.startsWith("/git/commits/")&&method==="GET"&&commitMap.has(path.split("/").pop()))return j(commitMap.get(path.split("/").pop()));
+ if(path==="/git/commits"&&method==="POST"){
+  const sha=body.message.startsWith("Fence interrupted")?fenceSha:candidate;
+  commitMap.set(sha,{sha,tree:{sha:body.tree},parents:body.parents.map(sha=>({sha}))});return j({sha});
+ }
+ if(path==="/git/refs/heads/main"&&method==="PATCH"){
+  assert.equal(body.force,false);patches++;
+  if(loseReply){loseReply=false;throw Error("timeout before ref update");}
+  head=body.sha;return j({object:{sha:head}});
+ }
+ if(path==="/compare/"+candidate+"..."+initialHead)return j({status:"behind",behind_by:1,ahead_by:0,merge_base_commit:{sha:initialHead}});
+ if(path==="/compare/"+candidate+"..."+fenceSha)return j({status:"diverged",behind_by:1,ahead_by:1,merge_base_commit:{sha:initialHead}});
+ if(path==="/compare/"+initialHead+"..."+fenceSha)return j({status:"ahead",behind_by:0,ahead_by:1,merge_base_commit:{sha:initialHead}});
+ return previousFetch(input,options);
+};
+let patchBefore=patches;
+await mod.runScheduledNewsPublications(on);
+let interrupted=sql.prepare("SELECT * FROM scheduled_news_publications WHERE id=?").get(pendingNews.id);
+assert.equal(interrupted.state,"processing");assert.equal(interrupted.candidate_sha,candidate);assert.equal(head,initialHead);
+await mod.runScheduledNewsPublications(on);assert.equal(patches,patchBefore+1);
+const newsRecover={action:"recover",id:interrupted.id,revision:String(interrupted.revision),confirm:"yes"};
+assert.equal((await newsPost(newsRecover,parent,recEnv)).status,409);
+clock+=901;
+assert.equal((await newsPost(newsRecover,memberToken,recEnv)).status,403);
+assert.equal((await newsPost(newsRecover,parent,recEnv)).status,303);
+assert.equal(head,fenceSha);assert.equal(patches,patchBefore+2);
+assert.equal(sql.prepare("SELECT reason FROM scheduled_news_publications WHERE id=?").get(interrupted.id).reason,"verified_not_published");
+assert.equal((await newsPost(newsRecover,parent,recEnv)).status,409);
+assert.equal(sql.prepare("PRAGMA foreign_key_check").all().length,0);
+console.log("PASS Phase5 NEWS recovery fence prevents interrupted candidate replay");
