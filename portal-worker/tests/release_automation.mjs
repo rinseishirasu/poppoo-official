@@ -64,3 +64,12 @@ for(const [fault,expected] of [
  ["upload",[tag,upload]],["version-unchanged",[tag,upload]],["settings-after-worker",[tag,upload]],["cron-after-worker",[tag,upload]],["health-worker",[tag,upload]],["main-after-worker",[tag,upload]],["candidate-after-worker",[tag,upload]],["busy-after-worker",[tag,upload]],
  ["main-write",[tag,upload,mainWrite]],["main-unconfirmed",[tag,upload,mainWrite]],["pages",[tag,upload,mainWrite]],["settings-final",[tag,upload,mainWrite]],["integrity-final",[tag,upload,mainWrite]],["health-final",[tag,upload,mainWrite]]
 ])test("stops safely: "+fault,async()=>{const x=fixture(fault);await assert.rejects(executeRelease(x.f));assert.deepEqual(x.writes,expected);assert.ok(!x.logs.includes("RELEASE_SUCCESS"));});
+
+test("verify requires empty candidate and never mutates even with apply enabled",async()=>{
+ const valid={sha:"",base:"b".repeat(40),mode:"verify",paused:"false",enabled:"true",attempt:"1",ref:"refs/heads/main",actor:"rinseishirasu",trigger:"rinseishirasu",actions:"true",event:"workflow_dispatch",repository:"rinseishirasu/poppoo-official"};
+ assert.doesNotThrow(()=>validateInvocation(valid));
+ assert.throws(()=>validateInvocation({...valid,sha:"a".repeat(40)}),/USAGE/);
+ const x=fixture("journal");assert.deepEqual(await executeRelease({...x.f,mode:"verify"}),{status:"verified"});assert.deepEqual(x.writes,[]);assert.deepEqual(x.logs,[]);
+ assert.throws(()=>assertRequestPolicy({mode:"verify",service:"cf",path:"/workers/scripts/poppoo-member-portal",method:"PUT",body:new FormData()}),/FORBIDDEN/);
+ assert.throws(()=>assertRequestPolicy({mode:"verify",service:"gh",path:"/git/refs/heads/main",method:"PATCH",body:{sha:valid.base,force:false}}),/FORBIDDEN/);
+});

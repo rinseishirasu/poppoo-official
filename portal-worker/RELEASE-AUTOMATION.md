@@ -1,4 +1,4 @@
-# POPPŌ RELEASE AUTOMATION — Phase 3
+# POPPŌ RELEASE AUTOMATION — Phase 4 preparation
 Development only. Do not merge this branch before HOTFIX 5 completes and the base is reconciled. No production action has been authorized by this prototype.
 
 ## Supported scope
@@ -18,7 +18,7 @@ Worker code-only renewal hotfixes on development/renewal-hotfixN; schema 0096 an
 | production-release | RELEASE_GITHUB_TOKEN | Fine-grained PAT, only this repository, Actions Read and Contents Read/Write, short expiry |
 
 Restrict Cloudflare tokens to the existing account. Do not grant D1 Write, KV Write, Secrets write, account-wide administration, or unrelated permissions. Plan uses the workflow's built-in read-only GITHUB_TOKEN; only apply uses the separate PAT because push events from GITHUB_TOKEN do not trigger Pages/SEO workflows. Verify actual permission coverage in plan; apply token write permission cannot be proven by read-only plan. The controller rejects every Cloudflare mutation except the exact Worker upload, and every GitHub write except the exact release-attempt tag and non-force main update. D1 POST queries are restricted to fixed read-only SQL. No credentials in source, arguments, logs or journal.
-4. Set the environment variable POPPOO_RELEASE_ENABLED=false in production-release (not a repository-wide variable). Run plan mode once a compatible green candidate exists; plan uses the separate read-only credentials and makes no API data writes. Only after separate release authorization change the production-release variable to true; unset/false fails closed. Set back to false when pausing releases.
+4. Set the environment variable POPPOO_RELEASE_ENABLED=false in production-release (not a repository-wide variable). After the automation is deployed to main and HOTFIX 5 is live, run verify mode with the candidate field empty; this confirms main/Worker revision agreement, read-only credential coverage, schema 0096, integrity, settings and Cron stability without requiring a new hotfix. Expect RELEASE_VERIFY_OK. Then run plan mode once a compatible green candidate exists; verify and plan use the separate read-only credentials and make no API data writes. Only after separate release authorization change the production-release variable to true; unset/false fails closed. Set back to false when pausing releases.
 5. From iPhone Safari GitHub Actions > POPPOO production code release > Run workflow, use main, paste exact green SHA, choose apply and confirm other writers are paused. The workflow is restricted to repository owner rinseishirasu and first attempts; no push/schedule trigger.
 
 ## Failure and recovery
@@ -33,3 +33,14 @@ Concurrent hosted runs are serialized. Each apply attempts a persistent tag refs
 
 ## Isolated transaction fault-injection
 The production transaction sequence is shared with an in-memory fixture. Tests cover plan/no writes, exact successful write order, duplicate/unconfirmed lock, journal failure, concurrent main/candidate change, busy writers, upload failure, unchanged Worker version, changed settings/Cron, Worker health failure, main update failure, Pages failure, and final integrity/health failure. No live credentials or endpoints are used by these tests. A failed release after Worker upload is intentionally not rolled back or retried automatically; it may leave Worker and main temporarily inconsistent and requires operator inspection. The tag only coordinates this hosted workflow, not local PowerShell or external writers. The final main ref update is non-force and prechecked, not a cross-service atomic transaction.
+
+## Activation checklist (operator)
+- [ ] HOTFIX 5 deployed by the previously approved local procedure; confirm actual main and Worker revision.
+- [ ] Automation CI green and final diff against actual main limited to automation files; independently authorize main deployment.
+- [ ] Both GitHub environments created and restricted to main only; apply variable false.
+- [ ] Separate Cloudflare tokens and scoped GitHub apply PAT registered directly in environments, never in chat.
+- [ ] Verify from main succeeds using read-only credentials; no live data mutations.
+- [ ] First actual code-only candidate has four green CI jobs; plan succeeds.
+- [ ] Authorize apply explicitly and pause writers, then enable and execute. Verify journal RELEASE_SUCCESS and actual production state.
+
+Direct setup links: https://github.com/rinseishirasu/poppoo-official/settings/environments ; https://github.com/settings/personal-access-tokens ; https://dash.cloudflare.com/profile/api-tokens . If a permission is insufficient, review the failing endpoint; do not automatically broaden to account administration or storage write permissions. Verify does not prove apply token write access or a future candidate's compatibility.

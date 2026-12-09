@@ -20,7 +20,7 @@ export function verifyCandidate(files,oldIndex,newIndex){
 }
 export function validateInvocation({sha,base,mode,paused,enabled,attempt,ref,actor,trigger,actions,event,repository}){
  demand(actions==="true"&&event==="workflow_dispatch"&&repository===REPO&&ref==="refs/heads/main"&&actor==="rinseishirasu"&&trigger===actor&&attempt==="1","RELEASE_TRUSTED_MANUAL_MAIN_ONLY");
- demand(SHA.test(sha||"")&&SHA.test(base||"")&&sha!==base&&["plan","apply"].includes(mode),"RELEASE_USAGE");
+ demand(SHA.test(base||"")&&["verify","plan","apply"].includes(mode)&&(mode==="verify"?sha==="":SHA.test(sha||"")&&sha!==base),"RELEASE_USAGE");
  demand(mode!=="apply"||(paused==="true"&&enabled==="true"),"RELEASE_APPLY_NOT_ENABLED_OR_WRITERS_NOT_PAUSED");
 }
 // Both environments independently enforce the allowed API operations.
@@ -33,7 +33,7 @@ const busyQueries=[
 ].map(([t,w])=>"SELECT COUNT(*) AS n FROM "+t+" WHERE "+w);
 const readSql=new Set([schemaSql,"PRAGMA foreign_key_check","SELECT stopped FROM media_legacy_write_policy WHERE singleton=1",...busyQueries]);
 export function assertRequestPolicy({mode,service,path,method="GET",body,sha,target}){
- demand(["plan","apply"].includes(mode),"RELEASE_API_MODE");
+ demand(["verify","plan","apply"].includes(mode),"RELEASE_API_MODE");
  const worker="/workers/scripts/"+WORKER;
  if(service==="cf"){
   if(method==="GET"&&([worker+"/settings",worker+"/versions",worker+"/deployments",worker+"/schedules"].includes(path)||/^\/d1\/database\/[a-f0-9-]{36}$/.test(path)||/^\/storage\/kv\/namespaces\/[a-f0-9]{32}$/.test(path))&&body===undefined)return;
@@ -50,8 +50,8 @@ export function assertRequestPolicy({mode,service,path,method="GET",body,sha,tar
 }
 // The same transaction sequence is used in production and in isolated fault-injection tests.
 export async function executeRelease({mode,sha,base,release,version,oldCron,main,candidateHead,latest,checkSettings,ensureIdle,integrity,cron,verifyHealth,createJournal,gh,cf,wp,form,waitPages}){
- demand(["plan","apply"].includes(mode),"RELEASE_API_MODE");
- if(mode==="plan")return {status:"planned"};
+ demand(["verify","plan","apply"].includes(mode),"RELEASE_API_MODE");
+ if(mode!=="apply")return {status:mode==="verify"?"verified":"planned"};
  const unchanged=async code=>{demand(await main()===base&&await candidateHead()===sha&&await latest()===version,code);await checkSettings();await ensureIdle();demand(await cron()===oldCron,"RELEASE_CRON_CHANGED");};
  await unchanged("HOTFIX_CONCURRENT_CHANGE");
  const log=createJournal();
@@ -77,26 +77,36 @@ export async function executeRelease({mode,sha,base,release,version,oldCron,main
  await verifyHealth(false);log("RELEASE_SUCCESS");return {status:"applied",published};
 }
 async function run(){
- const [sha,mode,paused]=process.argv.slice(2),BASE=process.env.GITHUB_SHA;
- validateInvocation({sha,base:BASE,mode,paused,enabled:process.env.RELEASE_ENABLED,attempt:process.env.GITHUB_RUN_ATTEMPT,ref:process.env.GITHUB_REF,actor:process.env.GITHUB_ACTOR,trigger:process.env.GITHUB_TRIGGERING_ACTOR,actions:process.env.GITHUB_ACTIONS,event:process.env.GITHUB_EVENT_NAME,repository:process.env.GITHUB_REPOSITORY});
+ const [approved,mode,paused]=process.argv.slice(2),BASE=process.env.GITHUB_SHA,sha=mode==="verify"?BASE:approved;
+ validateInvocation({sha:approved,base:BASE,mode,paused,enabled:process.env.RELEASE_ENABLED,attempt:process.env.GITHUB_RUN_ATTEMPT,ref:process.env.GITHUB_REF,actor:process.env.GITHUB_ACTOR,trigger:process.env.GITHUB_TRIGGERING_ACTOR,actions:process.env.GITHUB_ACTIONS,event:process.env.GITHUB_EVENT_NAME,repository:process.env.GITHUB_REPOSITORY});
  demand(Number(process.versions.node.split(".")[0])>=22&&git("rev-parse","HEAD")===BASE&&!git("status","--porcelain","--untracked-files=no")&&git("merge-base",BASE,sha)===BASE,"CHECKOUT_INVALID");
- const local=git("diff","--name-status","--no-renames",BASE,sha).split("\n").map(line=>{const [status,filename,...rest]=line.split("\t");demand(!rest.length&&["A","M"].includes(status),"RELEASE_LOCAL_SCOPE");return {filename,status:status==="A"?"added":"modified"}});
- const release=verifyCandidate(local,source(BASE,"portal-worker/index.js"),source(sha,"portal-worker/index.js"));
+ let local=[],release;
+ if(mode==="verify"){
+  const current=revision(source(BASE,"portal-worker/index.js"));
+  release={previous:"renewal-hotfix"+current,target:"renewal-hotfix"+current,branch:"main"};
+ }else{
+  local=git("diff","--name-status","--no-renames",BASE,sha).split("\n").map(line=>{const [status,filename,...rest]=line.split("\t");demand(!rest.length&&["A","M"].includes(status),"RELEASE_LOCAL_SCOPE");return {filename,status:status==="A"?"added":"modified"}});
+ release=verifyCandidate(local,source(BASE,"portal-worker/index.js"),source(sha,"portal-worker/index.js"));
  for(const f of local){const row=git("ls-tree",sha,"--",f.filename);demand(row.startsWith("100644 blob "),"RELEASE_FILE_MODE_INVALID");}
+ }
  const account=process.env.CLOUDFLARE_ACCOUNT_ID,ct=process.env.CLOUDFLARE_API_TOKEN,gt=process.env.RELEASE_GITHUB_TOKEN;
  demand(CFID.test(account||"")&&ct&&gt,"LOCAL_CREDENTIALS_REQUIRED");
  const call=(service,p,o={})=>{assertRequestPolicy({mode,service,path:p,method:o.method,body:o.body,sha,target:release.target});return service==="cf"?request("https://api.cloudflare.com/client/v4",ct,"/accounts/"+account+p,o):request("https://api.github.com",gt,"/repos/"+REPO+p,o)};
  const cf=(p,o)=>call("cf",p,o),gh=(p,o)=>call("gh",p,o),wp="/workers/scripts/"+WORKER;
  const settings=()=>cf(wp+"/settings",{label:"WORKER_SETTINGS"}),main=async()=>(await gh("/git/ref/heads/main",{label:"MAIN_REF"})).object.sha;
  const latest=async()=>{const [v,d]=await Promise.all([cf(wp+"/versions",{label:"WORKER_VERSIONS"}),cf(wp+"/deployments",{label:"WORKER_DEPLOYMENTS"})]);const a=d.deployments?.[0]?.versions;demand(a?.length===1&&a[0].percentage===100&&a[0].version_id===v.items?.[0]?.id&&UUID.test(a[0].version_id),"WORKER_VERSION_UNCERTAIN");return a[0].version_id;};
- const runs=await gh("/actions/workflows/integrated-check.yml/runs?head_sha="+sha+"&event=push",{label:"CI_RUNS"});
- const ci=runs.workflow_runs?.find(r=>r.head_sha===sha&&r.head_branch===release.branch&&r.status==="completed"&&r.conclusion==="success");demand(ci,"HOTFIX_CI_NOT_GREEN");
+ let ci=null;
+ const candidateHead=async()=>(await gh("/git/ref/heads/"+release.branch,{label:"CANDIDATE_REF"})).object.sha;
+ demand(await main()===BASE,"HOTFIX_MAIN_CHANGED");
+ if(mode!=="verify"){
+  const runs=await gh("/actions/workflows/integrated-check.yml/runs?head_sha="+sha+"&event=push",{label:"CI_RUNS"});
+ ci=runs.workflow_runs?.find(r=>r.head_sha===sha&&r.head_branch===release.branch&&r.status==="completed"&&r.conclusion==="success");demand(ci,"HOTFIX_CI_NOT_GREEN");
  const jobs=(await gh("/actions/runs/"+ci.id+"/jobs",{label:"CI_JOBS"})).jobs;
  demand(["test","public-browser","cache-build","mobile-media"].every(n=>jobs.some(j=>j.name===n&&j.conclusion==="success")),"HOTFIX_CI_JOBS_NOT_GREEN");
- const candidateHead=async()=>(await gh("/git/ref/heads/"+release.branch,{label:"CANDIDATE_REF"})).object.sha;
  demand(await main()===BASE&&await candidateHead()===sha,"HOTFIX_MAIN_CHANGED");
  const cmp=await gh("/compare/"+BASE+"..."+sha,{label:"HOTFIX_COMPARE"});demand(cmp.behind_by===0&&cmp.merge_base_commit?.sha===BASE&&cmp.ahead_by>0,"HOTFIX_ANCESTRY");verifyCandidate(cmp.files,source(BASE,"portal-worker/index.js"),source(sha,"portal-worker/index.js"));demand(JSON.stringify(cmp.files.map(f=>f.filename).sort())===JSON.stringify(local.map(f=>f.filename).sort()),"RELEASE_DIFF_MISMATCH");
  demand(!git("diff","--name-only",BASE,sha,"portal-worker/migrations","portal-worker/install-v1.sql"),"HOTFIX_DB_CHANGE_FORBIDDEN");
+ }
  const old=await settings(),b=old.bindings,version=await latest(),h=await health();
  const normal=controlSnapshot(b);demand(normal.PORTAL_MAINTENANCE==="false"&&normal.PORTAL_PRODUCTION_ENABLED==="true"&&normal.PORTAL_PUBLICATION_ENABLED==="true"&&normal.PORTAL_TEST_MODE==="false"&&normal.PORTAL_RECOVERY_ENABLED==="false"&&normalHealth(h,normal)&&h.hotfixRevision===release.previous,"HOTFIX_BASE_HEALTH");
  demand(b.some(x=>x.name==="PASSWORD_PEPPER"&&x.type==="secret_text")&&b.some(x=>x.name==="GITHUB_PUBLISH_TOKEN"&&x.type==="secret_text"),"HOTFIX_SECRETS_MISSING");
@@ -115,7 +125,8 @@ async function run(){
  for(const k of ["usage_model","limits","placement","observability","logpush","tail_consumers","cache_options"])if(old[k]!==undefined&&old[k]!==null)meta[k]=old[k];
  const form=multipart("metadata",meta);for(const p of modules){const n=p.split("/").pop();form.append(n,new Blob([source(sha,p)],{type:"application/javascript+module"}),n);}
  const journal=join(process.env.RUNNER_TEMP||tmpdir(),"poppoo-release-journal.jsonl");demand(!existsSync(journal),"HOTFIX_PRIOR_ATTEMPT_REVIEW");
- console.log("RELEASE_PRECHECK_OK",JSON.stringify({commit:sha,ci:ci.run_number,modules:modules.length,migrations:0,settingsWrites:0}));
+ demand(await main()===BASE&&await latest()===version,"RELEASE_PRECHECK_STATE_CHANGED");assertSettingsSame(b,(await settings()).bindings);demand(await cron()===oldCron,"RELEASE_CRON_CHANGED");
+ console.log(mode==="verify"?"RELEASE_VERIFY_OK":"RELEASE_PRECHECK_OK",JSON.stringify({commit:sha,revision:release.target,ci:ci?.run_number??null,modules:modules.length,migrations:0,settingsWrites:0}));
  await executeRelease({mode,sha,base:BASE,release,version,oldCron,main,candidateHead,latest,cron,integrity,gh,cf,wp,form,
   checkSettings:async()=>assertSettingsSame(b,(await settings()).bindings),
   ensureIdle:()=>ensureNotBusy(rows),
