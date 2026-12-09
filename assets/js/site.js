@@ -957,6 +957,14 @@ function cmsBannersForSave(config,rows){
  return {...(copy||{version:1}),banners:rows.map(b=>({...b}))};
 }
 
+
+function cmsThemesForSave(config,rows){
+ const copy=config===undefined?undefined:JSON.parse(JSON.stringify(config));
+ if(rows===undefined)return copy;
+ if(!rows.length){if(copy){delete copy.themes;if(Object.keys(copy).length===1&&copy.version===1)return undefined}return copy}
+ return {...(copy||{version:1}),themes:rows.map(t=>({...t}))};
+}
+
 /* End Phase 2-A public CMS contract. */
 
 /* Phase 2-B: TOP layout and public schedule selection. */
@@ -1083,10 +1091,25 @@ function renderOfficialX(settings){
  };
 }
 
+
+/* D08: seasonal palette independent of D09 appearance preference. */
+function applyRenewalSeason(settings){
+ if(document.documentElement.dataset.poppooDesign!=="renewal")return;
+ const update=()=>{
+  const theme=renewalCmsConfiguration(settings).theme;
+  document.documentElement.dataset.poppooSeason=theme;
+ };
+ update();
+ window.addEventListener("focus",update);
+ document.addEventListener("visibilitychange",()=>{if(!document.hidden)update()});
+ // Keep a long-open page synchronized across scheduled boundaries.
+ window.setInterval(()=>{if(!document.hidden)update()},60000);
+}
+
 /* Optional public site settings; static content remains the default. */
 (async()=>{
  if(current==="admin.html")return;
- const settings=await loadPublicData("data/settings.json");if(current==="index.html")renderOfficialX(settings);
+ const settings=await loadPublicData("data/settings.json");applyRenewalSeason(settings);if(current==="index.html")renderOfficialX(settings);
  const s=settings.find(x=>x?.published===true);if(!s)return;
  const set=(selector,key)=>{const el=document.querySelector(selector);if(el&&typeof s[key]==="string"&&s[key].trim()){el.textContent=s[key];el.lang=contentLanguage("settings",s,key);el.style.whiteSpace="pre-line"}};
  if(current==="about.html"){

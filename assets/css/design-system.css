@@ -293,3 +293,15 @@ html[data-poppoo-design="renewal"] .home-banner-card img{width:100%;max-height:3
 html[data-poppoo-design="renewal"] .home-banner-card img[hidden]{display:none!important}
 html[data-poppoo-design="renewal"] .home-banner-card small{color:var(--pop-ui-action)}
 html[data-poppoo-design="renewal"] .home-banner-card:focus-visible{outline:3px solid var(--pop-ui-action);outline-offset:3px}
+
+/* D08: seasonal accents, with separate light and dark palettes.
+   Preserve all UI text/action/status colors and official/member branding. */
+html[data-poppoo-design="renewal"][data-poppoo-season="spring"]{--pop-brand-soft:#fce8ef;--pop-brand-accent:#d99ab5;--pop-season-line:#e9a9c4}
+html[data-poppoo-design="renewal"][data-poppoo-season="summer"]{--pop-brand-soft:#dff6f7;--pop-brand-accent:#5cbcc4;--pop-season-line:#73c8ce}
+html[data-poppoo-design="renewal"][data-poppoo-season="autumn"]{--pop-brand-soft:#fff0df;--pop-brand-accent:#c68b5e;--pop-season-line:#dca775}
+html[data-poppoo-design="renewal"][data-poppoo-season="winter"]{--pop-brand-soft:#e7eefc;--pop-brand-accent:#8daae1;--pop-season-line:#aac4ed}
+html[data-poppoo-design="renewal"][data-poppoo-color-scheme="dark"][data-poppoo-season="spring"]{--pop-brand-soft:#3c293f;--pop-brand-accent:#cf8eac;--pop-season-line:#8e5d7a}
+html[data-poppoo-design="renewal"][data-poppoo-color-scheme="dark"][data-poppoo-season="summer"]{--pop-brand-soft:#173b46;--pop-brand-accent:#70c6d1;--pop-season-line:#417b86}
+html[data-poppoo-design="renewal"][data-poppoo-color-scheme="dark"][data-poppoo-season="autumn"]{--pop-brand-soft:#403026;--pop-brand-accent:#e2ad7d;--pop-season-line:#91694e}
+html[data-poppoo-design="renewal"][data-poppoo-color-scheme="dark"][data-poppoo-season="winter"]{--pop-brand-soft:#283652;--pop-brand-accent:#a8bee9;--pop-season-line:#596f9d}
+html[data-poppoo-design="renewal"][data-poppoo-season]:not([data-poppoo-season="default"]) main :is(.pop-hero-expanded,.page-hero){border-bottom:3px solid var(--pop-season-line)}

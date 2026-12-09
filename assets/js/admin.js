@@ -297,6 +297,34 @@ function setupRenewalBannerEditor(form,item){
  box.readBanners=()=>valid?[...list.children].map(card=>{const val=k=>card.querySelector('[data-banner-field="'+k+'"]').value.trim();return {id:val("id"),title:val("title"),alt:val("alt"),image:val("image"),url:val("url"),sortOrder:val("sortOrder")===""?null:Number(val("sortOrder")),startAt:cmsJstToUtc(val("startAt")),endAt:cmsJstToUtc(val("endAt")),published:card.querySelector('[data-banner-field="published"]').checked}}):undefined;
 }
 
+
+/* Phase 2-D: allowlisted seasonal themes; no custom CSS or scripts. */
+function setupRenewalThemeEditor(form,item){
+ const fields=form.querySelector("#form-fields");if(!fields)return;
+ const box=document.createElement("fieldset");box.className="admin-field-wide cms-layout-editor";box.dataset.renewalThemeEditor="true";
+ const legend=document.createElement("legend");legend.textContent="季節限定デザイン・テーマ管理";
+ const note=document.createElement("p");note.className="small";note.textContent="最大12件。日本時間で適用期間を設定します。期間の重複は不可。該当なしは通常デザインに戻ります。端末・閲覧者のライト／ダーク設定は変更しません。保存・公開後に有効になります。";
+ const names={spring:"春",summer:"夏",autumn:"秋",winter:"冬"};
+ const valid=!renewalCmsError(item.renewalCms),list=document.createElement("div");list.className="cms-season-list";
+ const add=document.createElement("button");add.type="button";add.className="btn secondary";add.textContent="＋ 季節テーマを追加";add.dataset.themeAdd="true";
+ const sync=()=>{add.disabled=!valid||list.children.length>=12};
+ function row(t={}){
+  const card=document.createElement("section");card.className="cms-season-row";card.dataset.themeRow="true";card.dataset.themeId=t.id||"season-"+crypto.randomUUID();
+  const wrap=(label,el)=>{const w=document.createElement("label");w.textContent=label;w.append(el);card.append(w)};
+  const select=document.createElement("select");select.dataset.themeField="theme";select.disabled=!valid;
+  for(const name of RENEWAL_CMS_THEMES){const o=document.createElement("option");o.value=name;o.textContent=names[name];select.append(o)}select.value=t.theme||"spring";wrap("季節テーマ",select);
+  const preview=document.createElement("div");preview.className="cms-season-preview";preview.dataset.themePreview=select.value;preview.textContent="POPPŌ / "+names[select.value];select.onchange=()=>{preview.dataset.themePreview=select.value;preview.textContent="POPPŌ / "+names[select.value];formDirty=true};card.append(preview);
+  for(const [key,label] of [["startAt","適用開始（日本時間）"],["endAt","適用終了（日本時間）"]]){const el=document.createElement("input");el.type="datetime-local";el.step="1";el.dataset.themeField=key;el.value=cmsJstInput(t[key]);el.disabled=!valid;wrap(label,el)}
+  const approval=document.createElement("input");approval.type="checkbox";approval.dataset.themeField="published";approval.checked=t.published===true;approval.disabled=!valid;wrap("公開承認済み",approval);
+  const remove=document.createElement("button");remove.type="button";remove.className="admin-small-button danger";remove.textContent="テーマ設定を削除";remove.dataset.themeRemove="true";remove.disabled=!valid;remove.onclick=()=>{if(imageBusy||publishing)return;card.remove();formDirty=true;sync()};card.append(remove);list.append(card);sync();
+ }
+ for(const t of valid?item.renewalCms?.themes||[]:[])row(t);
+ if(!valid){const p=document.createElement("p");p.textContent="既存の共通設定が不正です。修正されるまで編集できません。";box.append(p)}
+ add.onclick=()=>{if(imageBusy||publishing||list.children.length>=12)return;row();formDirty=true;list.lastElementChild.querySelector("select").focus()};
+ box.append(legend,note,list,add);fields.prepend(box);sync();
+ box.readThemes=()=>valid?[...list.children].map(card=>{const field=k=>card.querySelector('[data-theme-field="'+k+'"]');return {id:card.dataset.themeId,theme:field("theme").value,startAt:cmsJstToUtc(field("startAt").value),endAt:cmsJstToUtc(field("endAt").value),published:field("published").checked}}):undefined;
+}
+
 function renderForm(item={}){
  const form=$("content-form");form.reset();if(current==="talents")item=normalizedMemberProfile(item);const groups=[["基本情報","name id cohort memberDisplayOrder isManagement managementSortOrder roles affiliationAgency activityStatus"],["画像・カラー","iconImage avatarImages imageColor"],["自己紹介","catchphrase bio likes"],["記念日","birthday debutDate joinDate anniversaries"],["配信活動","tags regularSchedule achievements"],["ファン情報","fanName oshiMark streamTag fanArtTag"],["公式リンク","links"],["公開設定","published isRetired hideNewMemberBadge hiddenSections"],["ボイス","voiceIntro voiceIntroText voiceGreeting voiceGreetingText"],["翻訳管理",""]];
  const fields=$("form-fields"),tabs=$("cms-profile-tabs");tabs.hidden=current!=="talents";tabs.replaceChildren();
@@ -339,7 +367,7 @@ function renderForm(item={}){
   else if(type==="links"){const rows=Array.isArray(item[key])?item[key]:[],membership=rows.find(x=>x?.label===REALITY_MEMBERSHIP_LABEL);el.value=rows.filter(x=>x!==membership).map(x=>(x.label||"")+" | "+(x.url||"")).join("\n");const label=document.createElement("label");label.className="admin-field admin-field-wide";label.innerHTML='<span>REALITYメンバーシップURL（任意）</span><input name="reality_membership_url" type="url" maxlength="500" placeholder="https://reality.app/r/membership/…"><small>本人の加入ページURL。未開設・掲載終了の場合は空欄。公式リンクの合計10件に含まれます。</small>';label.querySelector("input").value=membership?.url||"";el.closest("label").before(label);}
   else el.value=item[key]??"";
  }
- if(current==="settings"){setupRenewalBannerEditor(form,item);setupRenewalLayoutEditor(form,item)}
+ if(current==="settings"){setupRenewalThemeEditor(form,item);setupRenewalBannerEditor(form,item);setupRenewalLayoutEditor(form,item)}
  setupTranslationEditor(form,current,item);
  if(current==="news"){const date=form.elements.namedItem("date");if(!item.id&&!item.date)date.value=new Date(Date.now()+9*3600000).toISOString().slice(0,10);const body=form.elements.namedItem("body"),summary=form.elements.namedItem("summary");body.rows=10;summary.rows=3;const note=document.createElement("small");note.textContent="空欄の場合、記事一覧・SNS共有用の概要は本文から自動生成します。";summary.closest("label")?.append(note);}
  if(current==="talents"){
@@ -564,6 +592,7 @@ function formObject(){
   const box=$("content-form").querySelector("[data-renewal-layout-editor]");
   const value=renewalLayoutForSave(data.settings[editing]?.renewalCms,box?.readLayout());if(value!==undefined)obj.renewalCms=JSON.parse(JSON.stringify(value));
   const banners=$("content-form").querySelector("[data-renewal-banner-editor]")?.readBanners();const merged=cmsBannersForSave(obj.renewalCms,banners);if(merged===undefined)delete obj.renewalCms;else obj.renewalCms=merged;
+  const themes=$("content-form").querySelector("[data-renewal-theme-editor]")?.readThemes();const themed=cmsThemesForSave(obj.renewalCms,themes);if(themed===undefined)delete obj.renewalCms;else obj.renewalCms=themed;
  }
  const translations=collectTranslations(current,translationRows);if(Object.keys(translations).length||data[current][editing]?.translations!==undefined)obj.translations=translations;
  return obj;

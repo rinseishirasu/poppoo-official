@@ -181,5 +181,20 @@ try{
  await bannerAdmin.goto(base+"/admin.html",{waitUntil:"networkidle"});if(!await bannerAdmin.locator("#cms-sidebar").isVisible())await bannerAdmin.locator("#cms-sidebar-toggle").click();await bannerAdmin.locator('[data-kind="settings"]').click();
  const be=bannerAdmin.locator("[data-renewal-banner-editor]");await be.waitFor();assert.equal(await be.locator("[data-banner-row]").count(),1);assert.equal(await be.locator('[data-banner-field="title"]').inputValue(),"Banner fixture");await be.locator("[data-banner-add]").click();assert.equal(await be.locator("[data-banner-row]").count(),2);await be.locator("[data-banner-remove]").last().click();assert.equal(await be.locator("[data-banner-row]").count(),1);assert.equal(await bannerAdmin.locator("#publish-button").isDisabled(),true);assert.deepEqual(bannerErrors,[]);await bannerAdmin.close();
  console.log("PASS Phase 2-C active banners, ordering, visibility, links, admin add/remove");
+ // Phase 2-D: each palette and D09 independence; approved local fixture only.
+ const season={id:"season-fixture",theme:"spring",startAt,endAt,published:true};
+ for(const theme of ["spring","summer","autumn","winter"]){
+  config=[{published:true,renewalCms:{version:1,themes:[{...season,theme}]}}];
+  await open("index.html",320);await page.waitForFunction(t=>document.documentElement.dataset.poppooSeason===t,theme);
+  await page.locator("#site-footer [data-poppoo-appearance-select]").selectOption("light");
+  const light=await page.evaluate(()=>getComputedStyle(document.documentElement).getPropertyValue("--pop-brand-soft").trim());assert.ok(light);
+  await page.locator("#site-footer [data-poppoo-appearance-select]").selectOption("dark");
+  assert.equal(await page.locator("html").getAttribute("data-poppoo-season"),theme);assert.equal(await page.locator("html").getAttribute("data-poppoo-color-scheme"),"dark");
+  const dark=await page.evaluate(()=>getComputedStyle(document.documentElement).getPropertyValue("--pop-brand-soft").trim());assert.notEqual(light,dark);
+  await open("news.html",320);assert.equal(await page.locator("html").getAttribute("data-poppoo-season"),theme);assert.equal(await page.locator("html").getAttribute("data-poppoo-color-scheme"),"dark");
+ }
+ config=[{published:true,renewalCms:{version:1,themes:[{...season,startAt:"2000-01-01T00:00:00Z",endAt:"2000-01-02T00:00:00Z"}]}}];await open("index.html",320);assert.equal(await page.locator("html").getAttribute("data-poppoo-season"),"default");assert.equal(await page.locator("html").getAttribute("data-poppoo-color-scheme"),"dark");
+ config=[{published:true,renewalCms:{version:1,themes:[season]}}];const themeAdmin=await context.newPage(),themeErrors=[];themeAdmin.on("pageerror",e=>themeErrors.push(e.message));await themeAdmin.setViewportSize({width:1280,height:800});await themeAdmin.goto(base+"/admin.html",{waitUntil:"networkidle"});if(!await themeAdmin.locator("#cms-sidebar").isVisible())await themeAdmin.locator("#cms-sidebar-toggle").click();await themeAdmin.locator('[data-kind="settings"]').click();const te=themeAdmin.locator("[data-renewal-theme-editor]");await te.waitFor();assert.equal(await te.locator("[data-theme-row]").count(),1);await te.locator('[data-theme-field="theme"]').selectOption("winter");assert.equal(await te.locator("[data-theme-preview]").getAttribute("data-theme-preview"),"winter");await te.locator("[data-theme-add]").click();assert.equal(await te.locator("[data-theme-row]").count(),2);await te.locator("[data-theme-remove]").last().click();assert.equal(await te.locator("[data-theme-row]").count(),1);assert.equal(await themeAdmin.locator("#publish-button").isDisabled(),true);assert.deepEqual(themeErrors,[]);await themeAdmin.close();
+ console.log("PASS Phase 2-D seasonal palette, expiry, D09 independence, theme editor");
  await context.close();
 }finally{await browser?.close();await new Promise(resolve=>server.close(resolve))}
