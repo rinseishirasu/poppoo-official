@@ -219,3 +219,5 @@ Phase 4-F: 記念日カレンダーの一覧のみ/カレンダー併用切替�
 Phase 4-G1: CI #302 test/public-browser成功。EVENTS/PROJECTSをサイト検索へ接続（公開済み開催中/予定・マスター単位、承認済み公開企画のみ）。Phase 4-A〜Fの追加Playwright fixtureを登録（時刻順・お気に入り・コラボ、イベント集約・画像・終了除外・結果実績、企画公開/非公開・TOP CMS設定・検索、記念日一覧/年月/うるう年/選択日）。320px/暗色全ページ対象にEVENTS/PROJECTSを追加。最新統合CI・復旧フェンス・移行全体ゲート残。本番未変更。
 
 - Phase 4-G2: 公式企画公開の保留ジョブ専用復旧画面を追加。システム管理者・保守/公開停止/復旧モード・15分経過・明示確認を必須とし、候補が未反映の場合は既存の同一treeフェンスと祖先照合を再利用。確認不能時はロック維持。実SQLite/Git模擬の復旧試験を追加。CI待ち。
+
+Phase 4-G3: CI #303 全ジョブ合格。#304 test合格、public-browserはPhase 4-A/B/C/Dと企画一覧/TOPを通過し、検索リンクに正しく付与されるlang=jaを考慮しないassertionで不合格。URLのpathname/hash/langを独立検証する修正を登録。再CI待ち。

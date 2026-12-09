@@ -614,7 +614,7 @@ try{
  await open("index.html",320);assert.equal(await page.locator("#home-projects").isVisible(),false);
  await open("search.html?q=Approved%20project%20fixture",320);
  await page.locator('[data-search-kind="project"]').click();assert.equal(await page.locator(".pop-search-result").count(),1);
- assert.match(await page.locator(".pop-search-result").getAttribute("href"),/projects\.html#project-phase4-project/);
+ const projectSearchUrl=new URL(await page.locator(".pop-search-result").getAttribute("href"),page.url());assert.ok(projectSearchUrl.pathname.endsWith("/projects.html"));assert.equal(projectSearchUrl.hash,"#project-phase4-project");assert.equal(projectSearchUrl.searchParams.get("lang"),"ja");
  console.log("PASS Phase 4-E approved project directory, TOP visibility and search");
  upcomingMembers=[{...fixtureMember,birthday:"02-29"}];
  await open("anniversary.html?month=2027-03",320);
