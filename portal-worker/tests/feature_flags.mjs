@@ -4,7 +4,8 @@ const source=fs.readFileSync(new URL("../index.js",import.meta.url),"utf8");
 const start=source.indexOf("const GROUPED_FEATURE_KEYS="),end=source.indexOf("const encoder",start);
 const {resolveFeatureEnvironment,keys}=new Function(source.slice(start,end)+";return {resolveFeatureEnvironment,keys:GROUPED_FEATURE_KEYS};")();
 const critical=["PORTAL_PRODUCTION_ENABLED","PORTAL_PUBLICATION_ENABLED","PORTAL_DISCORD_ENABLED","PORTAL_RECOVERY_ENABLED","PORTAL_MAINTENANCE","PORTAL_TEST_MODE"];
-assert.equal(keys.length,55);
+assert.equal(keys.length,56);
+assert.ok(keys.includes("PORTAL_MEDIA_INTAKE_ENABLED"));
 assert.deepEqual(new Set(keys),new Set([...source.matchAll(/env\.(PORTAL_[A-Z0-9_]+_ENABLED)\b/g)].map(m=>m[1]).filter(k=>!critical.includes(k))));
 const db={},env={DB:db,PASSWORD_PEPPER:"fixture",PORTAL_PRODUCTION_ENABLED:"true"};
 assert.equal(resolveFeatureEnvironment(env),env);
@@ -17,5 +18,8 @@ for(const k of keys){assert.equal(resolveFeatureEnvironment({...grouped,[k]:"fal
 for(const k of critical)assert.equal(resolveFeatureEnvironment({...env,PORTAL_FEATURE_FLAGS:{version:1,flags:{[k]:true}}}),null);
 assert.equal(resolveFeatureEnvironment({...env,PORTAL_FEATURE_FLAGS:{version:1,flags:{}}}).PORTAL_ORGANIZATION_ENABLED,undefined);
 assert.equal(resolveFeatureEnvironment({...env,PORTAL_FEATURE_FLAGS:"[]"}),null);
+// Media intake must remain opt-in; grouped settings cannot override explicit OFF.
+assert.equal(resolveFeatureEnvironment(env).PORTAL_MEDIA_INTAKE_ENABLED,undefined);
+assert.equal(resolveFeatureEnvironment({...env,PORTAL_FEATURE_FLAGS:{version:1,flags:{PORTAL_MEDIA_INTAKE_ENABLED:true}},PORTAL_MEDIA_INTAKE_ENABLED:"false"}).PORTAL_MEDIA_INTAKE_ENABLED,"false");
 assert.equal(resolveFeatureEnvironment({...env,PORTAL_FEATURE_FLAGS:{version:1,flags:[],extra:1}}),null);
-console.log("PASS 55 optional flags: compatibility, strict allowlist, critical controls, bindings, override precedence");
+console.log("PASS 56 optional flags: compatibility, strict allowlist, critical controls, bindings, override precedence");
