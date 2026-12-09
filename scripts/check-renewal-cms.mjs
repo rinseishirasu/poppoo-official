@@ -49,3 +49,17 @@ console.log("PASS JST conversion and banner settings preservation");
 
 const withoutThemes=mergeThemes(config,[]);assert.equal(withoutThemes.themes,undefined);assert.deepEqual(withoutThemes.layout,config.layout);assert.deepEqual(withoutThemes.banners,config.banners);assert.equal(config.themes.length,1);assert.equal(mergeThemes({version:1,themes:[t]},[]),undefined);assert.deepEqual(mergeThemes(undefined,[t]),{version:1,themes:[t]});for(const theme of ["spring","summer","autumn","winter"]){assert.equal(resolve(rows({version:1,themes:[{...t,theme}]}),now).theme,theme)}
 console.log("PASS seasonal allowlist and configuration preservation");
+
+ // Phase 2-F: combined configuration, single atomic rejection and preservation.
+const full={published:true,officialXUrl:"https://x.com/fixture_only",officialXEmbed:true,renewalCms:config};
+assert.equal(xError(full),"");
+assert.equal(resolve([full],now).configured,true);
+assert.equal(resolve([full],now).theme,"winter");
+assert.equal(resolve([full],now).banners.length,2);
+assert.deepEqual(resolve([full],now).layout.hidden,["about"]);
+const changed=mergeThemes(mergeBanners(config,[{...b,title:"Edited"}]),[{...t,theme:"spring"}]);
+assert.equal(err(changed),"");assert.deepEqual(changed.layout,config.layout);assert.equal(config.banners[0].title,"News");assert.equal(config.themes[0].theme,"winter");
+for(const broken of [{...config,banners:[{...b,url:"javascript:alert(1)"}]},{...config,themes:[t,{...t,id:"overlap"}]},{...config,layout:{order:[...sections],hidden:["members"]}}]){
+ const fallback=resolve([{...full,renewalCms:broken}],now);assert.equal(fallback.configured,false);assert.equal(fallback.theme,"default");assert.equal(fallback.banners.length,0);assert.deepEqual(fallback.layout.hidden,[]);
+}
+console.log("PASS Phase 2-F combined configuration, preservation and fail-closed fallback");

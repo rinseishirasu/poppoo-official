@@ -204,5 +204,24 @@ try{
  await context.route("**/data/news.json*",route=>route.fulfill({contentType:"application/json",body:JSON.stringify([{id:"fixture-news",published:true,title:"Fixture A",date:"2026-12-01",category:"お知らせ",body:"A"},{id:"fixture-news2",published:true,title:"Fixture B",date:"2026-12-02",category:"活動情報",body:"B"},{id:"private-news",published:false,title:"Private",date:"2026-12-03",category:"お知らせ"}])}));
  await open("news.html",320);await page.locator("#news-category-shortcuts").waitFor({state:"visible"});assert.equal(await page.locator("#news-list .news-card").count(),2);assert.doesNotMatch(await page.locator("#news-list").textContent(),/Private/);await page.locator('[data-news-shortcut="お知らせ"]').click();assert.equal(await page.locator("#news-list .news-card").count(),1);assert.match(await page.locator("#news-list").textContent(),/Fixture A/);assert.equal(await page.locator('[data-news-shortcut="お知らせ"]').getAttribute("aria-pressed"),"true");await page.locator('[data-news-shortcut=""]').click();assert.equal(await page.locator("#news-list .news-card").count(),2);
  console.log("PASS Phase 2-E policy navigation, recruitment state, approved history and news category shortcuts");
+
+ // Phase 2-F: combined local settings and draft roundtrip; no production endpoints.
+ const combined={published:true,officialXUrl:"https://x.com/fixture_only",officialXEmbed:false,renewalCms:{version:1,layout:{order:custom,hidden:["about"]},banners:[banner],themes:[{...season,theme:"winter"}]}};
+ config=[combined];
+ await open("index.html",320,"en");
+ await page.waitForFunction(()=>document.querySelector("main").dataset.cmsLayout==="custom"&&document.documentElement.dataset.poppooSeason==="winter");
+ assert.equal(await page.locator("#home-banners").isVisible(),true);assert.equal(await page.locator("#home-official-x").isVisible(),true);assert.equal(await page.locator("#home-official-x button").count(),0);assert.equal(await page.locator('[data-cms-section="about"]').isVisible(),false);
+ assert.deepEqual(await page.locator("main > [data-cms-section]").evaluateAll(els=>els.map(el=>el.dataset.cmsSection)),custom);
+ assert.equal(await page.locator("html").getAttribute("data-poppoo-color-scheme"),"dark");
+ await open("index.html",1440,"ja");assert.equal(await page.locator("#home-banners").isVisible(),true);
+ const combinedAdmin=await context.newPage(),combinedErrors=[];combinedAdmin.on("pageerror",e=>combinedErrors.push(e.message));await combinedAdmin.setViewportSize({width:1280,height:800});await combinedAdmin.goto(base+"/admin.html",{waitUntil:"networkidle"});if(!await combinedAdmin.locator("#cms-sidebar").isVisible())await combinedAdmin.locator("#cms-sidebar-toggle").click();await combinedAdmin.locator('[data-kind="settings"]').click();
+ await combinedAdmin.locator('[data-banner-field="title"]').fill("Edited local banner");await combinedAdmin.locator("#save-button").click();
+ const draft=await combinedAdmin.evaluate(()=>JSON.parse(localStorage.getItem("poppoo-admin-draft-v1"))?.settings?.[0]);
+ assert.ok(draft);assert.equal(draft.renewalCms.banners[0].title,"Edited local banner");assert.deepEqual(draft.renewalCms.layout,combined.renewalCms.layout);assert.deepEqual(draft.renewalCms.themes,combined.renewalCms.themes);assert.equal(draft.officialXUrl,combined.officialXUrl);assert.equal(draft.officialXEmbed,false);
+ assert.equal(await combinedAdmin.locator("#publish-button").isDisabled(),true);assert.deepEqual(combinedErrors,[]);
+ await combinedAdmin.evaluate(()=>{localStorage.removeItem("poppoo-admin-draft-v1");localStorage.removeItem("poppoo-admin-draft-v1-baseline")});await combinedAdmin.close();
+ config=[{...combined,renewalCms:{...combined.renewalCms,themes:[season,{...season,id:"overlap"}]}}];
+ await open("index.html",320);await page.waitForFunction(()=>document.querySelector("main").dataset.cmsLayout==="default");assert.equal(await page.locator("#home-banners").isVisible(),false);assert.equal(await page.locator("html").getAttribute("data-poppoo-season"),"default");assert.equal(await page.locator("#home-official-x").isVisible(),false);
+ console.log("PASS Phase 2-F combined TOP, seasonal/appearance independence, local draft roundtrip and invalid configuration fallback");
  await context.close();
 }finally{await browser?.close();await new Promise(resolve=>server.close(resolve))}
