@@ -634,6 +634,27 @@ function preserveRenewalProfileFields(next,previous){
  return result;
 }
 /* End Phase 3-A profile extension contract. */
+/* M13/P03 shared work metadata contract v1. */
+const MEMBER_WORK_CATEGORIES=Object.freeze({video:"動画",music:"歌・音楽",voice:"ボイス",art:"イラスト",other:"その他"});
+function memberWorkError(row){
+ if(!row||typeof row!=="object"||Array.isArray(row)||Object.keys(row).length!==7||!["id","category","title","description","date","url","published"].every(k=>Object.hasOwn(row,k)))return "作品データの形式が不正です。";
+ if(typeof row.id!=="string"||!/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(row.id)||typeof row.published!=="boolean"||!Object.hasOwn(MEMBER_WORK_CATEGORIES,row.category))return "作品ID・カテゴリー・公開設定が不正です。";
+ if(typeof row.title!=="string"||!row.title.trim()||row.title!==row.title.trim()||row.title.length>120||/[\x00-\x1f\x7f]/.test(row.title)||typeof row.description!=="string"||row.description.length>1000||/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(row.description))return "作品名・説明文が不正です。";
+ if(typeof row.date!=="string"||!/^\d{4}-\d{2}-\d{2}$/.test(row.date)||row.date.startsWith("0000"))return "作品公開日が不正です。";
+ const date=new Date(row.date+"T00:00:00Z");if(!Number.isFinite(date.getTime())||date.toISOString().slice(0,10)!==row.date)return "作品公開日が不正です。";
+ if(typeof row.url!=="string"||row.url.length>500||!/^https:\/\/[^/\s\\]/i.test(row.url)||/[\s\\\x00-\x1f\x7f]/.test(row.url))return "作品URLはHTTPSで指定してください。";
+ try{const u=new URL(row.url);if(u.protocol!=="https:"||!u.hostname||u.username||u.password)return "作品URLが不正です。";}catch{return "作品URLが不正です。";}
+ return "";
+}
+function memberWorksError(rows){
+ if(rows===undefined)return "";
+ if(!Array.isArray(rows)||rows.length>50)return "作品はメンバーごとに50件まで登録できます。";
+ const ids=new Set();
+ for(const row of rows){const error=memberWorkError(row);if(error)return error;if(ids.has(row.id))return "作品IDが重複しています。";ids.add(row.id);}
+ return "";
+}
+/* End M13/P03 shared work metadata contract. */
+
 
 function normalizedMemberProfile(t){
  if(!t||typeof t!=="object")return t;
