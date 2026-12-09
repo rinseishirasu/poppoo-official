@@ -818,17 +818,46 @@ async function loadPublicData(file){const rows=await loadData(file),kind=file.ma
 function cardTalent(t){return `<article class="card"><div class="talent-art">${escapeHtml(t.name?.slice(0,1)||"P")}</div><div class="card-body"><h3>${escapeHtml(t.name)}</h3><p>${escapeHtml(t.catchphrase||(!t.hiddenSections?.includes?.("bio")?normalizedMemberProfile(t).bio:"")||"プロフィール準備中です。")}</p><p style="margin-top:14px"><a class="text-link" href="talent.html?id=${encodeURIComponent(t.id)}">プロフィールを見る →</a></p></div></article>`}
 function escapeHtml(s=""){return String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]))}
 
-/* Reveal only once, when a section enters the viewport. Never hide content. */
+/* Progressive one-time section motion: never hide content. */
 (()=>{
  const main=document.querySelector("main");
- if(!main||current==="admin.html"||!window.IntersectionObserver||matchMedia("(prefers-reduced-motion: reduce)").matches)return;
+ if(!main||current==="admin.html"||!window.IntersectionObserver)return;
+ const preference=matchMedia("(prefers-reduced-motion: reduce)");
  const selector=".pop-section,.pop-brand-panel,.pop-brand-intro,.audition-section,.contact-section,.profile-section,.pop-day-group,.news-card,.pop-member-card";
- const seen=new WeakSet();
- const observer=new IntersectionObserver(entries=>{for(const entry of entries){if(!entry.isIntersecting)continue;observer.unobserve(entry.target);entry.target.classList.add("pop-reveal-active");entry.target.addEventListener("animationend",()=>entry.target.classList.remove("pop-reveal-active"),{once:true})}},{threshold:0,rootMargin:"0px 0px -24px 0px"});
- const scan=root=>{if(root.nodeType!==1)return;const nodes=[...(root.matches(selector)?[root]:[]),...root.querySelectorAll(selector)];for(const node of nodes){if(seen.has(node))continue;seen.add(node);if(node.closest(".pop-section")&& !node.matches(".pop-section"))continue;observer.observe(node)}};
- scan(main);
- if(window.MutationObserver)new MutationObserver(records=>{for(const record of records)for(const node of record.addedNodes)scan(node)}).observe(main,{childList:true,subtree:true});
+ const seen=new WeakSet();let observer=null,mutations=null;
+ function stop(){
+  observer?.disconnect();mutations?.disconnect();observer=null;mutations=null;
+  main.querySelectorAll(".pop-reveal-active").forEach(el=>el.classList.remove("pop-reveal-active"));
+ }
+ function start(){
+  if(preference.matches||observer)return;
+  observer=new IntersectionObserver(entries=>{
+   for(const entry of entries){
+    if(!entry.isIntersecting||preference.matches||!entry.target.isConnected)continue;
+    observer?.unobserve(entry.target);
+    if(seen.has(entry.target))continue;seen.add(entry.target);
+    if(entry.target.contains(document.activeElement))continue;
+    entry.target.classList.add("pop-reveal-active");
+    const clear=()=>entry.target.classList.remove("pop-reveal-active");
+    entry.target.addEventListener("animationend",clear,{once:true});
+    entry.target.addEventListener("animationcancel",clear,{once:true});
+   }
+  },{threshold:0,rootMargin:"0px 0px -16px 0px"});
+  const scan=root=>{if(root.nodeType!==1||!observer)return;for(const node of [...(root.matches(selector)?[root]:[]),...root.querySelectorAll(selector)]){if(seen.has(node)||node.closest(".pop-section")&&!node.matches(".pop-section"))continue;observer.observe(node)}};
+  scan(main);
+  if(window.MutationObserver){mutations=new MutationObserver(records=>{for(const record of records)for(const node of record.addedNodes)scan(node)});mutations.observe(main,{childList:true,subtree:true})}
+ }
+ preference.addEventListener("change",()=>{if(preference.matches)stop();else start()});
+ start();
 })();
+/* Keep wide tables locally scrollable rather than hiding page overflow. */
+if(current!=="admin.html"&&mainContent){
+ for(const table of mainContent.querySelectorAll("table")){
+  if(table.closest(".pop-table-scroll"))continue;
+  const wrap=document.createElement("div");wrap.className="pop-table-scroll";
+  table.before(wrap);wrap.append(table);
+ }
+}
 
 /* Optional public site settings; static content remains the default. */
 (async()=>{
