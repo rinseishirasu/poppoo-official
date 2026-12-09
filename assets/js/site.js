@@ -10,6 +10,7 @@ const PUBLIC_LANGUAGE_KEY="poppoo-public-language-v1";
 function supportedPublicLanguage(value){return typeof value==="string"&&Object.prototype.hasOwnProperty.call(PUBLIC_LANGUAGES,value)}
 function canonicalPublicLanguage(value){if(typeof value!=="string"||value.length>35)return null;const parts=value.toLowerCase().split("-");if(!parts.every(p=>/^[a-z0-9]{1,8}$/.test(p)))return null;if(parts[0]==="zh"){if(parts.includes("hant")||["tw","hk","mo"].includes(parts[1]))return "zh-Hant";if(parts.length===1||parts.includes("hans")||["cn","sg"].includes(parts[1]))return "zh-Hans";return null}return supportedPublicLanguage(parts[0])?parts[0]:null}
 function resolvePublicLanguage(requested,saved,enabled=true){return !enabled?"ja":canonicalPublicLanguage(requested)||canonicalPublicLanguage(saved)||"ja"}
+for(const [lang,labels] of Object.entries({"ja":["ファン向け","コミュニティ案内","お気に入り"],"en":["For fans","Community","Favorites"],"ko":["팬을 위한 정보","커뮤니티 안내","즐겨찾기"],"zh-Hant":["粉絲資訊","社群資訊","我的收藏"],"zh-Hans":["粉丝资讯","社区资讯","我的收藏"],"id":["Untuk penggemar","Komunitas","Favorit"],"th":["สำหรับแฟน ๆ","ข้อมูลชุมชน","รายการโปรด"]}))Object.assign(PUBLIC_UI[lang],{fanNavigation:labels[0],communityNavigation:labels[1],favorites:labels[2]});
 function publicUiText(key,lang){return PUBLIC_UI[lang]?.[key]??PUBLIC_UI.ja[key]??key}
 function readPublicLanguage(url,storage,enabled){if(!enabled)return "ja";let saved=null;try{saved=storage?.getItem(PUBLIC_LANGUAGE_KEY)}catch{}const lang=resolvePublicLanguage(url.searchParams.get("lang"),saved,true);if(canonicalPublicLanguage(url.searchParams.get("lang")))try{storage?.setItem(PUBLIC_LANGUAGE_KEY,lang)}catch{}return lang}
 function publicLanguageUrl(url,lang){const result=new URL(url.href);if(supportedPublicLanguage(lang))result.searchParams.set("lang",lang);return result}
@@ -20,9 +21,20 @@ function publicNavigationUrl(href,here,lang){
  return publicLanguageUrl(url,lang);
  }catch{return null}
 }
-const navItems = [
- ["members","talents.html"],["schedule","schedule.html"],["news","news.html"],["about","about.html"],["join","audition.html"]
-];
+
+const renewalNavigation={
+ primary:[["members","talents.html"],["schedule","schedule.html"],["news","news.html"]],
+ fan:[["anniversary","anniversary.html"],["activity","activity.html"],["favorites","favorites.html"]],
+ community:[["about","about.html"],["join","audition.html"],["contact","contact.html"],["policy","policy.html"]]
+};
+function renewalNavLink([key,href],active,translate){return '<a href="'+href+'"'+(active===href?' aria-current="page"':'')+'>'+translate(key)+'</a>';}
+function renewalNavGroup(key,items,active,translate){
+ return '<details class="pop-nav-group"'+(items.some(([,href])=>href===active)?' data-current="true"':'')+'><summary>'+translate(key)+' <span aria-hidden="true">⌄</span></summary><div class="pop-nav-group-links">'+items.map(item=>renewalNavLink(item,active,translate)).join("")+'</div></details>';
+}
+function renewalNavContent(active,translate){
+ return renewalNavigation.primary.map(item=>renewalNavLink(item,active,translate)).join("")+renewalNavGroup("fanNavigation",renewalNavigation.fan,active,translate)+renewalNavGroup("communityNavigation",renewalNavigation.community,active,translate);
+}
+
 // Dedicated member login; keep separate from public membership applications and CMS.
 const MEMBER_PORTAL_URL="https://poppoo-member-portal.rinsei-shirasu.workers.dev/";
 const memberPortalLink=(placement)=>placement==="nav"
@@ -417,26 +429,33 @@ if(mainContent){
 }
 const header = document.querySelector("#site-header");
 if (header) {
-  header.innerHTML = `<div class="container header-inner pop-header"><a class="brand" href="index.html" aria-label="${ui("home")}"><img class="brand-logo" src="assets/image/poppoo-icon.png" alt=""><span class="pop-brand-name" lang="ja">ぽっぽー<small>CREATOR COMMUNITY</small></span></a><a class="pop-search-link" href="search.html" aria-label="${ui("siteSearch")}" title="${ui("siteSearch")}" ${current==="search.html"?'aria-current="page"':""}><svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/></svg><span>${ui("search")}</span></a>${publicLanguagePicker()}<button class="menu-toggle" type="button" aria-expanded="false" aria-controls="main-navigation" aria-label="${ui("menuOpen")}">☰</button><nav class="nav" id="main-navigation" aria-label="${ui("navigation")}">${navItems.map(([n,u])=>`<a href="${u}" ${navCurrent===u?'aria-current="page"':u==="talents.html"&&["anniversary.html","activity.html","favorites.html"].includes(current)?'aria-current="location"':""}>${ui(n)}</a>`).join("")}${memberPortalLink("nav")}</nav></div>`;
+  header.dataset.renewalNavigation="true";
+  header.innerHTML = `<div class="container header-inner pop-header"><a class="brand" href="index.html" aria-label="${ui("home")}"><img class="brand-logo" src="assets/image/poppoo-icon.png" alt=""><span class="pop-brand-name" lang="ja">ぽっぽー<small>CREATOR COMMUNITY</small></span></a><a class="pop-search-link" href="search.html" aria-label="${ui("siteSearch")}" title="${ui("siteSearch")}" ${current==="search.html"?'aria-current="page"':""}><svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/></svg><span>${ui("search")}</span></a>${publicLanguagePicker()}<button class="menu-toggle" type="button" aria-expanded="false" aria-controls="main-navigation" aria-label="${ui("menuOpen")}">☰</button><nav class="nav" id="main-navigation" aria-label="${ui("navigation")}">${renewalNavContent(navCurrent,ui)}${memberPortalLink("nav")}</nav></div>`;
   header.lang=publicLanguage;
   const languageSelect=header.querySelector("#pop-language-select");
   languageSelect?.addEventListener("change",()=>{const lang=languageSelect.value;if(!supportedPublicLanguage(lang)||lang===publicLanguage)return;try{publicLanguageStorage?.setItem(PUBLIC_LANGUAGE_KEY,lang)}catch{}location.assign(publicLanguageUrl(localeHome?new URL("index.html",location.href):new URL(location.href),lang).href)});
   const btn = header.querySelector(".menu-toggle"), nav = header.querySelector(".nav");
-  const setMenu=(open)=>{nav.classList.toggle("open",open);btn.setAttribute("aria-expanded",String(open));btn.textContent=open?"✕":"☰";btn.setAttribute("aria-label",ui(open?"menuClose":"menuOpen"));};
+  const groups=[...nav.querySelectorAll("details.pop-nav-group")];
+  const closeGroups=(except=null)=>groups.forEach(group=>{if(group!==except)group.open=false});
+  const setMenu=(open)=>{nav.classList.toggle("open",open);btn.setAttribute("aria-expanded",String(open));btn.textContent=open?"✕":"☰";btn.setAttribute("aria-label",ui(open?"menuClose":"menuOpen"));if(!open)closeGroups();};
   btn.addEventListener("click",()=>setMenu(!nav.classList.contains("open")));
+  for(const group of groups)group.addEventListener("toggle",()=>{if(group.open)closeGroups(group)});
   nav.addEventListener("click",e=>{if(e.target.closest("a"))setMenu(false)});
-  document.addEventListener("keydown",e=>{if(e.key==="Escape"&&nav.classList.contains("open")){setMenu(false);btn.focus()}});
-  const desktop=matchMedia(publicLanguage==="ja"?"(min-width:1281px)":"(min-width:1601px)");
+  document.addEventListener("keydown",e=>{if(e.key!=="Escape")return;const openGroup=groups.find(group=>group.open&&group.contains(document.activeElement));if(openGroup){openGroup.open=false;openGroup.querySelector("summary").focus();return;}if(nav.classList.contains("open")){setMenu(false);btn.focus();}else closeGroups();});
+  const desktop=matchMedia("(min-width:1281px)");
   desktop.addEventListener("change",()=>setMenu(false));
   const syncHeaderHeight=()=>document.documentElement.style.setProperty("--public-header-height",Math.ceil(header.getBoundingClientRect().height)+"px");
   syncHeaderHeight();if(typeof ResizeObserver==="function"){const observer=new ResizeObserver(syncHeaderHeight);observer.observe(header)}else window.addEventListener("resize",syncHeaderHeight,{passive:true});
-  document.addEventListener("pointerdown",e=>{if(!header.contains(e.target)&&nav.classList.contains("open"))setMenu(false)});
-  header.addEventListener("focusout",e=>{if(e.relatedTarget&&!header.contains(e.relatedTarget))setMenu(false)});
+  document.addEventListener("pointerdown",e=>{if(!header.contains(e.target))setMenu(false);else for(const group of groups)if(group.open&&!group.contains(e.target))group.open=false;});
+  header.addEventListener("focusout",e=>{if(e.relatedTarget&&!header.contains(e.relatedTarget))setMenu(false);else if(e.relatedTarget)for(const group of groups)if(group.open&&!group.contains(e.relatedTarget))group.open=false;});
   const updateHeader=()=>header.classList.toggle("pop-header-scrolled",window.scrollY>12);
   window.addEventListener("scroll",updateHeader,{passive:true});updateHeader();
 }
 const footer = document.querySelector("#site-footer");
-if (footer) footer.innerHTML = `<div class="container pop-footer"><div class="footer-grid"><div><a class="brand" href="index.html"><img class="brand-logo" src="assets/image/poppoo-icon.png" alt=""><span class="pop-brand-name" lang="ja">ぽっぽー<small>CREATOR COMMUNITY</small></span></a><p>${ui("footerLine1")}<br>${ui("footerLine2")}</p></div><div><strong>${ui("contents")}</strong><div class="footer-links"><a href="about.html">${ui("community")}</a><a href="talents.html">${ui("memberList")}</a><a href="schedule.html">${ui("schedule")}</a><a href="anniversary.html">${ui("anniversary")}</a><a href="activity.html">${ui("activity")}</a><a href="news.html">${ui("news")}</a></div></div><div><strong>${ui("guide")}</strong><div class="footer-links"><a href="audition.html">${ui("join")}</a><a href="contact.html">${ui("contact")}</a><a href="search.html">${ui("siteSearch")}</a><a href="policy.html">${ui("policy")}</a>${memberPortalLink("footer")}</div></div></div><div class="pop-footer-bottom"><button type="button" class="pop-back-top">${ui("backTop")} <span aria-hidden="true">↑</span></button><div class="copyright">© ${new Date().getFullYear()} 架空事務所 ぽっぽー. All rights reserved.</div></div></div>`;
+if(footer&&current!=="admin.html"){
+ footer.dataset.renewalNavigation="true";
+ footer.innerHTML=`<div class="container pop-footer"><div class="footer-grid"><div class="pop-footer-identity"><a class="brand" href="index.html" aria-label="${ui("home")}"><img class="brand-logo" src="assets/image/poppoo-icon.png" alt=""><span class="pop-brand-name" lang="ja">ぽっぽー<small>CREATOR COMMUNITY</small></span></a><p>${ui("footerLine1")}<br>${ui("footerLine2")}</p></div><div><strong>${ui("fanNavigation")}</strong><div class="footer-links">${[...renewalNavigation.primary,...renewalNavigation.fan].map(item=>renewalNavLink(item,navCurrent,ui)).join("")}</div></div><div><strong>${ui("communityNavigation")}</strong><div class="footer-links">${[...renewalNavigation.community,["siteSearch","search.html"]].map(item=>renewalNavLink(item,navCurrent,ui)).join("")}${memberPortalLink("footer")}</div></div></div><div class="pop-footer-bottom"><div class="copyright">© ${new Date().getFullYear()} 架空事務所 ぽっぽー. All rights reserved.</div><button type="button" class="pop-back-top">${ui("backTop")} <span aria-hidden="true">↑</span></button></div></div>`;
+}else if (footer) footer.innerHTML = `<div class="container pop-footer"><div class="footer-grid"><div><a class="brand" href="index.html"><img class="brand-logo" src="assets/image/poppoo-icon.png" alt=""><span class="pop-brand-name" lang="ja">ぽっぽー<small>CREATOR COMMUNITY</small></span></a><p>${ui("footerLine1")}<br>${ui("footerLine2")}</p></div><div><strong>${ui("contents")}</strong><div class="footer-links"><a href="about.html">${ui("community")}</a><a href="talents.html">${ui("memberList")}</a><a href="schedule.html">${ui("schedule")}</a><a href="anniversary.html">${ui("anniversary")}</a><a href="activity.html">${ui("activity")}</a><a href="news.html">${ui("news")}</a></div></div><div><strong>${ui("guide")}</strong><div class="footer-links"><a href="audition.html">${ui("join")}</a><a href="contact.html">${ui("contact")}</a><a href="search.html">${ui("siteSearch")}</a><a href="policy.html">${ui("policy")}</a>${memberPortalLink("footer")}</div></div></div><div class="pop-footer-bottom"><button type="button" class="pop-back-top">${ui("backTop")} <span aria-hidden="true">↑</span></button><div class="copyright">© ${new Date().getFullYear()} 架空事務所 ぽっぽー. All rights reserved.</div></div></div>`;
 
 if(footer){footer.lang=publicLanguage;footer.querySelector(".pop-back-top")?.addEventListener("click",()=>window.scrollTo({top:0,behavior:matchMedia("(prefers-reduced-motion: reduce)").matches?"instant":"smooth"}));footer.querySelectorAll(".footer-links a").forEach(a=>{if(a.getAttribute("href")===navCurrent)a.setAttribute("aria-current","page")})}
 
