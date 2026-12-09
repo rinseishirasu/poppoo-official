@@ -12,20 +12,7 @@ const UUID=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
 const ownForm=(form,key)=>{const items=form.getAll(key);return items.length===1?items[0]:null};
 const formatDate=seconds=>new Date(seconds*1000+9*3600000).toISOString().slice(0,16).replace("T"," ")+" JST";
 const hidden=(e,k,v)=>'<input type="hidden" name="'+e(k)+'" value="'+e(v)+'">';
-const js=String.raw`(()=>{
- const form=document.querySelector('[data-media-intake]');if(!form)return;
- const input=form.querySelector('[name=image]'),compress=form.querySelector('[data-compress]'),status=form.querySelector('[data-compress-status]'),preview=form.querySelector('[data-local-preview]');
- const slot=form.querySelector("[name=slot]");const maxSize=()=> (slot?.value==="icon"?2:5)*1048576;
- let currentUrl="",busy=false,version=0;
- const clear=()=>{if(currentUrl)URL.revokeObjectURL(currentUrl);currentUrl="";preview.hidden=true;preview.removeAttribute("src")};
- function show(file){clear();if(!file||!["image/png","image/jpeg","image/webp"].includes(file.type)||file.size>20*1048576)return;currentUrl=URL.createObjectURL(file);preview.src=currentUrl;preview.hidden=false}
- input.addEventListener("change",()=>{version++;show(input.files[0]);status.textContent=input.files[0]?"選択中："+Math.ceil(input.files[0].size/1024)+" KiB":""});
- compress.addEventListener("click",async()=>{const file=input.files[0],v=version;if(!file||busy)return;if(!["image/png","image/jpeg","image/webp"].includes(file.type)||file.size>20*1048576){status.textContent="20MiB以下のPNG/JPG/WebPを選択してください。";return}busy=true;compress.disabled=true;let bitmap;
- try{bitmap=await createImageBitmap(file);if(!bitmap.width||!bitmap.height||bitmap.width*bitmap.height>32000000)throw Error("画像が大きすぎます");const scale=Math.min(1,2048/bitmap.width,2048/bitmap.height,Math.sqrt(4194304/(bitmap.width*bitmap.height)));const canvas=document.createElement("canvas");canvas.width=Math.max(1,Math.floor(bitmap.width*scale));canvas.height=Math.max(1,Math.floor(bitmap.height*scale));canvas.getContext("2d").drawImage(bitmap,0,0,canvas.width,canvas.height);const blob=await new Promise(r=>canvas.toBlob(r,"image/webp",.88));if(!blob||blob.type!=="image/webp"||blob.size>maxSize())throw Error("圧縮できません");if(version!==v)return;const dt=new DataTransfer();dt.items.add(new File([blob],"profile.webp",{type:blob.type}));input.files=dt.files;show(input.files[0]);status.textContent="圧縮済み："+Math.ceil(blob.size/1024)+" KiB。プレビューを確認してください。"}catch{status.textContent="圧縮できませんでした。端末で静止画に書き出して再選択してください。"}finally{bitmap?.close();busy=false;compress.disabled=false}});
- form.addEventListener("submit",e=>{if(busy||!input.files[0]||input.files[0].size>maxSize()){e.preventDefault();status.textContent="圧縮処理の終了を待ち、選択した申請枠の上限以下の画像を指定してください。"}});
- slot?.addEventListener("change",()=>{version++;status.textContent="上限："+(slot.value==="icon"?2:5)+" MiB。差し替える枠を確認してください。"});
- window.addEventListener("pagehide",clear);
-})();`;
+import {mediaCompressionResponse} from "./media-compression.mjs";
 async function readBody(request,cap){
  const length=request.headers.get("Content-Length");
  if(length!==null&&(!/^\d+$/.test(length)||Number(length)>cap))return null;
@@ -103,7 +90,7 @@ export async function handleMediaIntake(request,env,url,session,h){
  if(request.method==="GET"){
   if(p==="/media")return memberPage(env,session,h);
   if(p==="/admin/media")return reviewerPage(env,h);
-  if(p==="/media/compress.js")return new Response(js,{headers:{"Content-Type":"text/javascript; charset=utf-8","Cache-Control":"private, no-store","X-Content-Type-Options":"nosniff","Cross-Origin-Resource-Policy":"same-origin"}});
+  if(p==="/media/compress.js")return mediaCompressionResponse();
   if(p==="/media/image"||p==="/admin/media/image"){
    const id=url.searchParams.get("id");
    if(!UUID.test(id||""))return h.json({error:"Not found"},404);

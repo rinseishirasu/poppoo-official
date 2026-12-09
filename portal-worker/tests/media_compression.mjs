@@ -1,0 +1,16 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import {compressionLimits,mediaCompressionResponse} from "../media-compression.mjs";
+const res=mediaCompressionResponse(),src=await res.text();
+assert.equal(res.headers.get("Cache-Control"),"private, no-store");
+assert.equal(res.headers.get("Content-Type"),"text/javascript; charset=utf-8");
+assert.doesNotThrow(()=>new Function(src));
+assert.equal(compressionLimits["/admin/achievements/image-save"],128*1024);
+assert.equal(compressionLimits["/admin/events/master-image-save"],512*1024);
+assert.equal(compressionLimits["/admin/cms-media/upload"],5*1048576);
+assert.equal(compressionLimits["/admin/member-support/resources/image-save"],5*1048576);
+assert.ok(!src.includes("fetch(")&&!src.includes("XMLHttpRequest")&&!src.includes("sendBeacon"));
+assert.match(src,/input\.required&&!f/);
+const worker=fs.readFileSync(new URL("../index.js",import.meta.url),"utf8");
+assert.ok(worker.includes('path==="/media/compress.js"')&&worker.includes('mediaCompressionResponse()'));
+console.log("PASS common client compression route, existing caps, no outbound upload and optional removal form preservation (static contract)");
