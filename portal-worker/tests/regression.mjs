@@ -214,6 +214,18 @@ async function runRegression(source,sql,site,admin,migrations){
  check("V4 stale English name rejected",!await api.profilePatchRevisionMatches({...romanFixture,nameEn:"Roman Three"},{nameEn:"Roman Two"},newRomanRev));
  check("English name validates and clears",api.profileFieldValid("nameEn","Émilie",120)&&api.profileFieldValid("nameEn","",120)&&!api.profileFieldValid("nameEn","日本語",120));
  check("English name preserves main name",api.applyProfilePatch(romanFixture,{nameEn:"Roman Two"}).name==="Fixture");
+ const fanBase={profileFormat:2,fanName:"Old fans",oshiMark:"💙",streamTag:"#old",fanArtTag:"#art",hiddenSections:["fan"]};
+ const fanPatch={fanName:"New fans",oshiMark:"🚄💙",streamTag:"#new",fanArtTag:"#newart"};
+ const fanRevision=await api.profileRevisionV4(fanBase);
+ check("M12 existing fan fields are member editable",Object.keys(fanPatch).every(k=>api.profileEditableFields(fanBase).some(field=>field[0]===k)));
+ check("M12 fan information approval checks existing revision",await api.profilePatchRevisionMatches(fanBase,fanPatch,fanRevision));
+ check("M12 concurrent fan edit invalidates approval",!await api.profilePatchRevisionMatches({...fanBase,fanName:"Concurrent"},fanPatch,fanRevision));
+ const fanUpdated=api.applyProfilePatch(fanBase,fanPatch);
+ check("M12 approval preserves hidden setting",fanUpdated.fanName==="New fans"&&fanUpdated.streamTag==="#new"&&fanUpdated.hiddenSections.includes("fan"));
+ let fanVisibilityRejected=false;try{api.applyProfilePatch(fanBase,{hiddenSections:[]})}catch{fanVisibilityRejected=true}
+ check("M12 member cannot bypass operator visibility",fanVisibilityRejected);
+ check("M12 fan field length and clearing",api.profileFieldValid("fanName","",60)&&!api.profileFieldValid("fanName","x".repeat(61),60));
+
  const hook="https://discord.com/api/webhooks/"+"1".repeat(18)+"/"+"A".repeat(40),notifyEnv={...enabled,PORTAL_DISCORD_ENABLED:"true",DISCORD_WEBHOOK_URL:hook};
  check("Discord opt-in and production gate",api.notificationEnabled(notifyEnv)&&!api.notificationEnabled({...notifyEnv,PORTAL_DISCORD_ENABLED:"false"})&&!api.notificationEnabled({...notifyEnv,PORTAL_MAINTENANCE:"true"}));
  check("Webhook restricted to canonical Discord URL",api.discordWebhookValid(hook)&&!api.discordWebhookValid(hook+"?x=1")&&!api.discordWebhookValid(hook.replace("discord.com","example.org")));
