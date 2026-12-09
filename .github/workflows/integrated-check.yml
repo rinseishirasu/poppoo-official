@@ -1,7 +1,7 @@
 name: Integrated update isolated validation
 on:
   push:
-    branches: ['development/integrated-update', 'development/integrated-update-rc2', 'development/integrated-update-rc3', 'development/integrated-update-rc4', 'development/rc4-hotfix1', 'development/event-expiry-display', 'development/reality-membership-link', 'development/renewal-update', 'development/renewal-hotfix1', 'development/renewal-hotfix2']
+    branches: ['development/integrated-update', 'development/integrated-update-rc2', 'development/integrated-update-rc3', 'development/integrated-update-rc4', 'development/rc4-hotfix1', 'development/event-expiry-display', 'development/reality-membership-link', 'development/renewal-update', 'development/renewal-hotfix1', 'development/renewal-hotfix2', 'development/renewal-hotfix3']
   workflow_dispatch:
 permissions:
   contents: read

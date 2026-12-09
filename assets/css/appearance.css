@@ -180,3 +180,26 @@ html[data-poppoo-color-scheme="dark"][data-poppoo-design="renewal"] main #talent
 html[data-poppoo-color-scheme="dark"][data-poppoo-design="renewal"] main .pop-member-card .card-body h3{color:var(--pop-ui-text)}
 html[data-poppoo-color-scheme="dark"][data-poppoo-design="renewal"] main :is(#talent-grid .talent-card p,.pop-member-card .card-body p){color:var(--pop-ui-muted)}
 html[data-poppoo-color-scheme="light"][data-poppoo-design="renewal"] main :is(#talent-grid .talent-card p,.pop-member-card .card-body p){color:var(--pop-ui-muted)}
+
+/* HF20-HF23: role/department chips must carry their own contrast-safe surface.
+   Preserve actual member images and decorative brand colours. */
+html[data-poppoo-design="renewal"] main #about-management .management-role{
+ background:var(--pop-ui-soft);color:var(--pop-ui-text);border:1px solid var(--pop-ui-line);
+}
+html[data-poppoo-design="renewal"] main #about-management .management-visual{
+ background:var(--pop-ui-soft);color:var(--pop-ui-text);
+}
+html[data-poppoo-design="renewal"] main #about-management .management-placeholder{color:var(--pop-ui-text)}
+html[data-poppoo-design="renewal"] main #about-management .management-more{color:var(--pop-ui-action)}
+html[data-poppoo-design="renewal"] main #about-management .management-member:focus-visible{outline-color:var(--pop-ui-focus)}
+html[data-poppoo-color-scheme="dark"][data-poppoo-design="renewal"] main.pop-profile .member-themed .profile-color-label strong{color:var(--pop-ui-text)}
+/* Keep membership and status tokens legible on their actual chip background. */
+html[data-poppoo-design="renewal"] main :is(#talent-grid,.talent-profile-card,#home-talents) :is(.cohort-pill,.role-pill,.member-category-pill,.member-new-pill,.pop-member-status,.member-card-genres span){
+ background:var(--pop-ui-soft);color:var(--pop-ui-text);border-color:var(--pop-ui-line);
+}
+html[data-poppoo-design="renewal"] main :is(#talent-grid,.talent-profile-card,#home-talents) :is(.member-new-pill,.pop-member-status.activity-tone-active){
+ background:var(--pop-ui-success-bg);color:var(--pop-ui-success);
+}
+html[data-poppoo-design="renewal"] main :is(#talent-grid,.talent-profile-card,#home-talents) .pop-member-status.activity-tone-paused{
+ background:var(--pop-ui-warning-bg);color:var(--pop-ui-warning);
+}

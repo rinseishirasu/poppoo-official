@@ -698,6 +698,36 @@ try{
  upcomingMembers=identityMembers;
  await page.locator("#site-footer [data-poppoo-appearance-select]").selectOption("system");
  console.log("PASS HF18 dark identity contrast across four member accents and two viewport widths");
+ // HF20-HF23: actual role/department badges and representative public chips.
+ const badgeMembers=upcomingMembers;
+ upcomingMembers=[
+  {...fixtureMember,isManagement:true,roles:["代表","企画・調整部"],cohort:["1期生"],joinDate:jstToday,activityStatus:"活動中",tags:["雑談","歌"],imageColor:"#142F56"},
+  {id:"hf23-manager",name:"Fixture manager",published:true,isManagement:true,roles:["盛り上げ会長"],cohort:["1期生"],activityStatus:"活動休止中",profileFormat:2},
+  {id:"hf23-support",name:"Fixture support",published:true,isManagement:true,roles:["広報・IT部門"],activityStatus:"準備中",profileFormat:2},
+  {id:"hf23-member",name:"Fixture member",published:true,activityStatus:"不定期活動",profileFormat:2},
+  {id:"hf23-hidden",name:"Private manager",published:false,isManagement:true,roles:["非公開役職"]},
+  {id:"hf23-retired",name:"Retired manager",published:true,isManagement:true,isRetired:true,roles:["退会済み役職"]}
+ ];
+ for(const scheme of ["dark","light"]){
+  await page.locator("#site-footer [data-poppoo-appearance-select]").selectOption(scheme);
+  for(const width of [320,1440]){
+   await open("about.html",width);
+   await page.locator("#about-management .management-role").first().waitFor();
+   assert.equal(await page.locator("#about-management .management-member").count(),3);
+   assert.equal(await page.locator("#about-management .management-role").count(),4);
+   assert.doesNotMatch(await page.locator("#management-team-list").textContent(),/非公開役職|退会済み役職/);
+   for(const selector of [".management-role",".management-info h3",".management-more",".management-placeholder"])await checkRenderedContrast("#about-management "+selector);
+   await open("talents.html",width);
+   for(const selector of [".member-category-pill",".cohort-pill",".role-pill",".member-new-pill",".pop-member-status",".member-card-genres span"])await checkRenderedContrast("#talent-grid "+selector);
+   await open("talent.html?id="+encodeURIComponent(fixtureMember.id),width);
+   for(const selector of [".profile-intro .member-category-pill",".profile-intro .cohort-pill",".profile-intro .role-pill",".profile-intro .member-new-pill",".profile-intro .pop-member-status"])await checkRenderedContrast(selector);
+   if(scheme==="dark")await checkRenderedContrast(".profile-color-label strong");
+  }
+ }
+ upcomingMembers=badgeMembers;
+ await page.locator("#site-footer [data-poppoo-appearance-select]").selectOption("system");
+ console.log("PASS HF20-HF23 management roles and representative member badges in both schemes and viewports");
+
 
 
  const proj={id:"phase4-project",title:"Approved project fixture",summary:"Public project summary",date:jstToday,published:true,body:"PRIVATE_INTERNAL_BODY"};
