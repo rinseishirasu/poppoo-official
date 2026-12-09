@@ -394,5 +394,31 @@ try{
  assert.equal(await directoryCards.count(),1);
  assert.match(await directoryCards.textContent(),/Beta/);
  console.log("PASS Phase 3-D1 directory approved Roman name, cohort filters, retired and hidden exclusion");
+ // M08/M09: local schedule and anniversary fixtures with JST calendar dates.
+ const jstToday=new Date(Date.now()+9*3600000).toISOString().slice(0,10);
+ const jstTomorrow=new Date(Date.parse(jstToday+"T00:00:00Z")+86400000).toISOString().slice(0,10);
+ const yesterday=new Date(Date.parse(jstToday+"T00:00:00Z")-86400000).toISOString().slice(0,10);
+ const fixtureMember={id:"directory-a",name:"Fixture Upcoming",published:true,profileFormat:2,birthday:jstToday.slice(5),bio:"Fixture"};
+ let upcomingMembers=[fixtureMember];
+ await context.unroute("**/data/talents.json*");
+ await context.route("**/data/talents.json*",route=>route.fulfill({contentType:"application/json",body:JSON.stringify(upcomingMembers)}));
+ await context.unroute("**/data/schedule.json*");
+ await context.route("**/data/schedule.json*",route=>route.fulfill({contentType:"application/json",body:JSON.stringify([
+ {memberId:fixtureMember.id,published:true,date:yesterday,time:"23:59",title:"Past slot"},
+ {memberId:fixtureMember.id,published:false,date:jstToday,time:"23:59",title:"Private slot"},
+ {memberIds:[fixtureMember.id],published:true,date:jstTomorrow,time:"08:00",title:"Next fixture stream",platform:"REALITY"}
+ ])}));
+ await open("talent.html?id="+fixtureMember.id,320);
+ assert.match(await page.locator(".profile-next-stream").textContent(),/Next fixture stream/);
+ assert.equal(await page.locator(".profile-anniversary-days").textContent(),"本日");
+ assert.equal(await page.locator(".profile-next-stream time").getAttribute("datetime"),jstTomorrow+"T08:00:00+09:00");
+ await open("talents.html",320);
+ assert.match(await page.locator(".member-next-stream").textContent(),/Next fixture stream/);
+ upcomingMembers=[{...fixtureMember,hiddenSections:["schedule","facts"]}];
+ await open("talent.html?id="+fixtureMember.id,320);
+ assert.equal(await page.locator(".profile-upcoming-highlights").count(),0);
+ await open("talents.html",1440,"en");
+ assert.equal(await page.locator(".member-next-stream").count(),0);
+ console.log("PASS M08/M09 next public schedule, JST birthday today, hidden fields and responsive cards");
  await context.close();
 }finally{await browser?.close();await new Promise(resolve=>server.close(resolve))}
