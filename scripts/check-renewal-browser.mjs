@@ -146,14 +146,20 @@ try{
  await adminPage.close();
  // Official X: only local mocked data; no real account or external network requests.
  config=[{published:true,officialXUrl:"https://x.com/fixture_only",officialXEmbed:true}];
+ // Legacy hideNews also hides its nested official X region; test this separately.
  await open("index.html",320,"en");
+ assert.equal(await page.locator("#home-official-x").isVisible(),false);
+ config=[{...config[0],renewalCms:{version:1,layout:{order,hidden:[]}}}];
+ await open("index.html",320,"en");
+ await page.waitForFunction(()=>document.querySelector("main").dataset.cmsLayout==="custom");
+ await page.locator("#home-official-x").waitFor({state:"visible"});
  assert.equal(await page.locator("#home-official-x").isVisible(),true);
  assert.equal(await page.locator("#home-official-x a").first().getAttribute("href"),"https://x.com/fixture_only");
  assert.equal(await page.locator('script[src="https://platform.twitter.com/widgets.js"]').count(),0);
  await page.locator("#home-official-x button").click();
  assert.equal(await page.locator('script[src="https://platform.twitter.com/widgets.js"]').count(),1);
  assert.equal(await page.locator("#home-official-x a").first().isVisible(),true);
- config=[{published:true,officialXUrl:"https://evil.example/fixture"}];
+ config=[{published:true,officialXUrl:"https://evil.example/fixture",renewalCms:{version:1,layout:{order,hidden:[]}}}];
  await open("index.html",320);
  assert.equal(await page.locator("#home-official-x").isVisible(),false);
  console.log("PASS official X optional profile and consent-triggered widget fallback");
