@@ -3409,6 +3409,46 @@ async function reviewRegistry(env){
  try{return {data:await publishedMembers(),sha:"",available:true,enabled:false,warning:""};}
  catch{return {data:[],sha:"",available:false,enabled:false,warning:"公式HPの情報を取得できません。申請内容のみ表示します。"};}
 }
+const reviewSnapshot=row=>digest(JSON.stringify([row.id,row.account_id,row.base_revision,row.patch_json]));
+async function bulkProfileReview(env,request,session,form){
+ const db=env.DB,decision=form.get("decision"),note=getText(form,"note",1000),revision=form.get("revision"),selected=form.getAll("selection");
+ if(session?.role!=="admin"||env.PORTAL_MAINTENANCE==="true")return json({error:"Forbidden"},403);
+ if(!["approve","return"].includes(decision)||note===null||decision==="return"&&!note||form.get("confirm")!=="yes"||selected.length<1||selected.length>(decision==="approve"?2:5)||new Set(selected).size!==selected.length)return json({error:"Invalid batch selection or confirmation"},400);
+ const rows=[];
+ for(const item of selected){
+  const [id,snapshot,...extra]=String(item).split("|");
+  if(extra.length||!safeId(id)||!/^[a-f0-9]{64}$/.test(snapshot)||rows.some(x=>x.id===id))return json({error:"Invalid selection"},400);
+  const row=await db.prepare("SELECT p.id,p.account_id,p.base_revision,p.patch_json,a.member_id,a.status AS account_status FROM profile_requests p JOIN accounts a ON a.id=p.account_id WHERE p.id=? AND p.status='pending' AND NOT EXISTS(SELECT 1 FROM publication_jobs j WHERE j.request_id=p.id AND j.state='processing')").bind(id).first();
+  if(!row||await reviewSnapshot(row)!==snapshot)return json({error:"Selection changed; reload review page"},409);
+  if(decision==="approve"&&(row.account_status!=="active"||rows.some(x=>x.member_id===row.member_id)))return json({error:"Approve at most one request per member in a batch"},409);
+  rows.push({...row,snapshot});
+ }
+ let expectedHead="",expectedRevision=revision;
+ if(decision==="approve"){
+  if(!publicationReady(env)||!shaValid(revision))return json({error:"Publication disabled"},403);
+  const head=await gitHead(env),dataset=await githubDataset(env,"talents",head.sha);
+  if(dataset.sha!==revision)return json({error:"Public profile changed; reload"},409);
+  expectedHead=head.sha;
+ }
+ const results=[];let stop=false;
+ for(const row of rows){
+  if(stop){results.push([row.id,"未処理（再確認が必要）"]);continue;}
+  try{
+   const live=await readSession(db,cookie(request));
+   if(live?.id!==session.id||live.role!=="admin"){results.push([row.id,"権限変更により停止"]);stop=true;continue;}
+   const f=new URLSearchParams({id:row.id,kind:"profile",decision,note,confirm:"yes",revision:expectedRevision||""});
+   const result=await reviewSubmission(env,live,f,{snapshot:row.snapshot,expectedHead});
+   if(result.status!==303){results.push([row.id,"処理停止・審査画面で状態確認（"+result.status+"）"]);stop=true;continue;}
+   results.push([row.id,decision==="approve"?"承認・公開済み":"差し戻し済み"]);
+   if(decision==="approve"){
+    const job=await db.prepare("SELECT state,commit_sha FROM publication_jobs WHERE request_id=?").bind(row.id).first();
+    if(job?.state!=="published"||!shaValid(job.commit_sha)||(await gitHead(env)).sha!==job.commit_sha){stop=true;continue;}
+    expectedHead=job.commit_sha;expectedRevision=(await githubDataset(env,"talents",expectedHead)).sha;
+   }
+  }catch{if(!results.some(x=>x[0]===row.id))results.push([row.id,"結果未確認・再実行前に照合"]);stop=true;}
+ }
+ return page("reviews","",200,adminBack+'<h2>一括審査結果</h2><p>申請ごとに確定します。途中停止時に既に完了した操作は取り消されません。再実行前に審査・公開履歴を確認してください。</p>'+results.map(([id,status])=>'<article><p>申請ID：'+esc(id)+'</p><strong>'+esc(status)+'</strong></article>').join("")+'<p><a href="/admin/reviews">審査一覧へ戻る</a></p>',session.role);
+}
 async function reviewPage(env){
  const db=env.DB;
  const [profiles,avatars,jobs,members]=await Promise.all([
@@ -3433,11 +3473,13 @@ async function reviewPage(env){
  let revisionMatches=false;
  try{revisionMatches=m?(record?await recordRevision(m,record)===row.base_revision:await profilePatchRevisionMatches(m,patch,row.base_revision)):false;}catch{}
  if(record?.operation==="remove-badge"&&!badgeRemovalEnabled(env))revisionMatches=false;
- return '<article><h3>'+esc(m?.name||row.member_id)+'</h3><details open><summary>変更差分</summary>'+changes+'</details><p><a href="/admin/review-preview?id='+encodeURIComponent(row.id)+'">非公開プレビュー</a></p>'+(!revisionMatches?'<p role="status">申請時の公開内容との整合性を確認できません。承認前に再申請または最新情報の確認が必要です。</p>':"")+form(row,"profile",revisionMatches)+'</article>';
+ const batchChoice=env.PORTAL_MAINTENANCE!=="true"&&row.publication_state!=="processing"?'<label><input type="checkbox" name="selection" form="bulk-profile-review" value="'+esc(row.id+"|"+await reviewSnapshot(row))+'">一括審査対象に選択</label>':"";
+ return '<article><h3>'+esc(m?.name||row.member_id)+'</h3>'+batchChoice+'<details open><summary>変更差分</summary>'+changes+'</details><p><a href="/admin/review-preview?id='+encodeURIComponent(row.id)+'">非公開プレビュー</a></p>'+(!revisionMatches?'<p role="status">申請時の公開内容との整合性を確認できません。承認前に再申請または最新情報の確認が必要です。</p>':"")+form(row,"profile",revisionMatches)+'</article>';
  }))).join("");
  const a=avatars.results.map(row=>'<article><h3>'+esc(member(row.member_id)?.name||row.member_id)+' / '+esc(AVATAR_SLOTS.find(([k])=>k===row.slot)?.[1]||row.slot)+'</h3><img class="avatar-preview" src="/admin/review-image?id='+encodeURIComponent(row.id)+'" alt="審査対象画像">'+form(row,"avatar")+'</article>').join("");
  const history=jobs.results.map(j=>'<article><strong>'+esc(j.kind)+' / '+esc(j.state)+'</strong><p>'+esc(j.request_id)+'</p><small>'+esc(displayJst(j.updated_at))+'</small>'+(j.commit_sha?'<p>Git commit: '+esc(j.commit_sha)+'</p>':"")+(j.note?'<pre>'+esc(j.note)+'</pre>':"")+(j.state==="processing"&&j.commit_sha&&(enabled||reconciliationReady(env))?'<form method="post" action="/admin/reconcile">'+hInput("id",j.request_id)+'<button>GitHubの反映結果を確認</button></form>':"")+'</article>').join("");
- return page("reviews","",200,adminBack+registryNotice+'<p class="portal-notice">'+(enabled?"承認すると公開GitHubへ反映します。":env.PORTAL_MAINTENANCE==="true"?"保守モード：新規公開・差し戻しは停止中です。照合のみ実施できます。":"公開処理は停止中です。差し戻しのみ可能です。")+'</p><h2>プロフィール変更申請</h2>'+(p||"<p>審査待ちはありません。</p>")+'<h2>画像提出</h2>'+(a||"<p>審査待ちはありません。</p>")+(mediaIntakeEnabled(env)?'<p><a href="/admin/media-center">MEDIA CENTER</a> / <a href="/admin/media">プロフィール画像審査</a> / <a href="/admin/cms-media">CMS画像管理</a></p>':'')+'<h2>公開・審査履歴（最新100件）</h2>'+(history||"<p>履歴はありません。</p>"));
+ const bulk=env.PORTAL_MAINTENANCE==="true"?"":'<details><summary>プロフィール一括審査</summary><p>各申請の変更差分・権利を個別確認し、対象を選択してください。1回の承認は異なるメンバーの2件まで、差し戻しは5件まで。画像・他の申請種別は個別処理です。</p><form id="bulk-profile-review" method="post" action="/admin/review-bulk">'+hInput("revision",members.sha)+textField("note","共通運営コメント（差し戻し必須）",1000)+'<label><input type="checkbox" name="confirm" value="yes" required> 選択した全申請の内容・権利・公開範囲を確認しました</label>'+(enabled?'<button name="decision" value="approve">選択分を順次承認・公開</button>':"")+'<button name="decision" value="return">選択分を差し戻す</button></form></details>';
+ return page("reviews","",200,adminBack+registryNotice+bulk+'<p class="portal-notice">'+(enabled?"承認すると公開GitHubへ反映します。":env.PORTAL_MAINTENANCE==="true"?"保守モード：新規公開・差し戻しは停止中です。照合のみ実施できます。":"公開処理は停止中です。差し戻しのみ可能です。")+'</p><h2>プロフィール変更申請</h2>'+(p||"<p>審査待ちはありません。</p>")+'<h2>画像提出</h2>'+(a||"<p>審査待ちはありません。</p>")+(mediaIntakeEnabled(env)?'<p><a href="/admin/media-center">MEDIA CENTER</a> / <a href="/admin/media">プロフィール画像審査</a> / <a href="/admin/cms-media">CMS画像管理</a></p>':'')+'<h2>公開・審査履歴（最新100件）</h2>'+(history||"<p>履歴はありません。</p>"));
 }
 async function adminReviewImage(db,id){
  if(!safeId(id))return json({error:"Not found"},404);
@@ -3447,15 +3489,16 @@ async function adminReviewImage(db,id){
  if(imageMime(data)!==row.mime)return json({error:"Invalid image"},415);
  return new Response(data,{headers:{"Content-Type":row.mime,"Cache-Control":"private, no-store","X-Content-Type-Options":"nosniff","Content-Security-Policy":"default-src 'none'; sandbox","Cross-Origin-Resource-Policy":"same-origin","Referrer-Policy":"no-referrer"}});
 }
-async function reviewSubmission(env,session,form){
+async function reviewSubmission(env,session,form,batch=null){
  const db=env.DB,id=form.get("id"),kind=form.get("kind"),decision=form.get("decision"),note=getText(form,"note",1000);
  if(!safeId(id)||!["profile","avatar"].includes(kind)||!["approve","return"].includes(decision)||note===null||(decision==="return"&&!note))return json({error:"Invalid review"},400);
  const select=kind==="profile"?"SELECT p.*,a.member_id,a.status AS account_status FROM profile_requests p JOIN accounts a ON a.id=p.account_id WHERE p.id=? AND p.status='pending'":"SELECT p.*,a.member_id,a.status AS account_status FROM avatar_requests p JOIN accounts a ON a.id=p.account_id WHERE p.id=?";
  const row=await db.prepare(select).bind(id).first();if(!row)return json({error:"Submission unavailable"},404);
+ if(batch&&(kind!=="profile"||await reviewSnapshot(row)!==batch.snapshot))return json({error:"Selected request changed"},409);
  // Lock acquisition and source existence are a single SQLite statement.
  const source=kind==="profile"?"profile_requests p WHERE p.id=? AND p.account_id=? AND p.status='pending'":"avatar_requests p WHERE p.id=? AND p.account_id=?";
  if(decision==="approve"&&(!publicationReady(env)||!shaValid(form.get("revision"))||form.get("confirm")!=="yes"||row.account_status!=="active"))return json({error:"Publication disabled or confirmation required"},403);
- const lock=await db.prepare("INSERT INTO publication_jobs(request_id,kind,account_id,actor_id,state,note) SELECT ?,?,?,?,'processing',? WHERE EXISTS(SELECT 1 FROM "+source+") AND EXISTS(SELECT 1 FROM accounts WHERE id=? AND status='active' AND role='admin') ON CONFLICT(request_id) DO UPDATE SET state='processing',actor_id=excluded.actor_id,note=excluded.note,commit_sha=NULL,updated_at=CURRENT_TIMESTAMP WHERE publication_jobs.state='failed' RETURNING 1 AS affected").bind(id,kind,row.account_id,session.id,note,id,row.account_id,session.id).all();
+ const lock=await db.prepare("INSERT INTO publication_jobs(request_id,kind,account_id,actor_id,state,note) SELECT ?,?,?,?,'processing',? WHERE EXISTS(SELECT 1 FROM "+source+(batch?" AND p.base_revision=? AND p.patch_json=?":"")+") AND EXISTS(SELECT 1 FROM accounts WHERE id=? AND status='active' AND role='admin') ON CONFLICT(request_id) DO UPDATE SET state='processing',actor_id=excluded.actor_id,note=excluded.note,commit_sha=NULL,updated_at=CURRENT_TIMESTAMP WHERE publication_jobs.state='failed' RETURNING 1 AS affected").bind(id,kind,row.account_id,session.id,note,id,row.account_id,...(batch?[row.base_revision,row.patch_json]:[]),session.id).all();
  if(!oneAffected(lock))return json({error:"Review already in progress"},409);
  if(decision==="return"){
  const stmt=kind==="profile"?db.prepare("UPDATE profile_requests SET status='returned',review_note=?,reviewed_by=?,updated_at=CURRENT_TIMESTAMP WHERE id=? AND account_id=? AND status='pending'").bind(note,session.id,id,row.account_id):db.prepare("DELETE FROM avatar_requests WHERE id=? AND account_id=?").bind(id,row.account_id);
@@ -3465,7 +3508,7 @@ async function reviewSubmission(env,session,form){
  let commitSha="",refAttempted=false;
  try{
  const head=await gitHead(env),dataset=await githubDataset(env,"talents",head.sha);
- if(dataset.sha!==form.get("revision"))throw Error("Public profile changed");
+ if(dataset.sha!==form.get("revision")||batch&&head.sha!==batch.expectedHead)throw Error("Public profile changed");
  const matches=dataset.data.filter(m=>m.id===row.member_id&&m.published===true);
  if(matches.length!==1)throw Error("Member unavailable");
  const member=matches[0];let updated={...member},image=null;
@@ -5863,7 +5906,7 @@ async function handleRequest(request,env){
  if(request.method==="GET"&&path==="/admin/management")return managementAdminPage(env,await readSession(db,cookie(request)));
  if(request.method==="GET"&&path==="/admin/administrators"){const session=await readSession(db,cookie(request));return administratorsPage(env,session);}
  if(request.method==="GET"&&(path==="/admin"||path==="/admin/accounts")){const session=await readSession(db,cookie(request));if(!session)return redirect("/");if(session.role!=="admin")return json({error:"Forbidden"},403);return path==="/admin"?await adminOverview(env,session):await adminPage(db,"",200,memberModeEnabled(env),"",productionReady(env)&&await systemAdmin(db,session)); }
- if(request.method!=="POST"||!["/lifecycle/detail","/admin/lifecycle/detail","/setup","/login","/logout","/admin/accounts","/admin/suspend","/admin/invite","/admin/account-delete","/admin/administrators","/admin/account-links","/admin/account-links/recovery","/staff/work","/staff/work/note","/staff/meetings","/staff/requests","/staff/resources","/staff/notices","/admin/staff-notices","/projects","/admin/projects","/admin/projects/recovery","/member-support/reflections","/account/link","/account/switch","/admin/organization","/admin/management","/management/contact","/management/meeting-outcome","/management/followups","/management/goals","/activate","/profile/save","/profile/withdraw","/avatars/upload","/avatars/withdraw","/schedule/save","/schedule/delete","/schedule/collab","/activity/save","/activity/delete","/activity/publish","/notices/read","/notices/target-read","/collab-board/create","/collab-board/edit","/collab-board/join","/collab-board/withdraw","/collab-board/review","/collab-board/state","/admin/collab-board/state","/surveys/answer","/admin/surveys/create","/admin/surveys/state","/admin/surveys/edit","/admin/surveys/delete","/applications/submit","/applications/withdraw","/admin/notice-create","/admin/notice-toggle","/admin/notice-metadata","/admin/notice-target-save","/admin/notice-delete","/admin/application-review","/admin/collab-publish","/admin/collab-reconcile","/admin/review","/admin/reconcile","/account/password","/account/discord/save","/account/discord/delete","/account/discord/test","/communication-center/read","/member-support/goals/save","/member-support/goals/state","/member-support/goals/event","/member-support/requests/create","/member-support/requests/reply","/member-support/requests/state","/admin/member-support/requests/reply","/admin/member-support/requests/state","/admin/member-support/requests/route","/admin/member-support/delegate","/staff/support-desk","/staff/partners","/member-voice","/admin/member-voice","/achievements","/admin/achievements","/admin/achievements/image-save","/admin/incidents","/admin/retention","/admin/config-history","/management/handover","/admin/recurring","/admin/organization/hierarchy","/member-support/plan","/admin/member-support/resources/save","/admin/member-support/resources/state","/admin/member-support/resources/image-save","/admin/cms-media/upload","/admin/cms-media/publish","/admin/cms-media/reconcile","/admin/cms-media/recover","/admin/cms-media/cleanup","/admin/media-migration/stage","/admin/media-migration/finalize","/admin/media-migration/stage-event","/admin/media-migration/finalize-event","/admin/media-migration/stage-profile","/admin/media-migration/finalize-profile","/admin/media-migration/recovery","/admin/member-support/assign","/admin/reset-account","/admin/member-email","/admin/notification-retry","/messages/send","/messages/read","/admin/messages/send","/admin/messages/read","/messages/read-all","/admin/messages/read-all","/admin/tasks/save","/events/save","/events/withdraw","/admin/events/master-create","/admin/events/master-link","/admin/events/master-edit","/admin/events/master-merge","/admin/events/master-reconcile","/admin/events/master-recover","/admin/events/media-cleanup","/admin/events/master-image-save","/admin/events/connect","/admin/events/bulk-add","/admin/events/add","/admin/events/edit","/admin/events/publish","/admin/events/return","/admin/events/remove","/admin/events/reconcile"].includes(path))return json({error:"Not found"},404);
+ if(request.method!=="POST"||!["/lifecycle/detail","/admin/lifecycle/detail","/setup","/login","/logout","/admin/accounts","/admin/suspend","/admin/invite","/admin/account-delete","/admin/administrators","/admin/account-links","/admin/account-links/recovery","/staff/work","/staff/work/note","/staff/meetings","/staff/requests","/staff/resources","/staff/notices","/admin/staff-notices","/projects","/admin/projects","/admin/projects/recovery","/member-support/reflections","/account/link","/account/switch","/admin/organization","/admin/management","/management/contact","/management/meeting-outcome","/management/followups","/management/goals","/activate","/profile/save","/profile/withdraw","/avatars/upload","/avatars/withdraw","/schedule/save","/schedule/delete","/schedule/collab","/activity/save","/activity/delete","/activity/publish","/notices/read","/notices/target-read","/collab-board/create","/collab-board/edit","/collab-board/join","/collab-board/withdraw","/collab-board/review","/collab-board/state","/admin/collab-board/state","/surveys/answer","/admin/surveys/create","/admin/surveys/state","/admin/surveys/edit","/admin/surveys/delete","/applications/submit","/applications/withdraw","/admin/notice-create","/admin/notice-toggle","/admin/notice-metadata","/admin/notice-target-save","/admin/notice-delete","/admin/application-review","/admin/collab-publish","/admin/collab-reconcile","/admin/review","/admin/review-bulk","/admin/reconcile","/account/password","/account/discord/save","/account/discord/delete","/account/discord/test","/communication-center/read","/member-support/goals/save","/member-support/goals/state","/member-support/goals/event","/member-support/requests/create","/member-support/requests/reply","/member-support/requests/state","/admin/member-support/requests/reply","/admin/member-support/requests/state","/admin/member-support/requests/route","/admin/member-support/delegate","/staff/support-desk","/staff/partners","/member-voice","/admin/member-voice","/achievements","/admin/achievements","/admin/achievements/image-save","/admin/incidents","/admin/retention","/admin/config-history","/management/handover","/admin/recurring","/admin/organization/hierarchy","/member-support/plan","/admin/member-support/resources/save","/admin/member-support/resources/state","/admin/member-support/resources/image-save","/admin/cms-media/upload","/admin/cms-media/publish","/admin/cms-media/reconcile","/admin/cms-media/recover","/admin/cms-media/cleanup","/admin/media-migration/stage","/admin/media-migration/finalize","/admin/media-migration/stage-event","/admin/media-migration/finalize-event","/admin/media-migration/stage-profile","/admin/media-migration/finalize-profile","/admin/media-migration/recovery","/admin/member-support/assign","/admin/reset-account","/admin/member-email","/admin/notification-retry","/messages/send","/messages/read","/admin/messages/send","/admin/messages/read","/messages/read-all","/admin/messages/read-all","/admin/tasks/save","/events/save","/events/withdraw","/admin/events/master-create","/admin/events/master-link","/admin/events/master-edit","/admin/events/master-merge","/admin/events/master-reconcile","/admin/events/master-recover","/admin/events/media-cleanup","/admin/events/master-image-save","/admin/events/connect","/admin/events/bulk-add","/admin/events/add","/admin/events/edit","/admin/events/publish","/admin/events/return","/admin/events/remove","/admin/events/reconcile"].includes(path))return json({error:"Not found"},404);
  const origin=request.headers.get("Origin");
  if(origin!==url.origin||["cross-site","same-site"].includes(request.headers.get("Sec-Fetch-Site")))return json({error:"Cross-origin request rejected"},403);
 
@@ -6021,6 +6064,7 @@ async function handleRequest(request,env){
  if(path==="/admin/notification-retry")return await retryNotification(env,session,form);
  if(path==="/admin/member-email")return await changeMemberEmail(env,session,form);
  if(path==="/admin/reset-account")return await resetMemberAccount(env,session,form);
+ if(path==="/admin/review-bulk")return await bulkProfileReview(env,request,session,form);
  if(path==="/admin/review"){step="review-submit";return await reviewSubmission(env,session,form);}
  if(path==="/admin/reconcile")return await reconcilePublication(env,form);
  if(path==="/admin/collab-publish")return await publishCollab(env,session,form);

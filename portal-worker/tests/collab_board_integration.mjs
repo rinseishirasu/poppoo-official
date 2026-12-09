@@ -218,3 +218,15 @@ ok("administrator preview only pending",preview.status===200&&(await preview.tex
 sql.prepare("UPDATE profile_requests SET base_revision='stale' WHERE id=?").run(previewId);
 ok("stale preview rejected",(await view("/profile/preview?id="+previewId,memberToken,opsEnv)).status===409);
 ok("preview never writes public data",!JSON.stringify(publicData("talents")).includes("PRIVATE_PREVIEW"));
+
+const bulkId=uid(991),bulkPatch=JSON.stringify({catchphrase:"Batch fixture"}),bulkBase=await profileApi.profileRevisionV4(talents[1]);
+sql.prepare("INSERT INTO profile_requests(id,account_id,base_revision,patch_json,status) VALUES(?,?,?,?,?)").run(bulkId,b,bulkBase,bulkPatch,"pending");
+const batchKey=bulkId+"|"+hash(JSON.stringify([bulkId,b,bulkBase,bulkPatch])),batchPath="/admin/review-bulk";
+const batchForm={selection:batchKey,decision:"return",note:"Please revise",confirm:"yes",revision:""};
+ok("batch member denied",(await normal(batchPath,batchForm,memberToken,opsEnv)).status===403);
+ok("batch confirmation required",(await normal(batchPath,{...batchForm,confirm:""},parent,opsEnv)).status===400);
+ok("batch stale selection rejected",(await normal(batchPath,{...batchForm,selection:bulkId+"|"+"0".repeat(64)},parent,opsEnv)).status===409);
+const beforeBulkHead=head;
+const batchResult=await normal(batchPath,batchForm,parent,opsEnv);
+ok("batch return uses existing review job",batchResult.status===200&&(await batchResult.text()).includes("差し戻し済み")&&sql.prepare("SELECT status FROM profile_requests WHERE id=?").get(bulkId).status==="returned"&&head===beforeBulkHead);
+ok("batch repeat rejected",(await normal(batchPath,batchForm,parent,opsEnv)).status===409);
