@@ -252,13 +252,14 @@
     {
       "id": "content",
       "phase": "E4",
-      "source": "future image fields",
+      "source": "media_requests + cms_media_bindings (common folder) + MEDIA_KV",
       "route": "future",
       "read": [],
       "write": [],
       "target": "content",
-      "storage": "temporary-or-private-kv",
-      "migration": "Phase3 M13/P03 use media contract"
+      "storage": "temporary-kv",
+      "migration": "optional immutable common CMS path; existing work metadata preserved, no new image storage or member upload route",
+      "activeRoute": "/admin/cms-media/upload → /admin/cms-media/publish → ADMIN works thumbnailImage"
     }
   ]
 }
