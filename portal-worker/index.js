@@ -5400,7 +5400,7 @@ async function permissionDiagnosisPage(env,request,session,url,admin){
  const groups=await Promise.all(specs.map(async spec=>{
   if(!spec.enabled)return '<section class="portal-tile"><h3>'+esc(spec.title)+'</h3><p>対象機能停止中</p></section>';
   try{
-   const rows=(await db.prepare("SELECT DISTINCT a.department_id,a.department_name,a.position_id,a.title,"+(spec.kind?"g.kind":"'meeting' AS kind")+" FROM organization_active_appointments a JOIN "+spec.table+" g ON g.position_id=a.position_id AND g.enabled=1 JOIN "+spec.access+" x ON x.account_id=a.account_id AND x.department_id=a.department_id"+(spec.kind?" AND x.kind=g.kind":"")+" WHERE a.account_id=? ORDER BY a.department_name,a.title,kind LIMIT 1001").bind(targetId).all()).results;
+   const rows=(await db.prepare("SELECT DISTINCT a.department_id,a.department_name,a.position_id,a.title,"+(spec.kind?"g.kind AS kind":"'meeting' AS kind")+" FROM organization_active_appointments a JOIN "+spec.table+" g ON g.position_id=a.position_id AND g.enabled=1 JOIN "+spec.access+" x ON x.account_id=a.account_id AND x.department_id=a.department_id"+(spec.kind?" AND x.kind=g.kind":"")+" WHERE a.account_id=? ORDER BY a.department_name,a.title,kind LIMIT 1001").bind(targetId).all()).results;
    if(rows.length>1000)return '<section class="portal-tile"><h3>'+esc(spec.title)+'</h3><p>件数上限のため取得不可</p></section>';
    return '<section class="portal-tile"><h3>'+esc(spec.title)+'</h3>'+(rows.map(x=>'<article><strong>'+esc(spec.labels[x.kind]||x.kind)+'</strong><p>対象部署：'+esc(x.department_name)+'</p><p>付与元役職：'+esc(x.title)+'</p></article>').join("")||"<p>有効な付与なし</p>")+'</section>';
   }catch{return '<section class="portal-tile"><h3>'+esc(spec.title)+'</h3><p>取得不可</p></section>';}

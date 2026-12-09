@@ -197,3 +197,32 @@ with closing(sqlite3.connect(":memory:")) as media:
     assert media.execute("SELECT payload FROM participation_events WHERE id='legacy-event'").fetchone() == (payload,)
     check_integrity(media)
     print("PASS MM-E8b complete schema 0071-0091 upgrade, legacy image preservation, inventory, capacity, cutover and integrity")
+
+
+# A11a: real migration, D1-only reservation invariants.
+with closing(sqlite3.connect(":memory:")) as queue:
+    queue.executescript((ROOT / "install-v1.sql").read_text(encoding="utf-8"))
+    apply(queue, 10, 93)
+    queue.execute("INSERT INTO accounts(id,email,role,status,password_hash) VALUES('reservation-admin','reserve@example.invalid','admin','active','fixture')")
+    queue.execute("INSERT INTO official_projects(id,title,body,deadline,actor_id) VALUES('fixture-project','Fixture','Internal only',unixepoch()+86400,'reservation-admin')")
+    def reject(query, args=()):
+        try:
+            queue.execute(query,args)
+        except sqlite3.IntegrityError:
+            return
+        raise AssertionError("Reservation accepted unexpectedly: " + query)
+    insert = "INSERT INTO scheduled_project_publications(id,project_id,project_revision,publication_revision,actor_id,title,summary,due_at) VALUES(?,'fixture-project',1,0,?,'Approved title','Approved summary',unixepoch()+?)"
+    reject(insert,("past","reservation-admin",-1))
+    reject(insert,("unauthorized","unknown",3600))
+    queue.execute(insert,("reservation","reservation-admin",3600))
+    reject(insert,("duplicate","reservation-admin",3600))
+    reject("UPDATE scheduled_project_publications SET state='processing',revision=2 WHERE id='reservation'")
+    reject("UPDATE scheduled_project_publications SET title='changed',revision=2 WHERE id='reservation'")
+    reject("DELETE FROM scheduled_project_publications WHERE id='reservation'")
+    queue.execute("UPDATE scheduled_project_publications SET state='cancelled',revision=2 WHERE id='reservation' AND state='queued' AND revision=1")
+    reject("UPDATE scheduled_project_publications SET state='queued',revision=3 WHERE id='reservation'")
+    queue.execute(insert,("replacement","reservation-admin",3600))
+    assert queue.execute("SELECT count(*) FROM scheduled_project_publications WHERE state='queued'").fetchone()==(1,)
+    assert queue.execute("SELECT count(*) FROM audit_log WHERE action='official.project.reserve'").fetchone()==(2,)
+    check_integrity(queue)
+    print("PASS A11a private reservation creation, future time, authority, duplicate guard, immutable snapshot, cancellation and integrity")
