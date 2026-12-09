@@ -79,6 +79,11 @@ function publicFavoriteMembers(members,ids){const selected=new Set(validFavorite
  const homeSettings=homeMain?await loadPublicData("data/settings.json"):[];
  const homeLayout=homeMain?renewalHomeLayout(homeSettings,home):null;
  if(homeMain&&homeLayout){applyRenewalHomeLayout(homeMain,homeLayout);renderRenewalBanners(homeSettings)}
+ const homeProjects=document.getElementById("home-projects");
+ if(homeProjects&&!homeLayout?.hidden.includes("projects")){
+  const rows=publicOfficialProjects(await loadPublicData("data/projects.json"),todayJST).slice(0,4);
+  if(rows.length){homeProjects.classList.add("pop-section","home-renewal-section");const wrap=document.createElement("div");wrap.className="container";const head=document.createElement("div");head.className="pop-heading";const title=document.createElement("h2");title.textContent=publicUiText("projects",publicLanguage);const link=document.createElement("a");link.className="home-section-link";link.href="projects.html";link.textContent=publicText("一覧を見る →");head.append(title,link);const grid=document.createElement("div");grid.className="works-grid";grid.append(...rows.map(publicProjectCard));wrap.append(head,grid);homeProjects.replaceChildren(wrap);homeProjects.hidden=false;}
+ }
  const homeWorks=document.getElementById("home-contents");
  if(homeWorks&&!homeLayout?.hidden.includes("contents")&&!datasetFailed("data/talents.json")){
   const rows=publicMemberWorks(talents,todayJST).slice(0,4);

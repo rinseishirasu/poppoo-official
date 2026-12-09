@@ -48,3 +48,10 @@ const resultEntry={...entry,end:"2026-12-09T23:59:59Z",result:"1st",resultActivi
 assert.equal(activities([member],[resultEntry],now)[0].description,"1st");
 assert.equal(activities([member],[{...resultEntry,resultActivityApproved:false}, {...resultEntry,end:"2026-12-11T00:00:00Z"}],now).length,0);
 assert.equal(activities([{...member,hiddenSections:["achievements"]}],[resultEntry],now).length,0);
+
+const projectsSource=site.slice(site.indexOf("function publicOfficialProjects("),site.indexOf("function publicProjectCard("));
+const officialProjects=new Function(projectsSource+";return publicOfficialProjects")();
+const proj={id:"project-a",title:"Approved",summary:"Public summary",date:"2026-12-09",published:true,body:"PRIVATE",entries:["private"]};
+assert.deepEqual(officialProjects([proj,{...proj,id:"hidden",published:false},{...proj,id:"future",date:"2026-12-11"}],"2026-12-10"),[{id:"project-a",title:"Approved",summary:"Public summary",date:"2026-12-09"}]);
+assert.equal(officialProjects([proj,proj],"2026-12-10").length,0);
+assert.deepEqual(JSON.parse(read("data/projects.json")),[]);

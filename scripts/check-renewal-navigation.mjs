@@ -8,10 +8,11 @@ vm.runInContext("window.parent=window;",context);
 vm.runInContext(site.slice(0,site.indexOf("function translateStaticPublic(root)")),context);
 const languages=vm.runInContext("Object.keys(PUBLIC_LANGUAGES)",context);
 const links=vm.runInContext("Object.values(renewalNavigation).flat()",context);
-assert.equal(links.length,12);
-assert.equal(new Set(links.map(x=>x[1])).size,12);
+assert.equal(links.length,13);
+assert.equal(new Set(links.map(x=>x[1])).size,13);
 assert.ok(links.some(([key,path])=>key==="works"&&path==="contents.html"));
 assert.ok(links.some(([key,path])=>key==="events"&&path==="events.html"));
+assert.ok(links.some(([key,path])=>key==="projects"&&path==="projects.html"));
 for(const [,path] of links)assert.ok(fs.existsSync(new URL("../"+path,import.meta.url)),path);
 for(const lang of languages){
  const {html,fan,community}=vm.runInContext('({html:renewalNavContent("favorites.html",key=>publicUiText(key,'+JSON.stringify(lang)+')),fan:PUBLIC_UI['+JSON.stringify(lang)+'].fanNavigation,community:PUBLIC_UI['+JSON.stringify(lang)+'].communityNavigation})',context);

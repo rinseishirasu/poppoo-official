@@ -24,9 +24,10 @@ function publicNavigationUrl(href,here,lang){
 
 for(const [lang,label] of Object.entries({ja:"作品一覧",en:"Works",ko:"작품 목록","zh-Hant":"作品列表","zh-Hans":"作品列表",id:"Karya",th:"ผลงาน"}))PUBLIC_UI[lang].works=label;
 for(const [lang,label] of Object.entries({ja:"イベント一覧",en:"Events",ko:"이벤트 목록","zh-Hant":"活動列表","zh-Hans":"活动列表",id:"Acara",th:"กิจกรรม"}))PUBLIC_UI[lang].events=label;
+for(const [lang,label] of Object.entries({ja:"公式企画",en:"Projects",ko:"공식 기획","zh-Hant":"官方企劃","zh-Hans":"官方企划",id:"Proyek resmi",th:"โครงการทางการ"}))PUBLIC_UI[lang].projects=label;
 const renewalNavigation={
  primary:[["members","talents.html"],["schedule","schedule.html"],["news","news.html"]],
- fan:[["events","events.html"],["works","contents.html"],["anniversary","anniversary.html"],["activity","activity.html"],["favorites","favorites.html"]],
+ fan:[["events","events.html"],["projects","projects.html"],["works","contents.html"],["anniversary","anniversary.html"],["activity","activity.html"],["favorites","favorites.html"]],
  community:[["about","about.html"],["join","audition.html"],["contact","contact.html"],["policy","policy.html"]]
 };
 function renewalNavLink([key,href],active,translate){return '<a href="'+href+'"'+(active===href?' aria-current="page"':'')+'>'+translate(key)+'</a>';}
@@ -507,7 +508,7 @@ const footer = document.querySelector("#site-footer");
 if(footer&&current!=="admin.html"){
  footer.dataset.renewalNavigation="true";
  footer.innerHTML=`<div class="container pop-footer"><div class="footer-grid"><div class="pop-footer-identity"><a class="brand" href="index.html" aria-label="${ui("home")}"><img class="brand-logo" src="assets/image/poppoo-icon.png" alt=""><span class="pop-brand-name" lang="ja">ぽっぽー<small>CREATOR COMMUNITY</small></span></a><p>${ui("footerLine1")}<br>${ui("footerLine2")}</p></div><div><strong>${ui("fanNavigation")}</strong><div class="footer-links">${[...renewalNavigation.primary,...renewalNavigation.fan].map(item=>renewalNavLink(item,navCurrent,ui)).join("")}</div></div><div><strong>${ui("communityNavigation")}</strong><div class="footer-links">${[...renewalNavigation.community,["siteSearch","search.html"]].map(item=>renewalNavLink(item,navCurrent,ui)).join("")}${memberPortalLink("footer")}${publicAppearancePicker()}</div></div></div><div class="pop-footer-bottom"><div class="copyright">© ${new Date().getFullYear()} 架空事務所 ぽっぽー. All rights reserved.</div><button type="button" class="pop-back-top">${ui("backTop")} <span aria-hidden="true">↑</span></button></div></div>`;
-}else if (footer) footer.innerHTML = `<div class="container pop-footer"><div class="footer-grid"><div><a class="brand" href="index.html"><img class="brand-logo" src="assets/image/poppoo-icon.png" alt=""><span class="pop-brand-name" lang="ja">ぽっぽー<small>CREATOR COMMUNITY</small></span></a><p>${ui("footerLine1")}<br>${ui("footerLine2")}</p></div><div><strong>${ui("contents")}</strong><div class="footer-links"><a href="about.html">${ui("community")}</a><a href="talents.html">${ui("memberList")}</a><a href="schedule.html">${ui("schedule")}</a><a href="anniversary.html">${ui("anniversary")}</a><a href="activity.html">${ui("activity")}</a><a href="events.html">${ui("events")}</a><a href="contents.html">${ui("works")}</a><a href="news.html">${ui("news")}</a></div></div><div><strong>${ui("guide")}</strong><div class="footer-links"><a href="audition.html">${ui("join")}</a><a href="contact.html">${ui("contact")}</a><a href="search.html">${ui("siteSearch")}</a><a href="policy.html">${ui("policy")}</a>${memberPortalLink("footer")}</div></div></div><div class="pop-footer-bottom"><button type="button" class="pop-back-top">${ui("backTop")} <span aria-hidden="true">↑</span></button><div class="copyright">© ${new Date().getFullYear()} 架空事務所 ぽっぽー. All rights reserved.</div></div></div>`;
+}else if (footer) footer.innerHTML = `<div class="container pop-footer"><div class="footer-grid"><div><a class="brand" href="index.html"><img class="brand-logo" src="assets/image/poppoo-icon.png" alt=""><span class="pop-brand-name" lang="ja">ぽっぽー<small>CREATOR COMMUNITY</small></span></a><p>${ui("footerLine1")}<br>${ui("footerLine2")}</p></div><div><strong>${ui("contents")}</strong><div class="footer-links"><a href="about.html">${ui("community")}</a><a href="talents.html">${ui("memberList")}</a><a href="schedule.html">${ui("schedule")}</a><a href="anniversary.html">${ui("anniversary")}</a><a href="activity.html">${ui("activity")}</a><a href="events.html">${ui("events")}</a><a href="projects.html">${ui("projects")}</a><a href="contents.html">${ui("works")}</a><a href="news.html">${ui("news")}</a></div></div><div><strong>${ui("guide")}</strong><div class="footer-links"><a href="audition.html">${ui("join")}</a><a href="contact.html">${ui("contact")}</a><a href="search.html">${ui("siteSearch")}</a><a href="policy.html">${ui("policy")}</a>${memberPortalLink("footer")}</div></div></div><div class="pop-footer-bottom"><button type="button" class="pop-back-top">${ui("backTop")} <span aria-hidden="true">↑</span></button><div class="copyright">© ${new Date().getFullYear()} 架空事務所 ぽっぽー. All rights reserved.</div></div></div>`;
 
 if(footer){footer.lang=publicLanguage;footer.querySelector(".pop-back-top")?.addEventListener("click",()=>window.scrollTo({top:0,behavior:matchMedia("(prefers-reduced-motion: reduce)").matches?"instant":"smooth"}));footer.querySelectorAll(".footer-links a").forEach(a=>{if(a.getAttribute("href")===navCurrent)a.setAttribute("aria-current","page")})}
 
@@ -695,6 +696,21 @@ function publicWorkCard(work){
  if(work.description){const description=document.createElement("p");description.className="work-card-description";description.textContent=work.description;body.append(description)}
  const link=document.createElement("a");link.className="btn secondary";link.href=work.url;link.target="_blank";link.rel="noopener noreferrer";link.referrerPolicy="no-referrer";link.textContent=publicText("作品を見る（外部サイト）");body.append(link);card.append(media,body);return card;
 }
+// P02 public projection. Do not expose the private project body, entries or operational items.
+function publicOfficialProjects(records,today){
+ const validDate=d=>typeof d==="string"&&/^\d{4}-\d{2}-\d{2}$/.test(d)&&Number.isFinite(Date.parse(d))&&new Date(d).toISOString().slice(0,10)===d;
+ if(!validDate(today))return [];
+ const rows=Array.isArray(records)?records:[],seen=new Set(),duplicates=new Set();
+ for(const row of rows){if(seen.has(row?.id))duplicates.add(row.id);seen.add(row?.id);}
+ return rows.filter(p=>p?.published===true&&typeof p.id==="string"&&/^[A-Za-z0-9_-]{1,100}$/.test(p.id)&&!duplicates.has(p.id)&&typeof p.title==="string"&&!!p.title.trim()&&p.title.length<=150&&typeof p.summary==="string"&&!!p.summary.trim()&&p.summary.length<=1500&&validDate(p.date)&&p.date<=today).map(p=>({id:p.id,title:p.title.trim(),summary:p.summary.trim(),date:p.date})).sort((a,b)=>b.date.localeCompare(a.date)||a.id.localeCompare(b.id));
+}
+function publicProjectCard(project){
+ const card=document.createElement("article");card.className="pop-ui-panel project-public-card";
+ const date=document.createElement("time");date.dateTime=project.date;date.textContent=publicDateLabel(project.date);
+ const title=document.createElement("h3");title.textContent=project.title;
+ const description=document.createElement("p");description.textContent=project.summary;
+ card.append(date,title,description);return card;
+}
 function normalizedMemberProfile(t){
  if(!t||typeof t!=="object")return t;
  const hidden=new Set(Array.isArray(t.hiddenSections)?t.hiddenSections:[]);
@@ -748,7 +764,7 @@ function lookbookLabel(entry,index) {
 }
 
 // Static search metadata. Only published detail pages enter the sitemap.
-const SEO_PUBLIC_PAGES=["","about.html","talents.html","schedule.html","anniversary.html","activity.html","contents.html","events.html","news.html","audition.html","contact.html","policy.html"];
+const SEO_PUBLIC_PAGES=["","about.html","talents.html","schedule.html","anniversary.html","activity.html","contents.html","events.html","projects.html","news.html","audition.html","contact.html","policy.html"];
 function sitemapXml(talents,news){
  const paths=new Set(SEO_PUBLIC_PAGES);
  for(const [kind,items] of [["talents",talents],["news",news]])for(const item of Array.isArray(items)?items:[]){
@@ -864,7 +880,7 @@ function mountPublicShare(target,{page,id,member,title,label="このページを
  if(!target)return;
  // Do not expose draft titles or activate copy/share in preview or embedded pages.
  if(window.parent!==window||new URLSearchParams(location.search).has("cmsPreview")){target.hidden=true;return}
- const allowed=["index.html","talents.html","talent.html","news.html","news-detail.html","schedule.html","anniversary.html","activity.html","contents.html","events.html","about.html","audition.html"];
+ const allowed=["index.html","talents.html","talent.html","news.html","news-detail.html","schedule.html","anniversary.html","activity.html","contents.html","events.html","projects.html","about.html","audition.html"];
  if(!allowed.includes(page))return;
  const url=new URL(page,"https://rinseishirasu.github.io/poppoo-official/");
  if(page==="index.html")url.pathname="/poppoo-official/";
@@ -887,7 +903,7 @@ function mountPublicShare(target,{page,id,member,title,label="このページを
  target.replaceChildren(titleEl,buttons,status,fallback);
 }
 // Consistent share controls on the main public landing and listing pages.
-const sharePageTitles={"events.html":"イベント一覧 | 架空事務所 ぽっぽー","contents.html":"作品一覧 | 架空事務所 ぽっぽー","index.html":"架空事務所 ぽっぽー 公式サイト","talents.html":"参加メンバー | 架空事務所 ぽっぽー","news.html":"お知らせ | 架空事務所 ぽっぽー","schedule.html":"配信予定 | 架空事務所 ぽっぽー","anniversary.html":"記念日カレンダー | 架空事務所 ぽっぽー","activity.html":"メンバーの活動実績 | 架空事務所 ぽっぽー","about.html":"コミュニティについて | 架空事務所 ぽっぽー","audition.html":"参加案内 | 架空事務所 ぽっぽー"};
+const sharePageTitles={"projects.html":"公式企画 | 架空事務所 ぽっぽー","events.html":"イベント一覧 | 架空事務所 ぽっぽー","contents.html":"作品一覧 | 架空事務所 ぽっぽー","index.html":"架空事務所 ぽっぽー 公式サイト","talents.html":"参加メンバー | 架空事務所 ぽっぽー","news.html":"お知らせ | 架空事務所 ぽっぽー","schedule.html":"配信予定 | 架空事務所 ぽっぽー","anniversary.html":"記念日カレンダー | 架空事務所 ぽっぽー","activity.html":"メンバーの活動実績 | 架空事務所 ぽっぽー","about.html":"コミュニティについて | 架空事務所 ぽっぽー","audition.html":"参加案内 | 架空事務所 ぽっぽー"};
 if(sharePageTitles[current]&&mainContent&&window.parent===window&&!new URLSearchParams(location.search).has("cmsPreview")){
  const section=document.createElement("section");section.className="container pop-page-share-wrap";
  const disclosure=document.createElement("details");disclosure.className="pop-page-share-disclosure";const summary=document.createElement("summary");summary.textContent=publicText("このページをシェア");const target=document.createElement("div");disclosure.append(summary,target);section.append(disclosure);mainContent.append(section);
@@ -1067,7 +1083,7 @@ async function loadPublicData(file){const rows=await loadData(file),kind=file.ma
 const RENEWAL_CMS_SECTIONS=Object.freeze(["hero","banners","today","events","members","news","schedule","projects","contents","about","join"]);
 const RENEWAL_CMS_REQUIRED=Object.freeze(["hero","members","news","schedule","join"]);
 const RENEWAL_CMS_THEMES=Object.freeze(["spring","summer","autumn","winter"]);
-const RENEWAL_CMS_LINKS=Object.freeze(["events.html","index.html","talents.html","schedule.html","news.html","anniversary.html","about.html","audition.html","contact.html","policy.html","favorites.html","search.html","activity.html","contents.html"]);
+const RENEWAL_CMS_LINKS=Object.freeze(["projects.html","events.html","index.html","talents.html","schedule.html","news.html","anniversary.html","about.html","audition.html","contact.html","policy.html","favorites.html","search.html","activity.html","contents.html"]);
 const cmsObject=v=>!!v&&typeof v==="object"&&!Array.isArray(v);
 const cmsKeys=(v,keys)=>cmsObject(v)&&Object.keys(v).every(k=>keys.includes(k));
 const cmsText=(v,max)=>typeof v==="string"&&v.trim().length>0&&v.length<=max;
