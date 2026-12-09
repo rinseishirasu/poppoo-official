@@ -122,3 +122,35 @@ check("CMS delegation stored separately",scalar("SELECT COUNT(*) FROM cms_event_
 db.execute("DELETE FROM sessions WHERE token_hash=?",("d"*64,))
 check("CMS grant revoked with parent session",scalar("SELECT COUNT(*) FROM cms_event_sessions")==0)
 print(f"{checks} SQLite checks passed")
+
+# MM-E3c: real legacy schema + durable image and publication job references.
+for prefix in ("0071_", "0074_", "0077_"):
+    db.executescript(next((root / "migrations").glob(prefix+"*.sql")).read_text(encoding="utf-8"))
+def reserve_master_image(uid,target):
+    db.execute("INSERT INTO private_media_objects(id,owner_id,kind,target_id,mime,size_bytes,sha256,actor_id) VALUES(?,'admin','event-master',?,'image/png',32,?,'admin')",(uid,target,"a"*64))
+    db.execute("UPDATE private_media_objects SET state='ready',revision=2,updated_at=unixepoch() WHERE id=?",(uid,))
+def image_job(job,uid,rev):
+    p=json.dumps(dict(title="Sample",kind="app",organizer="",start=start,end=end,url="",imageChange=dict(mime="image/png",data="kv:"+uid,removed=0,revision=rev)))
+    return db.execute("INSERT INTO event_master_jobs(id,master_id,master_revision,proposal,event_key,actor_id) VALUES(?,'image',1,?,'image-key','admin')",(job,p))
+uid1="10000000-0000-0000-0000-000000000001"
+uid2="10000000-0000-0000-0000-000000000002"
+uid3="10000000-0000-0000-0000-000000000003"
+master("kv-master","kv-key")
+reserve_master_image(uid1,"kv-master")
+db.execute("INSERT INTO event_master_images(master_id,mime,data,removed,actor_id,master_revision) VALUES('kv-master','image/png',?,0,'admin',1)",("kv:"+uid1,))
+check("master KV reference bound",scalar("SELECT object_id FROM private_media_refs WHERE ref_kind='event-master' AND ref_id='kv-master'")==uid1)
+rejected("KV job wrong target",lambda:image_job("bad-kv-job",uid1,4))
+reserve_master_image(uid2,"image")
+image_job("kv-job",uid2,4)
+check("job pins KV image",scalar("SELECT object_id FROM private_media_refs WHERE ref_kind='event-master-job' AND ref_id='kv-job'")==uid2)
+rejected("job pinned image cannot retire",lambda:db.execute("UPDATE private_media_objects SET state='retired',revision=3,retired_at=unixepoch(),updated_at=unixepoch() WHERE id=?",(uid2,)))
+db.execute("UPDATE event_master_jobs SET state='ready',commit_sha=? WHERE id='kv-job'",("d"*40,))
+db.execute("UPDATE event_master_jobs SET state='applying' WHERE id='kv-job'")
+check("confirmed job atomically transfers reference",scalar("SELECT object_id FROM private_media_refs WHERE ref_kind='event-master' AND ref_id='image'")==uid2 and scalar("SELECT COUNT(*) FROM private_media_refs WHERE ref_kind='event-master-job'")==0 and scalar("SELECT state FROM event_master_jobs WHERE id='kv-job'")=="done")
+reserve_master_image(uid3,"image")
+image_job("kv-cancel",uid3,5)
+db.execute("UPDATE event_master_jobs SET state='cancelled' WHERE id='kv-cancel'")
+check("cancel preserves current image",scalar("SELECT object_id FROM private_media_refs WHERE ref_kind='event-master' AND ref_id='image'")==uid2 and scalar("SELECT COUNT(*) FROM private_media_refs WHERE ref_kind='event-master-job'")==0)
+check("orphan remains charged",scalar("SELECT private_bytes FROM media_total_capacity")==96)
+check("legacy history retained",scalar("SELECT COUNT(*) FROM event_master_jobs WHERE id='image-job'")==1)
+check("KV foreign keys valid",not db.execute("PRAGMA foreign_key_check").fetchall())

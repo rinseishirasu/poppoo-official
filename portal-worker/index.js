@@ -3686,7 +3686,7 @@ async function publishMasterCorrection(env,session,f,master,path,imageChange=nul
  if(!rows.length)throw Error("No published participant");
  const head=await gitHead(env),[events,news,talents]=await Promise.all(["events","news","talents"].map(k=>githubDataset(env,k,head.sha)));
  const updated=correctedPublicData(events.data,news.data,talents.data,rows,master,common,target?.id,!!imageChange);
- const commonImage=await stageMasterImage(env,target?.id||master.id,imageChange);
+ const commonImage=await stageMasterImage(env,target?.id||master.id,imageChange,jobId);
  const changedIds=new Set(rows.map(r=>r.id));
  for(const item of updated.events)if(changedIds.has(item.id)){delete item.masterImage;if(commonImage)item.masterImage=commonImage.path;}
  const imageEntries=masterImageTreeChanges(events.data,updated.events,changedIds,master.id,commonImage);
@@ -3709,7 +3709,7 @@ async function publishMasterCorrection(env,session,f,master,path,imageChange=nul
 
 
 const masterImagePath=(id,mime)=>{const ext={"image/png":"png","image/jpeg":"jpg","image/webp":"webp"}[mime];return safeId(id)&&ext?"assets/images/event-masters/"+id+"."+ext:"";};
-const masterImageRow=(db,id)=>db.prepare("SELECT mime,data FROM event_master_images WHERE master_id=? AND removed=0").bind(id).first();
+const masterImageRow=(db,id)=>db.prepare("SELECT mime,data,revision FROM event_master_images WHERE master_id=? AND removed=0").bind(id).first();
 const masterImageRevision=(db,id)=>db.prepare("SELECT revision,removed FROM event_master_images WHERE master_id=?").bind(id).first();
 function masterImageTreeChanges(before,after,changedIds,masterId,next){
  const entries=next?[next]:[],remaining=new Set(after.flatMap(x=>[x.masterImage,x.image]).filter(Boolean));
@@ -3726,23 +3726,38 @@ async function saveMasterImage(env,session,f){
  const file=f.get("image"),remove=f.get("removeImage")==="yes";if(file&&typeof file.arrayBuffer!=="function")return json({error:"Invalid image"},400);
  if(remove&&file?.size||!remove&&(!file?.size||file.size>524288))return json({error:"Invalid image or size"},400);
  let mime="",data="";
- if(!remove){const bytes=new Uint8Array(await file.arrayBuffer());mime=imageMime(bytes);if(!mime||mime!==file.type)return json({error:"Unsupported image"},400);data=bytesBase64(bytes);}
+ if(!remove){
+ const bytes=new Uint8Array(await file.arrayBuffer());mime=imageMime(bytes);if(!mime||mime!==file.type)return json({error:"Unsupported image"},400);
+ if(env.PORTAL_MEDIA_INTAKE_ENABLED==="true"){
+  if(!mediaIntakeEnabled(env))return json({error:"Media storage unavailable; no legacy fallback"},503);
+  try{const media=await import("./master-media.mjs");data=await media.prepareMasterMedia({db,kv:env.MEDIA_KV,actor:session.id,masterId:id,masterRevision:Number(revision),imageRevision:Number(imageRevision),bytes,mime,imageMime});}catch{return json({error:"Master image unavailable or storage limit reached"},409);}
+ }else{
+  const previous=await masterImageRow(db,id);
+  if(previous?.data?.startsWith("kv:"))return json({error:"KV image replacement requires media storage enabled"},409);
+  data=bytesBase64(bytes);
+ }
+ }
  const published=await db.prepare("SELECT 1 FROM participation_events WHERE master_id=? AND was_public=1 LIMIT 1").bind(id).first();
  if(published)return await publishMasterCorrection(env,session,f,master,"/admin/events/master-image-save",{mime,data,removed:Number(remove),revision:Number(imageRevision)});
  try{const result=await db.prepare("INSERT INTO event_master_images(master_id,mime,data,removed,actor_id,master_revision) SELECT ?,?,?,?,?,? FROM event_masters WHERE id=? AND revision=? AND merged_into IS NULL AND COALESCE((SELECT revision FROM event_master_images WHERE master_id=?),0)=? ON CONFLICT(master_id) DO UPDATE SET mime=excluded.mime,data=excluded.data,removed=excluded.removed,actor_id=excluded.actor_id,master_revision=excluded.master_revision,revision=event_master_images.revision+1 RETURNING 1 AS affected").bind(id,mime,data,Number(remove),session.id,Number(revision),id,Number(revision),id,Number(imageRevision)).all();if(!oneAffected(result))return json({error:"Master changed"},409);}catch{return json({error:"Published or busy master; image change blocked"},409);}
  return redirect("/admin/events?master="+id);
 }
-async function previewMasterImage(db,url){
+async function previewMasterImage(env,session,url){
+ const db=env.DB;
  const id=url.searchParams.get("id");if(!safeId(id)||!await masterLookup(db,id))return json({error:"Not found"},404);
  const row=await masterImageRow(db,id);if(!row)return json({error:"Not found"},404);
- const bytes=Uint8Array.from(atob(row.data),c=>c.charCodeAt(0));if(imageMime(bytes)!==row.mime)return json({error:"Not found"},404);
+ let bytes;
+ try{bytes=row.data.startsWith("kv:")?await (await import("./master-media.mjs")).readMasterMedia(db,env.MEDIA_KV,id,row):Uint8Array.from(atob(row.data),c=>c.charCodeAt(0));}catch{return json({error:"Image unavailable"},409);}
+ if(!bytes||imageMime(bytes)!==row.mime)return json({error:"Not found"},404);
+ if(!await db.prepare("SELECT id FROM accounts WHERE id=? AND role='admin' AND status='active'").bind(session.id).first()||!await masterLookup(db,id))return json({error:"Forbidden"},403);
  return new Response(bytes,{headers:{"Content-Type":row.mime,"Cache-Control":"private, no-store","X-Content-Type-Options":"nosniff","Content-Security-Policy":"default-src 'none'","Cross-Origin-Resource-Policy":"same-origin"}});
 }
-async function stageMasterImage(env,id,change=null){
+async function stageMasterImage(env,id,change=null,jobId=null){
  const row=change||await masterImageRow(env.DB,id);if(!row||row.removed===1)return null;
- const path=masterImagePath(id,row.mime),bytes=Uint8Array.from(atob(row.data),c=>c.charCodeAt(0));
- if(!path||imageMime(bytes)!==row.mime)throw Error("Invalid master image");
- return {path,mode:"100644",type:"blob",sha:await gitBlob(env,row.data)};
+ const isKV=row.data.startsWith("kv:"),path=masterImagePath(id,row.mime);
+ const bytes=isKV?await (await import("./master-media.mjs")).readMasterMedia(env.DB,env.MEDIA_KV,id,row,change?jobId:null):Uint8Array.from(atob(row.data),c=>c.charCodeAt(0));
+ if(!path||!bytes||imageMime(bytes)!==row.mime)throw Error("Invalid or unavailable master image");
+ return {path,mode:"100644",type:"blob",sha:await gitBlob(env,isKV?bytesBase64(bytes):row.data)};
 }
 
 function masterManagementForm(m,masters){
@@ -5231,7 +5246,7 @@ async function handleRequest(request,env){
  }
  if(env.PORTAL_MAINTENANCE==="true"&&!(request.method==="GET"&&["/","/admin","/admin/accounts","/admin/reviews","/admin/operations","/admin/audit","/admin/diagnostics","/admin/system-monitor","/admin/recovery-center","/admin/incidents","/admin/config-history","/account","/admin/events"].includes(path))&&!(request.method==="POST"&&["/login","/logout","/admin/incidents","/admin/config-history","/admin/reconcile","/admin/collab-reconcile","/admin/events/reconcile","/admin/events/master-reconcile","/admin/events/master-recover"].includes(path)))return json({error:"Maintenance mode"},503);
  if(mediaIntakePaths.has(path)){step="media-intake";return await mediaIntakeRoute(request,env,url);}
- if(request.method==="GET"&&["/events","/admin/events","/events/image","/admin/events/image","/admin/events/master-image"].includes(path)){const session=await readSession(db,cookie(request)),admin=path.startsWith("/admin/");if(!session||session.role!==(admin?"admin":"member")||(!admin&&!memberModeEnabled(env)))return json({error:"Forbidden"},403);return path==="/admin/events/master-image"?await previewMasterImage(db,url):path.endsWith("/image")?await eventImage(env,session,admin,url):await eventsPage(env,session,admin,url);}
+ if(request.method==="GET"&&["/events","/admin/events","/events/image","/admin/events/image","/admin/events/master-image"].includes(path)){const session=await readSession(db,cookie(request)),admin=path.startsWith("/admin/");if(!session||session.role!==(admin?"admin":"member")||(!admin&&!memberModeEnabled(env)))return json({error:"Forbidden"},403);return path==="/admin/events/master-image"?await previewMasterImage(env,session,url):path.endsWith("/image")?await eventImage(env,session,admin,url):await eventsPage(env,session,admin,url);}
  if(request.method==="GET"&&["/admin/organization/hierarchy","/staff/organization/hierarchy"].includes(path))return await hierarchyPage(env,await readSession(db,cookie(request)),path.startsWith("/admin/"));
  if(request.method==="GET"&&path==="/admin/recurring")return await recurringOperationsPage(env,await readSession(db,cookie(request)));
  if(request.method==="GET"&&path==="/management/handover")return await handoverPage(env,await readSession(db,cookie(request)),url);
