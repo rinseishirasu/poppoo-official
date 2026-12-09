@@ -25,6 +25,6 @@ test("retired filter",ids(adminListRows("talents",rows,[],{visibility:"retired"}
 test("current filter",ids(adminListRows("talents",rows,[],{visibility:"current"}))==="d,a,c");
 test("retired last",ids(adminListRows("talents",rows,[]))==="d,a,c,b");
 test("retirement guard exists",admin.includes('item.isRetired===true&&(item.published===true||item.isManagement===true)'));
-test("admin controls",html.includes('value="retired" hidden')&&admin.includes("name id cohort memberDisplayOrder"));
+test("admin controls",html.includes('value="retired" hidden')&&admin.includes("name nameEn id cohort memberDisplayOrder")&&admin.includes('["nameEn","活動名の英字表記'));
 test("public badges",(pages.match(/newBadge\(t\)\+categoryBadge\(t\)/g)||[]).length===3);
 console.log(checks+" member update checks passed");
