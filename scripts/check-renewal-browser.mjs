@@ -781,6 +781,11 @@ try{
   await page.locator("#news-list .news-card").first().waitFor();
   await checkRenderedContrast("#news-list .news-card h3");
   await checkRenderedContrast("#news-list .news-card time");
+  await checkRenderedContrast("#news-list .news-card .pill");
+  await open("policy.html",width);
+  await checkRenderedContrast(".policy-number");
+  await open("index.html",width);
+  await checkRenderedContrast(".home-news-category");
   await open("news-detail.html?id=fixture-news",width);
   await page.locator(".news-detail-article").waitFor();
   await checkRenderedContrast(".news-detail-article h1");

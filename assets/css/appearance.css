@@ -203,3 +203,6 @@ html[data-poppoo-design="renewal"] main :is(#talent-grid,.talent-profile-card,#h
 html[data-poppoo-design="renewal"] main :is(#talent-grid,.talent-profile-card,#home-talents) .pop-member-status.activity-tone-paused{
  background:var(--pop-ui-warning-bg);color:var(--pop-ui-warning);
 }
+
+/* HF22: the policy index number had a legacy light surface in dark mode. */
+html[data-poppoo-color-scheme="dark"][data-poppoo-design="renewal"] main .policy-number{background:var(--pop-ui-soft);color:var(--pop-ui-text);border-color:var(--pop-ui-line)}

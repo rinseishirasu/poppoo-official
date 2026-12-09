@@ -27,6 +27,8 @@ jobs:
       - run: node --experimental-sqlite portal-worker/tests/hotfix2_runner.mjs
       - run: node --check scripts/verify-hotfix2.mjs
       - run: node --experimental-sqlite portal-worker/tests/hotfix2_verify.mjs
+      - run: node --check scripts/release-hotfix3.mjs
+      - run: node --experimental-sqlite portal-worker/tests/hotfix3_runner.mjs
       - run: node portal-worker/tests/reality_membership.mjs
       - run: node --check assets/js/site.js
       - run: node --check assets/js/admin.js
