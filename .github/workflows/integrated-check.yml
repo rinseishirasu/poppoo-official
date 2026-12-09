@@ -34,6 +34,7 @@ jobs:
       - run: node scripts/check-media-inventory.mjs
       - run: node --experimental-sqlite portal-worker/tests/profile_media.mjs
       - run: node --experimental-sqlite portal-worker/tests/private_media.mjs
+      - run: node --experimental-sqlite portal-worker/tests/event_media.mjs
       - run: node scripts/check-schedule-update.mjs
       - run: node scripts/check-admin-update.mjs
       - run: node --check --input-type=module < portal-worker/index.js

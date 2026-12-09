@@ -15,7 +15,7 @@
 | MM-B | D1予約/状態/容量の原子制約・権限・期限・監査、移行リハーサル | CI #154合格 |
 | MM-C | 本人申請UI・画像実体検査・圧縮・認証付きプレビュー・審査UI | CI #157合格（mock/SQLite、端末実測未実施） |
 | MM-D | 既存公開ジョブ連携、承認・再試行・照合・削除・期限管理 | D1 CI #158 / D2 CI #159合格 |
-| MM-E | 全画像申請・保存経路のKV統合、段階移行、無料枠/性能/統合検証 | E1〜E8に拡張、E1 CI #160、E2a CI #161合格、E2b CI #162合格、E3a 永続非公開KV・共有容量基盤登録/CI待ち |
+| MM-E | 全画像申請・保存経路のKV統合、段階移行、無料枠/性能/統合検証 | E1〜E8に拡張、E1 CI #160、E2a CI #161合格、E2b CI #162合格、E3a CI #163合格、E3b1 イベント画像参照契約登録/CI待ち |
 ## 実環境前ゲート
 KV namespace/binding、Freeプラン確認、他KV使用量、Worker binding/環境変数上限、実測、管理者権限、公開失敗・再試行・画像期限切れを検証。MM-Aは独立したモジュールであり、呼出し元の権限・D1予約・実体検証をまだ提供しない。実際の申請ルートには未接続。バケット作成/契約変更/本番操作は未実施。
 資料: https://developers.cloudflare.com/kv/platform/pricing/ ; https://developers.cloudflare.com/kv/platform/limits/ ; https://developers.cloudflare.com/kv/concepts/how-kv-works/ ; https://developers.cloudflare.com/workers/platform/limits/
@@ -43,3 +43,6 @@ KV namespace/binding、Freeプラン確認、他KV使用量、Worker binding/環
 
 ## MM-E3a 非公開永続画像基盤
 0074_private_media.sql・private-media.mjs・SQLite/mock試験追加。画像本体はmedia/private/v1/UUIDに期限なしで保存し、D1はメタデータ・状態・参照のみ。共有上限750MiB、永続150MiB、既存media_capacityの意味は維持しmedia_total_capacityで双方を計上。未解放/削除失敗/予約中も容量保持。参照中の退役禁止、退役後120秒猶予・管理者によるKV削除成功後にのみ解放。永続予約のPUT結果不明時は自動再送/解放しない（復旧はE3b以降）。参照付け替えは対象機能の権限/改訂番号を含むD1トランザクションで実施する必要があり、現段階でHTTPルートや対象業務データとの接続なし。公開用画像の審査期限30日と非公開継続画像の寿命を分離。E3b参加イベント保存/閲覧/公開、E3cイベントマスターと公開ジョブ、E3d統合検証。既存D1画像・本番環境・KV binding未変更。共有容量の実測/アカウント全体の無料枠確認はE8。
+
+## MM-E3b1 参加イベント画像参照契約
+0075_event_image_bindings.sql、event-media.mjs、SQLite/mock試験追加。新規画像は公開申請用temporary（30日）または非公開private（期限なし）に保存、画像IDをイベントID・対象account・提出actorへ固定。代理登録はactive adminのみ、本人権限を緩和しない。イベントpayloadはimageRef/imageStorage/imageMimeのみ（新方式とimageDataの混在拒否）。DBトリガーで参照先/対象/MIME/新規添付者を検証、非公開イベントに期限付き画像を新規添付不可、private参照の付替えをイベント更新と原子化、公開処理中の差替え防止。既存Base64データは変更なし。readBoundEventImageは対象・リビジョン・ハッシュを検証するが認証済み業務ルートが前提。E3b2でsaveEvent/eventImage/eventPublishへの接続、公開→非公開時の保管切替、公開済み画像の継続利用・期限/失敗時の復旧、公開確定後の容量回収を実装する。未接続のため実際のイベント保存方式はまだ旧方式。未知PUT・未使用オブジェクトは自動解放せず保持。実環境の変更なし。
