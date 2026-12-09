@@ -403,6 +403,8 @@ function translateStaticPublic(root){
 const publicLanguagePicker=()=>publicLanguageEnabled?`<label class="pop-language-control"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a16 16 0 0 1 0 18M12 3a16 16 0 0 0 0 18"/></svg><select id="pop-language-select" aria-label="${ui("language")}">${Object.entries(PUBLIC_LANGUAGES).map(([code,label])=>`<option value="${code}" lang="${code}" ${code===publicLanguage?"selected":""}>${label}</option>`).join("")}</select></label>`:"";
 const navCurrent = ({ "talent.html":"talents.html", "news-detail.html":"news.html" })[current] || current;
 const sharedStyle=document.createElement("link");sharedStyle.rel="stylesheet";sharedStyle.href="assets/css/shared-renewal.css";document.head.append(sharedStyle);
+// Public design tokens are opt-in; keep the CMS editor unaffected, including its own styles.
+if(current!=="admin.html"&&!document.body.classList.contains("admin-page")){document.documentElement.dataset.poppooDesign="renewal";const designStyle=document.createElement("link");designStyle.rel="stylesheet";designStyle.href="assets/css/design-system.css";document.head.append(designStyle);}
 const mainContent=document.querySelector("main");
 if(publicLanguageEnabled||verifiedLanguagePreview){if(mainContent)mainContent.dataset.publicLanguage=publicLanguage;translateStaticPublic(mainContent)}
 if(mainContent&&publicLanguageEnabled&&publicLanguage!=="ja"&&current!=="admin.html"){const notice=document.createElement("p");notice.className="container public-language-notice";notice.lang=publicLanguage;notice.textContent=publicLanguageNotice(publicLanguage);mainContent.prepend(notice)}

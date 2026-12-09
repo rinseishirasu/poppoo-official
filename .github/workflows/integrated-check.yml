@@ -14,6 +14,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
+      - run: node scripts/check-renewal-design.mjs
       - run: node portal-worker/tests/feature_flags.mjs
       - run: node portal-worker/tests/reality_membership.mjs
       - run: node --check assets/js/site.js

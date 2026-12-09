@@ -1,0 +1,121 @@
+/* POPPŌ RENEWAL UPDATE / public design system v1.
+   Loaded after the legacy sheets. No global color changes to the CMS. */
+html[data-poppoo-design="renewal"]{
+ --pop-brand-navy:#142f50;
+ --pop-brand-blue:#245b96;
+ --pop-brand-blue-hover:#174779;
+ --pop-brand-soft:#e8f2fd;
+ --pop-brand-accent:#68b4ec;
+ --pop-ui-bg:#f5f8fc;
+ --pop-ui-surface:#ffffff;
+ --pop-ui-soft:#edf3fa;
+ --pop-ui-text:#142f50;
+ --pop-ui-muted:#4d6075;
+ --pop-ui-line:#ccd9e8;
+ --pop-ui-focus:#245b96;
+ --pop-ui-action:#245b96;
+ --pop-ui-action-hover:#174779;
+ --pop-ui-on-action:#ffffff;
+ --pop-ui-success:#16643e;
+ --pop-ui-success-bg:#e7f5ec;
+ --pop-ui-warning:#885019;
+ --pop-ui-warning-bg:#fff3d8;
+ --pop-ui-danger:#a12a3b;
+ --pop-ui-danger-bg:#fcebed;
+ --pop-ui-radius-sm:8px;
+ --pop-ui-radius-md:14px;
+ --pop-ui-radius-lg:22px;
+ --pop-ui-space-1:4px;
+ --pop-ui-space-2:8px;
+ --pop-ui-space-3:12px;
+ --pop-ui-space-4:16px;
+ --pop-ui-space-6:24px;
+ --pop-ui-space-8:32px;
+ --pop-ui-shadow:0 6px 22px rgb(20 47 80 / .08);
+ --cream:var(--pop-ui-bg);
+ --paper:var(--pop-ui-surface);
+ --beige:var(--pop-ui-soft);
+ --orange:var(--pop-ui-action);
+ --orange-dark:var(--pop-ui-action-hover);
+ --coral:var(--pop-brand-accent);
+ --brown:var(--pop-ui-text);
+ --muted:var(--pop-ui-muted);
+ --line:var(--pop-ui-line);
+ --shadow:var(--pop-ui-shadow);
+ --radius:var(--pop-ui-radius-md);
+ color-scheme:light;
+}
+html[data-poppoo-design="renewal"] body{
+ background:var(--pop-ui-bg);color:var(--pop-ui-text);
+ font-family:"Noto Sans JP",system-ui,-apple-system,"Segoe UI",sans-serif;
+}
+html[data-poppoo-design="renewal"] main{min-width:0}
+html[data-poppoo-design="renewal"] main :is(h1,h2,h3,h4){overflow-wrap:anywhere}
+html[data-poppoo-design="renewal"] main:not(.pop-profile) :is(h1,h2,h3){color:var(--pop-ui-text)}
+html[data-poppoo-design="renewal"] main :is(.page-hero,.pop-hero-expanded){
+ background:linear-gradient(125deg,var(--pop-ui-surface),var(--pop-brand-soft));
+}
+html[data-poppoo-design="renewal"] main.renewal-home{
+ --pop-blue:var(--pop-brand-blue);--pop-navy:var(--pop-brand-navy);
+ background:var(--pop-ui-bg);color:var(--pop-ui-text);
+}
+html[data-poppoo-design="renewal"] .renewal-home .pop-hero-copy h1 span,
+html[data-poppoo-design="renewal"] main:not(.pop-profile) :is(.pop-kicker,.eyebrow,.pop-member-more,.home-section-link,.text-link,.page-heading h1){
+ color:var(--pop-ui-action);
+}
+html[data-poppoo-design="renewal"] main:not(.pop-profile) :is(.pop-schedule,.pop-about,.section.alt){background:var(--pop-ui-soft)}
+html[data-poppoo-design="renewal"] .renewal-home .pop-join{background:var(--pop-brand-navy);color:white}
+html[data-poppoo-design="renewal"] .renewal-home .pop-join h2{color:inherit}
+/* Component aliases: new features may use pop-ui-*; existing components share the same tokens. */
+html[data-poppoo-design="renewal"] :is(.pop-ui-panel,main:not(.pop-profile) .card,main:not(.pop-profile) .pop-member-card,main:not(.pop-profile) .news-card,main:not(.pop-profile) .info-box,main .home-update-panel,main .participation-card,main .schedule-calendar){
+ background:var(--pop-ui-surface);color:var(--pop-ui-text);
+ border:1px solid var(--pop-ui-line);border-radius:var(--pop-ui-radius-md);
+ box-shadow:var(--pop-ui-shadow);min-width:0;
+}
+html[data-poppoo-design="renewal"] .pop-ui-panel{padding:var(--pop-ui-space-4)}
+html[data-poppoo-design="renewal"] main:not(.pop-profile) :is(.pop-member-link,.home-news-row,.schedule-title){color:var(--pop-ui-text)}
+html[data-poppoo-design="renewal"] main:not(.pop-profile) :is(.card p,.pop-member-count,.home-news-meta,time,.breadcrumbs){color:var(--pop-ui-muted)}
+html[data-poppoo-design="renewal"] :is(.pop-ui-button,main:not(.pop-profile) .btn,main:not(.pop-profile) .pop-link){
+ display:inline-flex;align-items:center;justify-content:center;gap:var(--pop-ui-space-2);
+ min-height:44px;max-width:100%;padding:10px 16px;
+ background:var(--pop-ui-action);color:var(--pop-ui-on-action);
+ border:1px solid var(--pop-ui-action);border-radius:var(--pop-ui-radius-sm);
+ font:inherit;font-weight:700;line-height:1.5;white-space:normal;
+ overflow-wrap:anywhere;text-align:center;text-decoration:none;cursor:pointer;
+}
+html[data-poppoo-design="renewal"] :is(.pop-ui-button,main:not(.pop-profile) .btn,main:not(.pop-profile) .pop-link):hover{
+ background:var(--pop-ui-action-hover);color:var(--pop-ui-on-action);
+}
+html[data-poppoo-design="renewal"] :is(.pop-ui-button[data-variant="secondary"],main:not(.pop-profile) .btn.secondary,main:not(.pop-profile) .pop-link.outline){
+ background:var(--pop-ui-surface);color:var(--pop-ui-action);border-color:var(--pop-ui-line);
+}
+html[data-poppoo-design="renewal"] :is(.pop-ui-button[data-variant="secondary"],main:not(.pop-profile) .btn.secondary,main:not(.pop-profile) .pop-link.outline):hover{
+ background:var(--pop-ui-soft);color:var(--pop-ui-action-hover);
+}
+html[data-poppoo-design="renewal"] .renewal-home .pop-join .pop-link{background:white;color:var(--pop-brand-navy);border-color:white}
+html[data-poppoo-design="renewal"] .pop-ui-button:disabled{opacity:.6;cursor:not-allowed}
+html[data-poppoo-design="renewal"] :is(.pop-ui-empty,main .empty-state){
+ padding:var(--pop-ui-space-6);border:1px dashed var(--pop-ui-line);border-radius:var(--pop-ui-radius-md);
+ background:var(--pop-ui-soft);color:var(--pop-ui-muted);text-align:center;overflow-wrap:anywhere;
+}
+html[data-poppoo-design="renewal"] .pop-ui-status{
+ display:inline-flex;align-items:center;gap:var(--pop-ui-space-1);max-width:100%;
+ padding:var(--pop-ui-space-1) var(--pop-ui-space-3);border-radius:999px;
+ background:var(--pop-ui-soft);color:var(--pop-ui-text);font-size:.8rem;font-weight:700;overflow-wrap:anywhere;
+}
+html[data-poppoo-design="renewal"] .pop-ui-status[data-status="success"]{background:var(--pop-ui-success-bg);color:var(--pop-ui-success)}
+html[data-poppoo-design="renewal"] .pop-ui-status[data-status="warning"]{background:var(--pop-ui-warning-bg);color:var(--pop-ui-warning)}
+html[data-poppoo-design="renewal"] .pop-ui-status[data-status="danger"]{background:var(--pop-ui-danger-bg);color:var(--pop-ui-danger)}
+html[data-poppoo-design="renewal"] main:not(.pop-profile) :is(input:not([type=checkbox]):not([type=radio]):not([type=hidden]):not([type=range]),select,textarea){
+ color:var(--pop-ui-text);background:var(--pop-ui-surface);border-color:var(--pop-ui-line);max-width:100%;min-width:0;
+}
+html[data-poppoo-design="renewal"] main :is(a,button,input,select,textarea,summary):focus-visible{
+ outline:3px solid var(--pop-ui-focus);outline-offset:3px;
+}
+html[data-poppoo-design="renewal"] main :is(.pop-ui-panel,.pop-heading,.card-body,.schedule-program,.profile-section){min-width:0;overflow-wrap:anywhere}
+/* Preserve individual member palettes; profile-specific backgrounds/actions stay in renewal.css. */
+html[data-poppoo-design="renewal"] .pop-profile .profile-section{border-radius:var(--pop-ui-radius-md)}
+@media(max-width:480px){
+ html[data-poppoo-design="renewal"] :is(.pop-ui-panel,main .home-update-panel){padding:var(--pop-ui-space-3)}
+ html[data-poppoo-design="renewal"] :is(.pop-ui-button,main:not(.pop-profile) .btn,main:not(.pop-profile) .pop-link){padding:9px 12px;font-size:.875rem}
+}
