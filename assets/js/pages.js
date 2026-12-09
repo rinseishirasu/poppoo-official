@@ -268,15 +268,18 @@ function publicFavoriteMembers(members,ids){const selected=new Set(validFavorite
    const voiceSection=voices.length?'<section class="profile-section profile-voices"><span class="eyebrow">VOICE</span><h2>'+publicText("ボイスプロフィール")+'</h2><div class="profile-voice-list">'+voices.map(v=>'<article class="profile-voice-item"><h3>'+escapeHtml(publicText(v.label))+'</h3><audio controls preload="none" aria-label="'+escapeHtml(publicText(v.label))+'" src="'+escapeHtml(v.path)+'"></audio><p class="profile-voice-error" hidden role="status">'+publicText("音声を取得できませんでした。")+'</p>'+(v.text?'<details class="profile-voice-transcript"><summary>'+publicText("文字起こしを見る")+'</summary><p>'+escapeHtml(v.text).replace(/\r?\n/g,"<br>")+'</p></details>':"")+'</article>').join("")+'</div></section>':"";
    const looks = hidden.has("gallery") ? [] : memberLookbook(t)
     .map(entry => ({...entry, src: safeExternalLink(entry.src)})).filter(entry => entry.src);
+   const lookCategories=[...new Set(looks.map(entry=>entry.category).filter(Boolean))];
    const lookCards = looks.map((entry, index) => {
     const title = escapeHtml(lookbookLabel(entry, index));
     const description = entry.description.trim();
-    return '<a class="avatar-lookbook-item" href="'+escapeHtml(entry.src)+'" target="_blank" rel="noopener noreferrer">'
+    return '<a class="avatar-lookbook-item" data-look-index="'+index+'" href="'+escapeHtml(entry.src)+'" target="_blank" rel="noopener noreferrer">'
      + '<img src="'+escapeHtml(entry.src)+'" alt="" loading="lazy">'
-     + '<div class="lookbook-caption"><strong>'+title+'</strong>'
-     + (description ? '<p>'+escapeHtml(description)+'</p>' : '')+'</div></a>';
+     + '<div class="lookbook-caption">'+(entry.category?'<span class="lookbook-category">'+escapeHtml(entry.category)+'</span>':"")+'<strong>'+title+'</strong>'
+     + (description ? '<p>'+escapeHtml(description)+'</p>' : '')
+     + (entry.publishedDate?'<p class="lookbook-date">'+escapeHtml(publicText("公開日"))+' <time datetime="'+escapeHtml(entry.publishedDate)+'">'+escapeHtml(publicDateLabel(entry.publishedDate))+'</time></p>':"")+'</div></a>';
    }).join("");
-   const lookbook = lookCards ? '<section class="profile-section avatar-lookbook"><span class="eyebrow">AVATAR LOOKBOOK</span><h2>'+publicText("アバターギャラリー")+'</h2><div class="avatar-lookbook-grid">'+lookCards+'</div></section>' : "";
+   const lookFilter=lookCategories.length?'<div class="lookbook-filter"><label for="lookbook-category-filter">'+escapeHtml(publicText("衣装カテゴリー"))+'</label><select id="lookbook-category-filter"><option value="all">'+escapeHtml(publicText("すべて"))+'</option>'+lookCategories.map((category,index)=>'<option value="'+index+'">'+escapeHtml(category)+'</option>').join("")+(looks.some(entry=>!entry.category)?'<option value="uncategorized">'+escapeHtml(publicText("未分類"))+'</option>':"")+'</select><span class="lookbook-filter-count" role="status" aria-live="polite"></span></div>':"";
+   const lookbook = lookCards ? '<section class="profile-section avatar-lookbook"><span class="eyebrow">AVATAR LOOKBOOK</span><h2>'+publicText("アバターギャラリー")+'</h2>'+lookFilter+'<div class="avatar-lookbook-grid">'+lookCards+'</div></section>' : "";
    const publishedMembers=orderedMembers(published(talents)),memberIndex=publishedMembers.findIndex(x=>x.id===t.id);
    const previousMember=memberIndex>0?publishedMembers[memberIndex-1]:null;
    const nextMember=memberIndex>=0&&memberIndex<publishedMembers.length-1?publishedMembers[memberIndex+1]:null;
@@ -318,10 +321,15 @@ function publicFavoriteMembers(members,ids){const selected=new Set(validFavorite
     const fail=()=>{
      if(!link.isConnected)return;
      const card=document.createElement("div"),note=document.createElement("p");
-     card.className="avatar-lookbook-item avatar-unavailable";note.textContent=publicText("画像を取得できませんでした。");
+     card.className="avatar-lookbook-item avatar-unavailable";card.dataset.lookIndex=link.dataset.lookIndex;card.hidden=link.hidden;note.textContent=publicText("画像を取得できませんでした。");
      card.append(note,link.querySelector(".lookbook-caption"));link.replaceWith(card);
     };
     image.addEventListener("error",fail,{once:true});if(image.complete&&!image.naturalWidth)fail();
+   }
+   const lookSelect=profile.querySelector("#lookbook-category-filter");
+   if(lookSelect){
+    const updateLooks=()=>{let count=0;for(const card of profile.querySelectorAll("[data-look-index]")){const entry=looks[Number(card.dataset.lookIndex)];const choice=lookSelect.value;card.hidden=!(choice==="all"||choice==="uncategorized"&&!entry.category||entry.category===lookCategories[Number(choice)]);if(!card.hidden)count++}profile.querySelector(".lookbook-filter-count").textContent=count+" / "+looks.length};
+    lookSelect.addEventListener("change",updateLooks);updateLooks();
    }
    if(anniversarySection&&!hidden.has("facts"))profile.querySelector(".profile-details > .profile-section .eyebrow")&&[...profile.querySelectorAll(".profile-details > .profile-section")].find(s=>s.querySelector(".eyebrow")?.textContent==="PROFILE")?.insertAdjacentHTML("beforeend",anniversarySection);
    const sections=[...profile.querySelectorAll(".profile-details > .profile-section")];
