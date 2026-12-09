@@ -472,6 +472,8 @@ function formObject(){
  if(current==="talents"){for(const [key,,transcript] of VOICE_SLOTS){for(const field of [key,transcript])if(!obj[field]&&data.talents[editing]?.[field]===undefined)delete obj[field]}obj.profileFormat=2;const old=data.talents[editing];if(old&&Array.isArray(old.hiddenSections))obj.hiddenSections=[...new Set([...obj.hiddenSections,...old.hiddenSections.filter(k=>["message","credit"].includes(k))])];}
  if(current==="schedule"){const form=$("content-form");obj.memberIds=JSON.parse(form.elements.namedItem("scheduleMemberIds").value||"[]");obj.guests=JSON.parse(form.elements.namedItem("scheduleGuests").value||"[]");obj.format=form.elements.namedItem("scheduleFormat").value;obj.memberId=obj.memberIds[0]||"";obj.talent=data.talents.find(t=>t?.id===obj.memberId)?.name||"";}
  const translationRows=[...$("content-form").querySelectorAll("[data-translation-lang]")].map(el=>[el.dataset.translationLang,el.dataset.translationKey,el.value]);
+ // Preserve the public CMS contract when editing unrelated site settings.
+ if(current==="settings"&&data.settings[editing]?.renewalCms!==undefined)obj.renewalCms=JSON.parse(JSON.stringify(data.settings[editing].renewalCms));
  const translations=collectTranslations(current,translationRows);if(Object.keys(translations).length||data[current][editing]?.translations!==undefined)obj.translations=translations;
  return obj;
 }
@@ -498,6 +500,7 @@ function validateDataset(kind,items){
   if(kind==="news"&&item.thumbnailImage&&!/^assets\/images\/news\/[A-Za-z0-9_-]+\.(png|jpg|webp|gif)$/.test(item.thumbnailImage))return "ニュース画像の保存先が正しくありません。";
   if(kind==="news"&&!/^\d{4}-\d{2}-\d{2}$/.test(item.date))return (i+1)+"件目: 日付はYYYY-MM-DD形式で入力してください。";
   if(kind==="settings"&&cohortPolicyError(item.openCohorts))return cohortPolicyError(item.openCohorts);
+  if(kind==="settings"){const error=renewalCmsError(item.renewalCms);if(error)return (i+1)+"件目: "+error;if(item.renewalCms!==undefined&&item.published!==true)return "公開CMS設定は公開承認済みサイト設定にのみ登録できます。";}
   if(kind==="talents"&&item.memberDisplayOrder!==undefined&&item.memberDisplayOrder!==""&&!/^[1-9][0-9]{0,3}$/.test(String(item.memberDisplayOrder)))return "メンバー掲載順は1〜9999の整数で入力してください。";
   if(kind==="talents"&&["isRetired","hideNewMemberBadge"].some(key=>item[key]!==undefined&&typeof item[key]!=="boolean"))return "メンバー管理設定が不正です。";
   if(kind==="talents"&&item.isRetired===true&&(item.published===true||item.isManagement===true))return "退会済みメンバーは公開設定と運営メンバー設定を解除してください。";

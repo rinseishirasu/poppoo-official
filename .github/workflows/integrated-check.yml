@@ -17,6 +17,7 @@ jobs:
       - run: node scripts/check-renewal-design.mjs
       - run: node scripts/check-renewal-navigation.mjs
       - run: node scripts/check-renewal-responsive.mjs
+      - run: node scripts/check-renewal-cms.mjs
       - run: node portal-worker/tests/feature_flags.mjs
       - run: node portal-worker/tests/reality_membership.mjs
       - run: node --check assets/js/site.js

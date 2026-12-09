@@ -861,6 +861,72 @@ function displayPublicMembers(records){return records.map(normalizedMemberProfil
 function contentLanguage(kind,record,key){return translatedContentValue(kind,originalPublicRecord(record),key,publicLanguage)?publicLanguage:"ja"}
 async function loadPublicData(file){const rows=await loadData(file),kind=file.match(/^data\/(talents|news|schedule|home|settings)\.json$/)?.[1];return kind==="talents"?displayPublicMembers(rows):kind?rows.map(row=>displayPublicRecord(kind,row)):rows}
 
+/* Phase 2-A: public CMS contract v1. */
+const RENEWAL_CMS_SECTIONS=Object.freeze(["hero","banners","today","events","members","news","schedule","projects","contents","about","join"]);
+const RENEWAL_CMS_REQUIRED=Object.freeze(["hero","members","news","schedule","join"]);
+const RENEWAL_CMS_THEMES=Object.freeze(["spring","summer","autumn","winter"]);
+const RENEWAL_CMS_LINKS=Object.freeze(["index.html","talents.html","schedule.html","news.html","anniversary.html","about.html","audition.html","contact.html","policy.html","favorites.html","search.html","activity.html"]);
+const cmsObject=v=>!!v&&typeof v==="object"&&!Array.isArray(v);
+const cmsKeys=(v,keys)=>cmsObject(v)&&Object.keys(v).every(k=>keys.includes(k));
+const cmsText=(v,max)=>typeof v==="string"&&v.trim().length>0&&v.length<=max;
+const cmsId=v=>typeof v==="string"&&/^[a-z0-9][a-z0-9_-]{0,63}$/.test(v);
+function cmsTimestamp(value){
+ if(typeof value!=="string"||!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/.test(value))return NaN;
+ const n=Date.parse(value);
+ return Number.isFinite(n)&&new Date(n).toISOString()===value.replace("Z",".000Z")?n:NaN;
+}
+function cmsWindow(item){const start=cmsTimestamp(item.startAt),end=cmsTimestamp(item.endAt);return Number.isFinite(start)&&Number.isFinite(end)&&start<end}
+function cmsSafeLink(v){
+ if(typeof v!=="string"||v.length>2048||/[\s\\\u0000-\u001f\u007f]/.test(v))return false;
+ if(RENEWAL_CMS_LINKS.includes(v))return true;
+ if(!/^https:\/\/[^/]/i.test(v))return false;
+ try{const u=new URL(v);return u.protocol==="https:"&&!!u.hostname&&!u.username&&!u.password}catch{return false}
+}
+function cmsSafeImage(v){return typeof v==="string"&&/^assets\/images\/home\/[A-Za-z0-9_-]+\.(png|jpg|webp|gif)$/.test(v)}
+function renewalCmsError(config){
+ if(config===undefined)return "";
+ if(!cmsKeys(config,["version","layout","banners","themes"])||config.version!==1)return "CMS設定の形式またはバージョンが不正です。";
+ if(config.layout!==undefined){
+  const l=config.layout;
+  if(!cmsKeys(l,["order","hidden"])||!Array.isArray(l.order)||!Array.isArray(l.hidden)||l.order.length!==RENEWAL_CMS_SECTIONS.length||new Set(l.order).size!==l.order.length||l.order.some(k=>!RENEWAL_CMS_SECTIONS.includes(k))||l.order[0]!=="hero"||new Set(l.hidden).size!==l.hidden.length||l.hidden.some(k=>!RENEWAL_CMS_SECTIONS.includes(k)||RENEWAL_CMS_REQUIRED.includes(k)))return "TOP構成が不正です。必須導線は非表示にできません。";
+ }
+ if(config.banners!==undefined){
+  if(!Array.isArray(config.banners)||config.banners.length>12)return "バナーは最大12件です。";
+  const ids=new Set();
+  for(const b of config.banners){
+   if(!cmsKeys(b,["id","title","alt","image","url","sortOrder","startAt","endAt","published"])||!cmsId(b.id)||ids.has(b.id)||b.published!==true||!cmsText(b.title,120)||!cmsText(b.alt,200)||!cmsSafeImage(b.image)||!cmsSafeLink(b.url)||!Number.isInteger(b.sortOrder)||b.sortOrder<0||b.sortOrder>9999||!cmsWindow(b))return "公開承認済みバナーの項目・画像・リンク・期間を確認してください。";
+   ids.add(b.id);
+  }
+ }
+ if(config.themes!==undefined){
+  if(!Array.isArray(config.themes)||config.themes.length>12)return "季節テーマは最大12件です。";
+  const ids=new Set(),windows=[];
+  for(const t of config.themes){
+   if(!cmsKeys(t,["id","theme","startAt","endAt","published"])||!cmsId(t.id)||ids.has(t.id)||t.published!==true||!RENEWAL_CMS_THEMES.includes(t.theme)||!cmsWindow(t))return "公開承認済み季節テーマの種類・期間を確認してください。";
+   ids.add(t.id);windows.push([cmsTimestamp(t.startAt),cmsTimestamp(t.endAt)]);
+  }
+  windows.sort((a,b)=>a[0]-b[0]);
+  if(windows.some((w,i)=>i>0&&w[0]<windows[i-1][1]))return "季節テーマの適用期間が重複しています。";
+ }
+ return "";
+}
+function renewalCmsConfiguration(settings,now=Date.now()){
+ const result={version:1,configured:false,layout:{order:[...RENEWAL_CMS_SECTIONS],hidden:[]},banners:[],theme:"default"};
+ if(!Array.isArray(settings)||!Number.isFinite(now))return result;
+ const published=settings.filter(s=>s?.published===true);
+ if(published.length!==1)return result;
+ const c=published[0].renewalCms;
+ if(c===undefined||renewalCmsError(c))return result;
+ result.configured=true;
+ if(c.layout)result.layout={order:[...c.layout.order],hidden:[...c.layout.hidden]};
+ const active=x=>cmsTimestamp(x.startAt)<=now&&now<cmsTimestamp(x.endAt);
+ result.banners=(c.banners||[]).filter(active).map(b=>({...b})).sort((a,b)=>a.sortOrder-b.sortOrder||(a.id<b.id?-1:a.id>b.id?1:0));
+ result.theme=(c.themes||[]).find(active)?.theme||"default";
+ return result;
+}
+async function loadRenewalCmsConfiguration(now=Date.now()){return renewalCmsConfiguration(await loadPublicData("data/settings.json"),now)}
+/* End Phase 2-A public CMS contract. */
+
 function cardTalent(t){return `<article class="card"><div class="talent-art">${escapeHtml(t.name?.slice(0,1)||"P")}</div><div class="card-body"><h3>${escapeHtml(t.name)}</h3><p>${escapeHtml(t.catchphrase||(!t.hiddenSections?.includes?.("bio")?normalizedMemberProfile(t).bio:"")||"プロフィール準備中です。")}</p><p style="margin-top:14px"><a class="text-link" href="talent.html?id=${encodeURIComponent(t.id)}">プロフィールを見る →</a></p></div></article>`}
 function escapeHtml(s=""){return String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]))}
 
