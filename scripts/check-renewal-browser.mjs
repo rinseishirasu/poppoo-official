@@ -665,6 +665,23 @@ try{
  await page.locator("#site-footer [data-poppoo-appearance-select]").selectOption("system");
  upcomingMembers=previousActivityMembers;
  console.log("PASS HF17 profile achievements and activity timeline, both record sources, light/dark and mobile/desktop");
+ // HF18: real pale and saturated member accents must not wash out identity text.
+ const identityMembers=upcomingMembers;
+ await page.locator("#site-footer [data-poppoo-appearance-select]").selectOption("dark");
+ for(const imageColor of ["#E9E3F4","#FFFFFF","#142F56","#FF4488"]){
+  upcomingMembers=identityMembers.map(m=>m.id===fixtureMember.id?{...m,imageColor,catchphrase:"Profile contrast fixture"}:m);
+  for(const width of [320,1440]){
+   await open("talent.html?id="+encodeURIComponent(fixtureMember.id),width);
+   await page.locator(".profile-intro h1").waitFor();
+   for(const selector of [".profile-intro h1",".profile-identity-label",".profile-intro .lead"])await checkRenderedContrast(selector);
+   assert.equal(await page.locator(".profile-top").evaluate(el=>getComputedStyle(el,"::before").content),"none");
+   assert.equal(await page.locator(".profile-top").evaluate(el=>getComputedStyle(el).backgroundImage),"none");
+  }
+ }
+ upcomingMembers=identityMembers;
+ await page.locator("#site-footer [data-poppoo-appearance-select]").selectOption("system");
+ console.log("PASS HF18 dark identity contrast across four member accents and two viewport widths");
+
 
  const proj={id:"phase4-project",title:"Approved project fixture",summary:"Public project summary",date:jstToday,published:true,body:"PRIVATE_INTERNAL_BODY"};
  await context.route("**/data/projects.json*",route=>route.fulfill({contentType:"application/json",body:JSON.stringify([proj,{...proj,id:"phase4-private-project",published:false,title:"Private project fixture"},{...proj,id:"phase4-future-project",date:jstTomorrow,title:"Future project fixture"}])}));

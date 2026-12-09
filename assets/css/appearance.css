@@ -163,3 +163,14 @@ html[data-poppoo-color-scheme="dark"][data-poppoo-design="renewal"] main :is(.pr
 html[data-poppoo-color-scheme="dark"][data-poppoo-design="renewal"] main :is(.profile-achievement time,.profile-achievement p,.activity-record-date,.activity-record p){color:var(--pop-ui-muted)}
 html[data-poppoo-color-scheme="dark"][data-poppoo-design="renewal"] main :is(.activity-record-body,.activity-year-heading){border-color:var(--pop-ui-line)}
 html[data-poppoo-color-scheme="light"][data-poppoo-design="renewal"] main .profile-achievement time{color:var(--pop-ui-muted)}
+
+/* HF18: isolate readable identity text from the light member-colour decoration. */
+html[data-poppoo-color-scheme="dark"][data-poppoo-design="renewal"] main.pop-profile .member-themed .profile-top{
+ background:var(--pop-ui-surface);color:var(--pop-ui-text);
+}
+html[data-poppoo-color-scheme="dark"][data-poppoo-design="renewal"] main.pop-profile .member-themed .profile-top::before{content:none}
+html[data-poppoo-color-scheme="dark"][data-poppoo-design="renewal"] main.pop-profile .member-themed .profile-intro{background:transparent;color:var(--pop-ui-text)}
+html[data-poppoo-color-scheme="dark"][data-poppoo-design="renewal"] main.pop-profile .member-themed .profile-intro h1{color:var(--pop-ui-text);font-weight:850;text-shadow:none}
+html[data-poppoo-color-scheme="dark"][data-poppoo-design="renewal"] main.pop-profile .member-themed :is(.profile-identity-label,.profile-intro .lead,.profile-member-link span){color:var(--pop-ui-muted)}
+html[data-poppoo-color-scheme="dark"][data-poppoo-design="renewal"] main.pop-profile .member-themed :is(.profile-section .eyebrow,.profile-section .text-link,.pop-share-heading){color:var(--pop-ui-action)}
+html[data-poppoo-color-scheme="dark"][data-poppoo-design="renewal"] main.pop-profile .member-themed :is(.profile-index a,.profile-member-link){background:var(--pop-ui-soft);color:var(--pop-ui-text);border-color:var(--pop-ui-line)}
