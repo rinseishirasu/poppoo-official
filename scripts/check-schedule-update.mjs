@@ -28,4 +28,6 @@ test("JST midnight boundary",api.scheduleJstDay(Date.parse("2026-12-09T14:59:59Z
 test("time ordering including missing and malformed times",[{date:"2026-12-11",time:"00:00"},{date:"2026-12-10",time:""},{date:"2026-12-10",time:"23:59"},{date:"2026-12-10",time:"24:00"},{date:"2026-12-10",time:"08:00"}].sort(api.comparePublicSchedule).map(s=>s.time).join("|")==="08:00|23:59||24:00|00:00");
 test("shared schedule ordering and today link",pages.includes('todayLink.href="schedule.html?period=today"')&&pages.includes(".sort(comparePublicSchedule)")&&site.includes(".sort(comparePublicSchedule)"));
 test("legacy date links retained",pages.includes('const initialDay=params.get("day")|| (view==="list"?params.get("date"):"")'));
+test("favorite filter is local and separate from URL",html.includes('id="schedule-favorite-filter"')&&pages.includes("scheduleFavoriteMatch(s,favorites)")&&pages.includes("!favoriteStorageOK)onlyFavorites=false")&&!pages.includes('searchParams.set("favorites"'));
+test("collaboration labels retained",pages.includes("schedule-is-collab")&&pages.includes('publicText("外部ゲスト")'));
 console.log(checks+" schedule update checks passed");

@@ -796,3 +796,6 @@
 .works-filters :is(input,select,button):focus-visible,.work-card a:focus-visible{outline:3px solid var(--pop-ui-focus,#397bbc);outline-offset:2px}
 #works-more[hidden],#home-contents[hidden]{display:none!important}
 .pop-profile .profile-works{grid-column:1/-1}
+
+/* Phase 4-B: preserve textual collaboration labels and local favorites filter. */
+.schedule-favorite-control:not([hidden]){display:flex;align-items:center;flex-wrap:wrap;gap:12px;margin:0 0 16px}.schedule-favorite-control button[aria-pressed="true"]{outline:2px solid currentColor;outline-offset:2px;font-weight:800}.schedule-is-collab .schedule-collab-label{font-weight:800;border-width:2px}.schedule-is-collab .schedule-title{font-weight:800}.schedule-favorite-control[hidden]{display:none!important}
