@@ -5376,6 +5376,43 @@ async function saveHierarchy(env,session,request,form){
  const q=Number(rev)===0?db.prepare("INSERT INTO organization_department_hierarchy(department_id,parent_id,actor_id) SELECT ?,?,? WHERE "+guard+" ON CONFLICT(department_id) DO NOTHING RETURNING 1 AS affected").bind(id,parent,session.id,...auth):db.prepare("UPDATE organization_department_hierarchy SET parent_id=?,actor_id=?,revision=revision+1,updated_at=CURRENT_TIMESTAMP WHERE department_id=? AND revision=? AND "+guard+" RETURNING 1 AS affected").bind(parent,session.id,id,Number(rev),...auth);
  try{return oneAffected(await q.all())?redirect("/admin/organization/hierarchy"):json({error:"Hierarchy changed"},409);}catch(e){if(/Hierarchy unavailable|constraint/i.test(String(e)+" "+String(e.cause)))return json({error:"Hierarchy unavailable or circular"},409);throw e;}
 }
+async function permissionDiagnosisPage(env,request,session,url,admin){
+ const db=env.DB;
+ if(!productionReady(env)||!organizationEnabled(env)||!session||(admin?!await systemAdmin(db,session):!staffPortalEnabled(env)||!await staffIdentity(db,session)))return json({error:"Forbidden"},403);
+ if(url.searchParams.getAll("account").length>1||!admin&&url.searchParams.has("account"))return json({error:"Invalid target"},400);
+ const targetId=admin?(url.searchParams.get("account")||session.id):session.id;
+ if(!safeId(targetId))return json({error:"Invalid target"},400);
+ const target=await db.prepare("SELECT a.id,a.role,a.member_id,p.display_name,p.level FROM accounts a LEFT JOIN administrator_authority p ON p.account_id=a.id WHERE a.id=? AND a.status='active'").bind(targetId).first();
+ if(!target)return json({error:"Account unavailable"},404);
+ const back=admin?"/admin/organization":"/staff";
+ const accounts=admin?(await db.prepare("SELECT a.id,a.member_id,p.display_name,a.role FROM accounts a LEFT JOIN administrator_authority p ON p.account_id=a.id WHERE a.status='active' ORDER BY a.role,a.member_id,a.id LIMIT 501").all()).results:[];
+ if(accounts.length>500)return json({error:"Account capacity exceeded"},503);
+ const roles=(await db.prepare("SELECT position_id,department_id,department_name,title FROM organization_active_appointments WHERE account_id=? ORDER BY department_name,title,position_id LIMIT 201").bind(targetId).all()).results;
+ if(roles.length>200)return json({error:"Role capacity exceeded"},503);
+ const label=x=>x.display_name||x.member_id||(x.id===session.id?"自分のアカウント":x.id);
+ const selector=admin?'<form method="get" action="/admin/permissions"><label>診断対象<select name="account">'+accounts.map(x=>'<option value="'+esc(x.id)+'"'+(x.id===targetId?' selected':'')+'>'+esc(label(x))+'</option>').join("")+'</select></label><button>有効権限を確認</button></form>':"";
+ const specs=[
+ {title:"部署業務・営業",enabled:workEnabled(env),table:"department_work_permissions",access:"department_work_access",labels:workKinds,kind:true},
+ {title:"会議記録",enabled:meetingsEnabled(env),table:"staff_meeting_permissions",access:"staff_meeting_access",labels:{meeting:"会議記録の閲覧・登録"},kind:false},
+ {title:"部署間依頼",enabled:requestsEnabled(env),table:"staff_request_permissions",access:"staff_request_access",labels:staffRequestKinds,kind:true},
+ {title:"運営資料",enabled:resourcesEnabled(env),table:"staff_resource_permissions",access:"staff_resource_access",labels:staffResourceKinds,kind:true}
+ ];
+ const groups=await Promise.all(specs.map(async spec=>{
+  if(!spec.enabled)return '<section class="portal-tile"><h3>'+esc(spec.title)+'</h3><p>対象機能停止中</p></section>';
+  try{
+   const rows=(await db.prepare("SELECT DISTINCT a.department_id,a.department_name,a.position_id,a.title,"+(spec.kind?"g.kind":"'meeting' AS kind")+" FROM organization_active_appointments a JOIN "+spec.table+" g ON g.position_id=a.position_id AND g.enabled=1 JOIN "+spec.access+" x ON x.account_id=a.account_id AND x.department_id=a.department_id"+(spec.kind?" AND x.kind=g.kind":"")+" WHERE a.account_id=? ORDER BY a.department_name,a.title,kind LIMIT 1001").bind(targetId).all()).results;
+   if(rows.length>1000)return '<section class="portal-tile"><h3>'+esc(spec.title)+'</h3><p>件数上限のため取得不可</p></section>';
+   return '<section class="portal-tile"><h3>'+esc(spec.title)+'</h3>'+(rows.map(x=>'<article><strong>'+esc(spec.labels[x.kind]||x.kind)+'</strong><p>対象部署：'+esc(x.department_name)+'</p><p>付与元役職：'+esc(x.title)+'</p></article>').join("")||"<p>有効な付与なし</p>")+'</section>';
+  }catch{return '<section class="portal-tile"><h3>'+esc(spec.title)+'</h3><p>取得不可</p></section>';}
+ }));
+ const qualification=await db.prepare("SELECT EXISTS(SELECT 1 FROM management_active_staff WHERE account_id=?) AS manager,EXISTS(SELECT 1 FROM management_assignment_actors WHERE id=?) AS assigner,EXISTS(SELECT 1 FROM organization_active_staff WHERE account_id=?) AS staff").bind(targetId,targetId,targetId).first();
+ const assignmentCount=await overviewCount(db,"SELECT COUNT(*) AS n FROM management_active_assignments WHERE manager_id=?",[targetId]);
+ const delegateCount=supportDelegationEnabled(env)?await overviewCount(db,"SELECT COUNT(*) AS n FROM support_desk_delegate_access WHERE account_id=?",[targetId]):null;
+ const live=await readSession(db,cookie(request));
+ if(live?.id!==session.id||live.role!==session.role||(admin?!await systemAdmin(db,live):!await staffIdentity(db,live)))return json({error:"Forbidden"},403);
+ if(!await db.prepare("SELECT 1 FROM accounts WHERE id=? AND status='active'").bind(targetId).first())return json({error:"Account changed"},409);
+ return page(admin?"admin":"staffHome","",200,'<p><a href="'+back+'">元の画面へ戻る</a></p><div class="portal-hero"><small>PERMISSION DIAGNOSTICS</small><h2>有効権限・付与元診断</h2><p>読み取り専用 / 対象：'+esc(label(target))+'</p></div>'+selector+'<p class="portal-notice">有効な任命・権限ビューと機能設定に基づく確認です。個別操作の対象・状態・本人承認などの条件は別途適用されます。取得不可を権限なしとは判定しません。</p><div class="portal-grid"><section class="portal-tile"><h3>アカウント・資格</h3><p>アカウント種別：'+esc(target.role==="admin"?"運営管理者":"メンバー")+'</p>'+(target.role==="admin"?'<p>管理区分：'+esc(target.level==="system"?"システム管理者":target.level==="operations"?"運営管理者":"未設定")+'</p>':"")+'<p>運営資格：'+(qualification.staff?"有効":"なし")+'</p><p>マネージャー資格：'+(qualification.manager?"有効":"なし")+'</p><p>担当割当権限：'+(qualification.assigner?"有効":"なし")+'</p><p>担当枠数：'+esc(assignmentCount===null?"取得不可":assignmentCount+"件")+'</p><p>個別問い合わせ委任：'+esc(!supportDelegationEnabled(env)?"対象機能停止中":delegateCount===null?"取得不可":delegateCount+"件")+'</p></section><section class="portal-tile"><h3>有効な役職</h3>'+(roles.map(x=>'<p>'+esc(x.department_name)+' / '+esc(x.title)+'</p>').join("")||"<p>有効な任命なし</p>")+'</section>'+groups.join("")+'</div>',session.role);
+}
 async function staffPortalPage(env,session,chart=false){
  if(!staffPortalEnabled(env)||!productionReady(env)||!session)return json({error:"Forbidden"},403);
  const db=env.DB,identity=await staffIdentity(db,session);
@@ -5408,7 +5445,7 @@ async function staffPortalPage(env,session,chart=false){
  const section=(title,body)=>body?'<section class="portal-section"><h2>'+esc(title)+'</h2><div class="portal-tile">'+body+'</div></section>':"";
  const staffSections=section("優先対応・運営連絡",staffNoticeLink+deadlineHtml+progressHtml)+section("部署業務・営業管理",workLink+requestLink+meetingLink)+section("資料・メンバー支援",resourceLink+supportDeskLink+calendarLink(env,"staff"));
  if(!await staffIdentity(db,session))return json({error:"Forbidden"},403);
- return page("staffHome","",200,'<div class="portal-hero"><small>STAFF PORTAL</small><h2>'+esc(identity.name)+' / 運営ダッシュボード</h2><p>担当業務とメンバー支援を確認する運営専用ポータルです。</p></div><div class="portal-metrics"><a class="portal-metric" href="/manager"><small>担当メンバー</small><strong>'+esc(stats.total)+'名</strong></a><a class="portal-metric" href="/manager"><small>主担当</small><strong>'+esc(stats.primary_count)+'名</strong></a><a class="portal-metric" href="/manager#manager-contacts"><small>未読担当連絡</small><strong>'+esc(unread.n)+'件</strong></a></div><h2>所属部署・役職</h2>'+(assigned||"<p>役職未設定</p>")+businessNavLink(env,"staff")+unifiedSearchLink(env,"staff")+staffSections+(memberCardsEnabled(env)?'<p><a href="/account/card">デジタル運営IDカード</a></p>':"")+'<div class="portal-grid"><a class="portal-tile overview-shortcut" href="/staff/organization"><strong>組織図</strong><p>有効な部署・役職・任命を確認</p></a><a class="portal-tile overview-shortcut" href="/manager"><strong>MANAGER CENTER</strong><p>担当者への連絡・面談・活動支援</p></a><a class="portal-tile overview-shortcut" href="/account"><strong>アカウント設定</strong><p>本人の設定</p></a></div><p><a href="'+(session.role==="admin"?"/admin":"/")+'">元のポータルへ戻る</a></p>',session.role);
+ return page("staffHome","",200,'<div class="portal-hero"><small>STAFF PORTAL</small><h2>'+esc(identity.name)+' / 運営ダッシュボード</h2><p>担当業務とメンバー支援を確認する運営専用ポータルです。</p></div><div class="portal-metrics"><a class="portal-metric" href="/manager"><small>担当メンバー</small><strong>'+esc(stats.total)+'名</strong></a><a class="portal-metric" href="/manager"><small>主担当</small><strong>'+esc(stats.primary_count)+'名</strong></a><a class="portal-metric" href="/manager#manager-contacts"><small>未読担当連絡</small><strong>'+esc(unread.n)+'件</strong></a></div><h2>所属部署・役職</h2>'+(assigned||"<p>役職未設定</p>")+'<p><a href="/staff/permissions">自分の有効権限・付与元を診断</a></p>'+businessNavLink(env,"staff")+unifiedSearchLink(env,"staff")+staffSections+(memberCardsEnabled(env)?'<p><a href="/account/card">デジタル運営IDカード</a></p>':"")+'<div class="portal-grid"><a class="portal-tile overview-shortcut" href="/staff/organization"><strong>組織図</strong><p>有効な部署・役職・任命を確認</p></a><a class="portal-tile overview-shortcut" href="/manager"><strong>MANAGER CENTER</strong><p>担当者への連絡・面談・活動支援</p></a><a class="portal-tile overview-shortcut" href="/account"><strong>アカウント設定</strong><p>本人の設定</p></a></div><p><a href="'+(session.role==="admin"?"/admin":"/")+'">元のポータルへ戻る</a></p>',session.role);
 }
 
 async function organizationAdminPage(env,session,params=new URLSearchParams()){
@@ -5461,7 +5498,7 @@ async function organizationAdminPage(env,session,params=new URLSearchParams()){
  }).join("");
  const chart=d.filter(x=>x.enabled).map(x=>'<article><h3>'+esc(x.name)+'</h3>'+p.filter(y=>y.department_id===x.id&&y.enabled).map(y=>{const grants=[...permissions.filter(g=>g.position_id===y.id&&g.enabled).map(g=>workKinds[g.kind]),...resourcePermissions.filter(g=>g.position_id===y.id&&g.enabled).map(g=>staffResourceKinds[g.kind]),...requestPermissions.filter(g=>g.position_id===y.id&&g.enabled).map(g=>staffRequestKinds[g.kind]),...(meetingPermissions.some(g=>g.position_id===y.id&&g.enabled)?["会議記録"]:[])];return '<p><strong>'+esc(y.title)+'</strong>：'+(ap.filter(z=>z.position_id===y.id&&z.active).map(z=>esc(label(st.find(t=>t.id===z.account_id)||{email:"不明"}))).join("、")||"未任命")+'</p><p>付与済み部署権限：'+esc(grants.join("、")||"なし（有効機能のみ）")+'</p>';}).join("")+'</article>').join("");
  const audit=history.results.map(x=>'<article><strong>'+esc(x.kind)+' / '+esc(x.target_id)+'</strong><p>'+esc(x.old_value||"未設定")+' → '+esc(x.new_value)+'</p><small>'+esc(x.actor_id)+' / Rev '+esc(x.revision)+' / '+esc(displayJst(x.created_at))+'</small></article>').join("");
- return page("admin","",200,adminBack+(organizationAdvanceEnabled(env)?'<p><a href="/admin/organization/hierarchy">部署階層・上位部署設定</a></p>':"")+'<div class="portal-hero"><small>ORGANIZATION CENTER</small><h2>組織・人事管理</h2><p>部署・役職と運営資格は公開プロフィールとは独立しています。</p></div><p>有効部署 '+d.filter(x=>x.enabled).length+' / 運営メンバー '+st.filter(x=>x.active_revision).length+' 名</p><h2>組織一覧</h2>'+(chart||"<p>部署未設定</p>")+'<h2>部署・役職管理</h2>'+form("department","",0,catalogFields("新規部署名"),"部署を追加")+deptCards+'<h2>運営メンバー・兼務管理</h2><p>マネージャー資格を付与済みのアカウントが対象です。</p>'+filterForm+(staffCards||"<p>対象メンバーはいません。</p>")+'<details><summary>変更履歴（最新100件）</summary>'+audit+'</details>');
+ return page("admin","",200,adminBack+'<p><a href="/admin/permissions">アカウント別の有効権限診断</a></p>'+(organizationAdvanceEnabled(env)?'<p><a href="/admin/organization/hierarchy">部署階層・上位部署設定</a></p>':"")+'<div class="portal-hero"><small>ORGANIZATION CENTER</small><h2>組織・人事管理</h2><p>部署・役職と運営資格は公開プロフィールとは独立しています。</p></div><p>有効部署 '+d.filter(x=>x.enabled).length+' / 運営メンバー '+st.filter(x=>x.active_revision).length+' 名</p><h2>組織一覧</h2>'+(chart||"<p>部署未設定</p>")+'<h2>部署・役職管理</h2>'+form("department","",0,catalogFields("新規部署名"),"部署を追加")+deptCards+'<h2>運営メンバー・兼務管理</h2><p>マネージャー資格を付与済みのアカウントが対象です。</p>'+filterForm+(staffCards||"<p>対象メンバーはいません。</p>")+'<details><summary>変更履歴（最新100件）</summary>'+audit+'</details>');
 }
 async function mutateOrganization(env,session,form,request,proof=null){
  const db=env.DB;
@@ -5965,6 +6002,7 @@ async function handleRequest(request,env){
  if(request.method==="GET"&&path==="/staff/work")return await departmentWorkPage(env,await readSession(db,cookie(request)),url);
  if(request.method==="GET"&&path==="/my-managers")return myManagersPage(env,await readSession(db,cookie(request)));
  if(request.method==="GET"&&path==="/admin/management/history")return managementHistoryPage(env,await readSession(db,cookie(request)));
+ if(request.method==="GET"&&["/staff/permissions","/admin/permissions"].includes(path))return permissionDiagnosisPage(env,request,await readSession(db,cookie(request)),url,path.startsWith("/admin/"));
  if(request.method==="GET"&&["/staff","/staff/organization"].includes(path))return staffPortalPage(env,await readSession(db,cookie(request)),path.endsWith("/organization"));
  if(request.method==="GET"&&path==="/account/integration")return accountIntegrationPage(env,await readSession(db,cookie(request)));
  if(request.method==="GET"&&path==="/admin/account-links")return accountLinkAdminPage(env,await readSession(db,cookie(request)));

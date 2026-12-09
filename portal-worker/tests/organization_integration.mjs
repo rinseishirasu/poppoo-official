@@ -719,3 +719,20 @@ ok("unified search read only",(await normal("/search",{q:"test"},memberToken,e))
  ok("stale assignment batch denied",(await multi("/admin/management",assign,slots)).status===409);
  ok("batch administration no Git publication",head===initialHead&&sql.prepare("PRAGMA foreign_key_check").all().length===0);
 }
+
+{
+ const p=uid(9960),own=sql.prepare("SELECT revision FROM organization_active_staff WHERE account_id=?").get(b);
+ ok("permission diagnosis fixture active staff",!!own);
+ appoint.run(b,p,own.revision,admin);
+ const e=workEnv,before=sql.prepare("SELECT COUNT(*) n FROM audit_log").get().n;
+ ok("anonymous cannot diagnose permissions",(await req("/staff/permissions",{},e)).status===403);
+ ok("staff cannot inspect another account",(await view("/staff/permissions?account="+a,memberB,e)).status===400);
+ ok("member cannot open admin permission diagnosis",(await view("/admin/permissions?account="+b,memberB,e)).status===403);
+ const ownPage=await view("/staff/permissions",memberB,e),ownHtml=await ownPage.text();
+ ok("own effective permission includes role source",ownPage.status===200&&ownHtml.includes("一括権限検証")&&ownHtml.includes("付与元役職")&&ownHtml.includes("営業案件"));
+ const adminPage=await view("/admin/permissions?account="+b,parent,e);
+ ok("system administrator can diagnose target",adminPage.status===200&&(await adminPage.text()).includes("一括権限検証"));
+ const off=await view("/staff/permissions",memberB,{...e,PORTAL_DEPARTMENT_WORK_ENABLED:"false"});
+ ok("disabled work permissions do not appear effective",off.status===200&&(await off.text()).includes("対象機能停止中"));
+ ok("permission diagnosis read only",head===initialHead&&sql.prepare("SELECT COUNT(*) n FROM audit_log").get().n===before);
+}
