@@ -265,7 +265,7 @@ function publicFavoriteMembers(members,ids){const selected=new Set(validFavorite
    const newsSection='<section class="profile-section profile-news"><span class="eyebrow">NEWS</span><h2>'+publicText("関連するお知らせ")+'</h2>'+(datasetFailed("data/news.json")?'<p>関連するお知らせを取得できませんでした。</p>':memberNews.length?'<div class="profile-related-news-grid">'+memberNews.slice(0,3).map(newsCard).join("")+'</div>':'<p class="profile-related-empty">現在、関連するお知らせはありません。</p>')+'<a class="text-link" href="'+newsHref+'">このメンバーのお知らせをすべて見る →</a></section>';
 
    const voices=publicMemberVoices(t);
-   const voiceSection=voices.length?'<section class="profile-section profile-voices"><span class="eyebrow">VOICE</span><h2>'+publicText("ボイスプロフィール")+'</h2><div class="profile-voice-list">'+voices.map(v=>'<article class="profile-voice-item"><h3>'+escapeHtml(publicText(v.label))+'</h3><audio controls preload="none" aria-label="'+escapeHtml(publicText(v.label))+'" src="'+escapeHtml(v.path)+'"></audio><p class="profile-voice-error" hidden role="status">'+publicText("音声を取得できませんでした。")+'</p>'+(v.text?'<details class="profile-voice-transcript"><summary>'+publicText("文字起こしを見る")+'</summary><p>'+escapeHtml(v.text).replace(/\r?\n/g,"<br>")+'</p></details>':"")+'</article>').join("")+'</div></section>':"";
+   const voiceSection=voices.length?'<section class="profile-section profile-voices"><span class="eyebrow">VOICE</span><h2>'+publicText("ボイスプロフィール")+'</h2><div class="profile-voice-list">'+voices.map((v,i)=>'<article class="profile-voice-item"><div class="profile-voice-heading"><span class="profile-voice-number" aria-hidden="true">VOICE '+String(i+1).padStart(2,"0")+'</span><h3>'+escapeHtml(publicText(v.label))+'</h3></div><audio controls preload="none" aria-label="'+escapeHtml(publicText(v.label))+'" src="'+escapeHtml(v.path)+'"></audio><div class="profile-voice-meta"><span class="profile-voice-state" role="status">'+escapeHtml(publicText("再生できます"))+'</span><span class="profile-voice-time" aria-hidden="true">--:-- / --:--</span><button type="button" class="profile-voice-restart" disabled>'+escapeHtml(publicText("最初に戻る"))+'</button></div><p class="profile-voice-error" hidden role="status">'+publicText("音声を取得できませんでした。")+'</p>'+(v.text?'<details class="profile-voice-transcript"><summary>'+publicText("文字起こしを見る")+'</summary><p>'+escapeHtml(v.text).replace(/\r?\n/g,"<br>")+'</p></details>':"")+'</article>').join("")+'</div></section>':"";
    const looks = hidden.has("gallery") ? [] : memberLookbook(t)
     .map(entry => ({...entry, src: safeExternalLink(entry.src)})).filter(entry => entry.src);
    const lookCategories=[...new Set(looks.map(entry=>entry.category).filter(Boolean))];
@@ -310,7 +310,24 @@ function publicFavoriteMembers(members,ids){const selected=new Set(validFavorite
    // Move the existing event root, preserving any async content already rendered.
    const eventSlot=profile.querySelector("[data-participation-slot]"),eventRoot=document.getElementById("participation-events");
    if(eventSlot&&eventRoot&&eventRoot.dataset.scope==="member"){eventSlot.replaceWith(eventRoot);eventRoot.classList.remove("pop-section");eventRoot.classList.add("profile-section","profile-participation-events");}
-   const audioPlayers=[...profile.querySelectorAll(".profile-voice-item audio")];for(const audio of audioPlayers){audio.addEventListener("play",()=>{for(const other of audioPlayers)if(other!==audio)other.pause()});const fail=()=>{audio.closest(".profile-voice-item").querySelector(".profile-voice-error").hidden=false};audio.addEventListener("error",fail);if(audio.error)fail()}
+   // M06: preserve native controls, without autoplay or eager audio downloads.
+   const audioPlayers=[...profile.querySelectorAll(".profile-voice-item audio")];
+   const voiceTime=value=>{if(!Number.isFinite(value)||value<0)return "--:--";const n=Math.floor(value);return Math.floor(n/60)+":"+String(n%60).padStart(2,"0")};
+   for(const audio of audioPlayers){
+    const card=audio.closest(".profile-voice-item"),state=card.querySelector(".profile-voice-state"),time=card.querySelector(".profile-voice-time"),restart=card.querySelector(".profile-voice-restart"),error=card.querySelector(".profile-voice-error");
+    const setState=label=>{const text=publicText(label);if(state.textContent!==text)state.textContent=text};
+    const updateTime=()=>{time.textContent=voiceTime(audio.currentTime)+" / "+voiceTime(audio.duration);restart.disabled=!!audio.error||!Number.isFinite(audio.duration)||audio.duration<=0||audio.currentTime<=0;};
+    const fail=()=>{error.hidden=false;setState("再生できません");restart.disabled=true;};
+    audio.addEventListener("play",()=>{for(const other of audioPlayers)if(other!==audio)other.pause();if(audio.closest("[role=tabpanel]")?.hidden){audio.pause();return}setState("再生中")});
+    audio.addEventListener("playing",()=>{error.hidden=true;setState("再生中")});
+    audio.addEventListener("waiting",()=>{if(!audio.paused)setState("読み込み中")});
+    audio.addEventListener("pause",()=>{if(!audio.error)setState(audio.ended?"再生完了":audio.currentTime>0?"一時停止":"再生できます");updateTime()});
+    audio.addEventListener("ended",()=>{setState("再生完了");updateTime()});
+    for(const event of ["loadedmetadata","durationchange","timeupdate","seeked"])audio.addEventListener(event,updateTime);
+    audio.addEventListener("error",fail);if(audio.error)fail();
+    restart.addEventListener("click",()=>{if(restart.disabled)return;audio.pause();audio.currentTime=0;setState("再生できます");updateTime()});
+   }
+   window.addEventListener("pagehide",()=>{for(const audio of audioPlayers)audio.pause()});
    const portrait=profile.querySelector(".profile-avatar"),portraitImage=portrait.querySelector("img");
    if(portraitImage){
     const fail=()=>{const placeholder=document.createElement("span");placeholder.className="pop-member-placeholder";placeholder.setAttribute("aria-hidden","true");placeholder.textContent=Array.from(t.name||"P")[0];portrait.replaceChildren(placeholder)};
