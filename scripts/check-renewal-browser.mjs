@@ -541,5 +541,23 @@ try{
  await open("contents.html",320);assert.equal(await worksCards.count(),0);
  await open("index.html",320);assert.equal(await page.locator("#home-contents").isVisible(),false);
  console.log("PASS M13/P03 directory filtering, profile and TOP integration, hidden and future works");
+ // F6: site search and all supported works UI languages; private data never indexed.
+ upcomingMembers=[{...fixtureMember,works:[fixtureWork,video,privateWork,futureWork]},{id:"hidden-work-member",name:"Hidden works",published:true,hiddenSections:["works"],works:[work2]}];
+ await open("search.html?q=Fixture%20video",320);
+ await page.locator('[data-search-kind="work"]').click();
+ assert.equal(await page.locator(".pop-search-result").count(),1);
+ assert.match(await page.locator(".pop-search-result").getAttribute("href"),/contents\.html\?member=directory-a/);
+ await open("search.html?q=Private%20work",320);
+ await page.locator('[data-search-kind="work"]').click();assert.equal(await page.locator(".pop-search-result").count(),0);
+ await open("search.html?q=Future%20work",320);
+ await page.locator('[data-search-kind="work"]').click();assert.equal(await page.locator(".pop-search-result").count(),0);
+ await open("search.html?q=Second%20member%20work",320);
+ await page.locator('[data-search-kind="work"]').click();assert.equal(await page.locator(".pop-search-result").count(),0);
+ for(const [lang,label] of Object.entries({en:"Works",ko:"작품 목록","zh-Hant":"作品列表","zh-Hans":"作品列表",id:"Daftar karya",th:"รายการผลงาน"})){
+  await open("contents.html",320,lang);assert.equal(await page.locator("main h1").textContent(),label);assert.equal(await worksCards.count(),2);
+  assert.notEqual(await worksCards.first().locator('a[target="_blank"]').textContent(),"作品を見る（外部サイト）");
+ }
+ console.log("PASS Phase 3 F6 public works search and six translated interfaces");
+
  await context.close();
 }finally{await browser?.close();await new Promise(resolve=>server.close(resolve))}
