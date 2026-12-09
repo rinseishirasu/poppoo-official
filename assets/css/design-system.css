@@ -216,3 +216,53 @@ html[data-poppoo-design="renewal"] #site-footer[data-renewal-navigation] :is(a,b
  html[data-poppoo-design="renewal"] #site-footer[data-renewal-navigation] .pop-footer-identity{grid-column:1/-1}
 }
 @media(max-width:360px){html[data-poppoo-design="renewal"] #site-footer[data-renewal-navigation] .footer-grid{grid-template-columns:minmax(0,1fr)}}
+
+/* Phase 1-D: responsive public layout; preserve genuine document overflow. */
+html[data-poppoo-design="renewal"]{
+ --pop-ui-gutter:clamp(12px,4vw,32px);
+ --pop-ui-motion-duration:220ms;
+ scroll-padding-top:calc(var(--public-header-height,120px) + 12px);
+}
+html[data-poppoo-design="renewal"] main .container{width:min(1240px,calc(100% - var(--pop-ui-gutter) * 2));min-width:0}
+html[data-poppoo-design="renewal"] main :is(img,video,audio,iframe){max-width:100%}
+html[data-poppoo-design="renewal"] main :is(.profile-intro,.profile-top,.profile-section,.pop-heading,.schedule-program,.news-search-primary,.pop-search-input-row,.pop-info-filters,.pop-filters,.pop-policy-grid,.favorite-panel,.anniversary-event-info)>*{min-width:0}
+html[data-poppoo-design="renewal"] main :is(p,li,dd,dt,h1,h2,h3,h4,a,summary,label){overflow-wrap:anywhere}
+html[data-poppoo-design="renewal"] .pop-table-scroll{max-width:100%;overflow-x:auto;overscroll-behavior-inline:contain}
+html[data-poppoo-design="renewal"] main pre{max-width:100%;white-space:pre-wrap;overflow-wrap:anywhere}
+html[data-poppoo-design="renewal"] #site-header[data-renewal-navigation] .nav{
+ max-height:calc(100vh - var(--public-header-height,120px) - 12px);
+ max-height:calc(100dvh - var(--public-header-height,120px) - env(safe-area-inset-bottom,0px) - 12px);
+}
+html[data-poppoo-design="renewal"] #site-footer[data-renewal-navigation]{padding-bottom:calc(20px + env(safe-area-inset-bottom,0px))}
+@media(min-width:600px) and (max-width:1280px){
+ html[data-poppoo-design="renewal"] #site-header[data-renewal-navigation] .pop-header{grid-template-columns:minmax(0,1fr) minmax(0,180px) 44px 44px}
+ html[data-poppoo-design="renewal"] #site-header[data-renewal-navigation] .pop-language-control{grid-column:2;grid-row:1}
+ html[data-poppoo-design="renewal"] #site-header[data-renewal-navigation] .pop-search-link{grid-column:3;grid-row:1;width:44px;padding:0}
+ html[data-poppoo-design="renewal"] #site-header[data-renewal-navigation] .pop-search-link span{display:none}
+ html[data-poppoo-design="renewal"] #site-header[data-renewal-navigation] .menu-toggle{grid-column:4;grid-row:1}
+}
+@media(min-width:1281px){html[data-poppoo-design="renewal"] #site-header[data-renewal-navigation] .nav{max-height:none}}
+@media(max-width:599px){
+ html[data-poppoo-design="renewal"] #site-header[data-renewal-navigation] .pop-header{grid-template-columns:minmax(0,1fr) 44px 44px;gap:6px 8px}
+ html[data-poppoo-design="renewal"] #site-header[data-renewal-navigation] .pop-search-link{width:44px;padding:0}
+ html[data-poppoo-design="renewal"] #site-header[data-renewal-navigation] .pop-search-link span{display:none}
+ html[data-poppoo-design="renewal"] main :is(.pop-heading,.pop-hero-actions,.schedule-period,.pop-info-filters,.pop-search-input-row){flex-wrap:wrap}
+ html[data-poppoo-design="renewal"] main :is(.btn,.pop-link,.pop-ui-button,.member-favorite-button,.pop-share-button,.schedule-view-switch button,.schedule-calendar-toolbar button,.pop-filters button,.pop-info-filters button){min-height:44px;max-width:100%;white-space:normal}
+ html[data-poppoo-design="renewal"] main :is(input:not([type=checkbox]):not([type=radio]):not([type=hidden]):not([type=range]),select,textarea){font-size:16px;max-width:100%;min-width:0}
+ html[data-poppoo-design="renewal"] main :is(.pop-heading,.schedule-program,.news-search-primary,.profile-intro,.profile-section){max-width:100%}
+}
+@media(max-width:340px){
+ html[data-poppoo-design="renewal"] main :is(.profile-top,.pop-about-grid,.info-grid,.pop-contact .contact-types,.favorite-member-grid){grid-template-columns:minmax(0,1fr)}
+ html[data-poppoo-design="renewal"] main .schedule-calendar-grid{gap:2px}
+ html[data-poppoo-design="renewal"] main .schedule-calendar-day{padding-inline:1px}
+}
+@keyframes popRenewalEnter{from{opacity:.96;translate:0 5px}to{opacity:1;translate:0 0}}
+@media(prefers-reduced-motion:no-preference){
+ html[data-poppoo-design="renewal"] main :is(.pop-hero-copy,.pop-stage){animation:none}
+ html[data-poppoo-design="renewal"] main .pop-reveal-active{animation:popRenewalEnter var(--pop-ui-motion-duration) ease-out both}
+ html[data-poppoo-design="renewal"] main .pop-reveal-active:focus-within{animation:none}
+}
+@media(prefers-reduced-motion:reduce){
+ html[data-poppoo-design="renewal"],html[data-poppoo-design="renewal"] *{scroll-behavior:auto!important}
+ html[data-poppoo-design="renewal"] body *,html[data-poppoo-design="renewal"] body *::before,html[data-poppoo-design="renewal"] body *::after{animation:none!important;transition:none!important}
+}
