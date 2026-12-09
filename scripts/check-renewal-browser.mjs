@@ -580,6 +580,42 @@ try{
  assert.match(await page.locator("#home-today-link").getAttribute("href"),/period=today/);
  assert.match(await page.locator("#home-today-list").textContent(),/Morning fixture/);
  console.log("PASS Phase 4-A/B schedule sorting, collaboration and local favorites");
+ // HF01/HF02/HF04/HF05: compare actual painted text and ancestor surfaces,
+ // not just the theme tokens. Fixture rows guarantee nonempty data.
+ async function checkScheduleContrast(selector){
+  const result=await page.locator(selector).evaluateAll(els=>{
+   const rgb=s=>{const m=s.match(/^rgba?\(([^)]+)\)$/);if(!m)return null;const p=m[1].split(",").map(Number);return p.length===3?[...p,1]:p;};
+   const blend=(f,b)=>[0,1,2].map(i=>f[i]*f[3]+b[i]*(1-f[3])).concat(1);
+   const lum=c=>c.slice(0,3).map(v=>v/255).map(v=>v<=.04045?v/12.92:((v+.055)/1.055)**2.4).reduce((n,v,i)=>n+v*[.2126,.7152,.0722][i],0);
+   return els.filter(el=>el.getClientRects().length&&el.textContent.trim()).map(el=>{
+    const layers=[];for(let n=el;n;n=n.parentElement){const s=getComputedStyle(n);if(s.backgroundImage!=="none")throw Error("Unexpected gradient in schedule contrast fixture");const c=rgb(s.backgroundColor);if(c&&c[3])layers.push(c);if(c?.[3]===1)break;}
+    const bg=layers.reverse().reduce((b,f)=>blend(f,b),[255,255,255,1]);
+    const fg=blend(rgb(getComputedStyle(el).color),bg),a=lum(fg),b=lum(bg);
+    return {text:el.textContent.trim(),ratio:(Math.max(a,b)+.05)/(Math.min(a,b)+.05),bg};
+   });
+  });
+  assert.ok(result.length>0,"No rendered fixture for "+selector);
+  for(const row of result)assert.ok(row.ratio>=4.5,JSON.stringify({selector,...row}));
+ }
+ await page.locator("#site-footer [data-poppoo-appearance-select]").selectOption("dark");
+ for(const width of [320,1440]){
+  await open("index.html",width);
+  await page.locator(".home-schedule-day .schedule-title").first().waitFor();
+  await checkScheduleContrast(".home-schedule-day .schedule-title,.home-schedule-day .schedule-time,.home-schedule-day .schedule-meta a,.home-schedule-day .schedule-platform-label");
+  await checkScheduleContrast(".home-today-card h3,.home-today-time strong");
+  await open("schedule.html?period=today",width);
+  await page.locator("#schedule-list .schedule-title").first().waitFor();
+  await checkScheduleContrast("#schedule-list .schedule-title,#schedule-list .schedule-time,#schedule-list .schedule-meta a,#schedule-list .schedule-platform-label");
+  await open("talent.html?id="+encodeURIComponent(fixtureMember.id),width);
+  await page.locator(".profile-schedule-item").first().waitFor();
+  await checkScheduleContrast(".profile-schedule-item time,.profile-schedule-item strong,.profile-schedule-item>div,.profile-schedule-platform");
+ }
+ await page.locator("#site-footer [data-poppoo-appearance-select]").selectOption("light");
+ await open("index.html",320);
+ await checkScheduleContrast(".home-schedule-day .schedule-title,.home-schedule-day .schedule-time");
+ await page.locator("#site-footer [data-poppoo-appearance-select]").selectOption("system");
+ console.log("PASS HF01/HF02 actual schedule contrast in TOP, schedule and profile; light regression");
+
  const instant=Date.now(),eventFixture={id:"phase4-entry-a",masterId:"phase4-master",memberId:fixtureMember.id,title:"Approved event fixture",published:true,style:"serious",kind:"app",start:new Date(instant-3600000).toISOString(),end:new Date(instant+3600000).toISOString(),masterImage:"assets/images/event-masters/phase4-master.png"};
  const endedEvent={...eventFixture,id:"phase4-ended",masterId:"phase4-ended-master",title:"Approved result fixture",start:new Date(instant-7200000).toISOString(),end:new Date(instant-60000).toISOString(),result:"Approved result details",resultActivityApproved:true};
  let eventRows=[eventFixture,{...eventFixture,id:"phase4-entry-b",memberId:"phase4-partner"},{...eventFixture,id:"phase4-retired-entry",memberId:"phase4-retired"},{...eventFixture,id:"phase4-private-entry",memberId:"phase4-private"},{...eventFixture,id:"phase4-hidden-entry",published:false,title:"Unpublished event fixture"},endedEvent];

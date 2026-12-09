@@ -109,3 +109,15 @@ html[data-poppoo-color-scheme="dark"][data-poppoo-design="renewal"] main :is(.sc
 html[data-poppoo-color-scheme="dark"][data-poppoo-design="renewal"] main .pop-brand .audition-section{background:var(--pop-ui-surface)}
 html[data-poppoo-color-scheme="dark"][data-poppoo-design="renewal"] main .pop-profile .profile-section :focus-visible{outline-color:var(--pop-ui-focus)}
 html[data-poppoo-color-scheme="dark"][data-poppoo-design="renewal"] main :is(.pop-stage,.pop-profile,.pop-directory) :focus-visible{outline-color:var(--pop-ui-focus)}
+
+/* HOTFIX 1: legacy schedule rows must not retain their light-mode canvas. */
+html[data-poppoo-color-scheme="dark"][data-poppoo-design="renewal"] main :is(.schedule-list .schedule-item,.home-schedule-day .schedule-item,.profile-schedule-item,.home-today-card){
+ background:var(--pop-ui-surface);color:var(--pop-ui-text);border-bottom-color:var(--pop-ui-line);
+}
+html[data-poppoo-color-scheme="dark"][data-poppoo-design="renewal"] main :is(.schedule-item,.profile-schedule-item,.home-today-card):hover{background:var(--pop-ui-soft)}
+html[data-poppoo-color-scheme="dark"][data-poppoo-design="renewal"] main :is(.schedule-item .schedule-title,.schedule-item .schedule-time,.profile-schedule-item time,.profile-schedule-item strong,.profile-schedule-item div,.home-today-card h3){color:var(--pop-ui-text)}
+html[data-poppoo-color-scheme="dark"][data-poppoo-design="renewal"] main :is(.schedule-item .schedule-meta a,.profile-schedule-item a,.home-today-card a,.schedule-item .schedule-link){color:var(--pop-ui-action)}
+html[data-poppoo-color-scheme="dark"][data-poppoo-design="renewal"] main :is(.schedule-item .schedule-link,.profile-schedule-item a.btn){background:var(--pop-ui-surface);border-color:var(--pop-ui-line)}
+html[data-poppoo-color-scheme="dark"][data-poppoo-design="renewal"] main :is(.schedule-item .schedule-link:hover,.profile-schedule-item a.btn:hover){background:var(--pop-ui-soft);color:var(--pop-ui-action-hover)}
+html[data-poppoo-color-scheme="dark"][data-poppoo-design="renewal"] main :is(.home-update-panel .empty-state,.schedule-link-pending,.profile-schedule-item .schedule-meta){color:var(--pop-ui-muted)}
+html[data-poppoo-color-scheme="dark"][data-poppoo-design="renewal"] main .home-schedule-day{border-bottom-color:var(--pop-ui-line)}
