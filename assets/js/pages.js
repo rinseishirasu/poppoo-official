@@ -444,6 +444,7 @@ function publicFavoriteMembers(members,ids){const selected=new Set(validFavorite
    if(location.hash)openHashSection();window.addEventListener("hashchange",openHashSection);
    if(eventRoot)eventRoot.addEventListener("participation-events:ready",()=>{refreshProfileMenu();if(location.hash)openHashSection();});
    const shareTarget=profile.querySelector("#profile-share");mountPublicShare(shareTarget,{page:"talent.html",id:t.id,title:t.name+" | 架空事務所 ぽっぽー",label:publicText("共有方法を選ぶ")});if(shareTarget.hidden)profile.querySelector("#profile-share-disclosure").hidden=true;
+   if(!shareTarget.hidden)mountDigitalProfileCard(shareTarget,t);
 
   }else{const robots=document.createElement("meta");robots.name="robots";robots.content="noindex,follow";document.head.append(robots);profile.innerHTML='<div class="empty-state profile-empty"><span class="eyebrow">PROFILE</span><h1>'+publicText("プロフィールは準備中です")+'</h1><p>'+publicText("お探しのプロフィールは、まだ公開されていないか、掲載を終了しています。")+'</p><a class="btn secondary" href="talents.html">'+publicText("参加メンバー一覧へ戻る")+'</a></div>'}
  }
