@@ -701,7 +701,7 @@ function publicOfficialProjects(records,today){
  const validDate=d=>typeof d==="string"&&/^\d{4}-\d{2}-\d{2}$/.test(d)&&Number.isFinite(Date.parse(d))&&new Date(d).toISOString().slice(0,10)===d;
  if(!validDate(today))return [];
  const rows=Array.isArray(records)?records:[],seen=new Set(),duplicates=new Set();
- for(const row of rows){if(seen.has(row?.id))duplicates.add(row.id);seen.add(row?.id);}
+ for(const row of rows){if(seen.has(row?.id))duplicates.add(row?.id);seen.add(row?.id);}
  return rows.filter(p=>p?.published===true&&typeof p.id==="string"&&/^[A-Za-z0-9_-]{1,100}$/.test(p.id)&&!duplicates.has(p.id)&&typeof p.title==="string"&&!!p.title.trim()&&p.title.length<=150&&typeof p.summary==="string"&&!!p.summary.trim()&&p.summary.length<=1500&&validDate(p.date)&&p.date<=today).map(p=>({id:p.id,title:p.title.trim(),summary:p.summary.trim(),date:p.date})).sort((a,b)=>b.date.localeCompare(a.date)||a.id.localeCompare(b.id));
 }
 function publicProjectCard(project){

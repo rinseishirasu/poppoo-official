@@ -38,6 +38,10 @@
           <button type="button" id="anniversary-next" aria-label="翌月">›</button>
         </div>
       </div>
+      <div class="anniversary-view-controls">
+        <div id="anniversary-view-switch" role="group" aria-label="表示形式"><button id="anniversary-view-both" type="button" aria-pressed="true">カレンダーと一覧</button><button id="anniversary-view-list" type="button" aria-pressed="false">一覧のみ</button></div>
+        <label><span id="anniversary-month-picker-label">表示する年月</span><input id="anniversary-month-picker" type="month" min="1900-01" max="9998-12"></label>
+      </div>
       <div class="anniversary-month-body">
         <details class="anniversary-overview" id="anniversary-overview">
           <summary>月別カレンダー</summary>

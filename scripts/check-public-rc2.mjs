@@ -55,3 +55,11 @@ const proj={id:"project-a",title:"Approved",summary:"Public summary",date:"2026-
 assert.deepEqual(officialProjects([proj,{...proj,id:"hidden",published:false},{...proj,id:"future",date:"2026-12-11"}],"2026-12-10"),[{id:"project-a",title:"Approved",summary:"Public summary",date:"2026-12-09"}]);
 assert.equal(officialProjects([proj,proj],"2026-12-10").length,0);
 assert.ok(JSON.parse(read("data/projects.json")).every(p=>Object.keys(p).sort().join(",")==="date,id,published,summary,title"&&p.published===true));
+
+const monthHelper=calendar.slice(calendar.indexOf("function anniversaryMonthSelection("),calendar.indexOf("const requestedMonth="));
+const monthSelection=new Function(monthHelper+";return anniversaryMonthSelection")();
+assert.deepEqual(monthSelection("2028-02"),[2028,2]);assert.equal(monthSelection("1899-12"),null);assert.equal(monthSelection("2026-13"),null);assert.equal(monthSelection("2026-2"),null);
+assert.match(read("anniversary.html"),/id="anniversary-month-picker"/);
+assert.match(calendar,/overview.hidden=view==="list"/);
+assert.match(calendar,/markSelectedDate\(\)/);
+assert.deepEqual(officialProjects([null,null],"2026-12-10"),[]);

@@ -3,7 +3,7 @@
 const $=id=>document.getElementById(id);
 const calendar=$("anniversary-calendar"),home=$("home-anniversary-list");if(!calendar&&!home)return;
 const [talents,settings]=await Promise.all([loadPublicData("data/talents.json"),loadPublicData("data/settings.json")]);
-const today=new Date(Date.now()+9*3600000).toISOString().slice(0,10),[thisYear,thisMonth]=today.split("-").map(Number),records=anniversaryRecords(talents,settings);
+const today=scheduleJstDay(),[thisYear,thisMonth]=today.split("-").map(Number),records=anniversaryRecords(talents,settings);
 const labels={birthday:publicText("誕生日"),debut:publicText("デビュー"),join:publicText("加入"),other:publicText("その他"),community:publicText("設立")};
 const failed=datasetFailed("data/talents.json"),settingsFailed=datasetFailed("data/settings.json");
 const make=(tag,className,value)=>{const el=document.createElement(tag);if(className)el.className=className;if(value!==undefined)el.textContent=value;return el};
@@ -26,10 +26,24 @@ for(const [id,name] of people){const option=make("option","",name);option.value=
 const params=new URLSearchParams(location.search),id=params.get("member");if(people.has(id))member.value=id;
 if([...kind.options].some(o=>o.value===params.get("kind")))kind.value=params.get("kind");
 let year=thisYear,month=thisMonth;
-const dateParam=params.get("month");if(/^\d{4}-(0[1-9]|1[0-2])$/.test(dateParam||"")){const [y,m]=dateParam.split("-").map(Number);if(y>=1900&&y<=9998){year=y;month=m}}
+function anniversaryMonthSelection(value){
+ if(typeof value!=="string"||!/^\d{4}-(0[1-9]|1[0-2])$/.test(value))return null;
+ const [y,m]=value.split("-").map(Number);return y>=1900&&y<=9998?[y,m]:null;
+}
+const requestedMonth=anniversaryMonthSelection(params.get("month"));if(requestedMonth)[year,month]=requestedMonth;
 const overview = $("anniversary-overview");
 // Keep the month grid available on mobile; respect the visitor’s own collapse choice.
 overview.open = true;
+const viewLabels={ja:["表示形式","カレンダーと一覧","一覧のみ","表示する年月"],en:["View","Calendar and list","List only","Month and year"],ko:["보기 방식","달력과 목록","목록만","표시할 연월"],"zh-Hant":["顯示方式","日曆與列表","僅列表","顯示年月"],"zh-Hans":["显示方式","日历与列表","仅列表","显示年月"],id:["Tampilan","Kalender dan daftar","Daftar saja","Bulan dan tahun"],th:["รูปแบบการแสดง","ปฏิทินและรายการ","รายการเท่านั้น","เดือนและปี"]}[publicLanguage];
+const viewSwitch=$("anniversary-view-switch"),bothButton=$("anniversary-view-both"),listButton=$("anniversary-view-list"),monthPicker=$("anniversary-month-picker");
+viewSwitch.setAttribute("aria-label",viewLabels[0]);bothButton.textContent=viewLabels[1];listButton.textContent=viewLabels[2];$("anniversary-month-picker-label").textContent=viewLabels[3];
+let view=params.get("view")==="list"?"list":"both",selectedDate="";
+function applyView(){
+ overview.hidden=view==="list";overview.parentElement.classList.toggle("anniversary-list-only",view==="list");bothButton.setAttribute("aria-pressed",String(view==="both"));listButton.setAttribute("aria-pressed",String(view==="list"));
+}
+bothButton.onclick=()=>{view="both";overview.open=true;applyView();syncUrl()};listButton.onclick=()=>{view="list";applyView();syncUrl()};
+applyView();
+monthPicker.addEventListener("change",()=>{const value=anniversaryMonthSelection(monthPicker.value);if(value){[year,month]=value;selectedDate="";renderMonth()}else monthPicker.value=dateKey(1).slice(0,7)});
 
 const dateKey = day => [year, String(month).padStart(2, "0"), String(day).padStart(2, "0")].join("-");
 const dateFormat = options => new Intl.DateTimeFormat(publicLanguage, {
@@ -41,7 +55,7 @@ let filteredRecords = [];
 
 function syncUrl() {
   const url = new URL(location.href);
-  for (const [key, value] of [["member", member.value], ["kind", kind.value], ["month", dateKey(1).slice(0, 7)]]) {
+  for (const [key, value] of [["member", member.value], ["kind", kind.value], ["month", dateKey(1).slice(0, 7)], ["view",view==="list"?"list":""]]) {
     if (value) url.searchParams.set(key, value);
     else url.searchParams.delete(key);
   }
@@ -60,9 +74,14 @@ function groupByDate(events) {
   return groups;
 }
 
+function markSelectedDate(){
+ for(const button of calendar.querySelectorAll("button[data-anniversary-date]"))button.setAttribute("aria-pressed",String(button.dataset.anniversaryDate===selectedDate));
+ for(const section of list.querySelectorAll("[data-anniversary-date]"))section.classList.toggle("anniversary-date-selected",section.dataset.anniversaryDate===selectedDate);
+}
 function focusDate(key) {
   const target = $("anniversary-date-" + Number(key.slice(8)));
   if (!target) return;
+  selectedDate=key;markSelectedDate();
   target.focus({preventScroll: true});
   target.scrollIntoView({block: "start", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth"});
 }
@@ -89,6 +108,7 @@ function dateGroup(key, events, isUpcoming) {
     header.append(make("span", "anniversary-countdown-label", publicDaysAway(days(events[0]))));
   } else {
     section.id = "anniversary-date-" + events[0].day;
+    section.dataset.anniversaryDate=key;
     section.tabIndex = -1;
     heading.id = section.id + "-heading";
     section.setAttribute("aria-labelledby", heading.id);
@@ -135,6 +155,8 @@ function monthGrid(groups) {
       }
       if (events) {
         number.type = "button";
+        number.dataset.anniversaryDate=key;
+        number.setAttribute("aria-pressed",String(key===selectedDate));
         const count = make("span", "anniversary-day-count", events.length);
         count.setAttribute("aria-hidden", "true");
         number.append(count);
@@ -152,12 +174,15 @@ function renderMonth() {
     .filter(event => event && event.month === month)
     .sort((a, b) => a.day - b.day || a.name.localeCompare(b.name, "ja"));
   const groups = groupByDate(events);
+  if(!groups.has(selectedDate))selectedDate="";
   $("anniversary-month").textContent = publicMonth(year, month);
+  monthPicker.value=dateKey(1).slice(0,7);
   const count = publicCount(events.length, "anniversaries");
   status.textContent = failed || settingsFailed ? publicText("一部の記念日情報を取得できませんでした。") + " " + count : count;
   calendar.replaceChildren(monthGrid(groups));
   list.replaceChildren(...Array.from(groups, ([key, items]) => dateGroup(key, items, false)));
   if (!events.length) empty(list, publicText("選択した月の記念日はありません。"));
+  markSelectedDate();
   $("anniversary-prev").disabled = year === 1900 && month === 1;
   $("anniversary-next").disabled = year === 9998 && month === 12;
   syncUrl();
