@@ -1,0 +1,251 @@
+{
+  "version": 1,
+  "baseline": "315c8cffa3a39cbdb249863a1ef97341328aa8b7",
+  "scope": "image upload/approval/storage routes; audio and external HTTPS link-only records excluded from bytes migration",
+  "entries": [
+    {
+      "id": "profile-icon",
+      "phase": "E2",
+      "source": "avatar_requests.image_data",
+      "route": "/avatars/upload",
+      "read": [
+        "privateAvatar",
+        "adminReviewImage"
+      ],
+      "write": [
+        "uploadAvatar",
+        "reviewSubmission"
+      ],
+      "target": "public-profile",
+      "storage": "temporary-kv",
+      "migration": "preserve slot=icon, request UUID, pending and publication_jobs"
+    },
+    {
+      "id": "profile-lookbook",
+      "phase": "E2",
+      "source": "avatar_requests.image_data",
+      "route": "/avatars/upload",
+      "read": [
+        "privateAvatar",
+        "adminReviewImage"
+      ],
+      "write": [
+        "uploadAvatar",
+        "reviewSubmission"
+      ],
+      "target": "public-profile",
+      "storage": "temporary-kv",
+      "migration": "preserve avatar1/2/3 slot order, descriptions, pending and publication_jobs"
+    },
+    {
+      "id": "profile-header",
+      "phase": "E2",
+      "source": "media_requests + MEDIA_KV",
+      "route": "/media/upload",
+      "read": [
+        "mediaForOwner",
+        "mediaForReviewer"
+      ],
+      "write": [
+        "handleMediaIntake",
+        "approveMediaHeader"
+      ],
+      "target": "public-profile",
+      "storage": "temporary-kv",
+      "migration": "retain 0071/0072, generalize target and slot constraints"
+    },
+    {
+      "id": "participation-event",
+      "phase": "E3",
+      "source": "participation_events.payload.imageData",
+      "route": "/events/save",
+      "read": [
+        "eventImage",
+        "eventsPage",
+        "cmsEventList"
+      ],
+      "write": [
+        "saveEvent",
+        "eventPublish"
+      ],
+      "target": "event-record",
+      "storage": "temporary-or-private-kv",
+      "migration": "preserve visibility private/pending/published, account+revision, imageMime, permissions; private event never public"
+    },
+    {
+      "id": "admin-participation-event",
+      "phase": "E3",
+      "source": "participation_events.payload.imageData",
+      "route": "/admin/events/add + /admin/events/edit",
+      "read": [
+        "eventImage",
+        "eventsPage",
+        "cmsEventList"
+      ],
+      "write": [
+        "saveEvent",
+        "eventPublish"
+      ],
+      "target": "event-record",
+      "storage": "temporary-or-private-kv",
+      "migration": "admin registered on behalf, same ownership and public consent"
+    },
+    {
+      "id": "event-master",
+      "phase": "E3",
+      "source": "event_master_images.data",
+      "route": "/admin/events/master-image-save",
+      "read": [
+        "previewMasterImage",
+        "stageMasterImage"
+      ],
+      "write": [
+        "saveMasterImage",
+        "publishMasterCorrection"
+      ],
+      "target": "event-master",
+      "storage": "temporary-or-private-kv",
+      "migration": "preserve image/master revisions, merge/correction and nonpublic master"
+    },
+    {
+      "id": "event-master-job",
+      "phase": "E3",
+      "source": "event_master_jobs.proposal.imageChange.data",
+      "route": "/admin/events/master-image-save",
+      "read": [
+        "stageMasterImage"
+      ],
+      "write": [
+        "publishMasterCorrection"
+      ],
+      "target": "event-master-job",
+      "storage": "temporary-kv",
+      "migration": "migrate nonterminal jobs only after reconciliation; no rewrite of uncertain jobs"
+    },
+    {
+      "id": "badge",
+      "phase": "E4",
+      "source": "achievement_badge_images.image_data",
+      "route": "/admin/achievements/image-save",
+      "read": [
+        "readBadgeImage",
+        "achievementBadgesPage"
+      ],
+      "write": [
+        "saveBadgeImage"
+      ],
+      "target": "private-badge",
+      "storage": "private-kv",
+      "migration": "keep enabled/claim access, no TTL for retained current image; never automatically publish"
+    },
+    {
+      "id": "cms-profile",
+      "phase": "E4/E5",
+      "source": "GitHub direct upload",
+      "route": "uploadTalentImage",
+      "read": [
+        "mediaRefs"
+      ],
+      "write": [
+        "uploadTalentImage"
+      ],
+      "target": "public-profile",
+      "storage": "temporary-kv",
+      "migration": "admin preapproved shortcut; retain existing images and references"
+    },
+    {
+      "id": "cms-hero",
+      "phase": "E4/E5",
+      "source": "GitHub direct upload",
+      "route": "uploadTalentImage",
+      "read": [
+        "mediaRefs"
+      ],
+      "write": [
+        "uploadTalentImage"
+      ],
+      "target": "public-home",
+      "storage": "temporary-kv",
+      "migration": "approved hero only"
+    },
+    {
+      "id": "cms-news",
+      "phase": "E4/E5",
+      "source": "GitHub direct upload",
+      "route": "uploadTalentImage",
+      "read": [
+        "mediaRefs"
+      ],
+      "write": [
+        "uploadTalentImage"
+      ],
+      "target": "public-news",
+      "storage": "temporary-kv",
+      "migration": "approved thumbnail only"
+    },
+    {
+      "id": "cms-banner",
+      "phase": "E4/E5",
+      "source": "GitHub direct upload",
+      "route": "setupRenewalBannerEditor",
+      "read": [
+        "mediaRefs"
+      ],
+      "write": [
+        "setupRenewalBannerEditor"
+      ],
+      "target": "public-banner",
+      "storage": "temporary-kv",
+      "migration": "preserve timing/layout, display windows not secrecy"
+    },
+    {
+      "id": "cms-media-library",
+      "phase": "E4/E5",
+      "source": "GitHub direct upload",
+      "route": "cms-media-upload",
+      "read": [
+        "mediaRefs",
+        "mediaLoad"
+      ],
+      "write": [
+        "cms-media-upload"
+      ],
+      "target": "public-library",
+      "storage": "temporary-kv",
+      "migration": "explicit rights/approval before publication; all folders, reuse/delete reference guards"
+    },
+    {
+      "id": "official-resource",
+      "phase": "E4",
+      "source": "member_support_resources.url / creative_asset_versions",
+      "route": "existing HTTPS resource link",
+      "read": [],
+      "write": [],
+      "target": "private-or-public-resource",
+      "storage": "link-only",
+      "migration": "no existing bytes to move; future files use shared intake; never fetch arbitrary URLs automatically"
+    },
+    {
+      "id": "official-project",
+      "phase": "E4",
+      "source": "future image fields",
+      "route": "future",
+      "read": [],
+      "write": [],
+      "target": "project",
+      "storage": "temporary-or-private-kv",
+      "migration": "Phase4 P02 and related project management use media contract"
+    },
+    {
+      "id": "content",
+      "phase": "E4",
+      "source": "future image fields",
+      "route": "future",
+      "read": [],
+      "write": [],
+      "target": "content",
+      "storage": "temporary-or-private-kv",
+      "migration": "Phase3 M13/P03 use media contract"
+    }
+  ]
+}

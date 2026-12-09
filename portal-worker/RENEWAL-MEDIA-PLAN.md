@@ -14,8 +14,8 @@
 | MM-A | 保存ポリシー・メタデータ/容量判定・KVアダプター・mock試験 | CI #153合格 |
 | MM-B | D1予約/状態/容量の原子制約・権限・期限・監査、移行リハーサル | CI #154合格 |
 | MM-C | 本人申請UI・画像実体検査・圧縮・認証付きプレビュー・審査UI | CI #157合格（mock/SQLite、端末実測未実施） |
-| MM-D | 既存公開ジョブ連携、承認・再試行・照合・削除・期限管理 | D1 CI #158合格。D2 GitHubアダプター・審査操作・期限処理登録、CI待ち |
-| MM-E | 既存BLOB互換・段階移行、無料枠・CPU/メモリ実測、統合CI | 未着手 |
+| MM-D | 既存公開ジョブ連携、承認・再試行・照合・削除・期限管理 | D1 CI #158 / D2 CI #159合格 |
+| MM-E | 全画像申請・保存経路のKV統合、段階移行、無料枠/性能/統合検証 | E1〜E8に拡張、E1コード調査・登録済/CI待ち |
 ## 実環境前ゲート
 KV namespace/binding、Freeプラン確認、他KV使用量、Worker binding/環境変数上限、実測、管理者権限、公開失敗・再試行・画像期限切れを検証。MM-Aは独立したモジュールであり、呼出し元の権限・D1予約・実体検証をまだ提供しない。実際の申請ルートには未接続。バケット作成/契約変更/本番操作は未実施。
 資料: https://developers.cloudflare.com/kv/platform/pricing/ ; https://developers.cloudflare.com/kv/platform/limits/ ; https://developers.cloudflare.com/kv/concepts/how-kv-works/ ; https://developers.cloudflare.com/workers/platform/limits/
@@ -31,3 +31,6 @@ KV namespace/binding、Freeプラン確認、他KV使用量、Worker binding/環
 
 ## MM-D2 実装境界
 既存GitHub台帳・コミット生成・非強制main更新・祖先照合を専用アダプターから利用。公開は既存productionReady/publicationReadyに加えPORTAL_MEDIA_INTAKE_ENABLEDとPORTAL_MEDIA_PUBLICATION_ENABLEDの両方、およびKV bindingが必要。設定は未変更、既定OFF。テストモードでは実GitHub公開不可。管理者の承認・却下・未送信解除・結果照合をPOST/CSRF/Origin/確認・権限・revisionで制御。公開台帳SHA不一致・非公開/退会メンバー・不明な結果では停止。定期処理は既存scheduled hookに接続し、各回最大1期限切れ、1孤立予約（15分）、1終端容量解放。孤立予約はTTLまで保持、processingは自動解除しない。定期実行の実環境設定・頻度・CPU/無料枠、画像圧縮・KV/D1・GitHubの実環境動作はMM-Eのリリース前ゲート。却下理由の記録・旧画像種別の移行は後続。CIは模擬GitHub/KV、SQLiteであり本番書込みなし。
+
+## MM-E改定（ユーザー承認 2026-12-09）
+全画像申請/保存を共通化し、新規D1画像本体保存経路を廃止する。E1棚卸し、E2プロフィール、E3イベント、E4バッジ・素材・CMS、E5管理画面統合、E6既存データ移行、E7旧経路停止、E8統合・実測。非公開継続画像は公開GitHubに保存せず永続KVを使用する設計（共有750MiB、永続150MiB暫定）。既存の30日TTLとは分離。実環境での作成・移行は未実施。詳細は RENEWAL-MEDIA-INVENTORY.md および media-route-inventory.json。
