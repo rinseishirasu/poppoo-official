@@ -130,6 +130,11 @@ try{
  adminPage.on("pageerror",e=>adminErrors.push(e.message));
  await adminPage.setViewportSize({width:1280,height:800});
  await adminPage.goto(base+"/admin.html",{waitUntil:"networkidle"});
+ assert.equal(await adminPage.locator('meta[name="poppoo-media-intake-mode"]').getAttribute("content"),"kv-required");
+ assert.equal(await adminPage.locator("#cms-media-files").count(),0);
+ assert.equal(await adminPage.locator("#cms-media-upload-folder").count(),0);
+ assert.equal(await adminPage.locator("#cms-media-upload").textContent(),"ポータル画像管理を開く");
+
  if(!await adminPage.locator("#cms-sidebar").isVisible())await adminPage.locator("#cms-sidebar-toggle").click();
  await adminPage.locator('[data-kind="settings"]').click();
  const editor=adminPage.locator("[data-renewal-layout-editor]");

@@ -18,7 +18,8 @@
       ],
       "target": "public-profile",
       "storage": "temporary-kv",
-      "migration": "preserve slot=icon, request UUID, pending and publication_jobs"
+      "migration": "preserve old ID in migration receipt; new UUID; member consent to 30-day retention; old review/read retained",
+      "activeRoute": "/media/upload or /admin/media/proxy-upload"
     },
     {
       "id": "profile-lookbook",
@@ -35,7 +36,8 @@
       ],
       "target": "public-profile",
       "storage": "temporary-kv",
-      "migration": "preserve avatar1/2/3 slot order, descriptions, pending and publication_jobs"
+      "migration": "preserve old ID in migration receipt; new UUID; member consent to 30-day retention; old review/read retained",
+      "activeRoute": "/media/upload or /admin/media/proxy-upload"
     },
     {
       "id": "profile-header",
@@ -104,8 +106,8 @@
         "publishMasterCorrection"
       ],
       "target": "event-master",
-      "storage": "temporary-or-private-kv",
-      "migration": "preserve image/master revisions, merge/correction and nonpublic master"
+      "storage": "private-kv",
+      "migration": "retain immutable legacy jobs; existing eligible master image uses permanent KV; locked masters remain readable"
     },
     {
       "id": "event-master-job",
@@ -119,8 +121,8 @@
         "publishMasterCorrection"
       ],
       "target": "event-master-job",
-      "storage": "temporary-kv",
-      "migration": "migrate nonterminal jobs only after reconciliation; no rewrite of uncertain jobs"
+      "storage": "private-kv",
+      "migration": "retain immutable legacy jobs; existing eligible master image uses permanent KV; locked masters remain readable"
     },
     {
       "id": "badge",
@@ -151,7 +153,9 @@
       ],
       "target": "public-profile",
       "storage": "temporary-kv",
-      "migration": "admin preapproved shortcut; retain existing images and references"
+      "migration": "retain published images; new static images submitted and approved via portal, then reuse public path",
+      "activeRoute": "/admin/cms-media/upload",
+      "cutover": "direct-image-upload-removed-in-development"
     },
     {
       "id": "cms-hero",
@@ -166,7 +170,9 @@
       ],
       "target": "public-home",
       "storage": "temporary-kv",
-      "migration": "approved hero only"
+      "migration": "retain published images; new static images submitted and approved via portal, then reuse public path",
+      "activeRoute": "/admin/cms-media/upload",
+      "cutover": "direct-image-upload-removed-in-development"
     },
     {
       "id": "cms-news",
@@ -181,7 +187,9 @@
       ],
       "target": "public-news",
       "storage": "temporary-kv",
-      "migration": "approved thumbnail only"
+      "migration": "retain published images; new static images submitted and approved via portal, then reuse public path",
+      "activeRoute": "/admin/cms-media/upload",
+      "cutover": "direct-image-upload-removed-in-development"
     },
     {
       "id": "cms-banner",
@@ -196,7 +204,9 @@
       ],
       "target": "public-banner",
       "storage": "temporary-kv",
-      "migration": "preserve timing/layout, display windows not secrecy"
+      "migration": "retain published images; new static images submitted and approved via portal, then reuse public path",
+      "activeRoute": "/admin/cms-media/upload",
+      "cutover": "direct-image-upload-removed-in-development"
     },
     {
       "id": "cms-media-library",
@@ -212,7 +222,9 @@
       ],
       "target": "public-library",
       "storage": "temporary-kv",
-      "migration": "explicit rights/approval before publication; all folders, reuse/delete reference guards"
+      "migration": "retain published images; new static images submitted and approved via portal, then reuse public path",
+      "activeRoute": "/admin/cms-media/upload",
+      "cutover": "direct-image-upload-removed-in-development"
     },
     {
       "id": "official-resource",
@@ -222,8 +234,9 @@
       "read": [],
       "write": [],
       "target": "private-or-public-resource",
-      "storage": "link-only",
-      "migration": "no existing bytes to move; future files use shared intake; never fetch arbitrary URLs automatically"
+      "storage": "link-or-private-kv",
+      "migration": "existing HTTPS links retained; new image-only assets or attachments stored in private KV",
+      "activeRoute": "/admin/member-support/resources/image-save"
     },
     {
       "id": "official-project",
