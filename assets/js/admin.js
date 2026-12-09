@@ -371,7 +371,7 @@ function renderForm(item={}){
  }
  if(current==="schedule"){
  const ownership=document.createElement("div");ownership.className="admin-field admin-field-wide";
- const note=document.createElement("p");note.textContent=item.scheduleSource==="member"&&item.published===true?"本人管理の予定です。対象メンバーの変更・非公開化・コラボ配信への変更を行うと運営管理へ切り替わります。":"運営管理の予定です。メンバーポータルからは公開中の予定の閲覧のみ可能です。";ownership.append(note);
+ const note=document.createElement("p");note.textContent=item.scheduleSource==="member"&&item.published===true?"本人管理の予定です。対象メンバーの変更・非公開化・コラボ配信への変更を行うと運営管理へ切り替わります。":"運営管理の予定です。メンバーポータルからは公開中の予定の閲覧のみ可能です。";ownership.append(note);const historyLabel=document.createElement("label"),historySelect=document.createElement("select"),historyNote=document.createElement("small");historyLabel.textContent="コラボ実績の掲載承認";historySelect.name="collabHistoryAction";historySelect.append(new Option(item.collabHistoryApproved===true?"現在の承認を維持（内容変更時は解除）":"未承認のまま","keep"),new Option("開催確認・参加者全員の掲載許諾を確認済みとして承認","approve"),new Option("実績掲載の承認を取り消す","revoke"));historyNote.textContent="前日以前の公開コラボ配信が対象です。内容変更後は再承認が必要です。下書き保存・公開後に反映されます。";historyLabel.append(historySelect,historyNote);ownership.append(historyLabel);
  if(item.scheduleSource==="member"&&item.published===true){const label=document.createElement("label"),check=document.createElement("input");check.type="checkbox";check.name="scheduleTakeOver";label.append(check,document.createTextNode("この予定を運営管理に切り替える（本人の編集・削除を停止）"));ownership.append(label)}
  fields.append(ownership);
  setupScheduleParticipants(form,item);
@@ -607,6 +607,7 @@ function validateDataset(kind,items){
   if(kind==="news"&&item.memberIds!==undefined&&(!Array.isArray(item.memberIds)||item.memberIds.some(id=>typeof id!=="string"||!/^[A-Za-z0-9_-]+$/.test(id))||new Set(item.memberIds).size!==item.memberIds.length))return (i+1)+"件目: 関連メンバーIDを確認してください。";
   if(kind==="schedule"&&item.scheduleSource!==undefined&&(!["admin","member"].includes(item.scheduleSource)||item.scheduleSource==="member"&&(item.published!==true||typeof item.memberId!=="string"||!item.memberId||typeof item.id!=="string"||!(/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/).test(item.id))))return (i+1)+"件目: 配信予定の管理区分を確認してください。";
   if(kind==="schedule"){const error=scheduleParticipantError(item);if(error)return (i+1)+"件目: "+error;}
+  if(kind==="schedule"){const error=collabHistoryApprovalError(item,new Date(Date.now()+9*3600000).toISOString().slice(0,10));if(error)return (i+1)+"件目: "+error;}
   if(kind==="schedule"&&item.memberId&&(!/^[A-Za-z0-9_-]+$/.test(item.memberId)))return (i+1)+"件目: 対象メンバーIDを確認してください。";
   if(kind==="schedule"&&(!/^\d{4}-\d{2}-\d{2}$/.test(item.date)||!/^\d{2}:\d{2}$/.test(item.time)))return (i+1)+"件目: 日付または時刻の形式を確認してください。";
   if(kind==="news"&&item.thumbnailImage&&!/^assets\/images\/news\/[A-Za-z0-9_-]+\.(png|jpg|webp|gif)$/.test(item.thumbnailImage))return "ニュース画像の保存先が正しくありません。";
@@ -700,6 +701,10 @@ $("content-form").addEventListener("submit",e=>{
  obj.scheduleSource=scheduleSourceForSave(previous,obj,$("content-form").elements.namedItem("scheduleTakeOver")?.checked===true);
  if(previous?.scheduleSource==="member"&&obj.scheduleSource==="admin"&&!confirm("この予定は運営管理へ切り替わり、本人の編集・削除が停止されます。よろしいですか？"))return;
  if(obj.scheduleSource==="member"){delete obj.memberIds;delete obj.guests;delete obj.format;}
+ const action=$("content-form").elements.namedItem("collabHistoryAction")?.value||"keep",today=new Date(Date.now()+9*3600000).toISOString().slice(0,10);
+ if(action==="approve"){const error=collabHistoryApprovalError({...obj,collabHistoryApproved:true},today);if(error){status("保存できません: "+error);return}}
+ if(collabHistoryApprovalForSave(previous,obj,action,today))obj.collabHistoryApproved=true;else if(previous?.collabHistoryApproved===true||action==="revoke")obj.collabHistoryApproved=false;
+
  }
  if(current==="talents"&&renewalProfileError(obj)){status("保存できません: "+renewalProfileError(obj));return}
  if(current==="talents"&&lookbookMetadataError(obj.lookbook)){status("保存できません: "+lookbookMetadataError(obj.lookbook));return}
