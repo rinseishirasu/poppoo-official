@@ -106,7 +106,9 @@ function publicFavoriteMembers(members,ids){const selected=new Set(validFavorite
  const updateUrl=()=>{try{const url=new URL(location.href);for(const [key,el] of fields){if(!el)continue;const value=el.value.trim();if(value&&value!=="default")url.searchParams.set(key,value);else url.searchParams.delete(key)}if(view==="list")url.searchParams.set("view","list");else url.searchParams.delete("view");if(url.href!==location.href)history.replaceState(history.state,"",url.href)}catch{}};
  const advanced=document.querySelector("#member-advanced");if(advanced&&[filter,role,category,activity,genre,sort].some(el=>el?.value&&el.value!=="default"))advanced.open=true;
  const rank=t=>Math.min(Infinity,...cohorts(t).map(v=>{const m=String(v).match(/^(\d+)期生$/);return m?Number(m[1]):Infinity}));
- const directoryCard=t=>{const tags=memberTags(t).slice(0,3),nameEn=publicRenewalProfile(t).nameEn;const card=nameEn?talentCard(t).replace("</h3>","</h3>"+`<p class="member-directory-name-en" lang="en">${escapeHtml(nameEn)}</p>`):talentCard(t);return tags.length?card.replace('<span class="pop-member-more">','<div class="member-card-genres">'+tags.map(tag=>'<span>'+escapeHtml(tag)+'</span>').join("")+'</div><span class="pop-member-more">'):card};
+ const directoryNow=Date.now();
+ const nextScheduleLabel=s=>escapeHtml(publicDateLabel(s.date))+" "+escapeHtml(s.time||publicText("時間未定"));
+ const directoryCard=t=>{const tags=memberTags(t).slice(0,3),nameEn=publicRenewalProfile(t).nameEn;const card=nameEn?talentCard(t).replace("</h3>","</h3>"+`<p class="member-directory-name-en" lang="en">${escapeHtml(nameEn)}</p>`):talentCard(t);const next=datasetFailed("data/schedule.json")?null:nextPublicMemberSchedule(t,schedule,talents,directoryNow);const withNext=next?card.replace('<span class="pop-member-more">','<div class="member-next-stream"><small>'+escapeHtml(publicText("次回配信予定"))+'</small><span>'+nextScheduleLabel(next)+'</span><strong>'+escapeHtml(next.title||publicText("配信"))+'</strong></div><span class="pop-member-more">'):card;return tags.length?withNext.replace('<span class="pop-member-more">','<div class="member-card-genres">'+tags.map(tag=>'<span>'+escapeHtml(tag)+'</span>').join("")+'</div><span class="pop-member-more">'):withNext};
  const cohortQuick=document.createElement("nav");cohortQuick.className="member-cohort-quick";cohortQuick.setAttribute("aria-label",publicText("期生"));
  if(filter&&filter.options.length>1){
   for(const option of filter.options){const button=document.createElement("button");button.type="button";button.className="btn secondary";button.dataset.cohortQuick=option.value;button.textContent=(option.value?publicCohort(option.value):publicText("すべての期生"))+" ("+(option.value?all.filter(t=>cohorts(t).includes(option.value)).length:all.length)+")";button.onclick=()=>{filter.value=option.value;render()};cohortQuick.append(button)}
@@ -256,7 +258,7 @@ function publicFavoriteMembers(members,ids){const selected=new Set(validFavorite
    const seenLinks=new Set();const links=(Array.isArray(t.links)?t.links:[]).filter(l=>l&&typeof l==="object").map(l=>({label:hasProfileValue(l.label)?l.label:"リンク",url:safeExternalLink(l.url)})).filter(l=>{if(!l.url)return false;let key=l.url;try{key=new URL(l.url,location.href).href}catch{}if(seenLinks.has(key))return false;seenLinks.add(key);return true});
    const icon=safeExternalLink(t.iconImage);
    const facts=[["所属事務所",t.affiliationAgency],["誕生日",t.birthday],["REALITYデビュー日",t.debutDate?dateLabel(t.debutDate):""],["ぽっぽー加入日",t.joinDate?dateLabel(t.joinDate):""],...(Array.isArray(t.anniversaries)?t.anniversaries:t.anniversary?[{date:t.anniversary,title:"活動記念日"}]:[]).filter(x=>x&&x.title&&x.date).map(x=>[x.title,x.date])].filter(x=>hasProfileValue(x[1]));
-   const nextAnniversary=nextAnniversaryEvents(anniversaryRecords([t],[]).filter(e=>e.id===t.id),todayJST)[0];const anniversarySection=nextAnniversary?'<p class="profile-next-anniversary"><a class="text-link" href="anniversary.html?member='+encodeURIComponent(t.id)+'&amp;month='+nextAnniversary.date.slice(0,7)+'">'+escapeHtml(publicText("次の記念日"))+': '+escapeHtml(publicAnniversaryTitle(nextAnniversary))+'（'+escapeHtml(publicDateLabel(nextAnniversary.date))+'） →</a></p>':"";
+   const nextAnniversary=t.isRetired===true?null:nextAnniversaryEvents(anniversaryRecords([t],[]).filter(e=>e.id===t.id),todayJST)[0];const anniversarySection=nextAnniversary?'<p class="profile-next-anniversary"><a class="text-link" href="anniversary.html?member='+encodeURIComponent(t.id)+'&amp;month='+nextAnniversary.date.slice(0,7)+'">'+escapeHtml(publicText("次の記念日"))+': '+escapeHtml(publicAnniversaryTitle(nextAnniversary))+'（'+escapeHtml(publicDateLabel(nextAnniversary.date))+'） →</a></p>':"";
    const personality=[["趣味・好きなもの",t.likes]].filter(x=>hasProfileValue(x[1]));
    const fan=[["ファンネーム",t.fanName],["推しマーク",t.oshiMark],["配信タグ",t.streamTag],["ファンアートタグ",t.fanArtTag]].filter(x=>hasProfileValue(x[1]));
    const factSection=(eyebrow,title,items,klass="")=>items.length?'<section class="profile-section '+klass+'"><span class="eyebrow">'+eyebrow+'</span><h2>'+escapeHtml(publicText(title))+'</h2><dl class="talent-facts">'+items.map(([label,value])=>'<div class="talent-fact"><dt>'+escapeHtml(publicText(label))+'</dt><dd>'+escapeHtml(value).replace(/\r?\n/g,"<br>")+'</dd></div>').join("")+'</dl></section>':"";
@@ -313,6 +315,27 @@ function publicFavoriteMembers(members,ids){const selected=new Set(validFavorite
     name.textContent=approvedProfile.nameEn;
     profile.querySelector(".profile-intro h1").after(name);
    }
+   // M08/M09: highlight next public scheduled start and annual anniversary without inventing live status.
+   const highlights=document.createElement("div");highlights.className="profile-upcoming-highlights";
+   const nextStream=datasetFailed("data/schedule.json")?null:nextPublicMemberSchedule(t,schedule,talents);
+   if(nextStream){
+    const link=document.createElement("a");link.className="profile-upcoming-card profile-next-stream";link.href=scheduleHref+"&day="+encodeURIComponent(nextStream.date);
+    const label=document.createElement("small");label.textContent=publicText("次回配信予定");
+    const title=document.createElement("strong");title.textContent=nextStream.title||publicText("配信");
+    const date=document.createElement("time");date.dateTime=nextStream.date+(nextStream.time?"T"+nextStream.time+":00+09:00":"");date.textContent=publicDateLabel(nextStream.date)+" "+(nextStream.time||publicText("時間未定"))+" (JST)";
+    link.append(label,title,date);highlights.append(link);
+   }
+   if(nextAnniversary){
+    const remaining=anniversaryDaysRemaining(nextAnniversary.date,todayJST);
+    if(remaining!==null){
+     const link=document.createElement("a");link.className="profile-upcoming-card profile-anniversary-countdown";link.href="anniversary.html?member="+encodeURIComponent(t.id)+"&month="+nextAnniversary.date.slice(0,7);
+     const label=document.createElement("small");label.textContent=publicText("次の記念日");
+     const title=document.createElement("strong");title.textContent=publicAnniversaryTitle(nextAnniversary);
+     const date=document.createElement("time");date.dateTime=nextAnniversary.date;date.textContent=publicDateLabel(nextAnniversary.date);
+     const count=document.createElement("span");count.className="profile-anniversary-days";count.textContent=publicLanguage==="ja"?(remaining===0?"本日":"あと"+remaining+"日"):(remaining===0?"Today":remaining+" days");link.append(label,title,date,count);highlights.append(link);
+    }
+   }
+   if(highlights.childElementCount)profile.querySelector(".profile-top").after(highlights);
    // Move the existing event root, preserving any async content already rendered.
    const eventSlot=profile.querySelector("[data-participation-slot]"),eventRoot=document.getElementById("participation-events");
    if(eventSlot&&eventRoot&&eventRoot.dataset.scope==="member"){eventSlot.replaceWith(eventRoot);eventRoot.classList.remove("pop-section");eventRoot.classList.add("profile-section","profile-participation-events");}
@@ -377,7 +400,7 @@ function publicFavoriteMembers(members,ids){const selected=new Set(validFavorite
     group.button=button;group.panel=panel;tabList.append(button);detailsRoot.append(panel);
    }
    for(const section of sections)tabGroups.find(group=>group.id===groupForSection(section)).panel.append(section);
-   profile.querySelector(".profile-top").after(tabList);
+   (highlights.isConnected?highlights:profile.querySelector(".profile-top")).after(tabList);
    let activeGroup=null;
    const availableGroups=()=>tabGroups.filter(group=>visibleSections().some(section=>groupForSection(section)===group.id));
    const activateProfileTab=(id,{focus=false,updateHash=false}={})=>{
