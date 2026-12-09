@@ -1,7 +1,7 @@
 name: Integrated update isolated validation
 on:
   push:
-    branches: ['development/integrated-update', 'development/integrated-update-rc2', 'development/integrated-update-rc3', 'development/integrated-update-rc4', 'development/rc4-hotfix1', 'development/event-expiry-display', 'development/reality-membership-link', 'development/renewal-update', 'development/renewal-hotfix1', 'development/renewal-hotfix2', 'development/renewal-hotfix3', 'development/renewal-hotfix4', 'development/renewal-hotfix5', 'development/renewal-hotfix6']
+    branches: ['development/integrated-update', 'development/integrated-update-rc2', 'development/integrated-update-rc3', 'development/integrated-update-rc4', 'development/rc4-hotfix1', 'development/event-expiry-display', 'development/reality-membership-link', 'development/renewal-update', 'development/renewal-hotfix1', 'development/renewal-hotfix2', 'development/renewal-hotfix3', 'development/renewal-hotfix4', 'development/renewal-hotfix*', 'development/release-automation']
   workflow_dispatch:
 permissions:
   contents: read
@@ -30,6 +30,7 @@ jobs:
       - run: node --experimental-sqlite portal-worker/tests/hotfix2_verify.mjs
       - run: node --check scripts/release-hotfix3.mjs
       - run: node --experimental-sqlite portal-worker/tests/hotfix3_runner.mjs
+      - run: node --experimental-sqlite --test portal-worker/tests/release_automation.mjs
       - run: node --check scripts/release-hotfix5.mjs
       - run: node --experimental-sqlite portal-worker/tests/hotfix5_runner.mjs
       - run: node portal-worker/tests/reality_membership.mjs
@@ -136,7 +137,7 @@ jobs:
       - run: node scripts/check-cache-build-browser.mjs "$RUNNER_TEMP/poppoo-pages"
 
   mobile-media:
-    if: github.ref_name == 'development/renewal-hotfix5'
+    if: startsWith(github.ref_name, 'development/renewal-hotfix') || github.ref_name == 'development/release-automation'
     runs-on: ubuntu-24.04
     timeout-minutes: 8
     steps:
