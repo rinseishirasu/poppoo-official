@@ -8,6 +8,8 @@ import {runMediaMaintenance} from "../media-maintenance.mjs";
 const read=p=>fs.readFileSync(new URL("../"+p,import.meta.url),"utf8");
 const sql=new DatabaseSync(":memory:");sql.exec("PRAGMA foreign_keys=ON; CREATE TABLE accounts(id TEXT PRIMARY KEY,role TEXT,status TEXT,member_id TEXT); INSERT INTO accounts VALUES ('member','member','active','public-member'),('admin','admin','active',NULL);");
 sql.exec(read("migrations/0071_media_requests.sql"));sql.exec(read("migrations/0072_media_publication.sql"));
+sql.exec("CREATE TABLE avatar_requests(id TEXT PRIMARY KEY,account_id TEXT,slot TEXT,image_data BLOB,UNIQUE(account_id,slot));");
+sql.exec(read("migrations/0073_profile_media_slots.sql"));
 const db={prepare(q){const stmt=(args=[])=>({bind(...v){return stmt(v)},async first(){return sql.prepare(q).get(...args)||null},async all(){return {results:sql.prepare(q).all(...args)}}});return stmt()}};
 const bytes=new Uint8Array(32).fill(7),hash=await mediaSha256(bytes);
 const values=new Map(),kv={async put(k,b){values.set(k,b.slice().buffer)},async get(k){return values.get(k)||null},async delete(k){values.delete(k)}};

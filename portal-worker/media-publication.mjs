@@ -2,8 +2,10 @@
 // No HTTP routes, real Git credentials, or production publication enabled here.
 import {mediaForReviewer,transitionMedia,releaseMedia} from "./media-requests.mjs";
 import {readReservedMedia,deleteTerminalMedia,MEDIA_POLICY} from "./media-storage.mjs";
+import {profileSlotKind,profileMediaPath} from "./profile-media.mjs";
 const sha=v=>typeof v==="string"&&/^[0-9a-f]{40}$/.test(v);
 const uuid=v=>typeof v==="string"&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(v);
+const profileKind=k=>["header","icon","lookbook"].includes(k);
 const owner=v=>typeof v==="string"&&/^[A-Za-z0-9_-]{1,100}$/.test(v);
 const activeAdmin=async(db,id)=>owner(id)&&!!await db.prepare("SELECT id FROM accounts WHERE id=? AND role='admin' AND status='active'").bind(id).first();
 const jobSelect="SELECT * FROM media_publication_jobs WHERE id=?";
@@ -31,14 +33,15 @@ export async function reconcileMediaPublication(db,git,actor,id){
 export async function approveMediaHeader({db,kv,git,imageMime,actor,id,revision,datasetSha,confirmed}){
  if(confirmed!==true||!uuid(id)||!Number.isSafeInteger(revision)||revision<1||!sha(datasetSha)||!await activeAdmin(db,actor))return {status:"forbidden"};
  const row=await mediaForReviewer(db,actor,id);
- if(!row||row.kind!=="header"||row.state!=="submitted"||row.revision!==revision||row.expiresAt<=Math.floor(Date.now()/1000)+120)return {status:"conflict"};
+ if(!row||!profileKind(row.kind)||row.state!=="submitted"||row.revision!==revision||row.expiresAt<=Math.floor(Date.now()/1000)+120)return {status:"conflict"};
  const member=await db.prepare("SELECT member_id FROM accounts WHERE id=? AND status='active' AND role='member'").bind(row.owner).first();
- if(!owner(member?.member_id))return {status:"conflict"};
+ if(!owner(member?.member_id)||row.memberId&&row.memberId!==member.member_id||row.slot&&profileSlotKind(row.slot)!==row.kind||!row.slot&&row.kind!=="header")return {status:"conflict"};
  const bytes=await readReservedMedia(kv,row);
  if(!bytes)return {status:"unavailable"};
  const ext={"image/png":"png","image/jpeg":"jpg","image/webp":"webp"}[row.mime];
- if(!ext||imageMime(bytes,MEDIA_POLICY.kinds.header)!==row.mime)return {status:"invalid-image"};
- const path="assets/images/talents/"+member.member_id+"-header-"+id+"."+ext;
+ if(!ext||imageMime(bytes,MEDIA_POLICY.kinds[row.kind])!==row.mime)return {status:"invalid-image"};
+ const slot=row.slot||"header",path=profileMediaPath(member.member_id,slot,id,row.mime);
+ const profile=row.slot?{slot,requestId:id,mime:row.mime,baseSha:row.baseSha}:null;
  const jobId=crypto.randomUUID();
  let job;
  try{job=await db.prepare("INSERT INTO media_publication_jobs(id,request_id,request_revision,member_id,actor_id,last_actor_id,dataset_sha) VALUES(?,?,?,?,?,?,?) RETURNING *").bind(jobId,id,revision,member.member_id,actor,actor,datasetSha).first()}catch(e){if(/MEDIA_APPROVAL_CONFLICT|UNIQUE constraint/.test(String(e?.message)))return {status:"conflict"};throw e}
@@ -46,7 +49,7 @@ export async function approveMediaHeader({db,kv,git,imageMime,actor,id,revision,
  try{
   // Stage must validate datasetSha against a fresh registry, current member
   // visibility, the expected branch head and the deterministic path.
-  const staged=await git.stage({memberId:member.member_id,path,bytes,datasetSha});
+  const staged=await git.stage({memberId:member.member_id,path,bytes,datasetSha,...(profile?{profile}:{})});
   if(!sha(staged?.baseSha)||!sha(staged?.commitSha)||staged.baseSha===staged.commitSha)throw Error("MEDIA_INVALID_COMMIT");
   const prepared=await step(db,job,actor,"prepared",staged.baseSha,staged.commitSha);
   if(!prepared)return {status:"conflict",jobId};
@@ -69,7 +72,7 @@ export async function approveMediaHeader({db,kv,git,imageMime,actor,id,revision,
 export async function rejectMediaHeader(db,actor,id,revision,confirmed){
  if(confirmed!==true||!await activeAdmin(db,actor))return null;
  const row=await mediaForReviewer(db,actor,id);
- if(!row||row.kind!=="header"||row.state!=="submitted"||row.revision!==revision)return null;
+ if(!row||!profileKind(row.kind)||row.state!=="submitted"||row.revision!==revision)return null;
  return transitionMedia(db,{id,revision,from:"submitted",to:"rejected",actor});
 }
 // At most one terminal object per invocation. No early cleanup of abandoned

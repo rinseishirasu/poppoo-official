@@ -4,7 +4,9 @@ import {DatabaseSync} from "node:sqlite";
 import {handleMediaIntake} from "../media-intake.mjs";
 const read=p=>fs.readFileSync(new URL("../"+p,import.meta.url),"utf8"),sql=new DatabaseSync(":memory:");
 sql.exec("CREATE TABLE accounts(id TEXT PRIMARY KEY,role TEXT,status TEXT,member_id TEXT); INSERT INTO accounts VALUES ('member','member','active','public-member'),('other','member','active','public-other'),('admin','admin','active',NULL);");
-sql.exec(read("migrations/0071_media_requests.sql"));
+sql.exec(read("migrations/0071_media_requests.sql"));sql.exec(read("migrations/0072_media_publication.sql"));
+sql.exec("CREATE TABLE avatar_requests(id TEXT PRIMARY KEY,account_id TEXT,slot TEXT,image_data BLOB,UNIQUE(account_id,slot));");
+sql.exec(read("migrations/0073_profile_media_slots.sql"));
 // D1 supports executing both unbound and bound prepared statements.
 const db={prepare(q){const statement=(args=[])=>({bind(...values){return statement(values)},async first(){return sql.prepare(q).get(...args)||null},async all(){return {results:sql.prepare(q).all(...args)}}});return statement()}};
 assert.equal((await db.prepare("SELECT COUNT(*) AS n FROM accounts").first()).n,3);
@@ -17,7 +19,7 @@ const png=Uint8Array.from(Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1H
 assert.equal(parser(png,5242880),"image/png");
 const h={json:(x,s=200)=>Response.json(x,{status:s}),page:(_m,_msg,s,body)=>new Response(body,{status:s}),esc:s=>String(s??"").replace(/[<>&"']/g,"_"),limit:async()=>true,csrfCookieValue:()=>token,equalSecret:async(a,b)=>a===b,publishedMembers:async()=>[{id:"public-member",published:true},{id:"public-other",published:true}],imageMime:parser,redirect:p=>new Response(null,{status:303,headers:{Location:p}})};
 const call=(p,actor=session,init={})=>{const req=new Request(origin+p,init);return handleMediaIntake(req,env,new URL(req.url),actor,h)};
-const submit=(actor=session,rights="yes",csrf=token,bytes=png)=>{const form=new FormData();form.set("csrf",csrf);form.set("rights",rights);form.set("image",new Blob([bytes],{type:"image/png"}),"test.png");return call("/media/upload",actor,{method:"POST",headers:{Origin:origin},body:form})};
+const submit=(actor=session,rights="yes",csrf=token,bytes=png,slot="header")=>{const form=new FormData();form.set("csrf",csrf);form.set("rights",rights);form.set("slot",slot);form.set("image",new Blob([bytes],{type:"image/png"}),"test.png");return call("/media/upload",actor,{method:"POST",headers:{Origin:origin},body:form})};
 assert.equal((await call("/media",null)).status,403);
 assert.match(await (await call("/media")).text(),/data-media-intake/);
 assert.equal((await call("/admin/media",session)).status,403);
@@ -40,6 +42,18 @@ assert.equal((await call("/media/image?id="+row.id)).status,503);values.set("med
 const withdraw=actor=>call("/media/withdraw",actor,{method:"POST",headers:{Origin:origin},body:new URLSearchParams({csrf:token,id:row.id,revision:"2"})});
 assert.equal((await withdraw(other)).status,409);assert.equal((await withdraw(session)).status,303);assert.equal((await call("/media/image?id="+row.id)).status,404);assert.equal(values.size,1);
 assert.equal(sql.prepare("SELECT reserved_count FROM media_capacity").get().reserved_count,1);
+assert.equal((await submit(session,"yes",token,png,"icon")).status,303);
+assert.equal((await submit(session,"yes",token,png,"avatar1")).status,303);
+assert.equal((await submit(session,"yes",token,png,"avatar2")).status,409);
+assert.equal((await submit(session,"yes",token,png,"avatar4")).status,400);
+assert.equal((await submit(session,"yes",token,png,"icon")).status,409);
+const icon=sql.prepare("SELECT id,profile_slot,profile_member_id FROM media_requests WHERE kind='icon'").get();
+assert.equal(icon.profile_slot,"icon");assert.equal(icon.profile_member_id,"public-member");
+assert.equal((await call("/media/image?id="+icon.id,other)).status,404);
+assert.equal((await call("/media/image?id="+icon.id)).status,200);
+assert.equal((await call("/admin/media/image?id="+icon.id,admin)).status,200);
+assert.match(await (await call("/media")).text(),/LOOK 01/);
+assert.match(await (await call("/admin/media",admin)).text(),/プロフィールアイコン/);
 assert.ok(worker.includes('env.PORTAL_TEST_MODE==="true"&&env.PORTAL_PRODUCTION_ENABLED!=="true"&&memberModeEnabled(env)&&!!env.MEDIA_KV'));
 assert.ok(worker.includes('await import("./media-intake.mjs")'));
 console.log("PASS MM-C header intake, actual SQLite reservations, CSRF, validation, one active request, authorization, private preview, missing KV and withdrawal");

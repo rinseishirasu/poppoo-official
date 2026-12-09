@@ -15,7 +15,7 @@
 | MM-B | D1予約/状態/容量の原子制約・権限・期限・監査、移行リハーサル | CI #154合格 |
 | MM-C | 本人申請UI・画像実体検査・圧縮・認証付きプレビュー・審査UI | CI #157合格（mock/SQLite、端末実測未実施） |
 | MM-D | 既存公開ジョブ連携、承認・再試行・照合・削除・期限管理 | D1 CI #158 / D2 CI #159合格 |
-| MM-E | 全画像申請・保存経路のKV統合、段階移行、無料枠/性能/統合検証 | E1〜E8に拡張、E1 CI #160合格、E2a 共通スロット・対象固定/CI待ち |
+| MM-E | 全画像申請・保存経路のKV統合、段階移行、無料枠/性能/統合検証 | E1〜E8に拡張、E1 CI #160、E2a CI #161合格、E2b プロフィール申請/審査/公開接続・CI待ち |
 ## 実環境前ゲート
 KV namespace/binding、Freeプラン確認、他KV使用量、Worker binding/環境変数上限、実測、管理者権限、公開失敗・再試行・画像期限切れを検証。MM-Aは独立したモジュールであり、呼出し元の権限・D1予約・実体検証をまだ提供しない。実際の申請ルートには未接続。バケット作成/契約変更/本番操作は未実施。
 資料: https://developers.cloudflare.com/kv/platform/pricing/ ; https://developers.cloudflare.com/kv/platform/limits/ ; https://developers.cloudflare.com/kv/concepts/how-kv-works/ ; https://developers.cloudflare.com/workers/platform/limits/
@@ -37,3 +37,6 @@ KV namespace/binding、Freeプラン確認、他KV使用量、Worker binding/環
 
 ## MM-E2a プロフィール画像共通契約
 0073追加。新規icon/LOOKBOOKはスロット・対象member_id・画像配置のSHA-256を予約時に固定。既存ヘッダーのnullメタデータと0072ジョブは維持。アクティブ同一枠の一意制約、旧avatar_requestsと新規予約間の相互競合防止。LOOKBOOKは既存3提出枠のみ、4枚目以降の既存公開画像も順序維持。入替対象の衣装名・説明文・追加メタデータは同枠の新画像へ引継ぎ（実画面で明示確認すること）。その他画像/非表示/プロフィールを維持。並び・画像変更後は旧申請を自動適用しない。未知/重複/外部パスの既存ギャラリーは自動変更せず運営確認。モジュールとSQLite/契約試験を追加。既存ルート/公開処理への接続はE2b、既存画像本体移行はE6、旧経路停止はE7。永続KVの共有容量はE3/E4で実装。本番未変更。
+
+## MM-E2b 統合接続
+既存/media・/admin/mediaを5プロフィール枠へ拡張。新規予約は0073の対象・配置SHAを必須とし、旧headerのnull metadataだけ従来互換。ownerプレビューは対象メンバー一致を再確認。アイコン2MiB、他5MiB、同時枠と旧D1申請競合を拒否。公開時は固定slot/対象/配置SHAを再検証し、LOOKBOOKの同枠説明/追加metadata維持。申請画面と審査画面に枠を表示、既存画像・旧申請へのリンク維持。PORTAL_MEDIA_INTAKE_ENABLED=true時は旧/avatar upload（差替え含む）を停止、旧申請の閲覧/取消/審査は残す。設定OFFでは旧動作のまま。本番フラグ/KV設定未変更。新規アイコン・LOOKBOOK経路のSQLite/mock試験追加。通知、総合審査カウント、運営代理提出等はE5、既存申請移行はE6、旧書込の完全廃止はE7、実機検証はE8。

@@ -1,7 +1,7 @@
 // MM-B isolated metadata adapter. No routes: caller must authenticate, authorize,
 // validate image bytes, and verify external operations before invoking transitions.
 import {mediaMetadataError,MEDIA_POLICY} from "./media-storage.mjs";
-const selection="SELECT id,owner_id AS owner,kind,mime,size_bytes AS size,sha256,state,created_at AS createdAt,expires_at AS expiresAt,updated_at AS updatedAt,terminal_at AS terminalAt,released_at AS releasedAt,revision FROM media_requests";
+const selection="SELECT id,owner_id AS owner,kind,mime,size_bytes AS size,sha256,state,created_at AS createdAt,expires_at AS expiresAt,updated_at AS updatedAt,terminal_at AS terminalAt,released_at AS releasedAt,revision,profile_slot AS slot,profile_member_id AS memberId,profile_base_sha AS baseSha FROM media_requests";
 const UUID=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
 const ownerPattern=/^[A-Za-z0-9_-]{1,100}$/;
 const terminal=new Set(["published","withdrawn","rejected","expired","abandoned"]);
@@ -19,7 +19,7 @@ export async function reserveMedia(db,actor,{kind,mime,size,sha256}){
 }
 export async function mediaForOwner(db,actor,id){
  if(!validActor(actor)||!validId(id))return null;
- return db.prepare(selection+" WHERE id=? AND owner_id=? AND state IN ('reserved','submitted','processing') AND expires_at>unixepoch() AND EXISTS(SELECT 1 FROM accounts WHERE id=? AND status='active')").bind(id,actor,actor).first();
+ return db.prepare(selection+" WHERE id=? AND owner_id=? AND state IN ('reserved','submitted','processing') AND expires_at>unixepoch() AND EXISTS(SELECT 1 FROM accounts WHERE id=? AND status='active' AND (media_requests.profile_member_id IS NULL OR (role='member' AND member_id=media_requests.profile_member_id)))").bind(id,actor,actor).first();
 }
 export async function mediaForReviewer(db,actor,id){
  if(!validActor(actor)||!validId(id))return null;

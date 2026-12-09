@@ -551,13 +551,14 @@ async function avatarPage(env,session){
  const published=current.length?current.map(([label,url])=>'<div class="portal-tile"><h3>'+esc(label)+'</h3><img class="avatar-preview" src="'+esc(url)+'" alt="'+esc(label)+'" referrerpolicy="no-referrer"></div>').join(""):"<p>公開画像はありません。</p>";
  const cards=AVATAR_SLOTS.map(([slot,label])=>{
  const row=rows.find(x=>x.slot===slot);
- return '<section class="portal-tile"><h3>'+esc(label)+'</h3>'+(row?'<p>審査待ち・非公開</p><img class="avatar-preview" src="/avatars/image?slot='+slot+'&amp;v='+encodeURIComponent(row.id)+'" alt="提出画像"><form method="post" action="/avatars/withdraw"><input type="hidden" name="slot" value="'+slot+'"><input type="hidden" name="id" value="'+esc(row.id)+'"><button>提出を取り下げる</button></form>':'<p>未提出</p>')+'<form method="post" enctype="multipart/form-data" action="/avatars/upload"><input type="hidden" name="slot" value="'+slot+'"><input type="hidden" name="previous" value="'+esc(row?.id||"")+'"><label>画像を選択（512KiB以下・縦横2048px以内）<input type="file" name="image" accept="image/png,image/jpeg,image/webp" required></label><button>'+(row?"画像を差し替える":"画像を提出する")+'</button></form></section>';
+ return '<section class="portal-tile"><h3>'+esc(label)+'</h3>'+(row?'<p>審査待ち・非公開</p><img class="avatar-preview" src="/avatars/image?slot='+slot+'&amp;v='+encodeURIComponent(row.id)+'" alt="提出画像"><form method="post" action="/avatars/withdraw"><input type="hidden" name="slot" value="'+slot+'"><input type="hidden" name="id" value="'+esc(row.id)+'"><button>提出を取り下げる</button></form>':'<p>未提出</p>')+(env.PORTAL_MEDIA_INTAKE_ENABLED==="true"?'<p>新規・差替え申請は新画像管理から行ってください。旧申請は取り下げまたは審査終了まで保持します。</p>':'<form method="post" enctype="multipart/form-data" action="/avatars/upload"><input type="hidden" name="slot" value="'+slot+'"><input type="hidden" name="previous" value="'+esc(row?.id||"")+'"><label>画像を選択（512KiB以下・縦横2048px以内）<input type="file" name="image" accept="image/png,image/jpeg,image/webp" required></label><button>'+(row?"画像を差し替える":"画像を提出する")+'</button></form>')+'</section>';
  }).join("");
  const reviewed=(await db.prepare("SELECT request_id,state,note,updated_at FROM publication_jobs WHERE account_id=? AND kind='avatar' AND state IN ('published','returned') ORDER BY updated_at DESC LIMIT 30").bind(session.id).all()).results;
  const history=reviewed.map(j=>'<article><strong>'+(j.state==="published"?"公開済み":"差し戻し")+'</strong><p><small>'+esc(displayJst(j.updated_at))+'</small></p><pre>'+esc(j.note||"")+'</pre></article>').join("")||"<p>審査履歴はありません。</p>";
- return page("avatars","",200,'<p><a href="/">ダッシュボードに戻る</a></p><div class="portal-hero"><small>AVATAR REQUEST</small><h2>'+esc(member.name)+'</h2><p>アイコンとアバターの提出・確認</p></div><p class="portal-notice">提出画像はD1に非公開保存されます。運営が内容を確認し承認した画像のみ公開されます。本人が権利を持つ画像のみ提出してください。位置情報などのメタデータを除去し、静止画に書き出してから提出してください。</p><h2>現在の公開画像</h2><p><a href="/profile">LOOKBOOKの衣装名・説明文を編集する</a></p><div class="portal-grid">' +published+'</div>'+(mediaIntakeEnabled(env)?'<p><a href="/media">ヘッダー画像申請（テスト）</a></p>':'')+'<h2>新しい画像の提出</h2><div class="portal-grid">'+cards+'</div><h2>画像の審査履歴</h2>'+history);
+ return page("avatars","",200,'<p><a href="/">ダッシュボードに戻る</a></p><div class="portal-hero"><small>AVATAR REQUEST</small><h2>'+esc(member.name)+'</h2><p>アイコンとアバターの提出・確認</p></div><p class="portal-notice">旧申請画像はD1に非公開保存されています。運営が内容を確認し承認した画像のみ公開されます。本人が権利を持つ画像のみ提出してください。位置情報などのメタデータを除去し、静止画に書き出してから提出してください。</p><h2>現在の公開画像</h2><p><a href="/profile">LOOKBOOKの衣装名・説明文を編集する</a></p><div class="portal-grid">' +published+'</div>'+(mediaIntakeEnabled(env)?'<p><a href="/media">新プロフィール画像管理（KV）</a></p>':'')+'<h2>新しい画像の提出</h2><div class="portal-grid">'+cards+'</div><h2>画像の審査履歴</h2>'+history);
 }
 async function uploadAvatar(env,session,form){
+ if(env.PORTAL_MEDIA_INTAKE_ENABLED==="true")return json({error:"Legacy upload disabled; use /media"},409);
  const db=env.DB;
  const slot=form.get("slot"),previous=form.get("previous")||"",file=form.get("image");
  if(!avatarSlot(slot)||typeof previous!=="string"||previous.length>36||!file||typeof file.arrayBuffer!=="function"||file.size<12||file.size>524288)return json({error:"Invalid image or size; maximum 512KiB"},400);
@@ -5159,17 +5160,17 @@ const mediaTestIntakeEnabled=env=>env.PORTAL_MEDIA_INTAKE_ENABLED==="true"&&env.
 // Both feature flags default OFF. Deployment and activation are a separate release decision.
 const mediaPublicationEnabled=env=>env.PORTAL_MEDIA_INTAKE_ENABLED==="true"&&env.PORTAL_MEDIA_PUBLICATION_ENABLED==="true"&&publicationReady(env)&&!!env.MEDIA_KV&&typeof env.MEDIA_KV.put==="function"&&typeof env.MEDIA_KV.get==="function"&&typeof env.MEDIA_KV.delete==="function";
 const mediaIntakeEnabled=env=>mediaTestIntakeEnabled(env)||mediaPublicationEnabled(env);
-function mediaGitAdapter(env){
+function mediaGitAdapter(env,profileMedia=null){
  if(!mediaPublicationEnabled(env))throw Error("Media publication disabled");
  return {
   async registry(){const head=await gitHead(env);return githubDataset(env,"talents",head.sha)},
-  async stage({memberId,path,bytes,datasetSha}){
-   if(!mediaPublicationEnabled(env)||!renewalProfileHeaderValid(memberId,path)||!path||!shaValid(datasetSha)||!(bytes instanceof Uint8Array)||bytes.length>5242880)throw Error("Invalid media publication");
+  async stage({memberId,path,bytes,datasetSha,profile=null}){
+   if(!mediaPublicationEnabled(env)||!path||(!profile&&!renewalProfileHeaderValid(memberId,path))||(profile&&(!profileMedia||profileMedia.profileMediaPath(memberId,profile.slot,profile.requestId,profile.mime)!==path))||!shaValid(datasetSha)||!(bytes instanceof Uint8Array)||bytes.length>5242880)throw Error("Invalid media publication");
    const head=await gitHead(env),dataset=await githubDataset(env,"talents",head.sha);
    if(dataset.sha!==datasetSha)throw Error("Public profile changed");
    const matches=dataset.data.filter(m=>m.id===memberId);
    if(matches.length!==1||matches[0].published!==true||matches[0].isRetired===true)throw Error("Member unavailable");
-   const member=matches[0],updated={...member,headerImage:path};
+   const member=matches[0],updated=profile?await profileMedia.applyProfileMedia(member,profile):{...member,headerImage:path};
    if(renewalProfileError(updated))throw Error("Invalid profile extension");
    const commitSha=await buildPublicationCommit(env,head,dataset.data.map(m=>m===member?updated:m),{path,bytes},updated);
    return {baseSha:head.sha,commitSha};
@@ -5192,7 +5193,7 @@ async function mediaIntakeRoute(request,env,url){
  if(session?.role!==(admin?"admin":"member"))return json({error:"Forbidden"},403);
  // The literal dynamic import keeps the existing standalone Worker regression harness compatible.
  const mod=await import("./media-intake.mjs");
- return mod.handleMediaIntake(request,env,url,session,{page,json,esc,limit,csrfCookieValue,equalSecret,publishedMembers,imageMime,redirect,mediaGit:mediaPublicationEnabled(env)?mediaGitAdapter(env):null});
+ return mod.handleMediaIntake(request,env,url,session,{page,json,esc,limit,csrfCookieValue,equalSecret,publishedMembers,imageMime,redirect,mediaGit:mediaPublicationEnabled(env)?mediaGitAdapter(env,await import("./profile-media.mjs")):null});
 }
 
 async function handleRequest(request,env){
