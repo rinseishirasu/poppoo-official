@@ -97,5 +97,49 @@ try{
  assert.deepEqual(errors,[]);
  console.log("PASS D09 system/manual/persistence, cross-tab, dark routes and token contrast");
 
+
+ // Phase 2-B: local fixtures only, never call the production publishing API.
+ const order=["hero","banners","today","events","members","news","schedule","projects","contents","about","join"];
+ const custom=["hero","today","news","members","schedule","join","about","events","banners","projects","contents"];
+ let config=[{published:true,renewalCms:{version:1,layout:{order:custom,hidden:["about","events"]}}}];
+ await context.route("**/data/settings.json*",route=>route.fulfill({contentType:"application/json",body:JSON.stringify(config)}));
+ await context.route("**/data/home.json*",route=>route.fulfill({contentType:"application/json",body:JSON.stringify([{published:true,hideNews:true,hideJoin:true}])}));
+ const fixtureDay=await page.evaluate(()=>new Date(Date.now()+9*3600000).toISOString().slice(0,10));
+ await context.route("**/data/talents.json*",route=>route.fulfill({contentType:"application/json",body:JSON.stringify([{id:"fixture",name:"Fixture Member",published:true}])}));
+ await context.route("**/data/schedule.json*",route=>route.fulfill({contentType:"application/json",body:JSON.stringify([{id:"visible",memberId:"fixture",date:fixtureDay,time:"09:00",title:"Visible fixture",published:true},{id:"private",memberId:"fixture",date:fixtureDay,time:"10:00",title:"Private fixture",published:false},{id:"missing",memberId:"unknown",date:fixtureDay,time:"11:00",title:"Missing member",published:true}])}));
+ await open("index.html",320,"en");
+ await page.waitForFunction(()=>document.querySelector("main").dataset.cmsLayout==="custom");
+ assert.deepEqual(await page.locator("main > [data-cms-section]").evaluateAll(els=>els.map(e=>e.dataset.cmsSection)),custom);
+ assert.equal(await page.locator('[data-cms-section="about"]').isVisible(),false);
+ assert.equal(await page.locator('[data-cms-section="news"]').isVisible(),true);
+ assert.equal(await page.locator('[data-cms-section="join"]').isVisible(),true);
+ assert.equal(await page.locator("#home-today-title").textContent(),"Today's streams");
+ assert.equal(await page.locator("#home-today-list .home-today-card").count(),1);
+ assert.match(await page.locator("#home-today-list").textContent(),/Visible fixture/);
+ assert.doesNotMatch(await page.locator("#home-today-list").textContent(),/Private fixture|Missing member/);
+ config=[{published:true,renewalCms:{version:1,layout:{order,hidden:["news"]}}}];
+ await open("index.html",320);
+ await page.waitForFunction(()=>document.querySelector("main").dataset.cmsLayout==="default");
+ assert.equal(await page.locator('[data-cms-section="news"]').isVisible(),false);
+ config=[{published:true,renewalCms:{version:1,layout:{order:custom,hidden:["about"]}}}];
+ await open("index.html",1440);
+ assert.equal(await page.locator('[data-cms-section="news"]').isVisible(),true);
+ const adminPage=await context.newPage(),adminErrors=[];
+ adminPage.on("pageerror",e=>adminErrors.push(e.message));
+ await adminPage.goto(base+"/admin.html",{waitUntil:"networkidle"});
+ await adminPage.locator('[data-kind="settings"]').click();
+ const editor=adminPage.locator("[data-renewal-layout-editor]");
+ await editor.waitFor();
+ assert.equal(await editor.locator("[data-layout-enabled]").isChecked(),true);
+ assert.equal(await editor.locator('[data-layout-visible="news"]').isDisabled(),true);
+ await editor.locator('[data-layout-section="news"] [data-layout-move="-1"]').click();
+ assert.equal(await editor.locator("[data-layout-section]").nth(1).getAttribute("data-layout-section"),"news");
+ await editor.locator('[data-layout-visible="events"]').uncheck();
+ assert.equal(await editor.locator('[data-layout-visible="events"]').isChecked(),false);
+ assert.equal(await adminPage.locator("#publish-button").isDisabled(),true);
+ assert.deepEqual(adminErrors,[]);
+ await adminPage.close();
+ console.log("PASS Phase 2-B custom and fallback layout, required routes, public today list, localized labels, admin controls");
+
  await context.close();
 }finally{await browser?.close();await new Promise(resolve=>server.close(resolve))}

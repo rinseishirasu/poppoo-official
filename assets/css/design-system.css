@@ -266,3 +266,14 @@ html[data-poppoo-design="renewal"] #site-footer[data-renewal-navigation]{padding
  html[data-poppoo-design="renewal"],html[data-poppoo-design="renewal"] *{scroll-behavior:auto!important}
  html[data-poppoo-design="renewal"] body *,html[data-poppoo-design="renewal"] body *::before,html[data-poppoo-design="renewal"] body *::after{animation:none!important;transition:none!important}
 }
+
+/* Phase 2-B: public TOP independently managed sections. */
+html[data-poppoo-design="renewal"] main.renewal-home > .cms-layout-hidden{display:none!important}
+html[data-poppoo-design="renewal"] main.renewal-home > [hidden]{display:none!important}
+html[data-poppoo-design="renewal"] .renewal-home .home-renewal-section{padding:clamp(24px,4vw,48px) 0}
+html[data-poppoo-design="renewal"] .renewal-home .home-today-list{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr));gap:12px}
+html[data-poppoo-design="renewal"] .renewal-home .home-today-card{display:grid;grid-template-columns:minmax(70px,auto) minmax(0,1fr);gap:16px;align-items:start}
+html[data-poppoo-design="renewal"] .renewal-home .home-today-time{display:grid;gap:2px;color:var(--pop-ui-action);font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+html[data-poppoo-design="renewal"] .renewal-home .home-today-time small,.renewal-home .home-today-card p{color:var(--pop-ui-muted);margin:0}
+html[data-poppoo-design="renewal"] .renewal-home .home-today-card h3{font-size:1rem;margin:0 0 6px}
+html[data-poppoo-design="renewal"] .renewal-home .home-today-list>.empty-state{grid-column:1/-1}

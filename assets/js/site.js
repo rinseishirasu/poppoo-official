@@ -927,6 +927,36 @@ function renewalCmsConfiguration(settings,now=Date.now()){
 async function loadRenewalCmsConfiguration(now=Date.now()){return renewalCmsConfiguration(await loadPublicData("data/settings.json"),now)}
 /* End Phase 2-A public CMS contract. */
 
+/* Phase 2-B: TOP layout and public schedule selection. */
+function renewalHomeLayout(settings,legacy){
+ const resolved=renewalCmsConfiguration(settings),published=Array.isArray(settings)?settings.filter(x=>x?.published===true):[];
+ const explicit=resolved.configured&&!!published[0]?.renewalCms?.layout;
+ const keys={news:"News",schedule:"Schedule",members:"Members",about:"About",join:"Join"};
+ // Old hide settings remain effective until the operator explicitly adopts the new layout.
+ return {explicit,order:resolved.layout.order,hidden:explicit?resolved.layout.hidden:resolved.layout.order.filter(k=>keys[k]&&legacy?.["hide"+keys[k]]===true)};
+}
+function renewalHomeToday(schedule,talents,day){
+ const validTime=t=>typeof t==="string"&&/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(t);
+ return (Array.isArray(schedule)?schedule:[]).filter(s=>s?.date===day&&scheduleIsPublic(s,talents)).sort((a,b)=>(validTime(a.time)?a.time:"99:99").localeCompare(validTime(b.time)?b.time:"99:99"));
+}
+function applyRenewalHomeLayout(main,layout){
+ const sections=new Map([...main.children].filter(el=>el.dataset.cmsSection).map(el=>[el.dataset.cmsSection,el]));
+ for(const key of layout.order){const el=sections.get(key);if(!el)continue;el.classList.toggle("cms-layout-hidden",layout.hidden.includes(key));main.append(el)}
+ // A legacy notice stays immediately below the hero, regardless of section ordering.
+ const notice=main.querySelector(":scope > .pop-home-notice");if(notice)sections.get("hero")?.after(notice);
+ main.dataset.cmsLayout=layout.explicit?"custom":"default";
+}
+const renewalHomeLabels={
+ ja:["本日の配信予定","本日の配信予定はありません。","時刻未定","配信予定","日本時間"],
+ en:["Today's streams","No streams scheduled today.","Time TBA","Scheduled stream","JST"],
+ ko:["오늘의 방송 일정","오늘 예정된 방송이 없습니다.","시간 미정","방송 예정","일본 시간"],
+ "zh-Hant":["今日直播預定","今天沒有直播預定。","時間未定","直播預定","日本時間"],
+ "zh-Hans":["今日直播预定","今天没有直播预定。","时间未定","直播预定","日本时间"],
+ id:["Jadwal hari ini","Tidak ada siaran terjadwal hari ini.","Waktu belum ditentukan","Jadwal siaran","Waktu Jepang"],
+ th:["ตารางไลฟ์วันนี้","วันนี้ไม่มีไลฟ์ตามกำหนดการ","ยังไม่ระบุเวลา","ไลฟ์ตามกำหนดการ","เวลาญี่ปุ่น"]
+};
+
+
 function cardTalent(t){return `<article class="card"><div class="talent-art">${escapeHtml(t.name?.slice(0,1)||"P")}</div><div class="card-body"><h3>${escapeHtml(t.name)}</h3><p>${escapeHtml(t.catchphrase||(!t.hiddenSections?.includes?.("bio")?normalizedMemberProfile(t).bio:"")||"プロフィール準備中です。")}</p><p style="margin-top:14px"><a class="text-link" href="talent.html?id=${encodeURIComponent(t.id)}">プロフィールを見る →</a></p></div></article>`}
 function escapeHtml(s=""){return String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]))}
 
