@@ -28,3 +28,6 @@ Sources: https://developers.cloudflare.com/kv/platform/pricing/ ; https://develo
 
 ## Result
 NOT RUN: actual account metrics, Worker CPU/memory/subrequests, physical device tests, production schema/flags/bindings, final release authorization.
+
+## 2026-12-10 user-approved measurement waiver (supersedes conflicting requirements above)
+Live Cloudflare CPU, quota, storage, load and performance measurements are waived, not passed. Static budget and isolated CI remain required. Confirm binding/cron configuration and actual post-deploy Health/DB integrity; no paid upgrade. Do not activate the irreversible legacy write cutoff before explicit release authorization and applicable configuration/integrity checks. Physical-device validation remains unverified; do not claim it passed. A16 is out of scope; keep existing authentication. All 57 remaining requirements and exact final CI must be reviewed.
