@@ -363,5 +363,36 @@ try{
  await open("talent.html?id=fixture",320);
  assert.equal(await players.count(),0);assert.equal(voiceRequests,priorVoiceRequests);
  console.log("PASS Phase 3-C2 native voice controls, no preload, playback isolation, restart, error and privacy");
+ // M07: directory shortcuts, approved Roman name and hidden/retired member safety.
+ await context.unroute("**/data/talents.json*");
+ const directoryFixtures=[
+ {id:"directory-a",name:"Alpha",nameEn:"Roman Alpha",cohort:["1期生"],published:true,profileFormat:2},
+ {id:"directory-b",name:"Beta",nameEn:"Hidden Roman",hiddenSections:["nameEn"],cohort:["2期生"],published:true,profileFormat:2},
+ {id:"directory-retired",name:"Retired",nameEn:"Roman Retired",isRetired:true,cohort:["1期生"],published:true,profileFormat:2},
+ {id:"directory-private",name:"Private",cohort:["1期生"],published:false,profileFormat:2}
+ ];
+ await context.route("**/data/talents.json*",route=>route.fulfill({contentType:"application/json",body:JSON.stringify(directoryFixtures)}));
+ await open("talents.html",320);
+ const directoryCards=page.locator("#talent-grid .talent-card"),directorySearch=page.locator("#talent-search"),quick=page.locator(".member-cohort-quick button");
+ assert.equal(await directoryCards.count(),2);
+ assert.equal(await page.locator(".member-directory-name-en").count(),1);
+ assert.equal(await page.locator(".member-directory-name-en").textContent(),"Roman Alpha");
+ assert.equal(await quick.count(),3);
+ await page.locator('[data-cohort-quick="1期生"]').click();
+ assert.equal(await directoryCards.count(),1);
+ assert.match(await directoryCards.textContent(),/Alpha/);
+ assert.equal(await page.locator('[data-cohort-quick="1期生"]').getAttribute("aria-pressed"),"true");
+ assert.equal(new URL(page.url()).searchParams.get("cohort"),"1期生");
+ await page.locator('[data-cohort-quick=""]').click();
+ await directorySearch.fill("Roman Alpha");assert.equal(await directoryCards.count(),1);
+ await directorySearch.fill("Hidden Roman");assert.equal(await directoryCards.count(),0);
+ await directorySearch.fill("Roman Retired");assert.equal(await directoryCards.count(),0);
+ await directorySearch.fill("");
+ await page.locator('[data-member-view="list"]').click();
+ assert.equal(await directoryCards.count(),2);
+ await open("talents.html?cohort="+encodeURIComponent("2期生"),1440,"en");
+ assert.equal(await directoryCards.count(),1);
+ assert.match(await directoryCards.textContent(),/Beta/);
+ console.log("PASS Phase 3-D1 directory approved Roman name, cohort filters, retired and hidden exclusion");
  await context.close();
 }finally{await browser?.close();await new Promise(resolve=>server.close(resolve))}
