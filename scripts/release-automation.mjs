@@ -48,6 +48,34 @@ export function assertRequestPolicy({mode,service,path,method="GET",body,sha,tar
  }
  throw Error("RELEASE_API_OPERATION_FORBIDDEN");
 }
+// The same transaction sequence is used in production and in isolated fault-injection tests.
+export async function executeRelease({mode,sha,base,release,version,oldCron,main,candidateHead,latest,checkSettings,ensureIdle,integrity,cron,verifyHealth,createJournal,gh,cf,wp,form,waitPages}){
+ demand(["plan","apply"].includes(mode),"RELEASE_API_MODE");
+ if(mode==="plan")return {status:"planned"};
+ const unchanged=async code=>{demand(await main()===base&&await candidateHead()===sha&&await latest()===version,code);await checkSettings();await ensureIdle();demand(await cron()===oldCron,"RELEASE_CRON_CHANGED");};
+ await unchanged("HOTFIX_CONCURRENT_CHANGE");
+ const log=createJournal();
+ const lock="refs/tags/poppoo-release-attempt/"+release.target;
+ log("RELEASE_LOCK_START",{commit:sha,base,revision:release.target});
+ const locked=await gh("/git/refs",{method:"POST",body:{ref:lock,sha},label:"RELEASE_ATTEMPT_LOCK"});
+ demand(locked.ref===lock&&locked.object?.sha===sha,"RELEASE_LOCK_UNCONFIRMED");
+ log("RELEASE_LOCK_ACQUIRED");
+ await unchanged("RELEASE_STATE_CHANGED_AFTER_LOCK");
+ log("RELEASE_WORKER_UPLOAD_START",{commit:sha,base});
+ await cf(wp,{method:"PUT",body:form,label:"HOTFIX_WORKER_UPLOAD"});
+ const deployed=await latest();demand(deployed!==version,"HOTFIX_VERSION_NOT_CHANGED");
+ await checkSettings();demand(await cron()===oldCron,"HOTFIX_CRON_CHANGED");
+ await verifyHealth(true);log("RELEASE_WORKER_HEALTH_OK");
+ demand(await main()===base&&await candidateHead()===sha&&await latest()===deployed,"HOTFIX_BEFORE_MAIN_CHANGED");
+ await checkSettings();await ensureIdle();demand(await cron()===oldCron,"HOTFIX_CRON_CHANGED");
+ log("RELEASE_MAIN_FAST_FORWARD_START");
+ const pushed=await gh("/git/refs/heads/main",{method:"PATCH",body:{sha,force:false},label:"HOTFIX_MAIN"});
+ demand(pushed.object?.sha===sha,"HOTFIX_MAIN_UNCONFIRMED");
+ const published=await waitPages();log("RELEASE_PAGES_DEPLOYED",published);
+ await checkSettings();await integrity();
+ demand(await cron()===oldCron&&await latest()===deployed&&await main()===published.head,"HOTFIX_FINAL_STATE_CHANGED");
+ await verifyHealth(false);log("RELEASE_SUCCESS");return {status:"applied",published};
+}
 async function run(){
  const [sha,mode,paused]=process.argv.slice(2),BASE=process.env.GITHUB_SHA;
  validateInvocation({sha,base:BASE,mode,paused,enabled:process.env.RELEASE_ENABLED,attempt:process.env.GITHUB_RUN_ATTEMPT,ref:process.env.GITHUB_REF,actor:process.env.GITHUB_ACTOR,trigger:process.env.GITHUB_TRIGGERING_ACTOR,actions:process.env.GITHUB_ACTIONS,event:process.env.GITHUB_EVENT_NAME,repository:process.env.GITHUB_REPOSITORY});
@@ -88,26 +116,12 @@ async function run(){
  const form=multipart("metadata",meta);for(const p of modules){const n=p.split("/").pop();form.append(n,new Blob([source(sha,p)],{type:"application/javascript+module"}),n);}
  const journal=join(process.env.RUNNER_TEMP||tmpdir(),"poppoo-release-journal.jsonl");demand(!existsSync(journal),"HOTFIX_PRIOR_ATTEMPT_REVIEW");
  console.log("RELEASE_PRECHECK_OK",JSON.stringify({commit:sha,ci:ci.run_number,modules:modules.length,migrations:0,settingsWrites:0}));
- if(mode==="plan")return;
- demand(await main()===BASE&&await candidateHead()===sha&&await latest()===version,"HOTFIX_CONCURRENT_CHANGE");assertSettingsSame(b,(await settings()).bindings);await ensureNotBusy(rows);
- const fd=openSync(journal,"wx");closeSync(fd);
- const log=(step,detail={})=>{appendFileSync(journal,JSON.stringify({at:new Date().toISOString(),step,...detail})+"\n");console.log(step);};
- // Durable, per-revision lock: never auto-delete or retry after an ambiguous write.
- const lock="refs/tags/poppoo-release-attempt/"+release.target;
- log("RELEASE_LOCK_START",{commit:sha,base:BASE,revision:release.target});
- const locked=await gh("/git/refs",{method:"POST",body:{ref:lock,sha},label:"RELEASE_ATTEMPT_LOCK"});
- demand(locked.ref===lock&&locked.object?.sha===sha,"RELEASE_LOCK_UNCONFIRMED");
- log("RELEASE_LOCK_ACQUIRED");
- demand(await main()===BASE&&await candidateHead()===sha&&await latest()===version,"RELEASE_STATE_CHANGED_AFTER_LOCK");assertSettingsSame(b,(await settings()).bindings);await ensureNotBusy(rows);
- log("RELEASE_WORKER_UPLOAD_START",{commit:sha,base:BASE});
- await cf(wp,{method:"PUT",body:form,label:"HOTFIX_WORKER_UPLOAD"});
- const deployed=await latest();demand(deployed!==version,"HOTFIX_VERSION_NOT_CHANGED");assertSettingsSame(b,(await settings()).bindings);demand(await cron()===oldCron,"HOTFIX_CRON_CHANGED");
- await poll(async()=>{const n=await health();return normalHealth(n,normal)&&n.hotfixRevision===release.target},"HOTFIX_HEALTH_FAILED");log("RELEASE_WORKER_HEALTH_OK");
- demand(await main()===BASE&&await latest()===deployed,"HOTFIX_BEFORE_MAIN_CHANGED");
- log("RELEASE_MAIN_FAST_FORWARD_START");const pushed=await gh("/git/refs/heads/main",{method:"PATCH",body:{sha,force:false},label:"HOTFIX_MAIN"});demand(pushed.object?.sha===sha,"HOTFIX_MAIN_UNCONFIRMED");
- const published=await waitPublished(gh,main,sha);log("RELEASE_PAGES_DEPLOYED",published);
- assertSettingsSame(b,(await settings()).bindings);await integrity();demand(await cron()===oldCron&&await latest()===deployed&&await main()===published.head,"HOTFIX_FINAL_STATE_CHANGED");
- const final=await health();demand(normalHealth(final,normal)&&final.hotfixRevision===release.target,"HOTFIX_FINAL_HEALTH_FAILED");
- log("RELEASE_SUCCESS");
+ await executeRelease({mode,sha,base:BASE,release,version,oldCron,main,candidateHead,latest,cron,integrity,gh,cf,wp,form,
+  checkSettings:async()=>assertSettingsSame(b,(await settings()).bindings),
+  ensureIdle:()=>ensureNotBusy(rows),
+  verifyHealth:async retry=>{const check=async()=>{const n=await health();return normalHealth(n,normal)&&n.hotfixRevision===release.target};if(retry)await poll(check,"HOTFIX_HEALTH_FAILED");else demand(await check(),"HOTFIX_FINAL_HEALTH_FAILED");},
+  createJournal:()=>{const fd=openSync(journal,"wx");closeSync(fd);return (step,detail={})=>{appendFileSync(journal,JSON.stringify({at:new Date().toISOString(),step,...detail})+"\n");console.log(step);};},
+  waitPages:()=>waitPublished(gh,main,sha)
+ });
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href)run().catch(e=>{console.error("RELEASE_STOP:",/^[A-Z0-9_ :()./-]+$/.test(e.message)?e.message:"UNEXPECTED_ERROR_REVIEW_WITHOUT_SECRETS");process.exitCode=1;});

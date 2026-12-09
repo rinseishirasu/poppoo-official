@@ -1,4 +1,4 @@
-# POPPŌ RELEASE AUTOMATION — Phase 2
+# POPPŌ RELEASE AUTOMATION — Phase 3
 Development only. Do not merge this branch before HOTFIX 5 completes and the base is reconciled. No production action has been authorized by this prototype.
 
 ## Supported scope
@@ -30,3 +30,6 @@ Concurrent hosted runs are serialized. Each apply attempts a persistent tag refs
 - https://developers.cloudflare.com/api/resources/d1/subresources/database/methods/query/
 - https://developers.cloudflare.com/api/resources/workers/subresources/scripts/methods/update/
 - https://developers.cloudflare.com/api/resources/kv/subresources/namespaces/methods/get/
+
+## Isolated transaction fault-injection
+The production transaction sequence is shared with an in-memory fixture. Tests cover plan/no writes, exact successful write order, duplicate/unconfirmed lock, journal failure, concurrent main/candidate change, busy writers, upload failure, unchanged Worker version, changed settings/Cron, Worker health failure, main update failure, Pages failure, and final integrity/health failure. No live credentials or endpoints are used by these tests. A failed release after Worker upload is intentionally not rolled back or retried automatically; it may leave Worker and main temporarily inconsistent and requires operator inspection. The tag only coordinates this hosted workflow, not local PowerShell or external writers. The final main ref update is non-force and prechecked, not a cross-service atomic transaction.

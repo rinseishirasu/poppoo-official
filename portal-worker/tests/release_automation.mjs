@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {revision,verifyCandidate,validateInvocation,assertRequestPolicy} from "../../scripts/release-automation.mjs";
+import {revision,verifyCandidate,validateInvocation,assertRequestPolicy,executeRelease} from "../../scripts/release-automation.mjs";
 const idx=n=>'return {hotfixRevision:"renewal-hotfix'+n+'"}';
 const change=(filename,status="modified")=>({filename,status});
 test("code-only candidate and branch are derived from revision",()=>{
@@ -29,3 +29,38 @@ test("plan can never write and apply permits only exact code upload and release 
  for(const o of [post,patch,{path:worker,method:"PUT",body:new FormData()}])assert.doesNotThrow(()=>req({...o,mode:"apply"}));
  for(const o of [{...patch,body:{sha,force:true}},{...patch,body:{sha:"b".repeat(40),force:false}},{...post,body:{sha,ref:"refs/tags/other"}},{path:worker+"/settings",method:"PATCH",body:{}},{path:db,method:"POST",body:{sql:"UPDATE members SET x=1"}},{path:"/storage/kv/namespaces/abc/values/x",method:"PUT",body:"x"}])assert.throws(()=>req({...o,mode:"apply"}),/FORBIDDEN/);
 });
+
+function fixture(fault=""){
+ const base="b".repeat(40),sha="a".repeat(40),version="old-version",oldCron="cron",writes=[],logs=[],calls=[];
+ let head=base,worker=version,locked=false,checks=0,idle=0,cronCalls=0;
+ const f={mode:"apply",sha,base,release:{target:"renewal-hotfix7"},version,oldCron,
+  main:async()=>fault==="main-before"||fault==="main-after-worker"&&worker!==version?"other":head,
+  candidateHead:async()=>fault==="candidate-after-lock"&&locked||fault==="candidate-after-worker"&&worker!==version?"other":sha,
+  latest:async()=>worker,
+  checkSettings:async()=>{calls.push("settings");if(fault==="settings-after-worker"&&worker!==version||fault==="settings-final"&&head===sha)throw Error("settings");checks++},
+  ensureIdle:async()=>{calls.push("idle");if(fault==="busy-before"||fault==="busy-after-lock"&&locked||fault==="busy-after-worker"&&worker!==version)throw Error("busy");idle++},
+  integrity:async()=>{calls.push("integrity");if(fault==="integrity-final")throw Error("integrity")},
+  cron:async()=>{cronCalls++;return fault==="cron-before"||fault==="cron-after-worker"&&worker!==version?"changed":oldCron},
+  verifyHealth:async retry=>{calls.push(retry?"health-worker":"health-final");if(fault==="health-worker"&&retry||fault==="health-final"&&!retry)throw Error("health")},
+  createJournal:()=>{if(fault==="journal")throw Error("journal");return (step)=>logs.push(step)},
+  gh:async(path,o)=>{writes.push(o.method+" "+path);if(path==="/git/refs"){if(fault==="duplicate")throw Error("duplicate");locked=true;return {ref:fault==="lock-unconfirmed"?"wrong":o.body.ref,object:{sha}}}
+   if(path==="/git/refs/heads/main"){assert.equal(o.body.force,false);if(fault==="main-write")throw Error("main-write");head=sha;return {object:{sha:fault==="main-unconfirmed"?"wrong":sha}}}throw Error("unexpected path")},
+  cf:async(path,o)=>{writes.push(o.method+" "+path);if(fault==="upload")throw Error("upload");if(fault!=="version-unchanged")worker="new-version"},
+  wp:"/workers/scripts/poppoo-member-portal",form:new FormData(),
+  waitPages:async()=>{calls.push("pages");if(fault==="pages")throw Error("pages");return {head:sha,runId:123}}
+ };
+ return {f,writes,logs,calls};
+}
+const tag="POST /git/refs",upload="PUT /workers/scripts/poppoo-member-portal",mainWrite="PATCH /git/refs/heads/main";
+test("plan never creates a journal or writes; successful apply orders all operations",async()=>{
+ let x=fixture("journal");assert.deepEqual(await executeRelease({...x.f,mode:"plan"}),{status:"planned"});assert.deepEqual(x.writes,[]);assert.deepEqual(x.logs,[]);
+ x=fixture();assert.equal((await executeRelease(x.f)).status,"applied");assert.deepEqual(x.writes,[tag,upload,mainWrite]);
+ assert.deepEqual(x.logs,["RELEASE_LOCK_START","RELEASE_LOCK_ACQUIRED","RELEASE_WORKER_UPLOAD_START","RELEASE_WORKER_HEALTH_OK","RELEASE_MAIN_FAST_FORWARD_START","RELEASE_PAGES_DEPLOYED","RELEASE_SUCCESS"]);
+ assert.ok(x.calls.indexOf("health-worker")<x.calls.indexOf("pages"));assert.ok(x.calls.indexOf("pages")<x.calls.indexOf("health-final"));
+});
+for(const [fault,expected] of [
+ ["main-before",[]],["busy-before",[]],["cron-before",[]],["journal",[]],
+ ["duplicate",[tag]],["lock-unconfirmed",[tag]],["candidate-after-lock",[tag]],["busy-after-lock",[tag]],
+ ["upload",[tag,upload]],["version-unchanged",[tag,upload]],["settings-after-worker",[tag,upload]],["cron-after-worker",[tag,upload]],["health-worker",[tag,upload]],["main-after-worker",[tag,upload]],["candidate-after-worker",[tag,upload]],["busy-after-worker",[tag,upload]],
+ ["main-write",[tag,upload,mainWrite]],["main-unconfirmed",[tag,upload,mainWrite]],["pages",[tag,upload,mainWrite]],["settings-final",[tag,upload,mainWrite]],["integrity-final",[tag,upload,mainWrite]],["health-final",[tag,upload,mainWrite]]
+])test("stops safely: "+fault,async()=>{const x=fixture(fault);await assert.rejects(executeRelease(x.f));assert.deepEqual(x.writes,expected);assert.ok(!x.logs.includes("RELEASE_SUCCESS"));});
