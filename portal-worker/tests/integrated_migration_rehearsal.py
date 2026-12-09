@@ -88,7 +88,7 @@ with TemporaryDirectory() as tmp, closing(sqlite3.connect(":memory:")) as db:
             assert not any("TEMP B-TREE" in detail for detail in plan), plan
         assert legacy_rows() == rows
         check_integrity(db)
-        apply(db, 71, 86)
+        apply(db, 71, 87)
         assert legacy_rows() == rows
         assert db.execute('SELECT * FROM media_capacity').fetchone() == (0,0)
         check_integrity(db)
@@ -98,10 +98,10 @@ with TemporaryDirectory() as tmp, closing(sqlite3.connect(":memory:")) as db:
         backup.backup(db)
         assert signature(db) == before
         check_integrity(db)
-        apply(db, 34, 86)
+        apply(db, 34, 87)
         assert signature(db) == after
         check_integrity(db)
-print("PASS SQLite 0033 → 0086, legacy tables preserved, full restore and repeat upgrade")
+print("PASS SQLite 0033 → 0087, legacy tables preserved, full restore and repeat upgrade")
 
 # Separate populated workload: timings are informational, not flaky CI gates.
 from time import perf_counter
