@@ -16,6 +16,7 @@ assert.match(src,/input\.required&&!f/);
 assert.ok(worker.includes('path==="/media/compress.js"')&&worker.includes('mediaCompressionResponse(imageMime)'));
 assert.ok(src.includes(parser.toString()));
 assert.match(src,/if\(profile\)void prepare\(\)/);
-assert.match(src,/verified!==f/);
+assert.match(src,/!same\(verified,selected\(\)\)/);
+assert.match(src,/formdata/);assert.match(src,/new Image\(\)/);
 assert.match(src,/await valid\(candidate\)/);
 console.log("PASS common client compression route, existing caps, no outbound upload and optional removal form preservation (static contract)");
