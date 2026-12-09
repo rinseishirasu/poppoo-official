@@ -61,6 +61,23 @@ sql.prepare("UPDATE accounts SET password_hash=? WHERE id=?").run(await mod.hash
 sql.prepare("INSERT INTO management_staff(account_id,enabled,actor_id) VALUES(?,1,?)").run(b,admin);
 const path="/admin/organization",post=(x,t=parent,e=env)=>normal(path,{...x,current:pwd},t,e);
 let r=await req("/health");ok("organization health",r.status===200&&(await r.json()).organizationEnabled);
+
+{
+ const optional=Object.keys(env).filter(k=>k.startsWith("PORTAL_")&&!["PORTAL_PRODUCTION_ENABLED","PORTAL_PUBLICATION_ENABLED","PORTAL_DISCORD_ENABLED","PORTAL_RECOVERY_ENABLED","PORTAL_MAINTENANCE","PORTAL_TEST_MODE"].includes(k));
+ const grouped={...env},flags={};for(const k of optional){flags[k]=grouped[k]==="true";delete grouped[k];}
+ grouped.PORTAL_FEATURE_FLAGS=JSON.stringify({version:1,flags});
+ const legacy=await (await req("/health")).json(),response=await req("/health",{},grouped),next=await response.json();
+ ok("grouped health matches legacy effective features",response.status===200&&next.featureConfigurationMode==="grouped"&&Object.keys(legacy).filter(k=>k!=="featureConfigurationMode").every(k=>legacy[k]===next[k]));
+ ok("grouped actual authorized organization route",(await view("/admin/organization",parent,grouped)).status===200);
+ ok("grouped permissions remain isolated",(await view("/admin/organization",memberToken,grouped)).status===403);
+ let off=await (await req("/health",{},{...grouped,PORTAL_ORGANIZATION_ENABLED:"false"})).json();ok("explicit individual OFF overrides grouped ON",off.organizationEnabled===false&&off.staffPortalEnabled===false);
+ off=await (await req("/health",{},{...grouped,PORTAL_MAINTENANCE:"true"})).json();ok("grouping cannot override maintenance",off.productionEnabled===false&&off.memberModeEnabled===false);
+ for(const raw of ["{",JSON.stringify({version:2,flags}),JSON.stringify({version:1,flags:{PORTAL_PRODUCTION_ENABLED:true}}),JSON.stringify({version:1,flags:{PASSWORD_PEPPER:true}}),JSON.stringify({version:1,flags:{PORTAL_ORGANIZATION_ENABLED:"true"}}),JSON.stringify({version:1,flags:{PORTAL_UNKNOWN_ENABLED:true}}),'{"version":1,"flags":{"__proto__":true}}']){
+  const bad=await req("/health",{},{...env,PORTAL_FEATURE_FLAGS:raw});const body=await bad.json();ok("invalid grouped configuration blocked",bad.status===503&&body.featureConfigurationValid===false&&!JSON.stringify(body).includes(env.PASSWORD_PEPPER));
+ }
+ let pending=0;await worker.scheduled({}, {...env,PORTAL_FEATURE_FLAGS:"{"},{waitUntil(){pending++}});ok("invalid grouped configuration skips scheduled writes",pending===0);
+}
+
 sql.prepare("INSERT INTO audit_log(id,actor_id,action,target_id) VALUES(?,?,?,?)").run(uid(900),admin,"fixture-audit-unique",a);
 sql.prepare("INSERT INTO audit_log(id,actor_id,action,target_id) VALUES(?,?,?,?)").run(uid(901),admin,"fixture-audit-other",b);
 let auditResponse=await view("/admin/audit?action=fixture-audit-unique&actor="+admin,parent);

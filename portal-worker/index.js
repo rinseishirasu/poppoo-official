@@ -1,5 +1,78 @@
 // Portal authentication: initial administrator and login.
-const PORTAL_REVISION="renewal-update-dev1";
+const PORTAL_REVISION="renewal-update-dev2a";
+// Renewal configuration: only explicitly listed optional features may be consolidated.
+const GROUPED_FEATURE_KEYS=Object.freeze([
+ "PORTAL_ACCOUNT_LINK_AUTH_ENABLED",
+ "PORTAL_ACCOUNT_LINK_ENABLED",
+ "PORTAL_ACCOUNT_LINK_RECOVERY_ENABLED",
+ "PORTAL_ACHIEVEMENT_BADGES_ENABLED",
+ "PORTAL_ACTIVITY_ANALYTICS_ENABLED",
+ "PORTAL_ACTIVITY_EXPORT_ENABLED",
+ "PORTAL_BADGE_IMAGES_ENABLED",
+ "PORTAL_BADGE_REMOVAL_ENABLED",
+ "PORTAL_BADGE_REVOCATION_ENABLED",
+ "PORTAL_BUSINESS_NAVIGATION_ENABLED",
+ "PORTAL_CALENDAR_ENABLED",
+ "PORTAL_CALENDAR_ICS_ENABLED",
+ "PORTAL_CMS_EVENTS_ENABLED",
+ "PORTAL_COLLAB_BOARD_ENABLED",
+ "PORTAL_COMMUNICATION_CENTER_ENABLED",
+ "PORTAL_COMMUNICATION_ENABLED",
+ "PORTAL_COMMUNICATION_SHARED_DISCORD_ENABLED",
+ "PORTAL_CONFIG_HISTORY_ENABLED",
+ "PORTAL_CREATIVE_ASSETS_ENABLED",
+ "PORTAL_DELEGATION_EXPIRY_ENABLED",
+ "PORTAL_DELETION_CONFIRM_ENABLED",
+ "PORTAL_DELETION_IMPACT_ENABLED",
+ "PORTAL_DEPARTMENT_WORK_ENABLED",
+ "PORTAL_EXTENDED_EXPORT_ENABLED",
+ "PORTAL_EXTENDED_REMINDERS_ENABLED",
+ "PORTAL_HANDOVER_ENABLED",
+ "PORTAL_INACTIVE_GOVERNANCE_ENABLED",
+ "PORTAL_INCIDENT_CENTER_ENABLED",
+ "PORTAL_KNOWLEDGE_CENTER_ENABLED",
+ "PORTAL_LIFECYCLE_ENABLED",
+ "PORTAL_MANAGEMENT_ENABLED",
+ "PORTAL_MANAGEMENT_FOLLOWUPS_ENABLED",
+ "PORTAL_MANAGEMENT_MEETING_OUTCOMES_ENABLED",
+ "PORTAL_MEMBER_CARDS_ENABLED",
+ "PORTAL_MEMBER_DISCORD_ENABLED",
+ "PORTAL_MEMBER_REFLECTIONS_ENABLED",
+ "PORTAL_MEMBER_SUPPORT_ENABLED",
+ "PORTAL_MEMBER_VOICE_ENABLED",
+ "PORTAL_MONTHLY_PLAN_ENABLED",
+ "PORTAL_OFFICIAL_PROJECTS_ENABLED",
+ "PORTAL_ORGANIZATION_ADVANCE_ENABLED",
+ "PORTAL_ORGANIZATION_ENABLED",
+ "PORTAL_PARTNERSHIP_CENTER_ENABLED",
+ "PORTAL_PROJECT_OPERATIONS_ENABLED",
+ "PORTAL_RECURRING_OPERATIONS_ENABLED",
+ "PORTAL_RETENTION_POLICY_ENABLED",
+ "PORTAL_STAFF_ENABLED",
+ "PORTAL_STAFF_MEETINGS_ENABLED",
+ "PORTAL_STAFF_NOTICES_ENABLED",
+ "PORTAL_STAFF_REQUESTS_ENABLED",
+ "PORTAL_STAFF_RESOURCES_ENABLED",
+ "PORTAL_SUPPORT_DELEGATION_ENABLED",
+ "PORTAL_SUPPORT_DESK_ENABLED",
+ "PORTAL_SURVEYS_ENABLED",
+ "PORTAL_UNIFIED_SEARCH_ENABLED"
+]);
+function resolveFeatureEnvironment(env){
+ const raw=env.PORTAL_FEATURE_FLAGS;
+ if(raw===undefined)return env;
+ let value;
+ try{value=typeof raw==="string"&&raw.length<=8192?JSON.parse(raw):typeof raw==="object"?raw:null;}catch{return null;}
+ if(!value||typeof value!=="object"||Array.isArray(value)||Object.keys(value).length!==2||!Object.hasOwn(value,"version")||value.version!==1||!Object.hasOwn(value,"flags"))return null;
+ const flags=value.flags;
+ if(!flags||typeof flags!=="object"||Array.isArray(flags)||Object.keys(flags).length>GROUPED_FEATURE_KEYS.length)return null;
+ for(const [key,enabled] of Object.entries(flags))if(!GROUPED_FEATURE_KEYS.includes(key)||typeof enabled!=="boolean")return null;
+ // Individual variables take precedence, including explicit OFF. Never copy or parse secrets.
+ const resolved=Object.create(env);
+ for(const key of GROUPED_FEATURE_KEYS)if(env[key]===undefined&&Object.hasOwn(flags,key))Object.defineProperty(resolved,key,{value:String(flags[key]),enumerable:true});
+ return resolved;
+}
+
 const encoder = new TextEncoder();
 const ITERATIONS = 100000; // Compatibility test only; review before production.
 const STRONG_ITERATIONS=600000;
@@ -3148,7 +3221,7 @@ async function portalHealth(env){
  const monthlyPlanSchemaReady=["member_monthly_plans","member_plan_shares"].every(n=>found.some(x=>x.name===n&&x.type==="table"))&&found.some(x=>x.name==="member_plan_current_shares"&&x.type==="view")&&["member_plan_insert","member_plan_update","member_plan_share_insert","member_plan_share_update"].every(n=>found.some(x=>x.name===n&&x.type==="trigger"));
  const revocationSchemaReady=!badgeRevocationEnabled(env)||await badgeRevocationSchema(db);
  const schemaReady=(!retentionEnabled(env)||await retentionSchema(db))&&(!badgeImagesEnabled(env)||await badgeImageSchema(db))&&revocationSchemaReady&&(!monthlyPlanEnabled(env)||monthlyPlanSchemaReady)&&(!delegationExpiryEnabled(env)||delegationExpirySchemaReady)&&(!organizationAdvanceEnabled(env)||hierarchySchemaReady)&&(!recurringOperationsEnabled(env)||recurringSchemaReady)&&(!handoverEnabled(env)||handoverSchemaReady)&&(!configHistoryEnabled(env)||configHistorySchemaReady)&&(!incidentCenterEnabled(env)||incidentSchemaReady)&&(!achievementBadgesEnabled(env)||achievementBadgeSchemaReady)&&(!memberVoiceEnabled(env)||memberVoiceSchemaReady)&&(!creativeAssetsEnabled(env)||creativeAssetsSchemaReady)&&(!partnershipCenterEnabled(env)||partnershipSchemaReady)&&(!supportDelegationEnabled(env)||supportDelegationSchemaReady)&&(!supportDeskEnabled(env)||supportDeskSchemaReady)&&(!projectOperationsEnabled(env)||projectOperationsSchemaReady)&&(!lifecycleEnabled(env)||lifecycleSchemaReady)&&(!extendedRemindersEnabled(env)||extendedReminderSchemaReady)&&(!staffNoticesEnabled(env)||staffNoticeSchemaReady)&&(!reflectionsEnabled(env)||reflectionSchemaReady)&&(!officialProjectsEnabled(env)||officialProjectSchemaReady)&&(!followupsEnabled(env)||followupSchemaReady)&&(!meetingOutcomesEnabled(env)||meetingOutcomeSchemaReady)&&(!resourcesEnabled(env)||staffResourceSchemaReady)&&(!requestsEnabled(env)||requestSchemaReady)&&(!meetingsEnabled(env)||meetingSchemaReady)&&(!workEnabled(env)||workSchemaReady)&&(!accountRecoveryEnabled(env)||recoverySchemaReady)&&(!accountLinkAuthEnabled(env)||accountLinkAuthSchemaReady)&&(!accountLinkEnabled(env)||accountLinkSchemaReady)&&(!organizationEnabled(env)||organizationSchemaReady)&&(!managementEnabled(env)||managementSchemaReady)&&(!memberSupportEnabled(env)||(["member_support_goals","member_support_event_links","member_support_requests","member_support_request_messages","member_support_resources","member_support_assignments"].every(t=>found.some(x=>x.name===t&&x.type==="table"))&&["member_support_goal_insert_guard","member_support_goal_update_guard","member_support_event_link_insert_guard","member_support_event_link_update_guard","member_support_event_link_category_guard","member_support_request_insert_guard","member_support_request_update_guard","member_support_message_insert_guard","member_support_message_no_update","member_support_resource_insert_guard","member_support_resource_update_guard","member_support_resource_audit_insert","member_support_resource_audit_update","member_support_assignment_insert_guard","member_support_assignment_update_guard","member_support_assignment_audit_insert","member_support_assignment_audit_update"].every(t=>found.some(x=>x.name===t&&x.type==="trigger"))))&&(!(communicationEnabled(env)&&env.PORTAL_COMMUNICATION_SHARED_DISCORD_ENABLED==="true")||found.some(x=>x.name==="communication_shared_deliveries"&&x.type==="table"))&&(!communicationCenterEnabled(env)||(["member_communication_deliveries","member_communication_seen"].every(t=>found.some(x=>x.name===t&&x.type==="table"))&&found.some(x=>x.name==="collab_entry_notification_version"&&x.type==="trigger")))&&(!personalDiscordConfigured(env)||(found.some(x=>x.name==="member_discord_preferences"&&x.type==="table")&&["communication_disable_discord_on_inactive","communication_erase_discord_on_delete"].every(t=>found.some(x=>x.name===t&&x.type==="trigger"))))&&(!collabBoardEnabled(env)||(["communication_collab_posts","communication_collab_entries"].every(t=>found.some(x=>x.name===t&&x.type==="table"))&&["collab_board_entry_guard","collab_board_capacity_guard","collab_board_edit_guard"].every(t=>found.some(x=>x.name===t&&x.type==="trigger"))))&&(!surveyEnabled(env)||(["communication_surveys","communication_survey_answers"].every(t=>found.some(x=>x.name===t&&x.type==="table"))&&["survey_answer_insert_guard","survey_answer_update_guard","survey_create_audit"].every(t=>found.some(x=>x.name===t&&x.type==="trigger"))))&&(!communicationEnabled(env)||(["notice_metadata","targeted_notices","targeted_notice_reads","notice_deletion_requests"].every(t=>found.some(x=>x.name===t&&x.type==="table"))&&["audit_notice_metadata_insert","audit_notice_metadata_update","audit_targeted_notice_update","guard_scheduled_notice_legacy_publish","guard_notice_deletion","execute_notice_deletion","reset_global_notice_reads","reset_targeted_notice_reads"].every(t=>found.some(x=>x.name===t&&x.type==="trigger"))))&&found.some(x=>x.name==="account_deletion_candidates"&&x.type==="view")&&tables.every(t=>found.some(x=>x.name===t&&x.type==="table"))&&triggers.every(t=>found.some(x=>x.name===t&&x.type==="trigger"));
- return {ok:schemaReady,stage:productionReady(env)?"production":"release-validation",authenticationEnabled:true,revision:PORTAL_REVISION,schemaReady,passwordPepperConfigured:pepperReady(env),passwordKdfIterations:configuredIterations(env),passwordKdfConfigValid:kdfConfigValid(env),passwordKdfProductionReady:false,csrfPolicy:"stable-browser-token-v1",adminSessionMaxSeconds:ADMIN_SESSION_SECONDS,memberSessionMaxSeconds:MEMBER_SESSION_SECONDS,authIpLimitPer15Minutes:AUTH_IP_LIMIT,authEmailLimitPer15Minutes:AUTH_EMAIL_LIMIT,productionEnabled:schemaReady&&productionReady(env),memberModeEnabled:schemaReady&&memberModeEnabled(env),testModeEnabled:env.PORTAL_TEST_MODE==="true",maintenanceEnabled:env.PORTAL_MAINTENANCE==="true",reconciliationEnabled:reconciliationReady(env),publicationEnabled:publicationReady(env),discordEnabled:notificationEnabled(env),discordWebhookConfigured:discordWebhookValid(env.DISCORD_WEBHOOK_URL),directMessagesEnabled:schemaReady&&memberModeEnabled(env),activityReportEnabled:schemaReady,messageDiscordEnabled:schemaReady&&notificationEnabled(env),operationsTasksEnabled:schemaReady,memberDossierEnabled:schemaReady,adminDashboardEnabled:schemaReady,administratorManagementEnabled:schemaReady,memberEmailChangeEnabled:schemaReady&&productionReady(env),accountDeletionEnabled:schemaReady&&productionReady(env),communicationEnabled:schemaReady&&communicationEnabled(env),surveyEnabled:schemaReady&&surveyEnabled(env),collabBoardEnabled:schemaReady&&collabBoardEnabled(env),memberSupportEnabled:schemaReady&&memberSupportEnabled(env),communicationSharedDiscordEnabled:schemaReady&&sharedCommunicationEnabled(env),communicationCenterEnabled:schemaReady&&communicationCenterEnabled(env),memberDiscordConfigured:personalDiscordConfigured(env),memberDiscordKeyReady:personalDiscordKeyReady(env),memberDiscordSettingsEnabled:schemaReady&&personalDiscordReady(env),cmsEventsEnabled:schemaReady&&cmsEventsEnabled(env),managementSchemaReady,managementEnabled:schemaReady&&managementEnabled(env),extendedReminderSchemaReady,extendedRemindersEnabled:schemaReady&&extendedRemindersEnabled(env),staffNoticeSchemaReady,staffNoticesEnabled:schemaReady&&staffNoticesEnabled(env),reflectionSchemaReady,memberReflectionsEnabled:schemaReady&&reflectionsEnabled(env),activityAnalyticsEnabled:schemaReady&&activityAnalyticsEnabled(env),knowledgeCenterEnabled:schemaReady&&knowledgeCenterEnabled(env),supportDeskSchemaReady,supportDeskEnabled:schemaReady&&supportDeskEnabled(env),supportDelegationSchemaReady,supportDelegationEnabled:schemaReady&&supportDelegationEnabled(env),partnershipSchemaReady,partnershipCenterEnabled:schemaReady&&partnershipCenterEnabled(env),creativeAssetsSchemaReady,creativeAssetsEnabled:schemaReady&&creativeAssetsEnabled(env),memberVoiceSchemaReady,memberVoiceEnabled:schemaReady&&memberVoiceEnabled(env),achievementBadgeSchemaReady,achievementBadgesEnabled:schemaReady&&achievementBadgesEnabled(env),incidentSchemaReady,incidentCenterEnabled:schemaReady&&incidentCenterEnabled(env),configHistorySchemaReady,configHistoryEnabled:schemaReady&&configHistoryEnabled(env),businessNavigationEnabled:schemaReady&&businessNavigationEnabled(env),handoverSchemaReady,handoverEnabled:schemaReady&&handoverEnabled(env),recurringSchemaReady,recurringOperationsEnabled:schemaReady&&recurringOperationsEnabled(env),hierarchySchemaReady,organizationAdvanceEnabled:schemaReady&&organizationAdvanceEnabled(env),delegationExpirySchemaReady,delegationExpiryEnabled:schemaReady&&delegationExpiryEnabled(env),monthlyPlanSchemaReady,monthlyPlanEnabled:schemaReady&&monthlyPlanEnabled(env),unifiedSearchEnabled:schemaReady&&unifiedSearchEnabled(env),memberCardsEnabled:schemaReady&&memberCardsEnabled(env),lifecycleSchemaReady,lifecycleEnabled:schemaReady&&lifecycleEnabled(env),projectOperationsSchemaReady,projectOperationsEnabled:schemaReady&&projectOperationsEnabled(env),officialProjectSchemaReady,officialProjectsEnabled:schemaReady&&officialProjectsEnabled(env),followupSchemaReady,managementFollowupsEnabled:schemaReady&&followupsEnabled(env),meetingOutcomeSchemaReady,managementMeetingOutcomesEnabled:schemaReady&&meetingOutcomesEnabled(env),staffResourceSchemaReady,staffResourcesEnabled:schemaReady&&resourcesEnabled(env),requestSchemaReady,staffRequestsEnabled:schemaReady&&requestsEnabled(env),meetingSchemaReady,staffMeetingsEnabled:schemaReady&&meetingsEnabled(env),workSchemaReady,departmentWorkEnabled:schemaReady&&workEnabled(env),calendarEnabled:schemaReady&&calendarEnabled(env),calendarIcsEnabled:schemaReady&&calendarIcsEnabled(env),recoverySchemaReady,accountRecoveryEnabled:schemaReady&&accountRecoveryEnabled(env),accountLinkAuthSchemaReady,accountLinkAuthEnabled:schemaReady&&accountLinkAuthEnabled(env),accountLinkSchemaReady,accountLinkEnabled:schemaReady&&accountLinkEnabled(env),organizationSchemaReady,organizationEnabled:schemaReady&&organizationEnabled(env),staffPortalEnabled:schemaReady&&staffPortalEnabled(env)};
+ return {ok:schemaReady,featureConfigurationValid:true,featureConfigurationMode:env.PORTAL_FEATURE_FLAGS===undefined?"legacy":"grouped",stage:productionReady(env)?"production":"release-validation",authenticationEnabled:true,revision:PORTAL_REVISION,schemaReady,passwordPepperConfigured:pepperReady(env),passwordKdfIterations:configuredIterations(env),passwordKdfConfigValid:kdfConfigValid(env),passwordKdfProductionReady:false,csrfPolicy:"stable-browser-token-v1",adminSessionMaxSeconds:ADMIN_SESSION_SECONDS,memberSessionMaxSeconds:MEMBER_SESSION_SECONDS,authIpLimitPer15Minutes:AUTH_IP_LIMIT,authEmailLimitPer15Minutes:AUTH_EMAIL_LIMIT,productionEnabled:schemaReady&&productionReady(env),memberModeEnabled:schemaReady&&memberModeEnabled(env),testModeEnabled:env.PORTAL_TEST_MODE==="true",maintenanceEnabled:env.PORTAL_MAINTENANCE==="true",reconciliationEnabled:reconciliationReady(env),publicationEnabled:publicationReady(env),discordEnabled:notificationEnabled(env),discordWebhookConfigured:discordWebhookValid(env.DISCORD_WEBHOOK_URL),directMessagesEnabled:schemaReady&&memberModeEnabled(env),activityReportEnabled:schemaReady,messageDiscordEnabled:schemaReady&&notificationEnabled(env),operationsTasksEnabled:schemaReady,memberDossierEnabled:schemaReady,adminDashboardEnabled:schemaReady,administratorManagementEnabled:schemaReady,memberEmailChangeEnabled:schemaReady&&productionReady(env),accountDeletionEnabled:schemaReady&&productionReady(env),communicationEnabled:schemaReady&&communicationEnabled(env),surveyEnabled:schemaReady&&surveyEnabled(env),collabBoardEnabled:schemaReady&&collabBoardEnabled(env),memberSupportEnabled:schemaReady&&memberSupportEnabled(env),communicationSharedDiscordEnabled:schemaReady&&sharedCommunicationEnabled(env),communicationCenterEnabled:schemaReady&&communicationCenterEnabled(env),memberDiscordConfigured:personalDiscordConfigured(env),memberDiscordKeyReady:personalDiscordKeyReady(env),memberDiscordSettingsEnabled:schemaReady&&personalDiscordReady(env),cmsEventsEnabled:schemaReady&&cmsEventsEnabled(env),managementSchemaReady,managementEnabled:schemaReady&&managementEnabled(env),extendedReminderSchemaReady,extendedRemindersEnabled:schemaReady&&extendedRemindersEnabled(env),staffNoticeSchemaReady,staffNoticesEnabled:schemaReady&&staffNoticesEnabled(env),reflectionSchemaReady,memberReflectionsEnabled:schemaReady&&reflectionsEnabled(env),activityAnalyticsEnabled:schemaReady&&activityAnalyticsEnabled(env),knowledgeCenterEnabled:schemaReady&&knowledgeCenterEnabled(env),supportDeskSchemaReady,supportDeskEnabled:schemaReady&&supportDeskEnabled(env),supportDelegationSchemaReady,supportDelegationEnabled:schemaReady&&supportDelegationEnabled(env),partnershipSchemaReady,partnershipCenterEnabled:schemaReady&&partnershipCenterEnabled(env),creativeAssetsSchemaReady,creativeAssetsEnabled:schemaReady&&creativeAssetsEnabled(env),memberVoiceSchemaReady,memberVoiceEnabled:schemaReady&&memberVoiceEnabled(env),achievementBadgeSchemaReady,achievementBadgesEnabled:schemaReady&&achievementBadgesEnabled(env),incidentSchemaReady,incidentCenterEnabled:schemaReady&&incidentCenterEnabled(env),configHistorySchemaReady,configHistoryEnabled:schemaReady&&configHistoryEnabled(env),businessNavigationEnabled:schemaReady&&businessNavigationEnabled(env),handoverSchemaReady,handoverEnabled:schemaReady&&handoverEnabled(env),recurringSchemaReady,recurringOperationsEnabled:schemaReady&&recurringOperationsEnabled(env),hierarchySchemaReady,organizationAdvanceEnabled:schemaReady&&organizationAdvanceEnabled(env),delegationExpirySchemaReady,delegationExpiryEnabled:schemaReady&&delegationExpiryEnabled(env),monthlyPlanSchemaReady,monthlyPlanEnabled:schemaReady&&monthlyPlanEnabled(env),unifiedSearchEnabled:schemaReady&&unifiedSearchEnabled(env),memberCardsEnabled:schemaReady&&memberCardsEnabled(env),lifecycleSchemaReady,lifecycleEnabled:schemaReady&&lifecycleEnabled(env),projectOperationsSchemaReady,projectOperationsEnabled:schemaReady&&projectOperationsEnabled(env),officialProjectSchemaReady,officialProjectsEnabled:schemaReady&&officialProjectsEnabled(env),followupSchemaReady,managementFollowupsEnabled:schemaReady&&followupsEnabled(env),meetingOutcomeSchemaReady,managementMeetingOutcomesEnabled:schemaReady&&meetingOutcomesEnabled(env),staffResourceSchemaReady,staffResourcesEnabled:schemaReady&&resourcesEnabled(env),requestSchemaReady,staffRequestsEnabled:schemaReady&&requestsEnabled(env),meetingSchemaReady,staffMeetingsEnabled:schemaReady&&meetingsEnabled(env),workSchemaReady,departmentWorkEnabled:schemaReady&&workEnabled(env),calendarEnabled:schemaReady&&calendarEnabled(env),calendarIcsEnabled:schemaReady&&calendarIcsEnabled(env),recoverySchemaReady,accountRecoveryEnabled:schemaReady&&accountRecoveryEnabled(env),accountLinkAuthSchemaReady,accountLinkAuthEnabled:schemaReady&&accountLinkAuthEnabled(env),accountLinkSchemaReady,accountLinkEnabled:schemaReady&&accountLinkEnabled(env),organizationSchemaReady,organizationEnabled:schemaReady&&organizationEnabled(env),staffPortalEnabled:schemaReady&&staffPortalEnabled(env)};
 }
 // Incident tracking is available during maintenance, but never invokes recovery or deployment.
 const incidentCenterEnabled=env=>env.PORTAL_INCIDENT_CENTER_ENABLED==="true"&&env.PORTAL_PRODUCTION_ENABLED==="true"&&env.PORTAL_TEST_MODE!=="true"&&pepperReady(env)&&kdfConfigValid(env);
@@ -5405,11 +5478,13 @@ async function handleRequest(request,env){
 }
 export default {
  async fetch(request,env,ctx){
+ env=resolveFeatureEnvironment(env);
+ if(!env)return json({ok:false,error:"Invalid feature configuration",revision:PORTAL_REVISION,featureConfigurationValid:false},503);
  const response=await handleRequest(request,env);
  if(ctx&&request.method==="POST"&&response.status===303&&["/profile/save","/avatars/upload","/activity/publish","/applications/submit","/schedule/collab","/messages/send","/events/save","/events/withdraw"].includes(new URL(request.url).pathname)&&notificationEnabled(env)){
  ctx.waitUntil(deliverNotifications(env).catch(()=>{}));
  }
  return preserveCsrf(request,response);
  },
- async scheduled(controller,env,ctx){ctx.waitUntil(Promise.all([deliverNotifications(env).catch(()=>{}),deliverMemberCommunication(env).catch(()=>{}),deliverSharedCommunication(env).catch(()=>{})]));}
+ async scheduled(controller,env,ctx){env=resolveFeatureEnvironment(env);if(!env){console.error("Invalid feature configuration; scheduled processing skipped");return;}ctx.waitUntil(Promise.all([deliverNotifications(env).catch(()=>{}),deliverMemberCommunication(env).catch(()=>{}),deliverSharedCommunication(env).catch(()=>{})]));}
 };

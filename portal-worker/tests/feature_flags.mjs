@@ -1,0 +1,21 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+const source=fs.readFileSync(new URL("../index.js",import.meta.url),"utf8");
+const start=source.indexOf("const GROUPED_FEATURE_KEYS="),end=source.indexOf("const encoder",start);
+const {resolveFeatureEnvironment,keys}=new Function(source.slice(start,end)+";return {resolveFeatureEnvironment,keys:GROUPED_FEATURE_KEYS};")();
+const critical=["PORTAL_PRODUCTION_ENABLED","PORTAL_PUBLICATION_ENABLED","PORTAL_DISCORD_ENABLED","PORTAL_RECOVERY_ENABLED","PORTAL_MAINTENANCE","PORTAL_TEST_MODE"];
+assert.equal(keys.length,55);
+assert.deepEqual(new Set(keys),new Set([...source.matchAll(/env\.(PORTAL_[A-Z0-9_]+_ENABLED)\b/g)].map(m=>m[1]).filter(k=>!critical.includes(k))));
+const db={},env={DB:db,PASSWORD_PEPPER:"fixture",PORTAL_PRODUCTION_ENABLED:"true"};
+assert.equal(resolveFeatureEnvironment(env),env);
+const flags=Object.fromEntries(keys.map(k=>[k,true]));
+const raw={version:1,flags},grouped={...env,PORTAL_FEATURE_FLAGS:JSON.stringify(raw)};
+const effective=resolveFeatureEnvironment(grouped);
+assert.equal(effective.DB,db);assert.equal(effective.PASSWORD_PEPPER,"fixture");
+for(const k of keys){assert.equal(effective[k],"true");assert.equal(grouped[k],undefined);}
+for(const k of keys){assert.equal(resolveFeatureEnvironment({...grouped,[k]:"false"})[k],"false");assert.equal(resolveFeatureEnvironment({...env,PORTAL_FEATURE_FLAGS:{version:1,flags:{[k]:false}}})[k],"false");}
+for(const k of critical)assert.equal(resolveFeatureEnvironment({...env,PORTAL_FEATURE_FLAGS:{version:1,flags:{[k]:true}}}),null);
+assert.equal(resolveFeatureEnvironment({...env,PORTAL_FEATURE_FLAGS:{version:1,flags:{}}}).PORTAL_ORGANIZATION_ENABLED,undefined);
+assert.equal(resolveFeatureEnvironment({...env,PORTAL_FEATURE_FLAGS:"[]"}),null);
+assert.equal(resolveFeatureEnvironment({...env,PORTAL_FEATURE_FLAGS:{version:1,flags:[],extra:1}}),null);
+console.log("PASS 55 optional flags: compatibility, strict allowlist, critical controls, bindings, override precedence");
