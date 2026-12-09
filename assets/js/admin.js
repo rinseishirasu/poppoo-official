@@ -317,8 +317,43 @@ function setupRenewalThemeEditor(form,item){
  box.readThemes=()=>valid?[...list.children].map(card=>{const field=k=>card.querySelector('[data-theme-field="'+k+'"]');return {id:card.dataset.themeId,theme:field("theme").value,startAt:cmsJstToUtc(field("startAt").value),endAt:cmsJstToUtc(field("endAt").value),published:field("published").checked}}):undefined;
 }
 
+// M13 F2: structured local work draft editor, published only by the existing CMS action.
+function setupMemberWorksEditor(form,item){
+ const target=form.querySelector('[data-profile-group="10"]');if(!target)return;
+ const box=document.createElement("fieldset");box.className="admin-field-wide";box.dataset.memberWorksEditor="true";
+ const legend=document.createElement("legend");legend.textContent="作品一覧（最大50件）";
+ const note=document.createElement("p");note.className="small";note.textContent="作品は本人の掲載許諾と権利を確認して登録してください。公開操作後は非表示・未来日の作品もGitHub公開リポジトリに保存されます。未解禁・機密情報は登録しないでください。";
+ const valid=!memberWorksError(item.works),rows=valid?JSON.parse(JSON.stringify(item.works||[])):[];
+ const list=document.createElement("div"),summary=document.createElement("p");summary.setAttribute("role","status");
+ const add=document.createElement("button");add.type="button";add.className="btn secondary";add.dataset.workAdd="true";add.textContent="＋ 作品を追加";
+ const confirmLabel=document.createElement("label"),confirmation=document.createElement("input");confirmation.type="checkbox";confirmation.dataset.workConfirm="true";confirmLabel.append(confirmation,document.createTextNode("作品の変更内容・掲載権利・公開範囲を確認しました"));
+ const dirty=()=>{confirmation.checked=false;formDirty=true;sync()};
+ const sync=()=>{summary.textContent=valid?"登録作品 "+rows.length+" / 50件":"既存作品データが不正です。上書きせず運営に確認してください。";add.disabled=!valid||rows.length>=50;confirmation.disabled=!valid;};
+ const render=()=>{
+  list.replaceChildren();
+  rows.forEach((row,index)=>{
+   const card=document.createElement("fieldset");card.dataset.workRow=row.id;card.className="admin-choice-group admin-field-wide";
+   const heading=document.createElement("legend");heading.textContent="作品 "+(index+1);card.append(heading);
+   for(const [key,label,type,max] of [["category","カテゴリー","select",0],["title","作品名","text",120],["description","説明","textarea",1000],["date","公開日","date",0],["url","作品URL（HTTPS）","url",500],["published","サイトに掲載する","checkbox",0]]){
+    const l=document.createElement("label");l.textContent=label;
+    const el=document.createElement(type==="select"?"select":type==="textarea"?"textarea":"input");el.dataset.workField=key;
+    if(type==="select")for(const [value,name] of Object.entries(MEMBER_WORK_CATEGORIES))el.append(new Option(name,value));
+    else if(type!=="textarea")el.type=type;
+    if(max)el.maxLength=max;
+    if(type==="checkbox")el.checked=row[key];else el.value=row[key]||"";
+    el.addEventListener("input",()=>{row[key]=type==="checkbox"?el.checked:el.value;dirty()});l.append(el);card.append(l);
+   }
+   const remove=document.createElement("button");remove.type="button";remove.className="admin-small-button danger";remove.dataset.workRemove="true";remove.textContent="登録を削除";remove.onclick=()=>{if(imageBusy||publishing)return;rows.splice(index,1);dirty();render()};card.append(remove);list.append(card);
+  });sync();
+ };
+ add.onclick=()=>{if(imageBusy||publishing||!valid||rows.length>=50)return;rows.push({id:crypto.randomUUID(),category:"video",title:"",description:"",date:"",url:"",published:false});dirty();render();list.lastElementChild?.querySelector('[data-work-field="title"]')?.focus()};
+ box.readWorks=()=>valid?rows.map(row=>({...row,title:row.title.trim(),description:row.description.replace(/\r\n/g,"\n").trim(),url:row.url.trim()})):item.works;
+ box.worksConfirmed=()=>confirmation.checked;
+ box.append(legend,note,summary,list,add,confirmLabel);target.append(box);render();
+}
+
 function renderForm(item={}){
- const form=$("content-form");form.reset();if(current==="talents")item=normalizedMemberProfile(item);const groups=[["基本情報","name nameEn id cohort memberDisplayOrder isManagement managementSortOrder roles affiliationAgency activityStatus"],["画像・カラー","iconImage avatarImages imageColor"],["自己紹介","catchphrase bio likes"],["記念日","birthday debutDate joinDate anniversaries"],["配信活動","tags regularSchedule achievements"],["ファン情報","fanName oshiMark streamTag fanArtTag"],["公式リンク","links"],["公開設定","published isRetired hideNewMemberBadge hiddenSections"],["ボイス","voiceIntro voiceIntroText voiceGreeting voiceGreetingText"],["翻訳管理",""]];
+ const form=$("content-form");form.reset();if(current==="talents")item=normalizedMemberProfile(item);const groups=[["基本情報","name nameEn id cohort memberDisplayOrder isManagement managementSortOrder roles affiliationAgency activityStatus"],["画像・カラー","iconImage avatarImages imageColor"],["自己紹介","catchphrase bio likes"],["記念日","birthday debutDate joinDate anniversaries"],["配信活動","tags regularSchedule achievements"],["ファン情報","fanName oshiMark streamTag fanArtTag"],["公式リンク","links"],["公開設定","published isRetired hideNewMemberBadge hiddenSections"],["ボイス","voiceIntro voiceIntroText voiceGreeting voiceGreetingText"],["翻訳管理",""],["作品管理",""]];
  const fields=$("form-fields"),tabs=$("cms-profile-tabs");tabs.hidden=current!=="talents";tabs.replaceChildren();
  if(current==="talents"){const used=new Set(groups.flatMap(g=>g[1].split(" ")));groups[0][1]+=" "+SCHEMAS[current].filter(f=>!used.has(f[0])).map(f=>f[0]).join(" ");fields.innerHTML=groups.map(([label,keys],i)=>'<section class="cms-profile-group admin-fields" data-profile-group="'+i+'" '+(i?'hidden':'')+'><h3 class="admin-field-wide">'+esc(label)+'</h3>'+keys.split(" ").filter(Boolean).map(key=>SCHEMAS[current].find(f=>f[0]===key)).filter(Boolean).map(fieldHtml).join("")+'</section>').join("");
  const select=i=>{fields.querySelectorAll("[data-profile-group]").forEach((p,j)=>p.hidden=i!==j);Array.from(tabs.children).forEach((b,j)=>b.setAttribute("aria-pressed",String(i===j)))};
@@ -361,6 +396,7 @@ function renderForm(item={}){
  }
  if(current==="settings"){setupRenewalThemeEditor(form,item);setupRenewalBannerEditor(form,item);setupRenewalLayoutEditor(form,item)}
  setupTranslationEditor(form,current,item);
+ if(current==="talents")setupMemberWorksEditor(form,item);
  if(current==="news"){const date=form.elements.namedItem("date");if(!item.id&&!item.date)date.value=new Date(Date.now()+9*3600000).toISOString().slice(0,10);const body=form.elements.namedItem("body"),summary=form.elements.namedItem("summary");body.rows=10;summary.rows=3;const note=document.createElement("small");note.textContent="空欄の場合、記事一覧・SNS共有用の概要は本文から自動生成します。";summary.closest("label")?.append(note);}
  if(current==="talents"){
  const id=form.elements.namedItem("id");if(id&&editing>=0&&item.id){id.readOnly=true;const hint=form.querySelector("[data-id-hint]");if(hint)hint.textContent="登録済みID（変更不可）。配信予定や関連ニュースとの紐づけに使用します。"}
@@ -576,7 +612,7 @@ function formObject(){
   else if(type==="links"){obj[key]=parseProfileLinks(el.value);const url=$("content-form").elements.namedItem("reality_membership_url")?.value.trim();if(url)obj[key].push({label:REALITY_MEMBERSHIP_LABEL,url});}
   else obj[key]=el.value.trim();
  }
- if(current==="talents"){for(const [key,,transcript] of VOICE_SLOTS){for(const field of [key,transcript])if(!obj[field]&&data.talents[editing]?.[field]===undefined)delete obj[field]}obj.profileFormat=2;const old=data.talents[editing];if(old&&Array.isArray(old.hiddenSections))obj.hiddenSections=[...new Set([...obj.hiddenSections,...old.hiddenSections.filter(k=>["message","credit"].includes(k))])];obj=preserveRenewalProfileFields(obj,old);if(old&&Object.hasOwn(old,"works"))obj.works=JSON.parse(JSON.stringify(old.works));}
+ if(current==="talents"){for(const [key,,transcript] of VOICE_SLOTS){for(const field of [key,transcript])if(!obj[field]&&data.talents[editing]?.[field]===undefined)delete obj[field]}obj.profileFormat=2;const old=data.talents[editing];if(old&&Array.isArray(old.hiddenSections))obj.hiddenSections=[...new Set([...obj.hiddenSections,...old.hiddenSections.filter(k=>["message","credit"].includes(k))])];obj=preserveRenewalProfileFields(obj,old);const worksEditor=$("content-form").querySelector("[data-member-works-editor]");const works=worksEditor?.readWorks();if(works!==undefined&&(works.length||old&&Object.hasOwn(old,"works")||memberWorksError(works)))obj.works=JSON.parse(JSON.stringify(works));else if(!worksEditor&&old&&Object.hasOwn(old,"works"))obj.works=JSON.parse(JSON.stringify(old.works));}
  if(current==="schedule"){const form=$("content-form");obj.memberIds=JSON.parse(form.elements.namedItem("scheduleMemberIds").value||"[]");obj.guests=JSON.parse(form.elements.namedItem("scheduleGuests").value||"[]");obj.format=form.elements.namedItem("scheduleFormat").value;obj.memberId=obj.memberIds[0]||"";obj.talent=data.talents.find(t=>t?.id===obj.memberId)?.name||"";}
  const translationRows=[...$("content-form").querySelectorAll("[data-translation-lang]")].map(el=>[el.dataset.translationLang,el.dataset.translationKey,el.value]);
  // Preserve the public CMS contract when editing unrelated site settings.
@@ -708,6 +744,7 @@ $("content-form").addEventListener("submit",e=>{
 
  }
  if(current==="talents"&&renewalProfileError(obj)){status("保存できません: "+renewalProfileError(obj));return}
+ if(current==="talents"){const workError=memberWorksError(obj.works),previous=data.talents[editing]?.works||[],next=obj.works||[];if(workError){status("保存できません: "+workError);$("cms-profile-tabs").children[10]?.click();return}if(canonical(previous)!==canonical(next)&&!$("content-form").querySelector("[data-member-works-editor]")?.worksConfirmed()){status("保存できません: 作品の変更内容・掲載権利・公開範囲を確認してください。");$("cms-profile-tabs").children[10]?.click();return}}
  if(current==="talents"&&lookbookMetadataError(obj.lookbook)){status("保存できません: "+lookbookMetadataError(obj.lookbook));return}
  if(current==="talents"){const voiceError=memberVoiceError(obj);if(voiceError){status("保存できません: "+voiceError);return}const error=profileLinkError(obj.links);if(error){status("保存できません: "+error);const field=$("content-form").elements.namedItem("links"),group=field?.closest("[data-profile-group]");if(group&&group.hidden)$("cms-profile-tabs").children[Number(group.dataset.profileGroup)]?.click();field?.focus();return}}
  if(current==="talents"&&editing>=0&&data.talents[editing]?.id!==obj.id){status("登録済みメンバーのIDは関連ニュース・配信予定との紐づけを保つため変更できません。");return}
