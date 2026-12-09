@@ -24,15 +24,20 @@ const kept=api.preserveRenewalProfileFields(next,previous);
 assert.equal(kept.headerImage,header);assert.equal(kept.nameEn,"Rin Test");assert.deepEqual(kept.hiddenSections,["bio","header"]);
 assert.equal(api.preserveRenewalProfileFields({...next,nameEn:""},previous).nameEn,"");
 assert.equal(next.headerImage,undefined);assert.deepEqual(previous.hiddenSections,["header","message"]);
-// Phase 3-A intentionally does not expand the existing member-side approval allowlist.
+// Phase 3-B2 allows English activity name, but not image paths or operator fields.
 const fieldCode=worker.slice(worker.indexOf("const PROFILE_FIELDS="),worker.indexOf("function profileFieldEditor("));
 const patchCode=worker.slice(worker.indexOf("function applyProfilePatch("),worker.indexOf("const profileStatus="));
-const apply=new Function(fieldCode+patchCode+";return applyProfilePatch")();
+const apply=new Function(extract(site)+fieldCode+patchCode+";return applyProfilePatch")();
 assert.equal(apply(full,{bio:"Edited"}).headerImage,header);assert.equal(apply(full,{bio:"Edited"}).nameEn,"Rin Test");
-for(const patch of [{headerImage:header},{nameEn:"New"},{isManagement:true},{published:false},{id:"another"}])assert.throws(()=>apply(full,patch));
+for(const patch of [{headerImage:header},{nameEn:"日本語"},{isManagement:true},{published:false},{id:"another"}])assert.throws(()=>apply(full,patch));
+assert.equal(apply(full,{nameEn:"New"}).nameEn,"New");
+assert.equal(apply(full,{nameEn:""}).nameEn,"");
+assert.equal(apply(full,{nameEn:"New"}).name,full.name);
+assert.throws(()=>apply(full,{nameEn:"New"},true));
+assert.ok(admin.includes('["nameEn","活動名の英字表記'));
 assert.ok(admin.includes("obj=preserveRenewalProfileFields(obj,old)"));
 assert.ok(admin.includes("renewalProfileError(item)"));
-console.log("PASS Phase 3-A contract parity, legacy fallback, visibility, paths, preservation and unchanged approval allowlist");
+console.log("PASS Phase 3-A contract parity, legacy fallback, visibility, paths, preservation and protected operator fields and English name allowlist");
 
 // Phase 3-B1: published profile view uses the validated common contract.
 const pages=read("assets/js/pages.js"),css=read("assets/css/renewal.css");
