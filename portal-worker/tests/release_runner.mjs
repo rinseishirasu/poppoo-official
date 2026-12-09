@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import {readFileSync,readdirSync} from "node:fs";
 import {DatabaseSync} from "node:sqlite";
-import {buildSchemas,identifySchema,groupedBindings,validateReleaseBindings,migrationQuery,normalizeSchemaSQL} from "../../scripts/release-renewal.mjs";
+import {buildSchemas,identifySchema,groupedBindings,validateReleaseBindings,migrationQuery,normalizeSchemaSQL,maintenancePlan,variableCount} from "../../scripts/release-renewal.mjs";
 const root=new URL("../",import.meta.url),read=p=>readFileSync(new URL(p,root),"utf8");
 const migrations=readdirSync(new URL("migrations/",root)).filter(x=>/^\d{4}_.+\.sql$/.test(x)).sort().map(name=>({version:Number(name.slice(0,4)),sql:read("migrations/"+name)}));
 const schemas=buildSchemas(read("install-v1.sql"),migrations);
@@ -48,4 +48,24 @@ assert.throws(()=>validateReleaseBindings(existing,[{name:"missing",type:"inheri
 assert.equal(migrationQuery({sql:"SELECT 1;",name:"0071_fixture.sql"},false),"SELECT 1;");
 assert.match(migrationQuery({sql:"SELECT 1;",name:"0071_fixture.sql"},true),/INSERT INTO d1_migrations/);
 assert.throws(()=>migrationQuery({sql:"x".repeat(95001),name:"0071_fixture.sql"},false),/MIGRATION_TOO_LARGE/);
+// The old Worker is at the free limit; adding missing maintenance controls
+// must first compact only known production-gated feature switches.
+const safeKeys=["PORTAL_CALENDAR_ENABLED","PORTAL_CALENDAR_ICS_ENABLED","PORTAL_ACTIVITY_ANALYTICS_ENABLED","PORTAL_ACTIVITY_EXPORT_ENABLED","PORTAL_EXTENDED_EXPORT_ENABLED","PORTAL_BUSINESS_NAVIGATION_ENABLED","PORTAL_MEMBER_CARDS_ENABLED"];
+const authKey="PORTAL_ACCOUNT_LINK_AUTH_ENABLED";
+const safeBindings=safeKeys.map((name,i)=>({name,type:"plain_text",text:i%2?"false":"true"}));
+const controls=["PORTAL_PUBLICATION_ENABLED","PORTAL_DISCORD_ENABLED"].map(name=>({name,type:"plain_text",text:"true"}));
+const crowded=[...existing,...safeBindings,...controls,{name:authKey,type:"plain_text",text:"true"},...Array.from({length:53},(_,i)=>({name:"UNRELATED"+i,type:"plain_text",text:"v"}))];
+const allKeys=[...keys,...safeKeys,authKey];
+assert.equal(variableCount(crowded,crowded),64);
+const stop=maintenancePlan(crowded,allKeys,true);
+assert.equal(stop.count,64);
+assert.equal(stop.remove.size,4);
+assert.ok(!stop.remove.has(authKey));
+const snapshot=JSON.parse(stop.overrides.PORTAL_FEATURE_FLAGS);
+for(const b of safeBindings)assert.equal(snapshot.flags[b.name],b.text==="true");
+assert.equal(snapshot.flags[authKey],true);
+assert.equal(snapshot.flags.PORTAL_MEDIA_INTAKE_ENABLED,undefined);
+assert.throws(()=>maintenancePlan(crowded,allKeys,false),/MAINTENANCE_COMPACTION_BASE_UNVERIFIED/);
+assert.throws(()=>maintenancePlan(crowded.filter(b=>!safeKeys.includes(b.name)).concat(safeKeys.map((_,i)=>({name:"N"+i,type:"plain_text",text:"v"}))),allKeys,true),/MAINTENANCE_VARIABLE_COUNT_LIMIT/);
+assert.equal(maintenancePlan(existing,allKeys,false).remove.size,0);
 console.log("PASS release runner schema signatures 0070-0096 and grouped config compatibility; no production calls");

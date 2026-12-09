@@ -47,7 +47,7 @@ export function identifySchema(schemas,rows){
  const actual=signature(rows),matches=[...schemas].filter(([,sig])=>sig===actual).map(([v])=>v);
  demand(matches.length===1,"SCHEMA_UNKNOWN_OR_AMBIGUOUS");return matches[0];
 }
-export function groupedBindings(bindings,keys){
+export function groupedBindings(bindings,keys,enableRelease=true){
  const names=new Set(bindings.map(b=>b.name));demand(names.size===bindings.length,"DUPLICATE_BINDINGS");
  const map=new Map(bindings.map(b=>[b.name,b])),group=map.get("PORTAL_FEATURE_FLAGS");
  let flags={};
@@ -57,7 +57,7 @@ export function groupedBindings(bindings,keys){
  for(const [key,value] of Object.entries(flags))demand(keys.includes(key)&&typeof value==="boolean","INVALID_GROUPED_KEY");
  for(const key of keys){const value=map.get(key);if(value){demand(value.type==="plain_text"&&["true","false"].includes(value.text),"INVALID_LEGACY_FLAG");flags[key]=value.text==="true";}}
  // The four explicit new release features; preserve all other existing values.
- for(const key of ["PORTAL_MEDIA_INTAKE_ENABLED","PORTAL_MEDIA_PUBLICATION_ENABLED","PORTAL_SCHEDULED_PUBLICATION_ENABLED","PORTAL_OFFICIAL_PROJECTS_ENABLED"])demand(keys.includes(key),"RELEASE_FLAG_MISSING"),flags[key]=true;
+ if(enableRelease)for(const key of ["PORTAL_MEDIA_INTAKE_ENABLED","PORTAL_MEDIA_PUBLICATION_ENABLED","PORTAL_SCHEDULED_PUBLICATION_ENABLED","PORTAL_OFFICIAL_PROJECTS_ENABLED"])demand(keys.includes(key),"RELEASE_FLAG_MISSING"),flags[key]=true;
  return {version:1,flags};
 }
 function bindingList(existing,overrides={},remove=new Set(),extra=[]){
@@ -67,11 +67,43 @@ function bindingList(existing,overrides={},remove=new Set(),extra=[]){
  demand(new Set(out.map(x=>x.name)).size===out.length,"BINDING_COLLISION");return out;
 }
 // Resolve inherited types against the settings snapshot before any mutation.
-export function validateReleaseBindings(existing,planned){
+export function variableCount(existing,planned){
  const prior=new Map(existing.map(x=>[x.name,x.type]));
  const resolved=planned.map(x=>x.type==="inherit"?prior.get(x.name):x.type);
  demand(resolved.every(t=>["plain_text","json","secret_text","d1","kv_namespace"].includes(t)),"PLANNED_BINDING_TYPE_UNKNOWN");
- demand(resolved.filter(t=>["plain_text","json","secret_text"].includes(t)).length<=64,"VARIABLE_COUNT_LIMIT");
+ return resolved.filter(t=>["plain_text","json","secret_text"].includes(t)).length;
+}
+export function validateReleaseBindings(existing,planned,label="VARIABLE_COUNT_LIMIT"){
+ const count=variableCount(existing,planned);
+ demand(count<=64,label+" COUNT "+count);
+ return count;
+}
+// These RC4 hotfix1 flags are gated by productionReady (directly or
+// via the calendar/export gate). Authentication, deletion, recovery,
+// notifications and other operational controls are never compacted here.
+const MAINTENANCE_SAFE_FLAGS=Object.freeze([
+ "PORTAL_CALENDAR_ENABLED","PORTAL_CALENDAR_ICS_ENABLED","PORTAL_ACTIVITY_ANALYTICS_ENABLED",
+ "PORTAL_ACTIVITY_EXPORT_ENABLED","PORTAL_EXTENDED_EXPORT_ENABLED","PORTAL_BUSINESS_NAVIGATION_ENABLED",
+ "PORTAL_MEMBER_CARDS_ENABLED","PORTAL_MEMBER_REFLECTIONS_ENABLED","PORTAL_UNIFIED_SEARCH_ENABLED",
+ "PORTAL_STAFF_NOTICES_ENABLED","PORTAL_MONTHLY_PLAN_ENABLED","PORTAL_CREATIVE_ASSETS_ENABLED",
+ "PORTAL_KNOWLEDGE_CENTER_ENABLED"
+]);
+export function maintenancePlan(existing,keys,allowCompaction){
+ const direct=bindingList(existing,critical);
+ if(variableCount(existing,direct)<=64)return {overrides:{...critical},remove:new Set(),count:variableCount(existing,direct)};
+ demand(allowCompaction,"MAINTENANCE_COMPACTION_BASE_UNVERIFIED");
+ const snapshot=groupedBindings(existing,keys,false);
+ const overrides={...critical,PORTAL_FEATURE_FLAGS:JSON.stringify(snapshot)};
+ demand(Buffer.byteLength(overrides.PORTAL_FEATURE_FLAGS)<=5120,"GROUPED_CONFIG_TOO_LARGE");
+ const remove=new Set();
+ for(const name of MAINTENANCE_SAFE_FLAGS){
+  if(!existing.some(x=>x.name===name&&x.type==="plain_text")||!keys.includes(name))continue;
+  remove.add(name);
+  const planned=bindingList(existing,overrides,remove);
+  const count=variableCount(existing,planned);
+  if(count<=64)return {overrides,remove,count};
+ }
+ throw Error("MAINTENANCE_VARIABLE_COUNT_LIMIT COUNT "+variableCount(existing,bindingList(existing,overrides,remove)));
 }
 export function migrationQuery(m,ledger){
  const sql=m.sql+(ledger?"\nINSERT INTO d1_migrations(name) VALUES ('"+m.name+"');":"");
@@ -159,8 +191,14 @@ async function release(){
  const planMigrations=migrations.filter(m=>m.version>current).map(m=>({...m,query:migrationQuery(m,ledger)}));
  const projected=existingKV?[]:[{type:"kv_namespace",name:"MEDIA_KV",namespace_id:kv}];
  const projectedOverrides={...critical,PORTAL_FEATURE_FLAGS:JSON.stringify(grouped)};
- validateReleaseBindings(bindings,bindingList(bindings,critical));
- validateReleaseBindings(bindings,bindingList(bindings,projectedOverrides,remove,projected));
+ demand(Buffer.byteLength(projectedOverrides.PORTAL_FEATURE_FLAGS)<=5120,"GROUPED_CONFIG_TOO_LARGE");
+ const allowCompaction=oldMain==="5000a282fef63d590ec0a9392d6e3e6ce00e9f5f"&&oldHealth.revision==="integrated-update-rc4-hotfix1";
+ const maintenance=maintenancePlan(bindings,keys,allowCompaction);
+ const finalCount=validateReleaseBindings(bindings,bindingList(bindings,projectedOverrides,remove,projected),"FINAL_VARIABLE_COUNT_LIMIT");
+ console.log("VARIABLE_PLAN",JSON.stringify({current:variableCount(bindings,bindingList(bindings)),maintenance:maintenance.count,final:finalCount,temporarilyGrouped:maintenance.remove.size}));
+ for(const previous of ["49a017496458e69773d2daa8fd2b139ec0d76d83","d205ea544a5eb63081790b8fca4644f58470129d"]){
+  demand(!existsSync(join(tmpdir(),"poppoo-renewal-"+previous+".jsonl")),"PRIOR_ATTEMPT_JOURNAL_REVIEW_REQUIRED");
+ }
  const journal=join(tmpdir(),"poppoo-renewal-"+sha+".jsonl");
  const log=step=>{const entry={at:new Date().toISOString(),step};console.log(step);if(apply&&existsSync(journal))appendFileSync(journal,JSON.stringify(entry)+"\n");};
  console.log("PRECHECK_OK",JSON.stringify({commit:sha,ci:run.run_number,baseline:current,migrations:96-current,modules:modules.length,kv:kv?"existing":"create",cron:cron.length?"preserve":"add",backup:"waived",liveMeasurements:"waived",acceptance:"waived"}));
@@ -173,13 +211,13 @@ async function release(){
   await cf(wp+"/settings",{method:"PATCH",body:multipart("settings",{bindings:newBindings}),label:"WORKER_SETTINGS_PATCH"});
   const after=await settings();for(const [name,text] of Object.entries(overrides))demand(after.bindings.some(b=>b.name===name&&b.type==="plain_text"&&b.text===text),"SETTINGS_READBACK_MISMATCH");
   for(const item of newBindings)demand(after.bindings.some(b=>b.name===item.name),"BINDING_MISSING_AFTER_PATCH");
-  demand(after.bindings.length===newBindings.length,"BINDING_COUNT_MISMATCH");
+  demand(after.bindings.length===newBindings.length&&[...removed].every(name=>!after.bindings.some(b=>b.name===name)),"BINDING_COUNT_MISMATCH");
   demand(after.bindings.some(b=>b.name==="DB"&&b.id===database.id),"DB_BINDING_CHANGED");
   return after;
  };
  try{
   demand(await main()===oldMain&&await latest()===oldVersion,"CONCURRENT_CHANGE_BEFORE_WRITE");log("START_WRITE");touched=true;
-  await patch(bindings,critical);
+  await patch(bindings,maintenance.overrides,maintenance.remove);
   await poll(async()=>{const h=await health();return h.maintenanceEnabled===true&&h.productionEnabled===false&&h.publicationEnabled===false&&h.discordEnabled===false;},"QUIESCE_HEALTH_FAILED");
   maintenanceKnown=true;log("MAINTENANCE_CONFIRMED");
   // Allow old in-flight requests to settle; independently check tracked jobs again.
@@ -230,7 +268,7 @@ async function release(){
   maintenanceKnown=false;log("NORMAL_MODE_HEALTH_OK");
   demand((await rows("PRAGMA foreign_key_check")).length===0&&(await health()).productionEnabled===true,"FINAL_CUTOFF_HEALTH_FAILED");log("RELEASE_SUCCESS");
  }catch(e){
-  if(touched){try{const current=await settings();await patch(current.bindings,critical);await poll(async()=>{const h=await health();return h.maintenanceEnabled===true&&h.publicationEnabled===false;},"STOP_HEALTH_FAILED",12);maintenanceKnown=true;}catch{maintenanceKnown=false;}}
+  if(touched){try{const current=await settings();const stopPlan=maintenancePlan(current.bindings,keys,allowCompaction);await patch(current.bindings,stopPlan.overrides,stopPlan.remove);await poll(async()=>{const h=await health();return h.maintenanceEnabled===true&&h.publicationEnabled===false;},"STOP_HEALTH_FAILED",12);maintenanceKnown=true;}catch{maintenanceKnown=false;}}
   log(maintenanceKnown?"STOP_MAINTENANCE_CONFIRMED":"STOP_MAINTENANCE_UNCONFIRMED");throw e;
  }
 }
