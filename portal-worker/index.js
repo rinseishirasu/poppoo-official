@@ -3136,7 +3136,7 @@ async function reviewPage(env){
  }))).join("");
  const a=avatars.results.map(row=>'<article><h3>'+esc(member(row.member_id)?.name||row.member_id)+' / '+esc(AVATAR_SLOTS.find(([k])=>k===row.slot)?.[1]||row.slot)+'</h3><img class="avatar-preview" src="/admin/review-image?id='+encodeURIComponent(row.id)+'" alt="審査対象画像">'+form(row,"avatar")+'</article>').join("");
  const history=jobs.results.map(j=>'<article><strong>'+esc(j.kind)+' / '+esc(j.state)+'</strong><p>'+esc(j.request_id)+'</p><small>'+esc(displayJst(j.updated_at))+'</small>'+(j.commit_sha?'<p>Git commit: '+esc(j.commit_sha)+'</p>':"")+(j.note?'<pre>'+esc(j.note)+'</pre>':"")+(j.state==="processing"&&j.commit_sha&&(enabled||reconciliationReady(env))?'<form method="post" action="/admin/reconcile">'+hInput("id",j.request_id)+'<button>GitHubの反映結果を確認</button></form>':"")+'</article>').join("");
- return page("reviews","",200,adminBack+registryNotice+'<p class="portal-notice">'+(enabled?"承認すると公開GitHubへ反映します。":env.PORTAL_MAINTENANCE==="true"?"保守モード：新規公開・差し戻しは停止中です。照合のみ実施できます。":"公開処理は停止中です。差し戻しのみ可能です。")+'</p><h2>プロフィール変更申請</h2>'+(p||"<p>審査待ちはありません。</p>")+'<h2>画像提出</h2>'+(a||"<p>審査待ちはありません。</p>")+(mediaIntakeEnabled(env)?'<p><a href="/admin/media">新画像審査（テスト）</a></p>':'')+'<h2>公開・審査履歴（最新100件）</h2>'+(history||"<p>履歴はありません。</p>"));
+ return page("reviews","",200,adminBack+registryNotice+'<p class="portal-notice">'+(enabled?"承認すると公開GitHubへ反映します。":env.PORTAL_MAINTENANCE==="true"?"保守モード：新規公開・差し戻しは停止中です。照合のみ実施できます。":"公開処理は停止中です。差し戻しのみ可能です。")+'</p><h2>プロフィール変更申請</h2>'+(p||"<p>審査待ちはありません。</p>")+'<h2>画像提出</h2>'+(a||"<p>審査待ちはありません。</p>")+(mediaIntakeEnabled(env)?'<p><a href="/admin/media">新画像審査（テスト）</a> / <a href="/admin/cms-media">CMS画像管理</a></p>':'')+'<h2>公開・審査履歴（最新100件）</h2>'+(history||"<p>履歴はありません。</p>"));
 }
 async function adminReviewImage(db,id){
  if(!safeId(id))return json({error:"Not found"},404);
@@ -5279,6 +5279,78 @@ async function mediaIntakeRoute(request,env,url){
  return mod.handleMediaIntake(request,env,url,session,{page,json,esc,limit,csrfCookieValue,equalSecret,publishedMembers,imageMime,redirect,mediaGit:mediaPublicationEnabled(env)?mediaGitAdapter(env,await import("./profile-media.mjs")):null});
 }
 
+const cmsMediaPortalPaths=new Set(["/admin/cms-media","/admin/cms-media/image","/admin/cms-media/upload","/admin/cms-media/publish","/admin/cms-media/reconcile","/admin/cms-media/recover"]);
+function cmsMediaGit(env){
+ if(!mediaPublicationEnabled(env))throw Error("Media publication disabled");
+ return {
+ async stage({path,bytes}){
+  if(!/^assets\/images\/(talents|news|home|common)\/[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}\.(png|jpg|webp)$/.test(path)||!(bytes instanceof Uint8Array)||bytes.length>5242880)throw Error("Invalid CMS image");
+  const head=await gitHead(env),parts=path.split("/");
+  let treeSha=head.tree;
+  for(let i=0;i<parts.length;i++){
+   const t=await gitCall(env,"/git/trees/"+treeSha);
+   if(t.truncated||!Array.isArray(t.tree))throw Error("Unverified tree");
+   const found=t.tree.filter(x=>x.path===parts[i]);
+   if(!found.length)break;
+   if(i===parts.length-1||found.length!==1||found[0].type!=="tree"||!shaValid(found[0].sha))throw Error("Image path already exists or conflicts");
+   treeSha=found[0].sha;
+  }
+  const blob=await gitBlob(env,bytesBase64(bytes));
+  const tree=await gitCall(env,"/git/trees","POST",{base_tree:head.tree,tree:[{path,mode:"100644",type:"blob",sha:blob}]});
+  if(!shaValid(tree.sha))throw Error("Invalid tree");
+  const commit=await gitCall(env,"/git/commits","POST",{message:"Publish approved CMS image",tree:tree.sha,parents:[head.sha]});
+  if(!shaValid(commit.sha))throw Error("Invalid commit");
+  return {baseSha:head.sha,commitSha:commit.sha};
+ },
+ async head(){return (await gitHead(env)).sha},
+ async publish({baseSha,commitSha,force}){
+  if(!mediaPublicationEnabled(env)||force!==false||!shaValid(baseSha)||!shaValid(commitSha)||(await gitHead(env)).sha!==baseSha)throw Error("Publication changed");
+  const result=await gitCall(env,"/git/refs/heads/main","PATCH",{sha:commitSha,force:false});
+  if(result?.object?.sha!==commitSha)throw Error("Unconfirmed ref");
+ },
+ async compare(commit){if(!shaValid(commit))throw Error("Invalid commit");return gitCall(env,"/compare/"+commit+"...main")}
+ };
+}
+async function cmsMediaPortalGet(env,session,url){
+ if(session?.role!=="admin"||!mediaIntakeEnabled(env))return json({error:"Forbidden"},403);
+ const db=env.DB;
+ if(url.pathname==="/admin/cms-media/image"){
+  const id=url.searchParams.get("id");
+  if(!safeId(id))return json({error:"Not found"},404);
+  const select="SELECT r.id,r.owner_id AS owner,r.kind,r.mime,r.size_bytes AS size,r.sha256,r.state,r.expires_at AS expiresAt,r.revision FROM media_requests r JOIN cms_media_bindings b ON b.request_id=r.id WHERE r.id=? AND r.state IN ('submitted','processing') AND r.expires_at>unixepoch()";
+  const row=await db.prepare(select).bind(id).first();if(!row)return json({error:"Not found"},404);
+  try{const mod=await import("./media-storage.mjs"),bytes=await mod.readReservedMedia(env.MEDIA_KV,row),current=await db.prepare(select).bind(id).first();
+  if(!bytes||imageMime(bytes,5242880)!==row.mime||!current||current.revision!==row.revision||!await db.prepare("SELECT id FROM accounts WHERE id=? AND role='admin' AND status='active'").bind(session.id).first())return json({error:"Image unavailable"},404);
+  return new Response(bytes,{headers:{"Content-Type":row.mime,"Cache-Control":"private, no-store","X-Content-Type-Options":"nosniff","Content-Security-Policy":"default-src 'none'; sandbox","Cross-Origin-Resource-Policy":"same-origin"}});
+  }catch{return json({error:"Image unavailable"},409);}
+ }
+ const rows=(await db.prepare("SELECT r.id,r.state,r.revision,r.size_bytes,b.path,b.folder FROM media_requests r JOIN cms_media_bindings b ON b.request_id=r.id ORDER BY (r.state IN ('submitted','processing')) DESC,r.updated_at DESC LIMIT 100").all()).results;
+ const jobs=(await db.prepare("SELECT id,request_id,state,commit_sha FROM cms_media_jobs WHERE state IN ('preparing','prepared','pushing') ORDER BY updated_at DESC LIMIT 100").all()).results;
+ const confirm='<label><input type="checkbox" name="confirm" value="yes" required>操作内容と掲載許諾を確認しました</label>';
+ const cards=rows.map(r=>'<article><p>'+esc(r.folder)+' / '+esc(r.state)+' / '+esc(Math.ceil(r.size_bytes/1024))+' KiB</p>'+(r.state==="submitted"?'<p><a href="/admin/cms-media/image?id='+esc(r.id)+'">非公開プレビュー</a></p>'+(mediaPublicationEnabled(env)?'<form method="post" action="/admin/cms-media/publish">'+hInput("id",r.id)+hInput("revision",r.revision)+confirm+'<button>承認・画像公開</button></form>':""):r.state==="published"?'<p>公開パス：<code>'+esc(r.path)+'</code></p>':"")+'</article>').join("");
+ const pending=jobs.map(j=>'<article><p>'+esc(j.id)+' / '+esc(j.state)+'</p>'+(j.state==="pushing"?'<form method="post" action="/admin/cms-media/reconcile">'+hInput("id",j.id)+confirm+'<button>公開結果を照合</button></form>':'<form method="post" action="/admin/cms-media/recover">'+hInput("id",j.id)+confirm+'<button>未送信ジョブを解除</button></form>')+'</article>').join("");
+ return page("reviews","",200,adminBack+'<h2>CMS画像管理</h2><p>画像は一時KVに非公開で保存されます。承認後は公開GitHubに掲載され、公開パスをCMSに登録できます。公開後はGit履歴に残ります。</p><form method="post" enctype="multipart/form-data" action="/admin/cms-media/upload"><label>保存先<select name="folder"><option value="talents">メンバー</option><option value="news">NEWS</option><option value="home">TOP・バナー</option><option value="common">共通</option></select></label><label>画像（PNG・JPEG・WebP、5MiB以下）<input type="file" name="image" accept="image/png,image/jpeg,image/webp" required></label>'+confirm+'<button>非公開で提出</button></form><h3>画像一覧</h3>'+(cards||"<p>提出画像はありません。</p>")+'<h3>未確定公開ジョブ</h3>'+pending);
+}
+async function cmsMediaPortalPost(env,session,form,path){
+ if(session?.role!=="admin"||!mediaIntakeEnabled(env)||form.get("confirm")!=="yes")return json({error:"Forbidden"},403);
+ const db=env.DB,mod=await import("./cms-media.mjs");
+ try{
+ if(path==="/admin/cms-media/upload"){
+ const file=form.get("image"),folder=form.get("folder");
+ if(!file?.size||file.size>5242880||typeof file.arrayBuffer!=="function")return json({error:"Invalid image"},400);
+ const bytes=new Uint8Array(await file.arrayBuffer()),mime=imageMime(bytes,5242880);
+ if(!mime||mime!==file.type)return json({error:"Invalid image"},400);
+ await mod.stageCmsMedia({db,kv:env.MEDIA_KV,actor:session.id,folder,bytes,mime,imageMime,confirmed:true});
+ return redirect("/admin/cms-media");
+ }
+ const id=form.get("id");
+ if(path==="/admin/cms-media/recover"){if(!await mod.recoverCmsMedia(db,session.id,id))return json({error:"Job cannot be recovered"},409);return redirect("/admin/cms-media");}
+ if(!mediaPublicationEnabled(env))return json({error:"Publication unavailable"},403);
+ const git=cmsMediaGit(env);
+ const result=path==="/admin/cms-media/reconcile"?await mod.reconcileCmsMedia(db,git,session.id,id):await mod.publishCmsMedia({db,kv:env.MEDIA_KV,git,actor:session.id,id,revision:Number(form.get("revision")),imageMime,confirmed:true});
+ return result.status==="published"?redirect("/admin/cms-media"):page("reviews","",409,adminBack+'<p>公開処理：'+esc(result.status)+'</p><p><a href="/admin/cms-media">CMS画像管理へ戻る</a></p>');
+ }catch{return json({error:"CMS media operation unavailable"},409);}
+}
 async function handleRequest(request,env){
  const url=new URL(request.url),path=url.pathname,db=env.DB;
  let step="request";
@@ -5291,6 +5363,7 @@ async function handleRequest(request,env){
  }
  if(env.PORTAL_MAINTENANCE==="true"&&!(request.method==="GET"&&["/","/admin","/admin/accounts","/admin/reviews","/admin/operations","/admin/audit","/admin/diagnostics","/admin/system-monitor","/admin/recovery-center","/admin/incidents","/admin/config-history","/account","/admin/events"].includes(path))&&!(request.method==="POST"&&["/login","/logout","/admin/incidents","/admin/config-history","/admin/reconcile","/admin/collab-reconcile","/admin/events/reconcile","/admin/events/master-reconcile","/admin/events/master-recover"].includes(path)))return json({error:"Maintenance mode"},503);
  if(mediaIntakePaths.has(path)){step="media-intake";return await mediaIntakeRoute(request,env,url);}
+ if(request.method==="GET"&&cmsMediaPortalPaths.has(path))return await cmsMediaPortalGet(env,await readSession(db,cookie(request)),url);
  if(request.method==="GET"&&["/events","/admin/events","/events/image","/admin/events/image","/admin/events/master-image"].includes(path)){const session=await readSession(db,cookie(request)),admin=path.startsWith("/admin/");if(!session||session.role!==(admin?"admin":"member")||(!admin&&!memberModeEnabled(env)))return json({error:"Forbidden"},403);return path==="/admin/events/master-image"?await previewMasterImage(env,session,url):path.endsWith("/image")?await eventImage(env,session,admin,url):await eventsPage(env,session,admin,url);}
  if(request.method==="GET"&&["/admin/organization/hierarchy","/staff/organization/hierarchy"].includes(path))return await hierarchyPage(env,await readSession(db,cookie(request)),path.startsWith("/admin/"));
  if(request.method==="GET"&&path==="/admin/recurring")return await recurringOperationsPage(env,await readSession(db,cookie(request)));
@@ -5417,17 +5490,17 @@ async function handleRequest(request,env){
  if(request.method==="GET"&&path==="/admin/management")return managementAdminPage(env,await readSession(db,cookie(request)));
  if(request.method==="GET"&&path==="/admin/administrators"){const session=await readSession(db,cookie(request));return administratorsPage(env,session);}
  if(request.method==="GET"&&(path==="/admin"||path==="/admin/accounts")){const session=await readSession(db,cookie(request));if(!session)return redirect("/");if(session.role!=="admin")return json({error:"Forbidden"},403);return path==="/admin"?await adminOverview(env,session):await adminPage(db,"",200,memberModeEnabled(env),"",productionReady(env)&&await systemAdmin(db,session)); }
- if(request.method!=="POST"||!["/lifecycle/detail","/admin/lifecycle/detail","/setup","/login","/logout","/admin/accounts","/admin/suspend","/admin/invite","/admin/account-delete","/admin/administrators","/admin/account-links","/admin/account-links/recovery","/staff/work","/staff/work/note","/staff/meetings","/staff/requests","/staff/resources","/staff/notices","/admin/staff-notices","/projects","/admin/projects","/member-support/reflections","/account/link","/account/switch","/admin/organization","/admin/management","/management/contact","/management/meeting-outcome","/management/followups","/management/goals","/activate","/profile/save","/profile/withdraw","/avatars/upload","/avatars/withdraw","/schedule/save","/schedule/delete","/schedule/collab","/activity/save","/activity/delete","/activity/publish","/notices/read","/notices/target-read","/collab-board/create","/collab-board/edit","/collab-board/join","/collab-board/withdraw","/collab-board/review","/collab-board/state","/admin/collab-board/state","/surveys/answer","/admin/surveys/create","/admin/surveys/state","/admin/surveys/edit","/admin/surveys/delete","/applications/submit","/applications/withdraw","/admin/notice-create","/admin/notice-toggle","/admin/notice-metadata","/admin/notice-target-save","/admin/notice-delete","/admin/application-review","/admin/collab-publish","/admin/collab-reconcile","/admin/review","/admin/reconcile","/account/password","/account/discord/save","/account/discord/delete","/account/discord/test","/communication-center/read","/member-support/goals/save","/member-support/goals/state","/member-support/goals/event","/member-support/requests/create","/member-support/requests/reply","/member-support/requests/state","/admin/member-support/requests/reply","/admin/member-support/requests/state","/admin/member-support/requests/route","/admin/member-support/delegate","/staff/support-desk","/staff/partners","/member-voice","/admin/member-voice","/achievements","/admin/achievements","/admin/achievements/image-save","/admin/incidents","/admin/retention","/admin/config-history","/management/handover","/admin/recurring","/admin/organization/hierarchy","/member-support/plan","/admin/member-support/resources/save","/admin/member-support/resources/state","/admin/member-support/resources/image-save","/admin/member-support/assign","/admin/reset-account","/admin/member-email","/admin/notification-retry","/messages/send","/messages/read","/admin/messages/send","/admin/messages/read","/messages/read-all","/admin/messages/read-all","/admin/tasks/save","/events/save","/events/withdraw","/admin/events/master-create","/admin/events/master-link","/admin/events/master-edit","/admin/events/master-merge","/admin/events/master-reconcile","/admin/events/master-recover","/admin/events/media-cleanup","/admin/events/master-image-save","/admin/events/connect","/admin/events/bulk-add","/admin/events/add","/admin/events/edit","/admin/events/publish","/admin/events/return","/admin/events/remove","/admin/events/reconcile"].includes(path))return json({error:"Not found"},404);
+ if(request.method!=="POST"||!["/lifecycle/detail","/admin/lifecycle/detail","/setup","/login","/logout","/admin/accounts","/admin/suspend","/admin/invite","/admin/account-delete","/admin/administrators","/admin/account-links","/admin/account-links/recovery","/staff/work","/staff/work/note","/staff/meetings","/staff/requests","/staff/resources","/staff/notices","/admin/staff-notices","/projects","/admin/projects","/member-support/reflections","/account/link","/account/switch","/admin/organization","/admin/management","/management/contact","/management/meeting-outcome","/management/followups","/management/goals","/activate","/profile/save","/profile/withdraw","/avatars/upload","/avatars/withdraw","/schedule/save","/schedule/delete","/schedule/collab","/activity/save","/activity/delete","/activity/publish","/notices/read","/notices/target-read","/collab-board/create","/collab-board/edit","/collab-board/join","/collab-board/withdraw","/collab-board/review","/collab-board/state","/admin/collab-board/state","/surveys/answer","/admin/surveys/create","/admin/surveys/state","/admin/surveys/edit","/admin/surveys/delete","/applications/submit","/applications/withdraw","/admin/notice-create","/admin/notice-toggle","/admin/notice-metadata","/admin/notice-target-save","/admin/notice-delete","/admin/application-review","/admin/collab-publish","/admin/collab-reconcile","/admin/review","/admin/reconcile","/account/password","/account/discord/save","/account/discord/delete","/account/discord/test","/communication-center/read","/member-support/goals/save","/member-support/goals/state","/member-support/goals/event","/member-support/requests/create","/member-support/requests/reply","/member-support/requests/state","/admin/member-support/requests/reply","/admin/member-support/requests/state","/admin/member-support/requests/route","/admin/member-support/delegate","/staff/support-desk","/staff/partners","/member-voice","/admin/member-voice","/achievements","/admin/achievements","/admin/achievements/image-save","/admin/incidents","/admin/retention","/admin/config-history","/management/handover","/admin/recurring","/admin/organization/hierarchy","/member-support/plan","/admin/member-support/resources/save","/admin/member-support/resources/state","/admin/member-support/resources/image-save","/admin/cms-media/upload","/admin/cms-media/publish","/admin/cms-media/reconcile","/admin/cms-media/recover","/admin/member-support/assign","/admin/reset-account","/admin/member-email","/admin/notification-retry","/messages/send","/messages/read","/admin/messages/send","/admin/messages/read","/messages/read-all","/admin/messages/read-all","/admin/tasks/save","/events/save","/events/withdraw","/admin/events/master-create","/admin/events/master-link","/admin/events/master-edit","/admin/events/master-merge","/admin/events/master-reconcile","/admin/events/master-recover","/admin/events/media-cleanup","/admin/events/master-image-save","/admin/events/connect","/admin/events/bulk-add","/admin/events/add","/admin/events/edit","/admin/events/publish","/admin/events/return","/admin/events/remove","/admin/events/reconcile"].includes(path))return json({error:"Not found"},404);
  const origin=request.headers.get("Origin");
  if(origin!==url.origin||["cross-site","same-site"].includes(request.headers.get("Sec-Fetch-Site")))return json({error:"Cross-origin request rejected"},403);
 
  const ip=request.headers.get("CF-Connecting-IP")||"unknown";
  if(["/login","/activate","/setup","/account/password"].includes(path)&&!await limit(db,"auth-ip:"+ip,AUTH_IP_LIMIT))return page(path==="/setup"?"setup":"login","試行回数の上限です。15分後にお試しください。",429);
  if(!["/login","/activate","/setup","/account/password","/logout"].includes(path)&&!await limit(db,"mutation-ip:"+ip,120))return json({error:"Too many requests"},429);
- const upload=path==="/avatars/upload"||["/events/save","/admin/events/add","/admin/events/edit","/admin/events/master-image-save","/admin/achievements/image-save","/admin/member-support/resources/image-save"].includes(path)&&(request.headers.get("Content-Type")||"").startsWith("multipart/form-data;"),contentType=request.headers.get("Content-Type")||"";
+ const upload=path==="/avatars/upload"||["/events/save","/admin/events/add","/admin/events/edit","/admin/events/master-image-save","/admin/achievements/image-save","/admin/member-support/resources/image-save","/admin/cms-media/upload"].includes(path)&&(request.headers.get("Content-Type")||"").startsWith("multipart/form-data;"),contentType=request.headers.get("Content-Type")||"";
  if(upload?!contentType.startsWith("multipart/form-data;"):!contentType.startsWith("application/x-www-form-urlencoded"))return json({error:"Invalid request"},400);
- if(upload){const session=await readSession(db,cookie(request));if(path==="/admin/member-support/resources/image-save"?(session?.role!=="admin"||!mediaIntakeEnabled(env)):(path.startsWith("/admin/events/")||path==="/admin/achievements/image-save")?(session?.role!=="admin"||!productionReady(env)):(session?.role!=="member"||!memberModeEnabled(env)))return json({error:"Forbidden"},403);}
- const reader=request.body?.getReader();let size=0;const chunks=[];if(reader){while(true){const {done,value}=await reader.read();if(done)break;size+=value.length;if(size>(upload?(path==="/admin/member-support/resources/image-save"?5308416:540672):path==="/profile/save"?131072:32768)){await reader.cancel();return json({error:"Request too large"},413);}chunks.push(value);}}
+ if(upload){const session=await readSession(db,cookie(request));if(["/admin/member-support/resources/image-save","/admin/cms-media/upload"].includes(path)?(session?.role!=="admin"||!mediaIntakeEnabled(env)):(path.startsWith("/admin/events/")||path==="/admin/achievements/image-save")?(session?.role!=="admin"||!productionReady(env)):(session?.role!=="member"||!memberModeEnabled(env)))return json({error:"Forbidden"},403);}
+ const reader=request.body?.getReader();let size=0;const chunks=[];if(reader){while(true){const {done,value}=await reader.read();if(done)break;size+=value.length;if(size>(upload?(["/admin/member-support/resources/image-save","/admin/cms-media/upload"].includes(path)?5308416:540672):path==="/profile/save"?131072:32768)){await reader.cancel();return json({error:"Request too large"},413);}chunks.push(value);}}
  const bytes=new Uint8Array(size);let offset=0;for(const chunk of chunks){bytes.set(chunk,offset);offset+=chunk.length;}
  const form=upload?await new Request(request.url,{method:"POST",headers:{"Content-Type":contentType},body:bytes}).formData():new URLSearchParams(new TextDecoder().decode(bytes)),email=typeof form.get("email")==="string"?form.get("email").trim().toLowerCase():"",password=typeof form.get("password")==="string"?form.get("password"):"";
  const csrfCookie=csrfCookieValue(request),submitted=form.get("csrf");
@@ -5470,6 +5543,7 @@ async function handleRequest(request,env){
  if(path.startsWith("/events/")||path.startsWith("/admin/events/")){const session=await readSession(db,cookie(request)),admin=path.startsWith("/admin/");if(!session||session.role!==(admin?"admin":"member")||(!admin&&!memberModeEnabled(env)))return json({error:"Forbidden"},403);if(admin&&["/admin/events/master-create","/admin/events/master-link"].includes(path))return await createEventMaster(env,session,form,path.endsWith("master-link"));if(admin&&path==="/admin/events/master-reconcile")return await reconcileMasterJob(env,session,form);if(admin&&path==="/admin/events/master-recover")return await recoverMasterJob(env,session,form);if(admin&&path==="/admin/events/media-cleanup"){if(!mediaIntakeEnabled(env)||form.get("confirm")!=="yes")return json({error:"Media cleanup unavailable"},403);const mod=await import("./event-media-cleanup.mjs");const result=form.get("storage")==="temporary"?await (await import("./event-temporary-cleanup.mjs")).cleanOneEventTemporaryMedia(db,env.MEDIA_KV,session.id):await mod.cleanOneEventPrivateMedia(db,env.MEDIA_KV,session.id);return page("adminEvents","",200,adminBack+'<p>イベント画像容量回収：'+esc(result.status)+'</p><p><a href="/admin/events">イベント管理へ戻る</a></p>');}if(admin&&path==="/admin/events/master-image-save")return await saveMasterImage(env,session,form);if(admin&&path==="/admin/events/connect")return await grantCmsEventSession(env,session,request,form);if(admin&&["/admin/events/master-edit","/admin/events/master-merge"].includes(path))return await mutateEventMaster(env,session,form,path);if(admin&&path==="/admin/events/bulk-add")return await bulkEventAdd(env,session,form);if(admin&&["/admin/events/add","/admin/events/edit"].includes(path))return await saveEvent(env,session,form,path,true);return admin?await eventPublish(env,session,form,path):await saveEvent(env,session,form,path);}
  if(path==="/logout"){await revokeSession(db,cookie(request));return redirect("/",clearSessionCookie());}
  if(path==="/admin/member-support/assign"){const session=await readSession(db,cookie(request));if(!memberSupportEnabled(env)||session?.role!=="admin")return json({error:"Forbidden"},403);return await mutateSupportAssignment(env,session,form);}
+ if(cmsMediaPortalPaths.has(path))return await cmsMediaPortalPost(env,await readSession(db,cookie(request)),form,path);
  if(path==="/admin/member-support/resources/image-save")return await saveResourceImage(env,await readSession(db,cookie(request)),request,form);
  if(["/admin/member-support/resources/save","/admin/member-support/resources/state"].includes(path)){
  const session=await readSession(db,cookie(request));
