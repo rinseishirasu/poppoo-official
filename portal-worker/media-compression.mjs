@@ -28,8 +28,13 @@ const logic=String.raw`(()=>{
  const valid=async file=>{if(!file||!mimeTypes.includes(file.type)||file.size>maxSize()||!inspect)return false;return inspect(await bytes(file),maxSize())===file.type};
  async function decode(file){
   if(typeof createImageBitmap==="function"){try{const image=await createImageBitmap(file);return {image,width:image.width,height:image.height,release:()=>image.close?.()}}catch{}}
-  const url=URL.createObjectURL(file),image=new Image();
-  try{await new Promise((resolve,reject)=>{image.onload=resolve;image.onerror=()=>reject(Error("decode"));image.src=url});return {image,width:image.naturalWidth,height:image.naturalHeight,release:()=>URL.revokeObjectURL(url)}}catch(e){URL.revokeObjectURL(url);throw e}
+  const load=async src=>{const image=new Image();await new Promise((resolve,reject)=>{image.onload=resolve;image.onerror=()=>reject(Error("decode"));image.src=src});if(!image.naturalWidth||!image.naturalHeight)throw Error("decode");return image};
+  // Some WebKit contexts cannot load file-backed blob URLs. Try a local data URL
+  // as a final fallback; the original file is already bounded to 20 MiB.
+  let url="";
+  try{url=URL.createObjectURL(file);const image=await load(url);return {image,width:image.naturalWidth,height:image.naturalHeight,release:()=>URL.revokeObjectURL(url)}}catch{if(url)URL.revokeObjectURL(url)}
+  const data=await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>typeof reader.result==="string"?resolve(reader.result):reject(Error("decode"));reader.onerror=reader.onabort=()=>reject(Error("decode"));reader.readAsDataURL(file)});
+  const image=await load(data);return {image,width:image.naturalWidth,height:image.naturalHeight,release:()=>{image.removeAttribute("src")}}
  }
  const encode=(canvas,type,quality)=>new Promise(resolve=>{try{canvas.toBlob(resolve,type,quality)}catch{resolve(null)}});
  // Safari may add an ICC profile or textual metadata to its canvas PNG.
