@@ -1,7 +1,8 @@
 // One-pass release. No production calls on import or without an exact approved SHA.
 import assert from "node:assert/strict";
 import {execFileSync} from "node:child_process";
-import {appendFileSync,openSync,closeSync,existsSync} from "node:fs";
+import {appendFileSync,openSync,closeSync,existsSync,readFileSync} from "node:fs";
+import {createHash} from "node:crypto";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {pathToFileURL} from "node:url";
@@ -125,9 +126,131 @@ async function request(base,token,path,{method="GET",body,label="API"}={}){
 async function health(){const r=await fetch(HEALTH,{cache:"no-store",redirect:"error",signal:AbortSignal.timeout(15000)});demand(r.ok,"HEALTH_HTTP_"+r.status);return r.json();}
 async function poll(check,code,attempts=36){for(let i=0;i<attempts;i++){try{if(await check())return;}catch{}await wait(5000);}throw Error(code);}
 const bool=(b,name)=>{const r=b.find(x=>x.name===name);if(!r)return "false";demand(r.type==="plain_text"&&["true","false"].includes(r.text),"CRITICAL_FLAG_INVALID");return r.text;};
+// HF06/HF08: the deployed artifact is produced by the repository Pages workflow.
+// A single allowlisted generated-language commit is permitted only with matching
+// bot identity, parent and successful SEO workflow. Other drift fails closed.
+const PAGES_WORKFLOW=426837622,SEO_WORKFLOW=430399236;
+const SEO_FILES=new Set(["lang-en.html","lang-id.html","lang-ko.html","lang-th.html","lang-zh-Hans.html","lang-zh-Hant.html"]);
+export function isAllowedSEOCommit(sha,head,comparison,commit){
+ return SHA.test(head)&&comparison.ahead_by===1&&comparison.behind_by===0&&comparison.merge_base_commit?.sha===sha
+  &&commit.sha===head&&commit.parents?.length===1&&commit.parents[0].sha===sha
+  &&commit.author?.login==="github-actions[bot]"&&commit.committer?.login==="github-actions[bot]"
+  &&commit.commit?.message==="Refresh SEO metadata"&&Array.isArray(commit.files)&&commit.files.length>0
+  &&new Set(commit.files.map(f=>f.filename)).size===commit.files.length
+  &&commit.files.every(f=>SEO_FILES.has(f.filename)&&f.status==="modified")
+  &&comparison.files?.length===commit.files.length
+  &&comparison.files.every(f=>commit.files.some(c=>c.filename===f.filename&&c.status===f.status));
+}
+export function successfulMainRun(r,sha,id,name){
+ return r?.workflow_id===id&&r.name===name&&r.head_sha===sha&&r.head_branch==="main"&&r.event==="push"&&r.status==="completed"&&r.conclusion==="success";
+}
+export function deployJobSucceeded(jobs){
+ return Array.isArray(jobs)&&jobs.some(j=>j.name==="deploy"&&j.status==="completed"&&j.conclusion==="success"&&j.steps?.some(s=>s.name==="Deploy"&&s.status==="completed"&&s.conclusion==="success"));
+}
+async function publishedMain(gh,main,sha){
+ const head=await main();demand(SHA.test(head),"MAIN_HEAD_INVALID");
+ if(head!==sha){
+  const comparison=await gh("/compare/"+sha+"..."+head,{label:"SEO_COMPARE"});
+  const commit=await gh("/commits/"+head,{label:"SEO_COMMIT"});
+  demand(isAllowedSEOCommit(sha,head,comparison,commit),"MAIN_CHANGED_UNEXPECTEDLY");
+  const seo=await gh("/actions/workflows/"+SEO_WORKFLOW+"/runs?head_sha="+sha+"&branch=main&event=push",{label:"SEO_RUNS"});
+  if(!seo.workflow_runs?.some(r=>successfulMainRun(r,sha,SEO_WORKFLOW,"Generate SEO metadata")))return null;
+ }
+ const pages=await gh("/actions/workflows/"+PAGES_WORKFLOW+"/runs?head_sha="+sha+"&branch=main&event=push",{label:"PAGES_RUNS"});
+ const run=pages.workflow_runs?.find(r=>successfulMainRun(r,sha,PAGES_WORKFLOW,"Deploy static site to GitHub Pages"));
+ if(!run)return null;
+ const jobs=(await gh("/actions/runs/"+run.id+"/jobs",{label:"PAGES_JOBS"})).jobs;
+ if(!deployJobSucceeded(jobs))return null;
+ return await main()===head?{head,runId:run.id}:null;
+}
+async function waitPublished(gh,main,sha){
+ for(let i=0;i<120;i++){const result=await publishedMain(gh,main,sha);if(result)return result;await wait(5000);}
+ throw Error("PAGES_WORKFLOW_UNCONFIRMED");
+}
+const controlsValid=o=>o&&Object.keys(o).sort().join(",")===Object.keys(critical).sort().join(",")&&Object.values(o).every(v=>v==="true"||v==="false");
+function maintenanceHealth(h){return h.ok===true&&h.revision===REV&&h.schemaReady===true&&h.featureConfigurationValid===true&&h.maintenanceEnabled===true&&h.productionEnabled===false&&h.publicationEnabled===false&&h.discordEnabled===false&&h.scheduledProjectSchemaReady===true&&h.scheduledNewsSchemaReady===true&&h.auditDiffSchemaReady===true&&h.passwordKdfConfigValid===true;}
+function normalHealth(h,normal){return h.ok===true&&h.revision===REV&&h.schemaReady===true&&h.featureConfigurationValid===true&&h.productionEnabled===true&&h.publicationEnabled===true&&h.maintenanceEnabled===false&&h.scheduledPublicationEnabled===true&&h.auditDiffSchemaReady===true&&h.passwordKdfConfigValid===true&&h.discordEnabled===(normal.PORTAL_DISCORD_ENABLED==="true");}
+// Only non-secret settings are hashed; no credentials are persisted.
+function bindingDigest(bindings){
+ return createHash("sha256").update(JSON.stringify(bindings.filter(b=>!Object.hasOwn(critical,b.name)).map(b=>[b.name,b.type,b.type==="plain_text"?b.text:b.type==="json"?b.json:b.type==="d1"?b.id:b.type==="kv_namespace"?b.namespace_id:null]).sort((a,b)=>a[0].localeCompare(b[0])))).digest("hex");
+}
+function loadMigrations(sha){
+ const m=git("ls-tree","-r","--name-only",sha,"portal-worker/migrations").split("\n").filter(x=>/\/\d{4}_.+\.sql$/.test(x)).map(path=>({path,name:path.split("/").pop(),version:Number(path.split("/").pop().slice(0,4)),sql:source(sha,path)})).sort((a,b)=>a.version-b.version);
+ demand(m.length===96&&m.every((x,i)=>x.version===i+1),"MIGRATION_SEQUENCE_INVALID");return m;
+}
+export function recoverableCheckpoint(entries,migrations,sha){
+ const steps=entries.map(x=>x.step);
+ const ordered=["START_WRITE","MAINTENANCE_CONFIRMED",...migrations.filter(m=>m.version>70).flatMap(m=>["MIGRATION_START_"+m.name,"MIGRATION_OK_"+m.name]),"WORKER_UPLOAD_START","WORKER_HEALTH_OK","RESUME_CHECKPOINT","MAIN_FAST_FORWARD_START"];
+ const allowed=["KV_CREATED","CRON_CONFIGURED","PAGES_DEPLOYED"];
+ const fixed=steps.filter(s=>!allowed.includes(s));
+ demand(JSON.stringify(fixed)===JSON.stringify([...ordered,"STOP_MAINTENANCE_CONFIRMED"]),"RESUME_STAGE_UNSAFE");
+ const c=entries.find(x=>x.step==="RESUME_CHECKPOINT"),stop=entries.at(-1);
+ demand(c?.commit===sha&&controlsValid(c.normal)&&c.normal.PORTAL_MAINTENANCE==="false"&&c.normal.PORTAL_PUBLICATION_ENABLED==="true"&&c.normal.PORTAL_TEST_MODE==="false"&&c.normal.PORTAL_RECOVERY_ENABLED==="false"&&UUID.test(c.database||"")&&CFID.test(c.kv||"")&&/^[a-f0-9]{64}$/.test(c.digest||"")&&typeof c.counts==="string"&&Array.isArray(c.cron)&&c.cron.length>0&&c.cron.every(x=>typeof x==="string")&&UUID.test(stop.version||""),"RESUME_CHECKPOINT_INVALID");
+ return {...c,version:stop.version};
+}
+async function ensureNoLegacyPending(rows){
+ const pending=await rows("SELECT COUNT(*) AS n FROM legacy_private_migration_pending j JOIN private_media_objects o ON o.id=j.id WHERE o.state IN ('reserved','ready') AND NOT EXISTS(SELECT 1 FROM legacy_private_migration_abandonments a WHERE a.object_id=j.id)");
+ const reserved=await rows("SELECT COUNT(*) AS n FROM private_media_objects WHERE state='reserved'");
+ const copies=await rows("SELECT COUNT(*) AS n FROM legacy_media_remaining WHERE reason='copy-pending'");
+ demand(pending[0]?.n===0&&reserved[0]?.n===0&&copies[0]?.n===0,"LEGACY_COPY_PENDING_REVIEW_REQUIRED");
+}
+async function ensureNotBusy(rows){
+ const q=[["publication_jobs","state='processing'"],["collab_publication_jobs","state='processing'"],["event_master_jobs","state IN ('prepared','ready','applying')"],["participation_events","state='publishing'"],["review_notifications","state='sending'"],["message_notifications","state='sending'"],["member_communication_deliveries","state='sending'"],["communication_shared_deliveries","state='sending'"]];
+ for(const [t,where] of q){const r=await rows("SELECT COUNT(*) AS n FROM "+t+" WHERE "+where);demand(r[0]?.n===0,"IN_FLIGHT_"+t.toUpperCase());}
+}
+// Resume is deliberately limited to the post-main / pre-cutoff checkpoint.
+// No SQL migration, Worker upload, KV creation, or main mutation in this path.
+async function resumeRelease({sha,cf,gh,wp,settings,main,latest}){
+ const journal=join(tmpdir(),"poppoo-renewal-"+sha+".jsonl"),resumeJournal=join(tmpdir(),"poppoo-renewal-resume-"+sha+".jsonl");
+ demand(existsSync(journal)&&!existsSync(resumeJournal),"RESUME_JOURNAL_UNAVAILABLE");
+ const migrations=loadMigrations(sha),entries=readFileSync(journal,"utf8").trim().split(/\r?\n/).map(JSON.parse),c=recoverableCheckpoint(entries,migrations,sha);
+ const schemas=buildSchemas(source(sha,"portal-worker/install-v1.sql"),migrations);
+ const original=await settings(),bindings=original.bindings;
+ demand(Array.isArray(bindings)&&bindingDigest(bindings)===c.digest&&Object.entries(critical).every(([k,v])=>bool(bindings,k)===v),"RESUME_BINDINGS_CHANGED");
+ demand(await latest()===c.version&&maintenanceHealth(await health()),"RESUME_WORKER_NOT_VERIFIED");
+ demand(bindings.some(b=>b.name==="DB"&&b.type==="d1"&&b.id===c.database)&&bindings.some(b=>b.name==="MEDIA_KV"&&b.type==="kv_namespace"&&b.namespace_id===c.kv),"RESUME_TARGET_MISMATCH");
+ demand((await cf("/d1/database/"+c.database,{label:"D1_IDENTITY"})).name===WORKER,"D1_TARGET_MISMATCH");
+ demand((await cf("/storage/kv/namespaces/"+c.kv,{label:"KV_IDENTITY"})).id===c.kv,"KV_TARGET_MISMATCH");
+ const actualCron=(await cf(wp+"/schedules",{label:"CRON_VERIFY"})).schedules;
+ demand(Array.isArray(actualCron)&&JSON.stringify(actualCron.map(x=>x.cron).sort())===JSON.stringify([...c.cron].sort()),"RESUME_CRON_CHANGED");
+ const rows=async(sql)=>{const r=await cf("/d1/database/"+c.database+"/query",{method:"POST",body:{sql},label:"D1_QUERY"});demand(Array.isArray(r)&&r.length&&r.every(x=>x.success===true),"D1_STATEMENT_FAILED");return r[0].results;};
+ const counts=()=>rows("SELECT role,status,COUNT(*) AS n FROM accounts GROUP BY role,status ORDER BY role,status");
+ const policy=()=>rows("SELECT stopped FROM media_legacy_write_policy WHERE singleton=1");
+ const integrity=async()=>{demand(identifySchema(schemas,await rows(schemaSql))===96,"FINAL_SCHEMA_FAILED");demand((await rows("PRAGMA foreign_key_check")).length===0&&JSON.stringify(await counts())===c.counts,"FINAL_INTEGRITY_FAILED");};
+ await integrity();await ensureNotBusy(rows);await ensureNoLegacyPending(rows);
+ const ledger=(await rows("SELECT name FROM sqlite_master WHERE type='table' AND name='d1_migrations'")).length===1;
+ if(ledger){const applied=new Set((await rows("SELECT name FROM d1_migrations")).map(x=>x.name));demand(migrations.filter(m=>m.version>70).every(m=>applied.has(m.name)),"MIGRATION_LEDGER_MISMATCH");}
+ demand((await policy())[0]?.stopped===0,"RESUME_CUTOFF_ALREADY_CHANGED");
+ validateReleaseBindings(bindings,bindingList(bindings,c.normal));
+ const published=await waitPublished(gh,main,sha);
+ demand(await main()===published.head&&await latest()===c.version&&maintenanceHealth(await health())&&bindingDigest((await settings()).bindings)===c.digest,"RESUME_STATE_CHANGED");
+ await ensureNotBusy(rows);await ensureNoLegacyPending(rows);
+ const fd=openSync(resumeJournal,"wx");closeSync(fd);
+ const log=step=>{appendFileSync(resumeJournal,JSON.stringify({at:new Date().toISOString(),step})+"\n");console.log(step);};
+ const patch=async overrides=>{
+  const b=(await settings()).bindings;demand(bindingDigest(b)===c.digest,"RESUME_BINDINGS_CHANGED");
+  const planned=bindingList(b,overrides);validateReleaseBindings(b,planned);
+  await cf(wp+"/settings",{method:"PATCH",body:multipart("settings",{bindings:planned}),label:"WORKER_SETTINGS_PATCH"});
+  const after=(await settings()).bindings;demand(bindingDigest(after)===c.digest&&after.length===planned.length&&Object.entries(overrides).every(([k,v])=>bool(after,k)===v),"SETTINGS_READBACK_MISMATCH");
+ };
+ let restore=false;
+ try{
+  log("RECOVERY_PRECHECK_OK");log("LEGACY_CUTOFF_START");
+  await rows("UPDATE media_legacy_write_policy SET stopped=1,activated_at=unixepoch() WHERE singleton=1 AND stopped=0");
+  demand((await policy())[0]?.stopped===1,"CUTOFF_UNCONFIRMED");log("LEGACY_CUTOFF_CONFIRMED");
+  demand(await main()===published.head&&await latest()===c.version,"RESUME_STATE_CHANGED");
+  restore=true;log("NORMAL_MODE_RESTORE_START");await patch(c.normal);
+  await poll(async()=>normalHealth(await health(),c.normal),"FINAL_HEALTH_FAILED");
+  await integrity();demand((await policy())[0]?.stopped===1,"FINAL_CUTOFF_HEALTH_FAILED");
+  log("NORMAL_MODE_HEALTH_OK");log("RELEASE_SUCCESS");
+ }catch(e){
+  if(restore){try{await patch(critical);await poll(async()=>maintenanceHealth(await health()),"STOP_HEALTH_FAILED",12);}catch{log("STOP_MAINTENANCE_UNCONFIRMED");throw e;}}
+  try{log(maintenanceHealth(await health())?"STOP_MAINTENANCE_CONFIRMED":"STOP_MAINTENANCE_UNCONFIRMED");}catch{log("STOP_MAINTENANCE_UNCONFIRMED");}throw e;
+ }
+}
 async function release(){
- const sha=process.argv[2],apply=process.argv[3]==="--apply",paused=process.argv[4]==="--writers-paused";
- demand(SHA.test(sha||"")&&["--plan","--apply"].includes(process.argv[3])&&(!apply||paused),"USAGE: node scripts/release-renewal.mjs APPROVED_SHA --apply --writers-paused (or --plan)");
+ const sha=process.argv[2],apply=process.argv[3]==="--apply",resume=process.argv[3]==="--resume",paused=process.argv[4]==="--writers-paused";
+ demand(SHA.test(sha||"")&&["--plan","--apply","--resume"].includes(process.argv[3])&&(!(apply||resume)||paused),"USAGE: node scripts/release-renewal.mjs APPROVED_SHA --apply --writers-paused (or --resume --writers-paused or --plan)");
  demand(Number(process.versions.node.split(".")[0])>=22,"NODE_22_REQUIRED");
  demand(git("rev-parse","HEAD")===sha&&!git("status","--porcelain","--untracked-files=no"),"CHECKOUT_MISMATCH_OR_DIRTY");
  const account=process.env.CLOUDFLARE_ACCOUNT_ID,cfToken=process.env.CLOUDFLARE_API_TOKEN,ghToken=process.env.GH_TOKEN||process.env.GITHUB_TOKEN;
@@ -142,12 +265,16 @@ async function release(){
  const run=runList.workflow_runs.find(r=>r.head_sha===sha&&r.conclusion==="success");
  demand(run,"EXACT_CI_NOT_GREEN");const jobs=(await gh("/actions/runs/"+run.id+"/jobs",{label:"CI_JOBS"})).jobs;
  demand(["test","public-browser"].every(n=>jobs.some(j=>j.name===n&&j.conclusion==="success")),"CI_JOBS_NOT_GREEN");
+ if(resume)return resumeRelease({sha,cf,gh,wp,settings,main,latest});
  const oldMain=await main();demand(oldMain!==sha,"ALREADY_MAIN_REQUIRES_RECOVERY_REVIEW");
  const comparison=await gh("/compare/"+oldMain+"..."+sha,{label:"MAIN_COMPARE"});
  demand(comparison.behind_by===0&&comparison.merge_base_commit?.sha===oldMain&&comparison.ahead_by>0,"MAIN_CHANGED_RECONCILE_FIRST");
  const pages=await gh("/pages",{label:"PAGES_SETTINGS"});
- demand(pages.source?.branch==="main"&&pages.build_type==="legacy","PAGES_NOT_BRANCH_DEPLOYMENT");
- await gh("/pages/builds/latest",{label:"PAGES_BUILD_ACCESS"});
+ demand(["legacy","workflow"].includes(pages.build_type)&&(!pages.source?.branch||pages.source.branch==="main"),"PAGES_CONFIGURATION_UNSUPPORTED");
+ const pagesWorkflow=await gh("/actions/workflows/"+PAGES_WORKFLOW,{label:"PAGES_WORKFLOW_ACCESS"});
+ demand(pagesWorkflow.id===PAGES_WORKFLOW&&pagesWorkflow.name==="Deploy static site to GitHub Pages"&&pagesWorkflow.state==="active","PAGES_WORKFLOW_UNVERIFIED");
+ const seoWorkflow=await gh("/actions/workflows/"+SEO_WORKFLOW,{label:"SEO_WORKFLOW_ACCESS"});
+ demand(seoWorkflow.id===SEO_WORKFLOW&&seoWorkflow.name==="Generate SEO metadata"&&seoWorkflow.state==="active","SEO_WORKFLOW_UNVERIFIED");
  const oldVersion=await latest(),original=await settings(),oldHealth=await health(),bindings=original.bindings;
  demand(oldHealth.ok===true&&oldHealth.schemaReady===true&&oldHealth.productionEnabled===true&&oldHealth.publicationEnabled===true&&!oldHealth.maintenanceEnabled,"CURRENT_HEALTH_NOT_READY");
  demand(Array.isArray(bindings)&&/^\d{4}-\d{2}-\d{2}$/.test(original.compatibility_date||""),"WORKER_SETTINGS_UNSUPPORTED");
@@ -200,7 +327,7 @@ async function release(){
   demand(!existsSync(join(tmpdir(),"poppoo-renewal-"+previous+".jsonl")),"PRIOR_ATTEMPT_JOURNAL_REVIEW_REQUIRED");
  }
  const journal=join(tmpdir(),"poppoo-renewal-"+sha+".jsonl");
- const log=step=>{const entry={at:new Date().toISOString(),step};console.log(step);if(apply&&existsSync(journal))appendFileSync(journal,JSON.stringify(entry)+"\n");};
+ const log=(step,detail={})=>{const entry={at:new Date().toISOString(),step,...detail};console.log(step);if(apply&&existsSync(journal))appendFileSync(journal,JSON.stringify(entry)+"\n");};
  console.log("PRECHECK_OK",JSON.stringify({commit:sha,ci:run.run_number,baseline:current,migrations:96-current,modules:modules.length,kv:kv?"existing":"create",cron:cron.length?"preserve":"add",backup:"waived",liveMeasurements:"waived",acceptance:"waived"}));
  if(!apply)return;
  demand(!existsSync(journal),"PRIOR_ATTEMPT_JOURNAL_REVIEW_REQUIRED");
@@ -246,9 +373,10 @@ async function release(){
   const actualCron=(await cf(wp+"/schedules",{label:"CRON_VERIFY"})).schedules;
   demand(actualCron?.length&&(!cron.length?actualCron.some(c=>c.cron==="*/5 * * * *"):cron.every(c=>actualCron.some(a=>a.cron===c.cron))),"CRON_READBACK_FAILED");
   demand(await main()===oldMain,"MAIN_CHANGED_BEFORE_PUBLISH");
+  log("RESUME_CHECKPOINT",{commit:sha,normal,database:database.id,kv,digest:bindingDigest(deployed.bindings),counts:before,cron:actualCron.map(x=>x.cron)});
   log("MAIN_FAST_FORWARD_START");const pushed=await gh("/git/refs/heads/main",{method:"PATCH",body:{sha,force:false},label:"MAIN_FAST_FORWARD"});demand(pushed.object?.sha===sha,"MAIN_REF_UNCONFIRMED");
-  await poll(async()=>{const b=await gh("/pages/builds/latest",{label:"PAGES_BUILD_STATUS"});return b.commit===sha&&b.status==="built";},"PAGES_BUILD_UNCONFIRMED",120);
-  demand(await main()===sha,"MAIN_CHANGED_AFTER_PAGES");log("PAGES_DEPLOYED");
+  const published=await waitPublished(gh,main,sha);
+  log("PAGES_DEPLOYED",{head:published.head,runId:published.runId});
   // Keep writers quiesced through the irreversible cutover. Retained legacy
   // reads are permitted, but unresolved copy work or reservations block it.
   demand(maintenanceHealth(await health()),"CUTOFF_MAINTENANCE_NOT_READY");
@@ -259,17 +387,20 @@ async function release(){
   const reserved=await rows("SELECT COUNT(*) AS n FROM private_media_objects WHERE state='reserved'");
   const copies=await rows("SELECT COUNT(*) AS n FROM legacy_media_remaining WHERE reason='copy-pending'");
   demand(pending[0]?.n===0&&reserved[0]?.n===0&&copies[0]?.n===0,"LEGACY_COPY_PENDING_REVIEW_REQUIRED");
-  demand(await main()===sha,"MAIN_CHANGED_BEFORE_CUTOFF");
+  const confirmed=await waitPublished(gh,main,sha);
+  demand(await main()===confirmed.head,"MAIN_CHANGED_BEFORE_CUTOFF");
   log("LEGACY_CUTOFF_START");await query("UPDATE media_legacy_write_policy SET stopped=1,activated_at=unixepoch() WHERE singleton=1 AND stopped=0");
   demand((await rows("SELECT stopped FROM media_legacy_write_policy WHERE singleton=1"))[0]?.stopped===1,"CUTOFF_UNCONFIRMED");
   log("LEGACY_CUTOFF_CONFIRMED");
+  demand(await main()===confirmed.head,"MAIN_CHANGED_BEFORE_RESTORE");
   const latestSettings=await settings();await patch(latestSettings.bindings,normal);
   await poll(async()=>{const h=await health();return h.revision===REV&&h.schemaReady===true&&h.featureConfigurationValid===true&&h.productionEnabled===true&&h.publicationEnabled===true&&h.maintenanceEnabled===false&&h.scheduledPublicationEnabled===true&&h.auditDiffSchemaReady===true&&h.passwordKdfConfigValid===true&&h.discordEnabled===(normal.PORTAL_DISCORD_ENABLED==="true");},"FINAL_HEALTH_FAILED");
   maintenanceKnown=false;log("NORMAL_MODE_HEALTH_OK");
   demand((await rows("PRAGMA foreign_key_check")).length===0&&(await health()).productionEnabled===true,"FINAL_CUTOFF_HEALTH_FAILED");log("RELEASE_SUCCESS");
  }catch(e){
   if(touched){try{const current=await settings();const stopPlan=maintenancePlan(current.bindings,keys,allowCompaction);await patch(current.bindings,stopPlan.overrides,stopPlan.remove);await poll(async()=>{const h=await health();return h.maintenanceEnabled===true&&h.publicationEnabled===false;},"STOP_HEALTH_FAILED",12);maintenanceKnown=true;}catch{maintenanceKnown=false;}}
-  log(maintenanceKnown?"STOP_MAINTENANCE_CONFIRMED":"STOP_MAINTENANCE_UNCONFIRMED");throw e;
+  let stopVersion=null;if(maintenanceKnown){try{stopVersion=await latest();}catch{maintenanceKnown=false;}}
+  log(maintenanceKnown?"STOP_MAINTENANCE_CONFIRMED":"STOP_MAINTENANCE_UNCONFIRMED",{version:stopVersion});throw e;
  }
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href)release().catch(e=>{console.error("RELEASE_STOP:",/^[A-Z0-9_ :()./-]+$/.test(e.message)?e.message:"UNEXPECTED_ERROR_REVIEW_WITHOUT_SECRETS");process.exitCode=1;});

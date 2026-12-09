@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import {readFileSync,readdirSync} from "node:fs";
 import {DatabaseSync} from "node:sqlite";
-import {buildSchemas,identifySchema,groupedBindings,validateReleaseBindings,migrationQuery,normalizeSchemaSQL,maintenancePlan,variableCount} from "../../scripts/release-renewal.mjs";
+import {buildSchemas,identifySchema,groupedBindings,validateReleaseBindings,migrationQuery,normalizeSchemaSQL,maintenancePlan,variableCount,isAllowedSEOCommit,successfulMainRun,deployJobSucceeded,recoverableCheckpoint} from "../../scripts/release-renewal.mjs";
 const root=new URL("../",import.meta.url),read=p=>readFileSync(new URL(p,root),"utf8");
 const migrations=readdirSync(new URL("migrations/",root)).filter(x=>/^\d{4}_.+\.sql$/.test(x)).sort().map(name=>({version:Number(name.slice(0,4)),sql:read("migrations/"+name)}));
 const schemas=buildSchemas(read("install-v1.sql"),migrations);
@@ -68,4 +68,28 @@ assert.equal(snapshot.flags.PORTAL_MEDIA_INTAKE_ENABLED,undefined);
 assert.throws(()=>maintenancePlan(crowded,allKeys,false),/MAINTENANCE_COMPACTION_BASE_UNVERIFIED/);
 assert.throws(()=>maintenancePlan(crowded.filter(b=>!safeKeys.includes(b.name)).concat(safeKeys.map((_,i)=>({name:"N"+i,type:"plain_text",text:"v"}))),allKeys,true),/MAINTENANCE_VARIABLE_COUNT_LIMIT/);
 assert.equal(maintenancePlan(existing,allKeys,false).remove.size,0);
+// HF06-HF08: successful main deployment vs legacy build status, bot-only
+// generated language commit, and strict resume eligibility.
+const releaseSha="a".repeat(40),seoSha="b".repeat(40);
+const seoFiles=[{filename:"lang-en.html",status:"modified"}];
+const compare={ahead_by:1,behind_by:0,merge_base_commit:{sha:releaseSha},files:seoFiles};
+const bot={sha:seoSha,parents:[{sha:releaseSha}],author:{login:"github-actions[bot]"},committer:{login:"github-actions[bot]"},commit:{message:"Refresh SEO metadata"},files:seoFiles};
+assert.ok(isAllowedSEOCommit(releaseSha,seoSha,compare,bot));
+assert.ok(!isAllowedSEOCommit(releaseSha,seoSha,{...compare,ahead_by:2},bot));
+assert.ok(!isAllowedSEOCommit(releaseSha,seoSha,compare,{...bot,author:{login:"other"}}));
+assert.ok(!isAllowedSEOCommit(releaseSha,seoSha,compare,{...bot,files:[{filename:"data/talents.json",status:"modified"}]}));
+const deployRun={workflow_id:426837622,name:"Deploy static site to GitHub Pages",head_sha:releaseSha,head_branch:"main",event:"push",status:"completed",conclusion:"success"};
+assert.ok(successfulMainRun(deployRun,releaseSha,426837622,deployRun.name));
+assert.ok(!successfulMainRun({...deployRun,head_branch:"development/renewal-hotfix1"},releaseSha,426837622,deployRun.name));
+assert.ok(!successfulMainRun({...deployRun,conclusion:"failure"},releaseSha,426837622,deployRun.name));
+const deployJob={name:"deploy",status:"completed",conclusion:"success",steps:[{name:"Deploy",status:"completed",conclusion:"success"}]};
+assert.ok(deployJobSucceeded([deployJob]));assert.ok(!deployJobSucceeded([{...deployJob,steps:[]}]));
+const checkpoint={step:"RESUME_CHECKPOINT",commit:releaseSha,normal:{PORTAL_MAINTENANCE:"false",PORTAL_PUBLICATION_ENABLED:"true",PORTAL_DISCORD_ENABLED:"true",PORTAL_TEST_MODE:"false",PORTAL_RECOVERY_ENABLED:"false"},database:"00000000-0000-0000-0000-000000000001",kv:"a".repeat(32),digest:"b".repeat(64),counts:"[]",cron:["*/5 * * * *"]};
+const stopEntry={step:"STOP_MAINTENANCE_CONFIRMED",version:"00000000-0000-0000-0000-000000000002"};
+const namedMigrations=readdirSync(new URL("migrations/",root)).filter(x=>/^\d{4}_.+\.sql$/.test(x)).sort().map(name=>({name,version:Number(name.slice(0,4))}));
+const resumeEntries=[{step:"START_WRITE"},{step:"MAINTENANCE_CONFIRMED"},...namedMigrations.filter(m=>m.version>70).flatMap(m=>[{step:"MIGRATION_START_"+m.name},{step:"MIGRATION_OK_"+m.name}]),{step:"WORKER_UPLOAD_START"},{step:"WORKER_HEALTH_OK"},checkpoint,{step:"MAIN_FAST_FORWARD_START"},stopEntry];
+assert.equal(recoverableCheckpoint(resumeEntries,namedMigrations,releaseSha).version,stopEntry.version);
+assert.throws(()=>recoverableCheckpoint(resumeEntries.slice(1),namedMigrations,releaseSha),/RESUME_STAGE_UNSAFE/);
+assert.throws(()=>recoverableCheckpoint([...resumeEntries.slice(0,-1),{step:"LEGACY_CUTOFF_START"},stopEntry],namedMigrations,releaseSha),/RESUME_STAGE_UNSAFE/);
+assert.throws(()=>recoverableCheckpoint(resumeEntries,namedMigrations,seoSha),/RESUME_CHECKPOINT_INVALID/);
 console.log("PASS release runner schema signatures 0070-0096 and grouped config compatibility; no production calls");
