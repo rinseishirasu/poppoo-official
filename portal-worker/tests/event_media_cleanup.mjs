@@ -1,0 +1,43 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import {DatabaseSync} from "node:sqlite";
+import {cleanOneEventPrivateMedia} from "../event-media-cleanup.mjs";
+import {reservePrivateMedia,putPrivateMedia,markPrivateMediaReady} from "../private-media.mjs";
+import {mediaSha256} from "../media-storage.mjs";
+const root=new URL("../",import.meta.url),read=p=>fs.readFileSync(new URL(p,root),"utf8"),sql=new DatabaseSync(":memory:");
+sql.exec("PRAGMA foreign_keys=ON; CREATE TABLE accounts(id TEXT PRIMARY KEY,role TEXT,status TEXT,member_id TEXT); INSERT INTO accounts VALUES ('member','member','active','m'),('admin','admin','active',NULL); CREATE TABLE participation_events(id TEXT PRIMARY KEY,payload TEXT NOT NULL); CREATE TABLE event_master_images(master_id TEXT PRIMARY KEY,data TEXT NOT NULL,removed INTEGER NOT NULL); CREATE TABLE event_master_jobs(id TEXT PRIMARY KEY,proposal TEXT,state TEXT);");
+for(const p of ["0071_media_requests","0074_private_media"])sql.exec(read("migrations/"+p+".sql"));
+// The 0078 replacement trigger requires the existing trigger name. Real 0077
+// triggers are additionally exercised by the full migration rehearsal.
+sql.exec("CREATE TRIGGER master_media_ref_update AFTER UPDATE ON event_master_images BEGIN SELECT 1; END;");
+sql.exec(read("migrations/0078_event_media_cleanup.sql"));
+let now=Math.floor(Date.now()/1000);sql.function("unixepoch",()=>now);
+const db={prepare(q){const stmt=(args=[])=>({bind(...v){return stmt(v)},async first(){return sql.prepare(q).get(...args)||null}});return stmt()}};
+const bytes=new Uint8Array(32).fill(7),sha256=await mediaSha256(bytes),store=new Map();let fail=false;
+const kv={async put(k,b){store.set(k,b.slice().buffer)},async delete(k){if(fail)throw Error("fixture");store.delete(k)}};
+async function create(kind,target,ready=true){const row=await reservePrivateMedia(db,"admin",{kind,targetId:target,mime:"image/png",size:32,sha256});await putPrivateMedia(kv,row,bytes);if(ready)await markPrivateMediaReady(db,row,"admin");return row.id}
+const live=await create("event","event1"),job=await create("event-master","master1"),orphan=await create("event","event2"),unknown=await create("event","event3",false),badge=await create("badge","badge1"),master=await create("event-master","master2");
+sql.prepare("INSERT INTO participation_events VALUES(?,?)").run("event1",JSON.stringify({imageRef:live,imageStorage:"private"}));
+sql.prepare("INSERT INTO event_master_jobs VALUES(?,?,?)").run("job1",JSON.stringify({imageChange:{data:"kv:"+job}}),"ready");
+sql.prepare("INSERT INTO event_master_images VALUES(?,?,0)").run("master2","kv:"+master);
+sql.prepare("INSERT INTO private_media_refs VALUES(?,?,?)").run(job,"event-master-job","job1");
+sql.prepare("INSERT INTO private_media_refs VALUES(?,?,?)").run(master,"event-master","master2");
+assert.throws(()=>sql.prepare("DELETE FROM private_media_refs WHERE object_id=?").run(job),/STILL_REFERENCED/);
+assert.throws(()=>sql.prepare("DELETE FROM private_media_refs WHERE object_id=?").run(master),/STILL_REFERENCED/);
+const state=id=>sql.prepare("SELECT state FROM private_media_objects WHERE id=?").get(id).state;
+assert.equal((await cleanOneEventPrivateMedia(db,kv,"member")).status,"forbidden");
+assert.equal((await cleanOneEventPrivateMedia(db,kv,"admin")).status,"none");
+now+=86400;
+assert.throws(()=>sql.prepare("UPDATE private_media_objects SET state='retired',revision=3,retired_at=unixepoch(),updated_at=unixepoch() WHERE id=?").run(live),/STILL_LIVE/);
+assert.equal((await cleanOneEventPrivateMedia(db,kv,"admin")).status,"retired");
+assert.equal(state(orphan),"retired");
+assert.equal((await cleanOneEventPrivateMedia(db,kv,"admin")).status,"none");
+now+=120;fail=true;
+assert.equal((await cleanOneEventPrivateMedia(db,kv,"admin")).status,"retained");
+assert.equal(sql.prepare("SELECT private_bytes FROM media_total_capacity").get().private_bytes,192);
+fail=false;
+assert.equal((await cleanOneEventPrivateMedia(db,kv,"admin")).status,"released");
+assert.equal(sql.prepare("SELECT private_bytes FROM media_total_capacity").get().private_bytes,160);
+assert.equal(state(live),"ready");assert.equal(state(job),"ready");assert.equal(state(master),"ready");assert.equal(state(unknown),"reserved");assert.equal(state(badge),"ready");assert.equal(store.size,5);
+assert.equal(sql.prepare("PRAGMA foreign_key_check").all().length,0);
+console.log("PASS MM-E3d1 bounded private cleanup, live domain and job guards, unknown PUT retention, deletion failure and capacity accounting");

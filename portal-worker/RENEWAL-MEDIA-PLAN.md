@@ -15,7 +15,7 @@
 | MM-B | D1予約/状態/容量の原子制約・権限・期限・監査、移行リハーサル | CI #154合格 |
 | MM-C | 本人申請UI・画像実体検査・圧縮・認証付きプレビュー・審査UI | CI #157合格（mock/SQLite、端末実測未実施） |
 | MM-D | 既存公開ジョブ連携、承認・再試行・照合・削除・期限管理 | D1 CI #158 / D2 CI #159合格 |
-| MM-E | 全画像申請・保存経路のKV統合、段階移行、無料枠/性能/統合検証 | E1〜E8に拡張、E1 CI #160、E2a CI #161合格、E2b CI #162合格、E3a CI #163合格、E3b1 CI #164合格、E3b2 CI #165合格、E3c イベントマスター・公開ジョブKV参照登録／CI待ち |
+| MM-E | 全画像申請・保存経路のKV統合、段階移行、無料枠/性能/統合検証 | E1〜E8に拡張、E1 CI #160、E2a CI #161合格、E2b CI #162合格、E3a CI #163合格、E3b1 CI #164合格、E3b2 CI #165合格、E3c CI #166合格、E3d1 永続KV回収登録／CI待ち |
 ## 実環境前ゲート
 KV namespace/binding、Freeプラン確認、他KV使用量、Worker binding/環境変数上限、実測、管理者権限、公開失敗・再試行・画像期限切れを検証。MM-Aは独立したモジュールであり、呼出し元の権限・D1予約・実体検証をまだ提供しない。実際の申請ルートには未接続。バケット作成/契約変更/本番操作は未実施。
 資料: https://developers.cloudflare.com/kv/platform/pricing/ ; https://developers.cloudflare.com/kv/platform/limits/ ; https://developers.cloudflare.com/kv/concepts/how-kv-works/ ; https://developers.cloudflare.com/workers/platform/limits/
@@ -52,3 +52,6 @@ saveEvent（本人・運営代理/CMS共通）、eventImage、eventPublishへKV�
 
 ## MM-E3c イベントマスター／公開ジョブ
 0077とmaster-media.mjsを追加。既存data列のBase64とは区別可能なkv:UUID参照のみを新規保存、旧制約とジョブの確定処理を維持。永続KVを利用し、管理者・対象・MIME・状態・512KiB制約、プレビュー取得後再確認、公開ジョブ中の参照固定、確定時のマスター参照引継ぎ、取消時のジョブ参照解除を実装。未確定ジョブは保持。旧データ移行、孤立/退役容量回収、実KV試験は後続。機能フラグOFF、本番変更なし。CI待ち。
+
+## MM-E3d1 永続イベント画像回収
+0078追加。現在の参加イベント・マスター・未確定ジョブの実参照を保護し、参照台帳の誤解除を拒否。運営の明示POSTで1回1件のみ処理。参照なしreadyを24時間後に退役、120秒後のKV削除成功で容量解放。未確定PUT/reserved、他種別、参照中は対象外。削除失敗時は容量保持。自動回収は未導入。一時KVの公開証跡付き早期回収はE3d2、未確定PUT復旧はE6以降。CI待ち、本番未変更。
