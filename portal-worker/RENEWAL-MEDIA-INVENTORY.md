@@ -58,3 +58,5 @@ MM-E4d2 実Worker隔離ルート回帰試験を登録。CI結果未確認。E5�
 MM-E5a MEDIA CENTERの管理者/本人スコープ台帳・容量/履歴・既存審査導線・APPROVAL CENTER集計を登録。CI未確認。
 
 MM-E5b 端末内圧縮・プレビューの各画像フォーム共通化。サイズ個別制約維持、実端末未検証。
+
+MM-E5c1 CI #177 MEDIA CENTER構文修正、0084 プロフィールKV初回提出通知outbox連携、CI再試験待ち。

@@ -45,6 +45,7 @@ jobs:
       - run: node --experimental-sqlite portal-worker/tests/domain_media_cleanup.mjs
       - run: node --experimental-sqlite portal-worker/tests/media_center.mjs
       - run: node portal-worker/tests/media_compression.mjs
+      - run: node --experimental-sqlite portal-worker/tests/media_review_notifications.mjs
       - run: node scripts/check-schedule-update.mjs
       - run: node scripts/check-admin-update.mjs
       - run: node --check --input-type=module < portal-worker/index.js

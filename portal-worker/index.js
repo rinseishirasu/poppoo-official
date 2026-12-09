@@ -581,7 +581,7 @@ async function privateAvatar(db,session,slot,version){
  return new Response(data,{headers:{"Content-Type":row.mime,"Cache-Control":"private, no-store","X-Content-Type-Options":"nosniff","Content-Security-Policy":"default-src 'none'; sandbox","Cross-Origin-Resource-Policy":"same-origin","Referrer-Policy":"no-referrer","X-Robots-Tag":"noindex, nofollow"}});
 }
 // Optional Discord transport; durable enqueue is committed with the submission.
-const notificationLabels={event:"参加イベント（ガチ走り）",message:"個別メッセージ",profile:"プロフィール変更",activity:"活動実績掲載",anniversary:"記念日掲載",icon:"アイコン画像",avatar:"アバター画像",collab:"コラボ配信",pause:"活動休止",resume:"活動再開",leave:"退所",other:"その他の申請"};
+const notificationLabels={header:"ヘッダー画像",event:"参加イベント（ガチ走り）",message:"個別メッセージ",profile:"プロフィール変更",activity:"活動実績掲載",anniversary:"記念日掲載",icon:"アイコン画像",avatar:"アバター画像",collab:"コラボ配信",pause:"活動休止",resume:"活動再開",leave:"退所",other:"その他の申請"};
 const discordWebhookValid=v=>typeof v==="string"&&/^https:\/\/discord\.com\/api\/webhooks\/[0-9]{15,25}\/[A-Za-z0-9_-]{20,200}$/.test(v);
 const communicationCenterEnabled=env=>communicationEnabled(env)&&env.PORTAL_COMMUNICATION_CENTER_ENABLED==="true";
 const extendedRemindersEnabled=env=>productionReady(env)&&communicationCenterEnabled(env)&&env.PORTAL_EXTENDED_REMINDERS_ENABLED==="true";
@@ -803,7 +803,7 @@ async function mutateMemberDiscord(env,session,form,path){
 const notificationEnabled=env=>env.PORTAL_DISCORD_ENABLED==="true"&&discordWebhookValid(env.DISCORD_WEBHOOK_URL)&&productionReady(env);
 const notificationLink=k=>"https://poppoo-member-portal.rinsei-shirasu.workers.dev/admin/"+(k==="event"?"events":k==="message"?"messages":["profile","activity","anniversary","icon","avatar"].includes(k)?"reviews":"operations");
 function notificationPayload(row){
- return {username:"ぽっぽー運営システム",allowed_mentions:{parse:[]},embeds:[{title:row.kind==="message"?"新着個別メッセージが届きました":"新しい審査依頼が届きました",color:5793266,fields:[{name:row.kind==="message"?"通知区分":"申請区分",value:notificationLabels[row.kind]||"申請"},{name:"公開メンバーID",value:/^[A-Za-z0-9_-]{1,100}$/.test(row.member_id)?row.member_id:"確認してください"},{name:row.kind==="message"?"受信日時":"申請日時",value:displayJst(row.created_at)}],description:"[運営管理画面で確認する]("+notificationLink(row.kind)+")",footer:{text:"POPPŌ MEMBER PORTAL / "+row.id}}]};
+ return {username:"ぽっぽー運営システム",allowed_mentions:{parse:[]},embeds:[{title:row.kind==="message"?"新着個別メッセージが届きました":"新しい審査依頼が届きました",color:5793266,fields:[{name:row.kind==="message"?"通知区分":"申請区分",value:notificationLabels[row.kind]||"申請"},{name:"公開メンバーID",value:/^[A-Za-z0-9_-]{1,100}$/.test(row.member_id)?row.member_id:"確認してください"},{name:row.kind==="message"?"受信日時":"申請日時",value:displayJst(row.created_at)}],description:"[運営管理画面で確認する]("+(row.mediaRequest?"https://poppoo-member-portal.rinsei-shirasu.workers.dev/admin/media":notificationLink(row.kind))+")",footer:{text:"POPPŌ MEMBER PORTAL / "+row.id}}]};
 }
 async function deliverNotifications(env,onlyId="",queue=""){
  if(!notificationEnabled(env))return;
@@ -818,6 +818,7 @@ async function deliverNotificationQueue(env,onlyId,queue){
  const claim=crypto.randomUUID();
  const row=await db.prepare("UPDATE "+table+" SET state='sending',claim_id=?,claimed_at=?,attempts=attempts+1,updated_at=CURRENT_TIMESTAMP WHERE id=? AND state='pending' RETURNING id,"+kind+",member_id,created_at").bind(claim,now(),item.id).first();
  if(!row)continue;
+ if(queue==="review"&&["icon","avatar"].includes(row.kind)&&env.PORTAL_MEDIA_INTAKE_ENABLED==="true"){try{const media=await db.prepare("SELECT id,kind FROM media_requests WHERE id=? AND kind IN ('icon','header','lookbook')").bind(row.id).first();if(media){row.mediaRequest=true;if(media.kind==="header")row.kind="header";}}catch{}}
  if(queue==="review"&&row.kind==="other"){const linked=await db.prepare("SELECT id FROM event_notification_ids WHERE id=?").bind(row.id).first();if(linked)row.kind="event";}
  let state="uncertain",result="transport";
  try{
@@ -5737,7 +5738,7 @@ export default {
  env=resolveFeatureEnvironment(env);
  if(!env)return json({ok:false,error:"Invalid feature configuration",revision:PORTAL_REVISION,featureConfigurationValid:false},503);
  const response=await handleRequest(request,env);
- if(ctx&&request.method==="POST"&&response.status===303&&["/profile/save","/avatars/upload","/activity/publish","/applications/submit","/schedule/collab","/messages/send","/events/save","/events/withdraw"].includes(new URL(request.url).pathname)&&notificationEnabled(env)){
+ if(ctx&&request.method==="POST"&&response.status===303&&["/profile/save","/avatars/upload","/media/upload","/activity/publish","/applications/submit","/schedule/collab","/messages/send","/events/save","/events/withdraw"].includes(new URL(request.url).pathname)&&notificationEnabled(env)){
  ctx.waitUntil(deliverNotifications(env).catch(()=>{}));
  }
  return preserveCsrf(request,response);

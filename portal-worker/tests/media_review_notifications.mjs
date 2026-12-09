@@ -1,0 +1,17 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import {DatabaseSync} from "node:sqlite";
+const read=p=>fs.readFileSync(new URL("../"+p,import.meta.url),"utf8"),sql=new DatabaseSync(":memory:");
+sql.exec("PRAGMA foreign_keys=ON; CREATE TABLE accounts(id TEXT PRIMARY KEY,role TEXT,status TEXT,member_id TEXT); INSERT INTO accounts VALUES ('member','member','active','public-member'),('admin','admin','active',NULL); CREATE TABLE avatar_requests(id TEXT,account_id TEXT,slot TEXT); CREATE TABLE profile_requests(id TEXT,status TEXT,patch_json TEXT,account_id TEXT); CREATE TABLE member_applications(id TEXT,status TEXT,kind TEXT,body TEXT,account_id TEXT);");
+for(const p of ["0007_review_notifications","0071_media_requests","0072_media_publication","0073_profile_media_slots","0084_media_review_notifications"])sql.exec(read("migrations/"+p+".sql"));
+const id=i=>String(i).padStart(8,"0")+"-0000-4000-8000-000000000000",digest="a".repeat(64);
+const insert=(i,kind,slot)=>sql.prepare("INSERT INTO media_requests(id,owner_id,kind,mime,size_bytes,sha256,created_at,expires_at,updated_at,actor_id,profile_slot,profile_member_id,profile_base_sha) VALUES(?,'member',?,'image/png',32,?,unixepoch(),unixepoch()+2592000,unixepoch(),'member',?,'public-member',?)").run(id(i),kind,digest,slot,digest);
+const submit=i=>sql.prepare("UPDATE media_requests SET state='submitted',revision=2,updated_at=unixepoch(),actor_id='member' WHERE id=?").run(id(i));
+const count=()=>sql.prepare("SELECT COUNT(*) AS n FROM review_notifications").get().n;
+insert(1,"icon","icon");insert(2,"header","header");assert.equal(count(),0);
+submit(1);submit(2);assert.equal(count(),2);
+assert.deepEqual(sql.prepare("SELECT kind,member_id FROM review_notifications ORDER BY id").all().map(x=>[x.kind,x.member_id]),[["icon","public-member"],["avatar","public-member"]]);
+sql.prepare("UPDATE media_requests SET state='rejected',revision=3,actor_id='admin',updated_at=unixepoch(),terminal_at=unixepoch() WHERE id=?").run(id(1));
+assert.equal(count(),2);
+assert.equal(sql.prepare("PRAGMA foreign_key_check").all().length,0);
+console.log("PASS MM-E5c1 transactional media notification, no premature or duplicate enqueue, metadata only");
