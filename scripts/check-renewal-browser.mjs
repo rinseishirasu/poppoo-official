@@ -582,13 +582,13 @@ try{
  console.log("PASS Phase 4-A/B schedule sorting, collaboration and local favorites");
  // HF01/HF02/HF04/HF05: compare actual painted text and ancestor surfaces,
  // not just the theme tokens. Fixture rows guarantee nonempty data.
- async function checkScheduleContrast(selector){
+ async function checkRenderedContrast(selector){
   const result=await page.locator(selector).evaluateAll(els=>{
    const rgb=s=>{const m=s.match(/^rgba?\(([^)]+)\)$/);if(!m)return null;const p=m[1].split(",").map(Number);return p.length===3?[...p,1]:p;};
    const blend=(f,b)=>[0,1,2].map(i=>f[i]*f[3]+b[i]*(1-f[3])).concat(1);
    const lum=c=>c.slice(0,3).map(v=>v/255).map(v=>v<=.04045?v/12.92:((v+.055)/1.055)**2.4).reduce((n,v,i)=>n+v*[.2126,.7152,.0722][i],0);
    return els.filter(el=>el.getClientRects().length&&el.textContent.trim()).map(el=>{
-    const layers=[];for(let n=el;n;n=n.parentElement){const s=getComputedStyle(n);if(s.backgroundImage!=="none")throw Error("Unexpected gradient in schedule contrast fixture");const c=rgb(s.backgroundColor);if(c&&c[3])layers.push(c);if(c?.[3]===1)break;}
+    const layers=[];for(let n=el;n;n=n.parentElement){const s=getComputedStyle(n);if(s.backgroundImage!=="none")throw Error("Unexpected gradient in contrast fixture");const c=rgb(s.backgroundColor);if(c&&c[3])layers.push(c);if(c?.[3]===1)break;}
     const bg=layers.reverse().reduce((b,f)=>blend(f,b),[255,255,255,1]);
     const fg=blend(rgb(getComputedStyle(el).color),bg),a=lum(fg),b=lum(bg);
     return {text:el.textContent.trim(),ratio:(Math.max(a,b)+.05)/(Math.min(a,b)+.05),bg};
@@ -601,18 +601,19 @@ try{
  for(const width of [320,1440]){
   await open("index.html",width);
   await page.locator(".home-schedule-day .schedule-title").first().waitFor();
-  await checkScheduleContrast(".home-schedule-day .schedule-title,.home-schedule-day .schedule-time,.home-schedule-day .schedule-meta a,.home-schedule-day .schedule-platform-label");
-  await checkScheduleContrast(".home-today-card h3,.home-today-time strong");
+  await checkRenderedContrast(".home-schedule-day .schedule-title,.home-schedule-day .schedule-time,.home-schedule-day .schedule-meta a,.home-schedule-day .schedule-platform-label");
+  await checkRenderedContrast(".home-today-card h3,.home-today-time strong");
   await open("schedule.html?period=today",width);
   await page.locator("#schedule-list .schedule-title").first().waitFor();
-  await checkScheduleContrast("#schedule-list .schedule-title,#schedule-list .schedule-time,#schedule-list .schedule-meta a,#schedule-list .schedule-platform-label");
+  await checkRenderedContrast("#schedule-list .schedule-title,#schedule-list .schedule-time,#schedule-list .schedule-meta a,#schedule-list .schedule-platform-label");
   await open("talent.html?id="+encodeURIComponent(fixtureMember.id),width);
+  await page.locator("#profile-tab-activity").click();
   await page.locator(".profile-schedule-item").first().waitFor();
-  await checkScheduleContrast(".profile-schedule-item time,.profile-schedule-item strong,.profile-schedule-item>div,.profile-schedule-platform");
+  await checkRenderedContrast(".profile-schedule-item time,.profile-schedule-item strong,.profile-schedule-item>div,.profile-schedule-platform");
  }
  await page.locator("#site-footer [data-poppoo-appearance-select]").selectOption("light");
  await open("index.html",320);
- await checkScheduleContrast(".home-schedule-day .schedule-title,.home-schedule-day .schedule-time");
+ await checkRenderedContrast(".home-schedule-day .schedule-title,.home-schedule-day .schedule-time");
  await page.locator("#site-footer [data-poppoo-appearance-select]").selectOption("system");
  console.log("PASS HF01/HF02 actual schedule contrast in TOP, schedule and profile; light regression");
 
@@ -665,6 +666,40 @@ try{
  assert.equal(await page.locator('[data-anniversary-date="2028-02-29"].anniversary-day').getAttribute("aria-pressed"),"true");
  assert.equal(await page.locator("#anniversary-date-29").evaluate(el=>el.classList.contains("anniversary-date-selected")),true);
  console.log("PASS Phase 4-F list/calendar, month jump, leap year and date selection");
+ // HF03/HF04: use the populated local fixtures, not an empty production dataset.
+ // A selector is mandatory; each nonempty target is evaluated for real contrast.
+ await page.locator("#site-footer [data-poppoo-appearance-select]").selectOption("dark");
+ for(const width of [320,1440]){
+  await open("anniversary.html?month=2028-02",width);
+  await page.locator("#anniversary-date-29 .anniversary-member-event").first().waitFor();
+  await checkRenderedContrast("#anniversary-list .anniversary-name");
+  await checkRenderedContrast(".anniversary-table .anniversary-day");
+  await checkRenderedContrast(".anniversary-day-count");
+  await checkRenderedContrast("#anniversary-date-29 .anniversary-shift-note,.anniversary-date-header .anniversary-countdown-label");
+  await open("events.html",width);
+  await page.locator(".participation-card").first().waitFor();
+  await checkRenderedContrast(".participation-card h3");
+  await checkRenderedContrast(".participation-card .participation-date,.participation-card .participation-kind,.participation-countdown");
+  await open("projects.html",width);
+  await page.locator(".project-public-card").first().waitFor();
+  await checkRenderedContrast(".project-public-card h2,.project-public-card h3,.project-public-card p");
+  upcomingMembers=[{...fixtureMember,works:[fixtureWork]}];
+  await open("contents.html",width);
+  await page.locator(".work-card").first().waitFor();
+  await checkRenderedContrast(".work-card-body h3,.work-card-description,.work-card-meta");
+  await open("news.html",width);
+  await page.locator("#news-list .news-card").first().waitFor();
+  await checkRenderedContrast("#news-list .news-card h3");
+  await checkRenderedContrast("#news-list .news-card time");
+  await open("news-detail.html?id=fixture-news",width);
+  await page.locator(".news-detail-article").waitFor();
+  await checkRenderedContrast(".news-detail-article h1");
+  await checkRenderedContrast(".news-prose p");
+  upcomingMembers=[{...fixtureMember,birthday:"02-29"}];
+ }
+ await page.locator("#site-footer [data-poppoo-appearance-select]").selectOption("system");
+ console.log("PASS HF03/HF04 populated news, event, project, works and anniversary contrast at mobile and desktop widths");
+
  await page.evaluate(()=>localStorage.removeItem("poppoo-favorites-v1"));
 
 

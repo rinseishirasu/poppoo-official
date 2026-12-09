@@ -121,3 +121,27 @@ html[data-poppoo-color-scheme="dark"][data-poppoo-design="renewal"] main :is(.sc
 html[data-poppoo-color-scheme="dark"][data-poppoo-design="renewal"] main :is(.schedule-item .schedule-link:hover,.profile-schedule-item a.btn:hover){background:var(--pop-ui-soft);color:var(--pop-ui-action-hover)}
 html[data-poppoo-color-scheme="dark"][data-poppoo-design="renewal"] main :is(.home-update-panel .empty-state,.schedule-link-pending,.profile-schedule-item .schedule-meta){color:var(--pop-ui-muted)}
 html[data-poppoo-color-scheme="dark"][data-poppoo-design="renewal"] main .home-schedule-day{border-bottom-color:var(--pop-ui-line)}
+
+/* HF03/HF04: cover legacy light surfaces and fixed grey copy across public pages. */
+html[data-poppoo-color-scheme="dark"][data-poppoo-design="renewal"] main :is(.news-card,.news-detail-article,.profile-news .news-card,.anniversary-date-group,.contact-privacy-note,.member-view-switch,.project-public-card,.work-card){
+ background:var(--pop-ui-surface);color:var(--pop-ui-text);border-color:var(--pop-ui-line);
+}
+html[data-poppoo-color-scheme="dark"][data-poppoo-design="renewal"] main :is(.news-card h3,.news-detail-article h1,.news-prose h2,.news-prose h3,.anniversary-member-event,.anniversary-name,.project-public-card h3,.work-card-body h3,.participation-card h3){
+ color:var(--pop-ui-text);
+}
+html[data-poppoo-color-scheme="dark"][data-poppoo-design="renewal"] main :is(.news-grid .news-card p:not(.card-action),.news-card .news-meta time,.news-detail-heading time,.news-prose p,.news-prose li,.anniversary-event-date,.anniversary-event .anniversary-countdown-label,.anniversary-member-event .anniversary-shift-note,.anniversary-content .empty-state,.work-card-description,.work-card-meta,.participation-card .participation-date,.participation-card .participation-kind){
+ color:var(--pop-ui-muted);
+}
+html[data-poppoo-color-scheme="dark"][data-poppoo-design="renewal"] main :is(.news-detail-article .detail-summary,#schedule-list>.empty-state,.anniversary-date-header,.contact-privacy-note){
+ background:var(--pop-ui-soft);color:var(--pop-ui-text);border-color:var(--pop-ui-line);
+}
+html[data-poppoo-color-scheme="dark"][data-poppoo-design="renewal"] main :is(.news-prose a,.news-card .text-link,.anniversary-jump,.work-card-member,.participation-card .participation-status){
+ color:var(--pop-ui-action);
+}
+html[data-poppoo-color-scheme="dark"][data-poppoo-design="renewal"] main :is(.anniversary-member-event:hover,.anniversary-event:hover,.news-card:hover,.management-member:hover){background:var(--pop-ui-soft)}
+html[data-poppoo-color-scheme="dark"][data-poppoo-design="renewal"] main :is(.anniversary-content .anniversary-day-count){background:var(--pop-ui-action);color:var(--pop-ui-on-action)}
+html[data-poppoo-color-scheme="dark"][data-poppoo-design="renewal"] main .anniversary-content .anniversary-day[aria-pressed=true]{background:var(--pop-ui-action);color:var(--pop-ui-on-action)}
+html[data-poppoo-color-scheme="dark"][data-poppoo-design="renewal"] main .anniversary-day[aria-pressed=true] .anniversary-day-count{background:var(--pop-ui-on-action);color:var(--pop-ui-action)}
+html[data-poppoo-color-scheme="dark"][data-poppoo-design="renewal"] main .anniversary-member-event+.anniversary-member-event{border-top-color:var(--pop-ui-line)}
+html[data-poppoo-color-scheme="dark"][data-poppoo-design="renewal"] main :is(.profile-anniversary .anniversary-countdown>span,.profile-anniversary .anniversary-countdown p){color:var(--pop-ui-muted)}
+html[data-poppoo-color-scheme="dark"][data-poppoo-design="renewal"] main .profile-anniversary .anniversary-countdown strong{color:var(--pop-ui-text)}
