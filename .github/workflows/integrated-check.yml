@@ -29,6 +29,7 @@ jobs:
       - run: node --check portal-worker/media-requests.mjs
       - run: python3 portal-worker/tests/media_requests_sqlite.py
       - run: node --experimental-sqlite portal-worker/tests/media_intake.mjs
+      - run: node --experimental-sqlite portal-worker/tests/media_publication.mjs
       - run: node scripts/check-schedule-update.mjs
       - run: node scripts/check-admin-update.mjs
       - run: node --check --input-type=module < portal-worker/index.js
