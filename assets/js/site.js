@@ -862,6 +862,19 @@ function nextAnniversaryEvents(records,today){
  return out.sort((a,b)=>a.date.localeCompare(b.date)||a.name.localeCompare(b.name,"ja"));
 }
 // M11 contract: a past schedule alone is never proof of a completed collaboration.
+function collabHistoryApprovalError(s,today){
+ if(s?.collabHistoryApproved===undefined||s.collabHistoryApproved===false)return "";
+ return s.collabHistoryApproved!==true||s.published!==true||s.scheduleSource!=="admin"||s.format!=="collab"||!scheduleCalendarDate(s.date)||!scheduleCalendarDate(today)||s.date>=today||scheduleParticipantError(s)?"開催済み・公開・運営管理のコラボ配信のみ実績として承認できます。":"";
+}
+function collabHistoryApprovalForSave(previous,next,action,today){
+ if(!["keep","approve","revoke"].includes(action))return false;
+ const candidate={...next,collabHistoryApproved:true};
+ if(collabHistoryApprovalError(candidate,today)||action==="revoke")return false;
+ if(action==="approve")return true;
+ if(previous?.collabHistoryApproved!==true)return false;
+ const signature=s=>JSON.stringify([s.published,s.scheduleSource,s.format,s.date,s.time,s.title,s.platform||"",s.url||"",s.memberIds,s.guests,s.translations||{}]);
+ return signature(previous)===signature(next);
+}
 function publicMemberCollaborationHistory(member,rows,members,today){
  if(!member||member.published!==true||member.isRetired===true||member.hiddenSections?.includes?.("collab")||!scheduleCalendarDate(today))return [];
  return (Array.isArray(rows)?rows:[]).filter(s=>s?.collabHistoryApproved===true&&scheduleIsPublic(s,members)&&scheduleFormat(s)==="collab"&&scheduleCalendarDate(s.date)&&s.date<today&&scheduleParticipantIds(s,members).includes(member.id)&&typeof s.title==="string"&&s.title.trim()).map(s=>({
