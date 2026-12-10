@@ -118,5 +118,17 @@
     "talent": "花果緒 ちょこ",
     "published": true,
     "scheduleSource": "member"
+  },
+  {
+    "date": "2026-12-12",
+    "time": "21:00",
+    "title": "激辛ペペロンチーノ",
+    "platform": "REALITY",
+    "url": "",
+    "id": "970caebe-974a-4e8c-aefd-a5f1c0744dd6",
+    "memberId": "dondoko",
+    "talent": "どんどこ",
+    "published": true,
+    "scheduleSource": "member"
   }
 ]
