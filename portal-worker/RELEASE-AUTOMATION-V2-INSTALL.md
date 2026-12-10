@@ -14,3 +14,6 @@ APPLY remains disabled. Do not share tokens, encryption keys or bookmarks in cha
 
 ## Final credential preflight
 The future apply path validates the five token strings, key format and recovery repository numeric identity before network; a read-only private-repository access check precedes all mutations. The real encrypted settings create/readback still must succeed before Worker maintenance starts. Reported push permission is not proof of token-specific write scope. Do not run an artificial business migration. No write credentials exposed to APPLY until separately reviewed and authorized.
+
+## E6 final preflight (operator reports E5b complete)
+Run POPPOO D1 final credential preflight on main once after exact green CI and main publication. This uses final operating credentials only for fixed GET and read-only SQL, verifies current schema/health/barrier and recovery repository metadata, reports no live writes and applyCertified=false. No new resources or artificial migrations. Keep variable false. It does not prove actual fine-grained write scope, REST batch atomicity or recoverability. Do not expose values. First real migration and writer exclusion remain separate prerequisites to enabling APPLY.
