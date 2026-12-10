@@ -295,7 +295,7 @@ globalThis.fetch=async url=>{
   ok("MX independent "+slug+" existing routes",html.includes('href="'+href+'"')&&html.includes('href="'+extra+'"'));
   ok("MX independent "+slug+" admin denied",(await view(path,parent,calendarEnv)).status===403);
   ok("MX independent "+slug+" unauthenticated redirect",(await view(path,"invalid",calendarEnv)).status===303);
-  ok("MX independent "+slug+" member disabled",(await view(path,memberToken,{...calendarEnv,PORTAL_MEMBER_MODE_ENABLED:"false"})).status===403);
+  ok("MX independent "+slug+" member disabled",(await view(path,memberToken,{...calendarEnv,PORTAL_PRODUCTION_ENABLED:"false",PORTAL_TEST_MODE:"false"})).status===403);
  }
  const disabledActivity=await (await view("/member/activity",memberToken,{...calendarEnv,PORTAL_CALENDAR_ENABLED:"false"})).text();
  ok("MX calendar flag respected",!disabledActivity.includes('href="/member/calendar"'));
