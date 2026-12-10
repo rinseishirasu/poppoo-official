@@ -1,7 +1,7 @@
 name: Integrated update isolated validation
 on:
   push:
-    branches: ['development/integrated-update', 'development/integrated-update-rc2', 'development/integrated-update-rc3', 'development/integrated-update-rc4', 'development/rc4-hotfix1', 'development/event-expiry-display', 'development/reality-membership-link', 'development/renewal-update', 'development/renewal-hotfix1', 'development/renewal-hotfix2', 'development/renewal-hotfix3', 'development/renewal-hotfix4', 'development/renewal-hotfix*', 'development/release-automation', 'development/release-automation-bootstrap', 'development/release-automation-v2']
+    branches: ['development/integrated-update', 'development/integrated-update-rc2', 'development/integrated-update-rc3', 'development/integrated-update-rc4', 'development/rc4-hotfix1', 'development/event-expiry-display', 'development/reality-membership-link', 'development/renewal-update', 'development/renewal-hotfix1', 'development/renewal-hotfix2', 'development/renewal-hotfix3', 'development/renewal-hotfix4', 'development/renewal-hotfix*', 'development/release-automation', 'development/release-automation-bootstrap', 'development/release-automation-v2', 'development/db-release-*']
   workflow_dispatch:
 permissions:
   contents: read
@@ -38,6 +38,7 @@ jobs:
       - run: node --experimental-sqlite --test portal-worker/tests/db_release_recovery.mjs
       - run: node --experimental-sqlite --test portal-worker/tests/db_release_adapter.mjs
       - run: node --experimental-sqlite --test portal-worker/tests/db_release_controller.mjs
+      - run: node --experimental-sqlite --test portal-worker/tests/db_release_runner.mjs
       - run: node --check scripts/release-hotfix5.mjs
         if: ${{ hashFiles('scripts/release-hotfix5.mjs') != '' }}
       - run: node --experimental-sqlite portal-worker/tests/hotfix5_runner.mjs
@@ -146,7 +147,7 @@ jobs:
       - run: node scripts/check-cache-build-browser.mjs "$RUNNER_TEMP/poppoo-pages"
 
   mobile-media:
-    if: startsWith(github.ref_name, 'development/renewal-hotfix') || github.ref_name == 'development/release-automation' || github.ref_name == 'development/release-automation-v2'
+    if: startsWith(github.ref_name, 'development/renewal-hotfix') || github.ref_name == 'development/release-automation' || github.ref_name == 'development/release-automation-v2' || startsWith(github.ref_name, 'development/db-release-')
     runs-on: ubuntu-24.04
     timeout-minutes: 8
     steps:

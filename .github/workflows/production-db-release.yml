@@ -1,0 +1,58 @@
+name: POPPOO production DB release
+on:
+  workflow_dispatch:
+    inputs:
+      approved_commit:
+        description: "Exact green DB candidate SHA"
+        required: true
+        type: string
+      mode:
+        description: "Plan is read-only; apply is disabled until certification"
+        required: true
+        type: choice
+        options: [plan, apply]
+        default: plan
+      writers_paused:
+        description: "I have paused all other CMS/admin/GitHub/D1 writers"
+        required: true
+        type: boolean
+        default: false
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: poppoo-production-release
+  cancel-in-progress: false
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main' && github.actor == 'rinseishirasu' && github.triggering_actor == github.actor && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    environment: ${{ inputs.mode == 'apply' && 'production-db-release' || 'production-release-plan' }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: "22"
+      - name: Trusted release tests without credentials
+        run: node --experimental-sqlite --test portal-worker/tests/db_release_*.mjs
+      - name: Read-only plan
+        if: inputs.mode == 'plan'
+        env:
+          APPROVED_COMMIT: ${{ inputs.approved_commit }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          POPPOO_D1_DATABASE_ID: ${{ secrets.POPPOO_D1_DATABASE_ID }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node --experimental-sqlite scripts/db-release-runner.mjs "$APPROVED_COMMIT" plan false
+      - name: Apply gate (not certified yet)
+        if: inputs.mode == 'apply'
+        env:
+          APPROVED_COMMIT: ${{ inputs.approved_commit }}
+          WRITERS_PAUSED: ${{ inputs.writers_paused }}
+          DB_RELEASE_ENABLED: ${{ vars.POPPOO_DB_RELEASE_ENABLED }}
+        run: node --experimental-sqlite scripts/db-release-runner.mjs "$APPROVED_COMMIT" apply "$WRITERS_PAUSED"
