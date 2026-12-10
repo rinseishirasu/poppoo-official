@@ -58,6 +58,14 @@ export function decryptSettings(e,key){
 function assertRepo(r,id){
  demand(Number.isSafeInteger(id)&&id>0&&r?.id===id&&r.full_name===REPO&&r.private===true&&r.visibility==="private"&&r.default_branch==="main"&&r.archived===false&&r.disabled===false,"RECOVERY_PRIVATE_REPO_REQUIRED");
 }
+// Read-only recovery credential/target check before any production mutation.
+export async function verifyRecoveryAccess({key,repositoryId,gh}){
+ keyBytes(key);
+ demand(Number.isSafeInteger(repositoryId)&&repositoryId>0&&typeof gh==="function","RECOVERY_PREFLIGHT_CONTEXT");
+ const r=await gh(ROOT,{method:"GET",label:"RECOVERY_PREFLIGHT"});assertRepo(r,repositoryId);
+ demand(r.permissions?.push===true,"RECOVERY_WRITE_PERMISSION_UNCONFIRMED");
+ return {privateRepository:true,writePermissionReported:true,keyFormatValid:true};
+}
 async function persistRecord({point,runId,key,repositoryId,gh,settings=false}){
  const record=settings?settingsRecord(point,runId):checkpointRecord(point,runId);
  demand(Math.abs(Date.now()-Date.parse(record.checkedAt))<=60000,"RECOVERY_POINT_STALE");

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {validateDbInvocation,verifyRemoteCandidate,makePlanTransports} from "../../scripts/db-release-runner.mjs";
+import {validateDbInvocation,verifyRemoteCandidate,makePlanTransports,validateApplyCredentials} from "../../scripts/db-release-runner.mjs";
 const base="a".repeat(40),candidate="b".repeat(40),branch="development/db-release-0097";
 const env={GITHUB_ACTIONS:"true",GITHUB_EVENT_NAME:"workflow_dispatch",GITHUB_REPOSITORY:"rinseishirasu/poppoo-official",GITHUB_REF:"refs/heads/main",GITHUB_ACTOR:"rinseishirasu",GITHUB_TRIGGERING_ACTOR:"rinseishirasu",GITHUB_RUN_ATTEMPT:"1",GITHUB_SHA:base,DB_RELEASE_ENABLED:"true"};
 test("trusted plan invocation, apply hard-disabled even with authorization",()=>{
@@ -30,4 +30,10 @@ test("plan transport denies all writes before network",()=>{
  assert.throws(()=>x.d1(p+"/query",{method:"POST",body:{sql:"SELECT * FROM accounts"}}),/FORBIDDEN/);
  assert.throws(()=>x.gh("/git/refs",{method:"POST",body:{}}),/FORBIDDEN/);
  assert.throws(()=>x.recovery(),/FORBIDDEN/);
+});
+
+test("final credentials must be present, distinct and syntactically valid before network",()=>{
+ const e={DB_WORKER_TOKEN:"worker",DB_D1_TOKEN:"business",DB_CONTROL_TOKEN:"control",RELEASE_GITHUB_TOKEN:"github",DB_RECOVERY_TOKEN:"recovery",DB_RECOVERY_KEY:"a".repeat(64),DB_RECOVERY_REPOSITORY_ID:"1491232812"};
+ assert.doesNotThrow(()=>validateApplyCredentials(e));
+ for(const patch of [{DB_CONTROL_TOKEN:"business"},{DB_WORKER_TOKEN:""},{DB_RECOVERY_KEY:"invalid"},{DB_RECOVERY_REPOSITORY_ID:"0"},{DB_RECOVERY_REPOSITORY_ID:"999999999999999999999999"}])assert.throws(()=>validateApplyCredentials({...e,...patch}));
 });

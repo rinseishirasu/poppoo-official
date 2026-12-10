@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {encryptCheckpoint,decryptCheckpoint,persistCheckpoint,encryptSettings,decryptSettings} from "../../scripts/db-release-recovery.mjs";
+import {encryptCheckpoint,decryptCheckpoint,persistCheckpoint,encryptSettings,decryptSettings,verifyRecoveryAccess} from "../../scripts/db-release-recovery.mjs";
 const point=()=>({database:"aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",base:"a".repeat(40),candidate:"b".repeat(40),bookmark:"00000085-0000024c-00004c6d-8e61117bf38d7adb71b934ebbf891683",checkedAt:new Date().toISOString()});
 const key="ab".repeat(32),runId="123456",repositoryId=123,root="/repos/rinseishirasu/poppoo-release-recovery",blob="c".repeat(40),commit="d".repeat(40);
 test("authenticated encryption and independent nonce",()=>{
@@ -43,4 +43,13 @@ test("settings envelope excludes secrets, binds version and run context",()=>{
  assert.equal(s.workerVersion,p.workerVersion);assert.deepEqual(s.controls,p.controls);assert.equal(s.extraSecret,undefined);assert.equal(s.bookmark,undefined);
  assert.throws(()=>decryptCheckpoint(e,key));assert.throws(()=>decryptSettings({...e,runId:"999"},key));
  assert.throws(()=>encryptSettings({...p,controls:{...p.controls,PORTAL_MAINTENANCE:"true"}},runId,key));
+});
+
+test("read-only preflight checks key, private repository, reported push access",async()=>{
+ const calls=[];const repo={id:repositoryId,full_name:"rinseishirasu/poppoo-release-recovery",private:true,visibility:"private",default_branch:"main",archived:false,disabled:false,permissions:{push:true}};
+ const gh=async(path,o)=>{calls.push({path,method:o.method});return repo;};
+ assert.deepEqual(await verifyRecoveryAccess({key,repositoryId,gh}),{privateRepository:true,writePermissionReported:true,keyFormatValid:true});
+ assert.deepEqual(calls,[{path:root,method:"GET"}]);
+ for(const r of [{...repo,private:false},{...repo,id:999},{...repo,permissions:{push:false}},{...repo,permissions:undefined}])await assert.rejects(verifyRecoveryAccess({key,repositoryId,gh:async()=>r}));
+ await assert.rejects(verifyRecoveryAccess({key:"invalid",repositoryId,gh}),/KEY/);assert.equal(calls.length,1);
 });
