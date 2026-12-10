@@ -245,9 +245,101 @@ globalThis.fetch=async url=>{
   ok(name+" UI navigation",html.includes('class="portal-menu-toggle"')&&html.includes('class="portal-desktop-menu"')&&html.includes('href="'+link+'"'));
   ok(name+" UI landmarks",html.includes('id="portal-page-title"')&&html.includes('aria-labelledby="portal-page-title"')&&html.includes('href="#portal-main"')&&html.includes('role="group" aria-label='));
   ok(name+" UI section",html.includes(section));
+  const memberLayout=name==="MEMBER PORTAL";
+  ok(name+" MX navigation scope",html.includes('class="mx-bottom-nav"')===memberLayout);
+  if(memberLayout){
+   for(const [tab,href] of [["home","/"],["activity","/member/activity"],["contact","/member/contact"],["profile","/member/profile"],["other","/member/more"]]){
+    ok("MX member tab "+tab,html.includes('data-mx-tab="'+tab+'" href="'+href+'"'));
+    if(tab!=="home")ok("MX member hub "+tab,html.includes('id="mx-'+tab+'"'));
+   }
+   ok("MX member mobile safe area",html.includes('env(safe-area-inset-bottom,0px)')&&html.includes('body.mx-member'));
+   ok("MX home upcoming schedule",html.includes('class="mx-next"')&&html.includes("次回の配信予定（日本時間）"));
+   ok("MX home action ordering",html.indexOf('id="mx-priority"')<html.indexOf('id="member-quick-title"')&&html.indexOf('id="member-quick-title"')<html.indexOf('id="mx-profile"'));
+   ok("MX home direct application",html.includes('href="/applications#mx-application-new"'));
+   ok("MX home quick grid",html.includes('class="mx-quick-grid"')&&html.includes("画像を提出"));
+   ok("MX home collapsed metrics",html.includes('class="mx-overview"'));
+   const {mxNextSchedule}=await import("data:text/javascript;base64,"+Buffer.from(src).toString("base64"));
+   const owner={id:"member-a",name:"Same Name"},at=Date.parse("2027-01-01T12:00:00+09:00");
+   const record=(date,time,title,extra={})=>({date,time,title,memberId:owner.id,published:true,...extra});
+   const plans=[
+    record("2027-01-01","11:59","past"),
+    record("2027-01-01","12:01","other",{memberId:"member-b"}),
+    record("2027-01-01","12:02","private",{published:false}),
+    record("2027-01-01","12:03","legacy",{memberId:undefined,talent:owner.name}),
+    record("2027-01-01","12:04","collab",{memberId:"member-b",memberIds:["member-b",owner.id]}),
+    record("2027-01-01","12:05","later"),
+    record("2027-02-30","00:00","invalid"),
+    record("2027-01-01","未定","unknown")
+   ];
+   ok("MX next excludes private other past and ambiguous legacy",mxNextSchedule(plans,owner,false,at)?.title==="collab");
+   ok("MX next accepts unique legacy association",mxNextSchedule(plans,owner,true,at)?.title==="legacy");
+   ok("MX next excludes invalid or unspecified times",mxNextSchedule(plans.slice(-2),owner,true,at)===null);
+   ok("MX next JST midnight boundary",mxNextSchedule([record("2027-01-01","23:59","previous"),record("2027-01-02","00:00","midnight")],owner,false,Date.parse("2027-01-01T15:00:00Z"))?.title==="midnight");
+  
+   for(const href of ["/schedule","/events","/activity","/notices","/messages","/profile","/avatars","/applications","/account"])ok("MX preserves "+href,html.includes('href="'+href+'"'));
+  }
   ok(name+" UI security headers",response.headers.get("Cache-Control")==="no-store"&&response.headers.get("Content-Security-Policy").includes("frame-ancestors 'none'"));
   ok(name+" UI responsive CSS",html.includes("@media(max-width:360px)")&&html.includes("@media(forced-colors:active)")&&html.includes("@media(prefers-reduced-motion:reduce)"));
  }
+ const hubCases=[
+  ["activity","activity","配信活動","/schedule","/member/calendar"],
+  ["contact","contact","連絡","/messages","/my-managers"],
+  ["profile","profile","マイページ","/profile","/avatars"],
+  ["more","other","その他の機能","/applications","/account"]
+ ];
+ for(const [slug,tab,title,href,extra] of hubCases){
+  const path="/member/"+slug,response=await view(path,memberToken,calendarEnv),html=await response.text();
+  ok("MX independent "+slug+" status",response.status===200);
+  ok("MX independent "+slug+" title",html.includes('<h1 id="portal-page-title">'+title+'</h1>'));
+  ok("MX independent "+slug+" current tab",html.includes('data-mx-tab="'+tab+'" href="'+path+'" class="is-active" aria-current="page"'));
+  ok("MX independent "+slug+" existing routes",html.includes('href="'+href+'"')&&html.includes('href="'+extra+'"'));
+  ok("MX independent "+slug+" admin denied",(await view(path,parent,calendarEnv)).status===403);
+  ok("MX independent "+slug+" unauthenticated redirect",(await view(path,"invalid",calendarEnv)).status===303);
+  ok("MX independent "+slug+" member disabled",(await view(path,memberToken,{...calendarEnv,PORTAL_PRODUCTION_ENABLED:"false",PORTAL_TEST_MODE:"false"})).status===403);
+ }
+ const requestCenter=await view("/member/requests",memberToken,calendarEnv),requestHtml=await requestCenter.text();
+ ok("MX request center status and groups",requestCenter.status===200&&["プロフィール変更","各種申請・コラボ配信","参加イベント","旧画像申請"].every(v=>requestHtml.includes(v)));
+ ok("MX request center history links",requestHtml.includes('href="/profile#mx-profile-history"')&&requestHtml.includes('href="/applications?status=returned#application-history"'));
+ ok("MX request center member scope",(await view("/member/requests",parent,calendarEnv)).status===403&&(await view("/member/requests","invalid",calendarEnv)).status===303);
+ ok("MX breadcrumbs",requestHtml.includes('aria-label="パンくずリスト"')&&requestHtml.includes('href="/member/more"'));
+ const {mxNotificationDestination}=await import("data:text/javascript;base64,"+Buffer.from(src).toString("base64"));
+ const nid=uid(9876);
+ ok("MX notice destination",mxNotificationDestination({kind:"global",key:"global:"+nid+":1",path:"/notices"})==="/notices?focus="+nid+"&kind=global#mx-notice-global-"+nid);
+ ok("MX support reply direct destination",mxNotificationDestination({kind:"support_reply",key:"support_reply:"+uid(9877),requestId:nid,path:"/member-support/requests"})==="/member-support/requests?id="+nid);
+ ok("MX notice malformed fallback",mxNotificationDestination({kind:"global",key:"global:bad",path:"/notices"})==="/notices");
+ ok("MX notice invalid focus denied",(await view("/notices?focus=bad&kind=global",memberToken,calendarEnv)).status===400);
+ ok("MX missing global notice not found",(await view("/notices?focus="+nid+"&kind=global",memberToken,calendarEnv)).status===404);
+ ok("MX missing targeted notice not found",(await view("/notices?focus="+nid+"&kind=target",memberToken,calendarEnv)).status===404);
+ const ordinaryPortals=await view("/portals",memberToken,calendarEnv),ordinaryPortalsHtml=await ordinaryPortals.text();
+ ok("MX portal chooser member role",ordinaryPortals.status===200&&ordinaryPortalsHtml.includes("現在のアカウントモード：MEMBER PORTAL"));
+ ok("MX portal chooser no unauthorized destinations",!ordinaryPortalsHtml.includes('href="/staff"')&&!ordinaryPortalsHtml.includes('href="/manager"')&&!ordinaryPortalsHtml.includes('href="/account/integration"'));
+ const managerPortals=await (await view("/portals",managerToken,calendarEnv)).text();
+ ok("MX portal chooser authorized manager",managerPortals.includes('href="/manager"'));
+ const adminPortals=await view("/portals",parent,calendarEnv),adminPortalsHtml=await adminPortals.text();
+ ok("MX portal chooser admin role",adminPortals.status===200&&adminPortalsHtml.includes("現在のアカウントモード：ADMIN CENTER"));
+ ok("MX portal chooser anonymous redirect",(await view("/portals","invalid",calendarEnv)).status===303);
+ const memberHomeResponse=await view("/",memberToken,calendarEnv),memberHomeHtml=await memberHomeResponse.text();
+ const managerHomeHtml=await (await view("/",managerToken,calendarEnv)).text();
+ const prefKey=html=>html.match(/data-mx-quick-key="([a-f0-9]{64})"/)?.[1];
+ ok("MX preference key per account",!!prefKey(memberHomeHtml)&&!!prefKey(managerHomeHtml)&&prefKey(memberHomeHtml)!==prefKey(managerHomeHtml));
+ ok("MX preferences retain defaults",memberHomeHtml.includes('data-mx-quick-id="schedule"')&&memberHomeHtml.includes('data-mx-quick-id="messages" class="portal-tile overview-shortcut" href="/messages" hidden'));
+ ok("MX preferences nonce and no server write",memberHomeHtml.includes('data-mx-quick-save')&&memberHomeHtml.includes('data-mx-quick-reset')&&memberHomeHtml.includes('localStorage.setItem')&&memberHomeResponse.headers.get("Content-Security-Policy").includes("script-src 'nonce-"));
+ ok("MX header portal chooser",memberHomeHtml.includes('class="mx-portal-link" href="/portals"'));
+ const contactHtml=await (await view("/member/contact",memberToken,calendarEnv)).text();
+ ok("MX contact unread state",contactHtml.includes("未読：")&&contactHtml.includes("未確認："));
+ for(const [route,kind,prefix] of [["/surveys","survey","mx-survey-"],["/member-support/goals","support_deadline","mx-goal-"],["/member-support/resources","support_resource","mx-resource-"],["/collab-board","join","mx-collab-"]]){
+  const query=route==="/collab-board"?"?view=mine&focus=":"?focus=";
+  ok("MX focused destination "+kind,mxNotificationDestination({kind,key:kind+":"+nid,path:route})===route+query+nid+"#"+prefix+nid);
+  ok("MX invalid focus "+kind,(await view(route+query+"bad",memberToken,calendarEnv)).status===400);
+  ok("MX missing focus "+kind,(await view(route+query+nid,memberToken,calendarEnv)).status===404);
+ }
+ ok("MX focused own goal", (await view("/member-support/goals?focus="+goalId,memberToken,calendarEnv)).status===200);
+ ok("MX focused other member goal denied",(await view("/member-support/goals?focus="+otherGoal,memberToken,calendarEnv)).status===404);
+ ok("MX mobile viewport and input size",memberHomeHtml.includes("viewport-fit=cover")&&memberHomeHtml.includes("font-size:16px")&&memberHomeHtml.includes("safe-area-inset-left"));
+ const disabledActivity=await (await view("/member/activity",memberToken,{...calendarEnv,PORTAL_CALENDAR_ENABLED:"false"})).text();
+ ok("MX calendar flag respected",!disabledActivity.includes('href="/member/calendar"'));
+ const ordinaryMore=await (await view("/member/more",memberToken,calendarEnv)).text();
+ ok("MX more no staff or manager privilege escalation",!ordinaryMore.includes('href="/staff"')&&!ordinaryMore.includes('href="/manager"'));
  ok("UI staff qualification required",(await view("/staff",memberToken,calendarEnv)).status===403);
  ok("UI manager qualification required",(await view("/manager",outsiderToken,calendarEnv)).status===403);
  ok("UI staff feature disabled",(await view("/staff",managerToken,{...calendarEnv,PORTAL_STAFF_ENABLED:"false"})).status===403);
