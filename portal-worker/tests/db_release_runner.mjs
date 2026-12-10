@@ -24,9 +24,10 @@ test("exact remote scope and all four CI jobs",async()=>{const x=remote();assert
 test("plan transport denies all writes before network",()=>{
  const database="aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",x=makePlanTransports({account:"a".repeat(32),token:"fixture",githubToken:"fixture",database,base,candidate,branch}),p="/d1/database/"+database;
  assert.throws(()=>x.worker("/workers/scripts/poppoo-member-portal",{method:"PUT",body:new FormData()}),/FORBIDDEN/);
- assert.throws(()=>x.d1(p+"/query",{method:"POST",body:{batch:[{sql:"CREATE TABLE x(a)"}]}}),/READ_ONLY/);
- assert.throws(()=>x.d1(p+"/query",{method:"POST",body:{sql:"DELETE FROM accounts"}}),/READ_ONLY/);
- assert.throws(()=>x.d1(p+"/query",{method:"POST",body:{sql:"SELECT 1; DELETE FROM accounts"}}),/READ_ONLY/);
+ assert.throws(()=>x.d1(p+"/query",{method:"POST",body:{batch:[{sql:"CREATE TABLE x(a)"}]}}),/FORBIDDEN|READ_ONLY/);
+ assert.throws(()=>x.d1(p+"/query",{method:"POST",body:{sql:"DELETE FROM accounts"}}),/FORBIDDEN|READ_ONLY/);
+ assert.throws(()=>x.d1(p+"/query",{method:"POST",body:{sql:"SELECT 1; DELETE FROM accounts"}}),/FORBIDDEN|READ_ONLY/);
+ assert.throws(()=>x.d1(p+"/query",{method:"POST",body:{sql:"SELECT * FROM accounts"}}),/FORBIDDEN/);
  assert.throws(()=>x.gh("/git/refs",{method:"POST",body:{}}),/FORBIDDEN/);
  assert.throws(()=>x.recovery(),/FORBIDDEN/);
 });
