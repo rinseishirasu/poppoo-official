@@ -245,6 +245,16 @@ globalThis.fetch=async url=>{
   ok(name+" UI navigation",html.includes('class="portal-menu-toggle"')&&html.includes('class="portal-desktop-menu"')&&html.includes('href="'+link+'"'));
   ok(name+" UI landmarks",html.includes('id="portal-page-title"')&&html.includes('aria-labelledby="portal-page-title"')&&html.includes('href="#portal-main"')&&html.includes('role="group" aria-label='));
   ok(name+" UI section",html.includes(section));
+  const memberLayout=name==="MEMBER PORTAL";
+  ok(name+" MX navigation scope",html.includes('class="mx-bottom-nav"')===memberLayout);
+  if(memberLayout){
+   for(const [tab,href] of [["home","/"],["activity","/#mx-activity"],["contact","/#mx-contact"],["profile","/#mx-profile"],["other","/#mx-other"]]){
+    ok("MX member tab "+tab,html.includes('data-mx-tab="'+tab+'" href="'+href+'"'));
+    if(tab!=="home")ok("MX member hub "+tab,html.includes('id="mx-'+tab+'"'));
+   }
+   ok("MX member mobile safe area",html.includes('env(safe-area-inset-bottom,0px)')&&html.includes('body.mx-member'));
+   for(const href of ["/schedule","/events","/activity","/notices","/messages","/profile","/avatars","/applications","/account"])ok("MX preserves "+href,html.includes('href="'+href+'"'));
+  }
   ok(name+" UI security headers",response.headers.get("Cache-Control")==="no-store"&&response.headers.get("Content-Security-Policy").includes("frame-ancestors 'none'"));
   ok(name+" UI responsive CSS",html.includes("@media(max-width:360px)")&&html.includes("@media(forced-colors:active)")&&html.includes("@media(prefers-reduced-motion:reduce)"));
  }
