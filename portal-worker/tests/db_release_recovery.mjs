@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {encryptCheckpoint,decryptCheckpoint,persistCheckpoint} from "../../scripts/db-release-recovery.mjs";
+import {encryptCheckpoint,decryptCheckpoint,persistCheckpoint,encryptSettings,decryptSettings} from "../../scripts/db-release-recovery.mjs";
 const point=()=>({database:"aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",base:"a".repeat(40),candidate:"b".repeat(40),bookmark:"00000085-0000024c-00004c6d-8e61117bf38d7adb71b934ebbf891683",checkedAt:new Date().toISOString()});
 const key="ab".repeat(32),runId="123456",repositoryId=123,root="/repos/rinseishirasu/poppoo-release-recovery",blob="c".repeat(40),commit="d".repeat(40);
 test("authenticated encryption and independent nonce",()=>{
@@ -35,4 +35,12 @@ for(const f of ["public","wrong-id","conflict","timeout","corrupt","visibility-d
 });
 test("stale checkpoint and malformed key never reach storage",async()=>{
  const x=fixture();await assert.rejects(persistCheckpoint({...x.args,point:{...x.args.point,checkedAt:new Date(Date.now()-120000).toISOString()}}),/STALE/);await assert.rejects(persistCheckpoint({...x.args,key:"invalid"}),/KEY/);assert.equal(x.calls.length,0);
+});
+
+test("settings envelope excludes secrets, binds version and run context",()=>{
+ const p={...point(),workerVersion:"bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb",bindingDigest:"a".repeat(64),cronDigest:"b".repeat(64),controls:{PORTAL_MAINTENANCE:"false",PORTAL_PUBLICATION_ENABLED:"true",PORTAL_DISCORD_ENABLED:"true",PORTAL_TEST_MODE:"false",PORTAL_RECOVERY_ENABLED:"false",PORTAL_PRODUCTION_ENABLED:"true"},extraSecret:"never-store-this"};
+ const e=encryptSettings(p,runId,key),s=decryptSettings(e,key);
+ assert.equal(s.workerVersion,p.workerVersion);assert.deepEqual(s.controls,p.controls);assert.equal(s.extraSecret,undefined);assert.equal(s.bookmark,undefined);
+ assert.throws(()=>decryptCheckpoint(e,key));assert.throws(()=>decryptSettings({...e,runId:"999"},key));
+ assert.throws(()=>encryptSettings({...p,controls:{...p.controls,PORTAL_MAINTENANCE:"true"}},runId,key));
 });

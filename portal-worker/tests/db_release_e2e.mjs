@@ -8,7 +8,7 @@ import {fileURLToPath} from "node:url";
 import {execFileSync} from "node:child_process";
 import {prepareDbRelease,executeIntegratedRelease} from "../../scripts/db-release-controller.mjs";
 import {createDbAdapter} from "../../scripts/db-release-adapter.mjs";
-import {decryptCheckpoint} from "../../scripts/db-release-recovery.mjs";
+import {decryptCheckpoint,decryptSettings} from "../../scripts/db-release-recovery.mjs";
 import {verifyCodeOnlySchema} from "../../scripts/release-automation.mjs";
 import {baselineFromGit} from "../../scripts/db-release-inspect.mjs";
 import {schemaSql,signature} from "../../scripts/release-renewal.mjs";
@@ -43,9 +43,9 @@ function fixture(fault="",ledger="verified"){
  const {prepared,baseline,target,install}=spec,{plan,history}=prepared,db=new DatabaseSync(":memory:");
  db.exec(install);db.exec("PRAGMA foreign_keys=ON");for(const m of history)if(m.version>=10)db.exec(m.sql);
  // Historical schema may leave the cutover policy at zero. Simulate a completed cutover.
- db.exec("UPDATE media_legacy_write_policy SET stopped=1 WHERE singleton=1");
+ db.exec("UPDATE media_legacy_write_policy SET stopped=1,activated_at=unixepoch() WHERE singleton=1");
  if(ledger==="verified"){db.exec("CREATE TABLE d1_migrations(id INTEGER PRIMARY KEY,name TEXT UNIQUE,applied_at TEXT DEFAULT CURRENT_TIMESTAMP)");for(const m of history.filter(m=>m.version>70))db.prepare("INSERT INTO d1_migrations(name) VALUES (?)").run(m.name);}
- const rows=sql=>db.prepare(sql).all(),writes=[],logs=[];let head=plan.base,revision=prepared.baseRevision,ver=1,locked=false,content,maintenance=false;
+ const rows=sql=>db.prepare(sql).all(),writes=[],logs=[];let head=plan.base,revision=prepared.baseRevision,ver=1,locked=false,content,settingsContent,maintenance=false;
  let bindings=[...Object.entries(normal).map(([name,text])=>({name,type:"plain_text",text})),{name:"DB",type:"d1",id},{name:"MEDIA_KV",type:"kv_namespace",namespace_id:"a".repeat(32)},{name:"PASSWORD_PEPPER",type:"secret_text"},{name:"GITHUB_PUBLISH_TOKEN",type:"secret_text"}];
  const version=()=>String(ver).repeat(8)+"-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
  const touch=s=>{writes.push(s);if(fault===s)throw Error("fixture:"+s);};
@@ -57,7 +57,7 @@ function fixture(fault="",ledger="verified"){
   if(p===wp+"/schedules")return {schedules:[{cron:"*/5 * * * *"}]};
   if(p===wp+"/settings"&&o.method==="PATCH"){
    const next=JSON.parse(await o.body.get("settings").text()).bindings;
-   const stage=maintenance?"exit":"enter";touch(stage);
+   const stage=maintenance?"exit":"enter";if(stage==="enter")assert.ok(settingsContent);touch(stage);
    bindings=next.map(b=>b.type==="inherit"?bindings.find(x=>x.name===b.name):b);
    maintenance=bindings.find(b=>b.name==="PORTAL_MAINTENANCE").text==="true";ver++;return {};
   }
@@ -89,9 +89,14 @@ function fixture(fault="",ledger="verified"){
  };
  const recovery=async(p,o={})=>{
   if(p==="/repos/rinseishirasu/poppoo-release-recovery")return {id:repoId,full_name:"rinseishirasu/poppoo-release-recovery",private:true,visibility:"private",default_branch:"main",archived:false,disabled:false};
-  const path="checkpoints/"+plan.candidate+"/"+runId+".json";
-  if(o.method==="PUT"){touch("checkpoint");content=o.body.content;assert.equal(decryptCheckpoint(JSON.parse(Buffer.from(content,"base64").toString()),key).bookmark,bookmark);return {content:{path,sha:sha(3)},commit:{sha:sha(4)}};}
-  return {type:"file",path,sha:sha(3),encoding:"base64",content:fault==="checkpoint-readback"?"AAAA":content};
+  const settings=p.includes("/contents/settings/"),path=(settings?"settings":"checkpoints")+"/"+plan.candidate+"/"+runId+".json";
+  if(o.method==="PUT"){
+   touch(settings?"settings":"checkpoint");
+   if(settings){settingsContent=o.body.content;const s=decryptSettings(JSON.parse(Buffer.from(settingsContent,"base64").toString()),key);assert.deepEqual(s.controls,normal);assert.equal(maintenance,false);}
+   else{content=o.body.content;assert.equal(decryptCheckpoint(JSON.parse(Buffer.from(content,"base64").toString()),key).bookmark,bookmark);}
+   return {content:{path,sha:sha(3)},commit:{sha:sha(4)}};
+  }
+  return {type:"file",path,sha:sha(3),encoding:"base64",content:fault===(settings?"settings-readback":"checkpoint-readback")?"AAAA":settings?settingsContent:content};
  };
  const getIo=()=>createDbAdapter({...prepared,ledger,database:id,runId,key,repositoryId:repoId,transport:{worker,d1,gh,recovery},readHealth,probeBlocked:async()=>fault!=="probe",drain:async()=>{},log:s=>logs.push(s)});
  return {db,rows,writes,logs,getIo,get maintenance(){return maintenance},get head(){return head},ledger};
@@ -99,11 +104,11 @@ function fixture(fault="",ledger="verified"){
 async function run(x,mode="apply"){return executeIntegratedRelease({mode,enabled:true,paused:true,prepared:spec.prepared,ledger:x.ledger,database:id,io:await x.getIo()});}
 test("actual Git fixture and real schema replay, read-only PLAN",async()=>{const x=fixture();try{const r=await run(x,"plan");assert.equal(r.status,"planned");assert.deepEqual(x.writes,[]);assert.equal(signature(x.rows(schemaSql)),spec.baseline.schema);}finally{x.db.close();}});
 for(const ledger of ["verified","absent"])test("full actual SQLite migration and API adapter: "+ledger,async()=>{const x=fixture("",ledger);try{
- const r=await run(x);assert.equal(r.status,"applied");assert.deepEqual(x.writes,["lock","enter","checkpoint","sql","upload","publish","exit"]);assert.equal(x.maintenance,false);assert.equal(x.head,spec.prepared.plan.candidate);
+ const r=await run(x);assert.equal(r.status,"applied");assert.deepEqual(x.writes,["lock","settings","enter","checkpoint","sql","upload","publish","exit"]);assert.equal(x.maintenance,false);assert.equal(x.head,spec.prepared.plan.candidate);
  assert.equal(signature(x.rows(schemaSql)),spec.target.schema);assert.equal(await verifyCodeOnlySchema({baseline:spec.target,rows:async s=>x.rows(s)}),ledger);assert.equal(x.logs.at(-1),"DB_INTEGRATED_RELEASE_SUCCESS");
  }finally{x.db.close();}});
-for(const [fault,expected] of [["lock",["lock"]],["enter",["lock","enter"]],["probe",["lock","enter"]],["bookmark",["lock","enter"]],["checkpoint",["lock","enter","checkpoint"]],["checkpoint-readback",["lock","enter","checkpoint"]],["sql",["lock","enter","checkpoint","sql"]],["sql-timeout-after-commit",["lock","enter","checkpoint","sql"]],["upload",["lock","enter","checkpoint","sql","upload"]],["publish",["lock","enter","checkpoint","sql","upload","publish"]],["pages",["lock","enter","checkpoint","sql","upload","publish"]],["exit",["lock","enter","checkpoint","sql","upload","publish","exit"]]])test("full adapter stops: "+fault,async()=>{const x=fixture(fault);try{
+for(const [fault,expected] of [["lock",["lock"]],["settings",["lock","settings"]],["settings-readback",["lock","settings"]],["enter",["lock","settings","enter"]],["probe",["lock","settings","enter"]],["bookmark",["lock","settings","enter"]],["checkpoint",["lock","settings","enter","checkpoint"]],["checkpoint-readback",["lock","settings","enter","checkpoint"]],["sql",["lock","settings","enter","checkpoint","sql"]],["sql-timeout-after-commit",["lock","settings","enter","checkpoint","sql"]],["upload",["lock","settings","enter","checkpoint","sql","upload"]],["publish",["lock","settings","enter","checkpoint","sql","upload","publish"]],["pages",["lock","settings","enter","checkpoint","sql","upload","publish"]],["exit",["lock","settings","enter","checkpoint","sql","upload","publish","exit"]]])test("full adapter stops: "+fault,async()=>{const x=fixture(fault);try{
  await assert.rejects(run(x));assert.deepEqual(x.writes,expected);assert.ok(!x.logs.includes("DB_INTEGRATED_RELEASE_SUCCESS"));
- if(!["lock","enter"].includes(fault))assert.equal(x.maintenance,true);
+ if(!["lock","settings","settings-readback","enter"].includes(fault))assert.equal(x.maintenance,true);
  assert.equal(signature(x.rows(schemaSql)),["sql-timeout-after-commit","upload","publish","pages","exit"].includes(fault)?spec.target.schema:spec.baseline.schema);
  }finally{x.db.close();}});

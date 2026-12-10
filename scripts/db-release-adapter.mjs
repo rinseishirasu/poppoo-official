@@ -4,7 +4,7 @@ import {request,bindingList,validateReleaseBindings,multipart,signature,schemaSq
 import {controlSnapshot} from "./release-automation.mjs";
 import {assertDbRead,verifyLedger,validateBookmark} from "./db-release-inspect.mjs";
 import {approvedBatches,assertExactBatch,strictControls} from "./db-release-execute.mjs";
-import {persistCheckpoint} from "./db-release-recovery.mjs";
+import {persistCheckpoint,persistSettings} from "./db-release-recovery.mjs";
 const REPO="rinseishirasu/poppoo-official",RECOVERY="/repos/rinseishirasu/poppoo-release-recovery",WP="/workers/scripts/poppoo-member-portal";
 const SHA=/^[a-f0-9]{40}$/,UUID=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/,CFID=/^[a-f0-9]{32}$/;
 const demand=(v,c)=>{if(!v)throw Error(c)};
@@ -18,11 +18,14 @@ const normalControls=c=>c.PORTAL_MAINTENANCE==="false"&&c.PORTAL_PRODUCTION_ENAB
 const frozenBindings=b=>digest(JSON.stringify(b.filter(x=>!Object.hasOwn(strictControls,x.name)).map(x=>[x.name,x.type,x.type==="plain_text"?x.text:x.type==="json"?x.json:x.type==="d1"?x.id:x.type==="kv_namespace"?x.namespace_id:null]).sort((a,b)=>a[0].localeCompare(b[0]))));
 export function assertRecoveryRequest({path,method="GET",body,candidate,runId}){
  demand(SHA.test(candidate||"")&&/^[1-9][0-9]{0,19}$/.test(runId||""),"DB_RECOVERY_CONTEXT");
- const url=RECOVERY+"/contents/checkpoints/"+candidate+"/"+runId+".json";
+ const urls=["checkpoints","settings"].map(k=>RECOVERY+"/contents/"+k+"/"+candidate+"/"+runId+".json");
+ const url=urls.find(u=>path===u||path.startsWith(u+"?ref="));
+ if(method==="GET"&&body===undefined&&path===RECOVERY)return;
+ demand(url,"DB_RECOVERY_REQUEST_FORBIDDEN");const settings=url.includes("/contents/settings/");
  if(method==="GET"&&body===undefined&&(path===RECOVERY||path===url+"?ref=main"||path.startsWith(url+"?ref=")&&SHA.test(path.slice((url+"?ref=").length))))return;
- if(method==="PUT"&&path===url&&body&&same(Object.keys(body).sort(),["branch","content","message"])&&body.branch==="main"&&body.message==="Store encrypted D1 recovery checkpoint"&&typeof body.content==="string"&&body.content.length<16000){
+ if(method==="PUT"&&path===url&&body&&same(Object.keys(body).sort(),["branch","content","message"])&&body.branch==="main"&&body.message===(settings?"Store encrypted D1 pre-maintenance settings":"Store encrypted D1 recovery checkpoint")&&typeof body.content==="string"&&body.content.length<16000){
   let e;try{e=JSON.parse(Buffer.from(body.content,"base64").toString("utf8"));}catch{}
-  demand(e?.version===1&&e.algorithm==="AES-256-GCM"&&e.candidate===candidate&&e.runId===runId&&same(Object.keys(e).sort(),["algorithm","candidate","ciphertext","nonce","runId","tag","version"])&&/^[a-f0-9]{24}$/.test(e.nonce||"")&&/^[a-f0-9]{32}$/.test(e.tag||"")&&typeof e.ciphertext==="string"&&/^[A-Za-z0-9+/]+={0,2}$/.test(e.ciphertext),"DB_RECOVERY_CIPHERTEXT_REQUIRED");return;
+  demand(e?.version===(settings?2:1)&&e.algorithm==="AES-256-GCM"&&e.candidate===candidate&&e.runId===runId&&same(Object.keys(e).sort(),["algorithm","candidate","ciphertext","nonce","runId","tag","version"])&&/^[a-f0-9]{24}$/.test(e.nonce||"")&&/^[a-f0-9]{32}$/.test(e.tag||"")&&typeof e.ciphertext==="string"&&/^[A-Za-z0-9+/]+={0,2}$/.test(e.ciphertext),"DB_RECOVERY_CIPHERTEXT_REQUIRED");return;
  }
  throw Error("DB_RECOVERY_REQUEST_FORBIDDEN");
 }
@@ -73,6 +76,9 @@ export async function createDbAdapter({plan,migrations,history,ledger,database,b
   acquireLock:async x=>{demand(!locked&&x.base===plan.base&&x.candidate===plan.candidate&&x.target===plan.targetVersion,"DB_ADAPTER_LOCK_CONTEXT");const ref="refs/tags/poppoo-db-release-attempt/"+String(x.target).padStart(4,"0"),r=await gh("/git/refs",{method:"POST",body:{ref,sha:plan.candidate},label:"DB_ATTEMPT_LOCK"});demand(r.ref===ref&&r.object?.sha===plan.candidate,"DB_ADAPTER_LOCK_UNCONFIRMED");locked=true;},
   enterMaintenance:async controls=>{
    demand(locked&&!entered&&sameControls(controls,strictControls),"DB_ADAPTER_ENTER_FORBIDDEN");entered=true;
+   await checkRemote(normal);await checkHealth(false);await idle();
+   const snapshot=await persistSettings({point:{database,base:plan.base,candidate:plan.candidate,workerVersion:version,bindingDigest:bindingHash,cronDigest:digest(oldCron),controls:normal,checkedAt:new Date().toISOString()},runId,key,repositoryId,gh:(path,o)=>{assertRecoveryRequest({path,method:o.method,body:o.body,candidate:plan.candidate,runId});return recovery(path,o);}});
+   demand(snapshot.durable===true&&snapshot.verified===true,"DB_ADAPTER_SETTINGS_NOT_DURABLE");log("DB_PREMAINTENANCE_SETTINGS_CONFIRMED");
    await checkRemote(normal);await checkHealth(false);await idle();
    const b=(await checkBinding(normal)).bindings,planned=bindingList(b,strictControls);validateReleaseBindings(b,planned);
    await worker(WP+"/settings",{method:"PATCH",body:multipart("settings",{bindings:planned}),label:"DB_STRICT_MAINTENANCE"});

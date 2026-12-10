@@ -16,3 +16,10 @@ test("separate tokens required; constructing transports does not call network",(
 });
 
 test("control comparison independent of binding order",()=>{const a={PORTAL_MAINTENANCE:"true",PORTAL_PRODUCTION_ENABLED:"false",PORTAL_PUBLICATION_ENABLED:"false",PORTAL_DISCORD_ENABLED:"false",PORTAL_TEST_MODE:"false",PORTAL_RECOVERY_ENABLED:"false"};const b=Object.fromEntries(Object.entries(a).reverse());assert.equal(sameControls(a,b),true);assert.equal(sameControls(a,{...b,PORTAL_TEST_MODE:"true"}),false);assert.equal(sameControls(a,{...b,extra:"false"}),false);});
+
+test("settings and bookmark storage paths are distinct",()=>{
+ const path=url.replace("/checkpoints/","/settings/"),e={...env,version:2},b={...body,message:"Store encrypted D1 pre-maintenance settings",content:Buffer.from(JSON.stringify(e)).toString("base64")};
+ assert.doesNotThrow(()=>assertRecoveryRequest({path,method:"PUT",body:b,candidate,runId}));
+ assert.throws(()=>assertRecoveryRequest({path,method:"PUT",body,candidate,runId}));
+ assert.throws(()=>assertRecoveryRequest({path:url,method:"PUT",body:b,candidate,runId}));
+});
