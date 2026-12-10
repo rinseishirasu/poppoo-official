@@ -46,7 +46,7 @@ export function baselineFromGit(base){
  demand(typeof schema==="string","DB_BASE_SCHEMA_UNAVAILABLE");
  return {version,migrations,schema};
 }
-export async function inspectDatabase({cf,baseline,expectedDatabase,requireIdle=false}){
+export async function inspectDatabase({cf,baseline,expectedDatabase,requireIdle=false,requirePrimary=false}){
  demand(UUID.test(expectedDatabase||""),"DB_TARGET_INVALID");
  const call=(path,o={})=>{assertDbRead({path,method:o.method,body:o.body,id:expectedDatabase});return cf(path,o)};
  const settings=()=>call(WP+"/settings",{label:"DB_WORKER_SETTINGS"});
@@ -54,7 +54,7 @@ export async function inspectDatabase({cf,baseline,expectedDatabase,requireIdle=
  await checkBinding();
  const p="/d1/database/"+expectedDatabase,meta=await call(p,{label:"DB_METADATA"});
  demand(meta?.uuid===expectedDatabase&&meta.name===WORKER&&meta.version==="production","DB_TARGET_OR_BACKEND_MISMATCH");
- const rows=async sql=>{const r=await call(p+"/query",{method:"POST",body:{sql},label:"DB_READ"});demand(Array.isArray(r)&&r.length===1&&r[0]?.success===true&&Array.isArray(r[0].results),"DB_READ_FAILED");return r[0].results;};
+ const rows=async sql=>{const r=await call(p+"/query",{method:"POST",body:{sql},label:"DB_READ"});demand(Array.isArray(r)&&r.length===1&&r[0]?.success===true&&Array.isArray(r[0].results)&&(!requirePrimary||r[0].meta?.served_by_primary===true),"DB_READ_FAILED");return r[0].results;};
  const checkSchema=async()=>demand(signature(await rows(schemaSql))===baseline.schema,"DB_SCHEMA_MISMATCH");
  await checkSchema();
  demand((await rows("PRAGMA foreign_key_check")).length===0,"DB_FOREIGN_KEY_VIOLATION");
