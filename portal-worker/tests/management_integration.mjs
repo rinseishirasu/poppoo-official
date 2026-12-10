@@ -327,6 +327,15 @@ globalThis.fetch=async url=>{
  ok("MX header portal chooser",memberHomeHtml.includes('class="mx-portal-link" href="/portals"'));
  const contactHtml=await (await view("/member/contact",memberToken,calendarEnv)).text();
  ok("MX contact unread state",contactHtml.includes("未読：")&&contactHtml.includes("未確認："));
+ for(const [route,kind,prefix] of [["/surveys","survey","mx-survey-"],["/member-support/goals","support_deadline","mx-goal-"],["/member-support/resources","support_resource","mx-resource-"],["/collab-board","join","mx-collab-"]]){
+  const query=route==="/collab-board"?"?view=mine&focus=":"?focus=";
+  ok("MX focused destination "+kind,mxNotificationDestination({kind,key:kind+":"+nid,path:route})===route+query+nid+"#"+prefix+nid);
+  ok("MX invalid focus "+kind,(await view(route+query+"bad",memberToken,calendarEnv)).status===400);
+  ok("MX missing focus "+kind,(await view(route+query+nid,memberToken,calendarEnv)).status===404);
+ }
+ ok("MX focused own goal", (await view("/member-support/goals?focus="+goalId,memberToken,calendarEnv)).status===200);
+ ok("MX focused other member goal denied",(await view("/member-support/goals?focus="+otherGoal,memberToken,calendarEnv)).status===404);
+ ok("MX mobile viewport and input size",memberHomeHtml.includes("viewport-fit=cover")&&memberHomeHtml.includes("font-size:16px")&&memberHomeHtml.includes("safe-area-inset-left"));
  const disabledActivity=await (await view("/member/activity",memberToken,{...calendarEnv,PORTAL_CALENDAR_ENABLED:"false"})).text();
  ok("MX calendar flag respected",!disabledActivity.includes('href="/member/calendar"'));
  const ordinaryMore=await (await view("/member/more",memberToken,calendarEnv)).text();
