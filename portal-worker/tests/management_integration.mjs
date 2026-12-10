@@ -253,6 +253,29 @@ globalThis.fetch=async url=>{
     if(tab!=="home")ok("MX member hub "+tab,html.includes('id="mx-'+tab+'"'));
    }
    ok("MX member mobile safe area",html.includes('env(safe-area-inset-bottom,0px)')&&html.includes('body.mx-member'));
+   ok("MX home upcoming schedule",html.includes('class="mx-next"')&&html.includes("次回の配信予定（日本時間）"));
+   ok("MX home action ordering",html.indexOf('id="mx-priority"')<html.indexOf('id="member-quick-title"')&&html.indexOf('id="member-quick-title"')<html.indexOf('id="mx-profile"'));
+   ok("MX home direct application",html.includes('href="/applications#mx-application-new"'));
+   ok("MX home quick grid",html.includes('class="mx-quick-grid"')&&html.includes("画像を提出"));
+   ok("MX home collapsed metrics",html.includes('class="mx-overview"'));
+   const {mxNextSchedule}=await import("data:text/javascript;base64,"+Buffer.from(src).toString("base64"));
+   const owner={id:"member-a",name:"Same Name"},at=Date.parse("2027-01-01T12:00:00+09:00");
+   const record=(date,time,title,extra={})=>({date,time,title,memberId:owner.id,published:true,...extra});
+   const plans=[
+    record("2027-01-01","11:59","past"),
+    record("2027-01-01","12:01","other",{memberId:"member-b"}),
+    record("2027-01-01","12:02","private",{published:false}),
+    record("2027-01-01","12:03","legacy",{memberId:undefined,talent:owner.name}),
+    record("2027-01-01","12:04","collab",{memberId:"member-b",memberIds:["member-b",owner.id]}),
+    record("2027-01-01","12:05","later"),
+    record("2027-02-30","00:00","invalid"),
+    record("2027-01-01","未定","unknown")
+   ];
+   ok("MX next excludes private other past and ambiguous legacy",mxNextSchedule(plans,owner,false,at)?.title==="collab");
+   ok("MX next accepts unique legacy association",mxNextSchedule(plans,owner,true,at)?.title==="legacy");
+   ok("MX next excludes invalid or unspecified times",mxNextSchedule(plans.slice(-2),owner,true,at)===null);
+   ok("MX next JST midnight boundary",mxNextSchedule([record("2027-01-01","23:59","previous"),record("2027-01-02","00:00","midnight")],owner,false,Date.parse("2027-01-01T15:00:00Z"))?.title==="midnight");
+  
    for(const href of ["/schedule","/events","/activity","/notices","/messages","/profile","/avatars","/applications","/account"])ok("MX preserves "+href,html.includes('href="'+href+'"'));
   }
   ok(name+" UI security headers",response.headers.get("Cache-Control")==="no-store"&&response.headers.get("Content-Security-Policy").includes("frame-ancestors 'none'"));
