@@ -213,6 +213,7 @@ function mxQuickSection(env,accountKey){
  return '<section class="portal-section" aria-labelledby="member-quick-title" data-mx-quick-key="'+esc(accountKey)+'"><h2 id="member-quick-title">よく使う機能</h2><div class="mx-quick-grid">'+items.map(([id,label,url,description,selected])=>'<a data-mx-quick-id="'+id+'" class="portal-tile overview-shortcut" href="'+esc(url)+'"'+(selected?"":" hidden")+'><strong>'+esc(label)+'</strong><p>'+esc(description)+'</p></a>').join("")+'</div><details data-mx-quick-settings hidden><summary>よく使う機能をカスタマイズ</summary><p>このブラウザー・アカウントごとの設定です。他の端末には同期されません。</p><div class="mx-choice-grid">'+items.map(([id,label,,,selected])=>'<label><input type="checkbox" data-mx-choice data-mx-default="'+(selected?"1":"0")+'" value="'+id+'"'+(selected?" checked":"")+'>'+esc(label)+'</label>').join("")+'</div><button type="button" data-mx-quick-save>表示設定を保存</button><button type="button" data-mx-quick-reset>初期設定に戻す</button><p role="status" data-mx-quick-status></p></details></section>';
 }
 const MX_STYLE=`
+.mx-member .portal-header-actions{flex-wrap:wrap;gap:8px}.mx-member .portal-header-actions a{min-height:44px}.mx-member .portal-tile{overflow-wrap:anywhere}.mx-member .mx-quick-grid a:focus-visible,.mx-member .mx-bottom-nav a:focus-visible{outline-offset:-3px}.mx-member .mx-quick-grid a{min-height:64px}.mx-member .mx-choice-grid label{overflow-wrap:anywhere}@media(max-width:900px){html:has(body.mx-member){scroll-padding-bottom:calc(84px + env(safe-area-inset-bottom,0px))}.mx-member input:not([type=checkbox]):not([type=radio]),.mx-member select,.mx-member textarea{font-size:16px}.mx-member .portal-header-actions .portal-mode{display:none}.mx-member .portal-header-actions{justify-content:flex-end}.mx-member .mx-bottom-nav{padding-left:max(4px,env(safe-area-inset-left,0px));padding-right:max(4px,env(safe-area-inset-right,0px))}}@media(max-width:360px){.mx-member .mx-quick-grid,.mx-member .mx-choice-grid{gap:6px}.mx-member .mx-priority-list a{padding:8px;gap:6px}}@media(forced-colors:active){.mx-member .mx-bottom-nav a.is-active{outline:2px solid Highlight;outline-offset:-3px}}
 .mx-quick-grid [hidden],.mx-member [data-mx-quick-settings][hidden]{display:none!important}.mx-choice-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}.mx-choice-grid label{display:flex;align-items:center;gap:8px;margin:4px 0;min-height:44px}.mx-choice-grid input{flex:none}.mx-portal-link{display:inline-flex;align-items:center;min-height:44px;font-weight:700;text-decoration:none}.mx-quick-grid+details{margin-top:12px}
 .mx-breadcrumb{display:flex;align-items:center;flex-wrap:wrap;gap:8px;font-size:.85rem;margin-bottom:10px;color:var(--muted)}.mx-breadcrumb a{display:inline-flex;align-items:center;min-height:44px}.mx-request-status{display:flex;flex-wrap:wrap;gap:8px}.mx-request-status a{padding:8px 10px;border:1px solid var(--line);border-radius:8px;min-height:44px;display:inline-flex;align-items:center}.mx-member article:target{outline:2px solid var(--blue);outline-offset:3px;scroll-margin-top:16px}.mx-member h2[id]{scroll-margin-top:16px}
 .mx-next{margin-top:14px;padding:12px 14px;border:1px solid var(--line);border-radius:12px;background:var(--paper);color:var(--ink)}.mx-next small{display:block;font-weight:650}.mx-next strong{display:block;font-size:1.25rem}.mx-next p{margin:4px 0}.mx-next a{display:inline-flex;align-items:center;min-height:44px;font-weight:650}.mx-priority-list{border:1px solid var(--line);border-radius:12px;overflow:hidden}.mx-priority-list a{display:grid;grid-template-columns:minmax(0,1fr) auto auto;align-items:center;gap:10px;padding:10px 12px;min-height:48px;text-decoration:none;color:var(--ink)}.mx-priority-list a+a{border-top:1px solid var(--line)}.mx-priority-list strong{color:var(--blue);white-space:nowrap}.mx-quick-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}.mx-quick-grid a{min-width:0}.mx-quick-grid p{font-size:.82rem;margin:5px 0;color:var(--muted)}.mx-overview{margin:16px 0}.mx-overview .portal-metrics{margin-top:12px}@media(max-width:600px){.mx-quick-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
@@ -261,7 +262,7 @@ function page(mode,message="",status=200,content="",role=""){
  const heading='<div class="portal-page-heading"><small aria-hidden="true">'+esc(mode.toUpperCase())+'</small><h1 id="portal-page-title">'+esc(title)+'</h1></div>';
  const notice=message?'<p id="portal-feedback" class="portal-status'+(status>=400?' is-error':'')+'" role="'+(status>=400?'alert':'status')+'">'+esc(message)+'</p>':"";
  const body=header+'<div class="'+(auth?'portal-auth':'portal-shell')+'">'+nav+'<main id="portal-main" tabindex="-1" aria-labelledby="portal-page-title"'+(message?' aria-describedby="portal-feedback"':'')+'>'+(mxMember?mxBreadcrumb(mode,title):'')+heading+notice+form+'</main></div><footer class="portal-footer">架空事務所 ぽっぽー / POPPŌ CREATOR COMMUNITY</footer>'+(mxMember?mxBottomNav(mode):"");
- return new Response('<!doctype html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><meta name="theme-color" content="#142f56"><title>'+esc(title)+' | POPPŌ '+portalName+'</title><style nonce="'+nonce+'">'+PORTAL_STYLE+(mxMember?MX_STYLE:"")+'</style></head><body'+(mxMember?' class="mx-member"':'')+'>'+body.replace(/(<form\b[^>]*\bmethod="post"[^>]*>)/g,'$1<input type="hidden" name="csrf" value="'+csrf+'">')+((mode==="messages"||mode==="adminMessages")?'<script nonce="'+nonce+'">'+CHAT_SCRIPT+'</script>':"")+(mediaForm?'<script nonce="'+nonce+'" src="/media/compress.js"></script>':"")+(mode==="home"?'<script nonce="'+nonce+'">'+MX_QUICK_SCRIPT+'</script>':"")+'</body></html>',{status,headers:{"Content-Type":"text/html; charset=utf-8","Cache-Control":"no-store","X-Robots-Tag":"noindex, nofollow","X-Content-Type-Options":"nosniff","Set-Cookie":"__Host-poppoo_csrf="+csrf+"; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=900","Referrer-Policy":"same-origin","Content-Security-Policy":"default-src 'none'; img-src 'self' https://rinseishirasu.github.io"+(mediaForm?" blob: data:":"")+"; style-src 'nonce-"+nonce+"'; "+((mode==="messages"||mode==="adminMessages"||mode==="home"||mediaForm)?"script-src 'nonce-"+nonce+"'; connect-src 'self'; ":"")+"form-action 'self'; frame-ancestors 'none'; base-uri 'none'"}});
+ return new Response('<!doctype html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1'+(mxMember?',viewport-fit=cover':'')+'"><meta name="robots" content="noindex,nofollow"><meta name="theme-color" content="#142f56"><title>'+esc(title)+' | POPPŌ '+portalName+'</title><style nonce="'+nonce+'">'+PORTAL_STYLE+(mxMember?MX_STYLE:"")+'</style></head><body'+(mxMember?' class="mx-member"':'')+'>'+body.replace(/(<form\b[^>]*\bmethod="post"[^>]*>)/g,'$1<input type="hidden" name="csrf" value="'+csrf+'">')+((mode==="messages"||mode==="adminMessages")?'<script nonce="'+nonce+'">'+CHAT_SCRIPT+'</script>':"")+(mediaForm?'<script nonce="'+nonce+'" src="/media/compress.js"></script>':"")+(mode==="home"?'<script nonce="'+nonce+'">'+MX_QUICK_SCRIPT+'</script>':"")+'</body></html>',{status,headers:{"Content-Type":"text/html; charset=utf-8","Cache-Control":"no-store","X-Robots-Tag":"noindex, nofollow","X-Content-Type-Options":"nosniff","Set-Cookie":"__Host-poppoo_csrf="+csrf+"; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=900","Referrer-Policy":"same-origin","Content-Security-Policy":"default-src 'none'; img-src 'self' https://rinseishirasu.github.io"+(mediaForm?" blob: data:":"")+"; style-src 'nonce-"+nonce+"'; "+((mode==="messages"||mode==="adminMessages"||mode==="home"||mediaForm)?"script-src 'nonce-"+nonce+"'; connect-src 'self'; ":"")+"form-action 'self'; frame-ancestors 'none'; base-uri 'none'"}});
 }
 const esc=value=>String(value??"").replace(/[&<>"']/g,ch=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[ch]));
 async function publishedMembers(env){
@@ -979,12 +980,12 @@ export function mxNotificationDestination(e){
  if(!safeId(id))return e.path;
  switch(e.kind){
  case "global":case "target":return "/notices?focus="+encodeURIComponent(id)+"&kind="+e.kind+"#mx-notice-"+e.kind+"-"+id;
- case "survey":case "reminder":return "/surveys#mx-survey-"+id;
- case "join":return "/collab-board?view=mine#mx-collab-"+id;
- case "decision":case "cancel":return "/collab-board?view=joined#mx-collab-"+id;
+ case "survey":case "reminder":return "/surveys?focus="+id+"#mx-survey-"+id;
+ case "join":return "/collab-board?view=mine&focus="+id+"#mx-collab-"+id;
+ case "decision":case "cancel":return "/collab-board?view=joined&focus="+id+"#mx-collab-"+id;
  case "support_state":return "/member-support/requests?id="+encodeURIComponent(id);
- case "support_deadline":return "/member-support/goals#mx-goal-"+id;
- case "support_resource":return "/member-support/resources#mx-resource-"+id;
+ case "support_deadline":return "/member-support/goals?focus="+id+"#mx-goal-"+id;
+ case "support_resource":return "/member-support/resources?focus="+id+"#mx-resource-"+id;
  default:return e.path;
  }
 }
@@ -2375,8 +2376,11 @@ function goalFields(g={}){
  const number=(name,label,value,min)=>'<label>'+label+'<input type="number" name="'+name+'" min="'+min+'" max="1000000000" required value="'+esc(value)+'"></label>';
  return field("title","目標名",g.title,150)+'<label>カテゴリ<select name="category">'+Object.entries(goalCategories).map(([k,v])=>'<option value="'+k+'"'+(k===(g.category||"stream")?" selected":"")+'>'+v+'</option>').join("")+'</select></label><label>詳細・メモ<textarea name="description" maxlength="2000">'+esc(g.description||"")+'</textarea></label>'+field("unit","単位",g.unit,30)+number("target_value","目標値",g.target_value??1,1)+number("current_value","現在値",g.current_value??0,0)+'<label>期限（任意）<input type="date" name="deadline" value="'+esc(g.deadline||"")+'"></label>';
 }
-async function memberGoalsPage(env,session){
- const rows=(await env.DB.prepare("SELECT * FROM member_support_goals WHERE account_id=? ORDER BY (state='active') DESC,updated_at DESC,id LIMIT 100").bind(session.id).all()).results;
+async function memberGoalsPage(env,session,params=new URLSearchParams()){
+ const focus=params.get("focus");
+ if(focus!==null&&(!safeId(focus)||params.getAll("focus").length!==1))return json({error:"Invalid goal"},400);
+ const rows=(await env.DB.prepare("SELECT * FROM member_support_goals WHERE account_id=?"+(focus?" AND id=?":"")+" ORDER BY (state='active') DESC,updated_at DESC,id LIMIT 100").bind(session.id,...(focus?[focus]:[])).all()).results;
+ if(focus&&!rows.length)return page("activity","この活動目標は現在閲覧できません。",404,'<p><a href="/member-support/goals">活動目標一覧へ戻る</a></p>');
  const eventOptions=(await env.DB.prepare("SELECT id,json_extract(payload,'$.title') AS title,state FROM participation_events WHERE account_id=? AND state<>'cancelled' AND "+activeEventSql+" ORDER BY updated_at DESC,id LIMIT 100").bind(session.id).all()).results;
  const links=new Map((await env.DB.prepare("SELECT l.goal_id,l.event_id,e.state,json_extract(e.payload,'$.title') AS title FROM member_support_event_links l JOIN member_support_goals g ON g.id=l.goal_id JOIN participation_events e ON e.id=l.event_id AND e.account_id=g.account_id WHERE g.account_id=?").bind(session.id).all()).results.map(x=>[x.goal_id,x]));
  const cards=rows.map(g=>{
@@ -2390,7 +2394,7 @@ async function memberGoalsPage(env,session){
  const action=(state,label)=>'<form method="post" action="/member-support/goals/state">'+h+hInput("state",state)+'<button>'+label+'</button></form>';
  return '<article id="mx-goal-'+esc(g.id)+'"><strong>'+esc(g.title)+'</strong><p>'+esc(goalCategories[g.category])+' / '+esc(goalStates[g.state])+' / 期限：'+esc(g.deadline||"なし")+'</p><pre>'+esc(g.description)+'</pre><p>'+esc(g.current_value)+' / '+esc(g.target_value)+' '+esc(g.unit)+' ('+progress+'%)</p><progress max="100" value="'+Math.min(progress,100)+'"></progress>'+linkInfo+linkForm+edit+(g.state==="active"&&g.current_value>=g.target_value?action("completed","達成済みにする"):"")+(g.state!=="archived"?action("archived","保管する"):action("active","進行中に戻す"))+(g.state==="completed"?action("active","進行中に戻す"):"")+'</article>';
  }).join("");
- return page("activity","",200,memberBack+(extendedExportEnabled(env)?'<p><a href="/member-support/goals/export">活動目標をCSVで保存</a>（詳細メモを除く）</p>':"")+'<p><a href="/member-support">活動支援へ戻る</a></p><h2>活動目標</h2><p>本人だけが閲覧・編集できます。公式HPには公開されません。</p><details><summary>新しい活動目標を登録</summary><form method="post" action="/member-support/goals/save">'+goalFields()+'<button>登録</button></form></details>'+ (cards||"<p>目標はありません。</p>"));
+ return page("activity","",200,memberBack+(focus?'<p><a href="/member-support/goals">すべての活動目標へ戻る</a></p>':"")+(extendedExportEnabled(env)?'<p><a href="/member-support/goals/export">活動目標をCSVで保存</a>（詳細メモを除く）</p>':"")+'<p><a href="/member-support">活動支援へ戻る</a></p><h2>活動目標</h2><p>本人だけが閲覧・編集できます。公式HPには公開されません。</p><details><summary>新しい活動目標を登録</summary><form method="post" action="/member-support/goals/save">'+goalFields()+'<button>登録</button></form></details>'+ (cards||"<p>目標はありません。</p>"));
 }
 async function mutateGoalEvent(env,session,form){
  const db=env.DB,id=form.get("id"),eventId=form.get("event_id"),revision=Number(form.get("revision")),owner=session.id;
@@ -2797,8 +2801,10 @@ async function supportResourcesPage(env,url,admin){
  return page("operations","",200,adminBack+'<p><a href="'+base+'?category=asset">公式素材管理へ戻る</a></p><h2>'+esc(row.title)+' / 公開版履歴</h2><p>導入後に公開承認された版の記録です。旧版のファイル本体・URLは保持しません。</p>'+(versions.map(v=>'<article><strong>Rev '+esc(v.revision)+' / '+esc(v.title)+'</strong><p>'+esc(displayJst(v.published_at))+'</p></article>').join("")||"<p>公開版履歴はありません。</p>"));
  }
  const query=knowledgeQuery(env,url);if(!query)return json({error:"Invalid search"},400);
- const q=query.q,search=knowledgeCenterEnabled(env);
- const rows=(await db.prepare("SELECT * FROM member_support_resources WHERE (?='all' OR category=?)"+(admin?"":" AND state='published'")+(search?" AND (?='' OR instr(lower(title),lower(?))>0 OR instr(lower(description),lower(?))>0)":"")+" ORDER BY updated_at DESC,id LIMIT 200").bind(category,category,...(search?[q,q,q]:[])).all()).results;
+ const q=query.q,search=knowledgeCenterEnabled(env),focus=url.searchParams.get("focus");
+ if(focus!==null&&(!safeId(focus)||url.searchParams.getAll("focus").length!==1))return json({error:"Invalid resource"},400);
+ const rows=(await db.prepare("SELECT * FROM member_support_resources WHERE (?='all' OR category=?)"+(admin?"":" AND state='published'")+(search?" AND (?='' OR instr(lower(title),lower(?))>0 OR instr(lower(description),lower(?))>0)":"")+(focus?" AND id=?":"")+" ORDER BY updated_at DESC,id LIMIT 200").bind(category,category,...(search?[q,q,q]:[]),...(focus?[focus]:[])).all()).results;
+ if(focus&&!rows.length)return page(admin?"operations":"activity","この資料は現在閲覧できません。",404,'<p><a href="'+base+'">資料一覧へ戻る</a></p>');
  const filters=[["all","すべて"],...Object.entries(resourceCategories)].map(([k,v])=>'<a href="'+base+'?category='+k+(search&&q?'&amp;q='+encodeURIComponent(q):"")+'">'+esc(v)+'</a>').join("　");
  const searchForm=search?'<form method="get" action="'+base+'">'+hInput("category",category)+knowledgeSearchField(q)+'<button>検索</button></form>':"";
  const cards=rows.map(r=>{
@@ -3270,7 +3276,8 @@ function boardAction(path,id,label,extra={}){
  return '<form method="post" action="'+path+'">'+hInput("id",id)+Object.entries(extra).map(([k,v])=>hInput(k,v)).join("")+'<button>'+esc(label)+'</button></form>';
 }
 async function collabBoardPage(env,session,admin,params=new URLSearchParams()){
- const db=env.DB,mode=params.get("view")??"all",raw=params.get("offset")??"0";
+ const db=env.DB,mode=params.get("view")??"all",raw=params.get("offset")??"0",focus=params.get("focus");
+ if(focus!==null&&(!safeId(focus)||params.getAll("focus").length!==1||raw!=="0"))return json({error:"Invalid recruitment"},400);
  const modes=admin?{all:"すべて",open:"募集中"}:{all:"閲覧可能な募集",open:"募集中",mine:"自分の募集",joined:"参加申請した募集"};
  if(!Object.hasOwn(modes,mode)||!/^[0-9]{1,6}$/.test(raw)||Number(raw)>100000||["view","offset"].some(k=>params.getAll(k).length>1))return json({error:"Invalid filter"},400);
  const offset=Number(raw),where=[],args=[];
@@ -3278,8 +3285,11 @@ async function collabBoardPage(env,session,admin,params=new URLSearchParams()){
  if(mode==="open")where.push("a.status='active' AND p.state='open' AND p.deadline>unixepoch()");
  if(mode==="mine"){where.push("p.owner_id=?");args.push(session.id);}
  if(mode==="joined"){where.push("EXISTS(SELECT 1 FROM communication_collab_entries e WHERE e.post_id=p.id AND e.account_id=?)");args.push(session.id);}
+ if(focus){where.push("p.id=?");args.push(focus);}
  const posts=(await db.prepare("SELECT p.*,a.member_id AS owner_name,a.status AS owner_status,(SELECT COUNT(*) FROM communication_collab_entries e WHERE e.post_id=p.id AND e.state='accepted') AS accepted FROM communication_collab_posts p JOIN accounts a ON a.id=p.owner_id WHERE "+(where.join(" AND ")||"1=1")+" ORDER BY p.created_at DESC,p.id DESC LIMIT 21 OFFSET ?").bind(...args,offset).all()).results;
- const base=admin?"/admin/collab-board":"/collab-board",filters='<form method="get" action="'+base+'"><label>表示対象<select name="view">'+Object.entries(modes).map(([k,v])=>'<option value="'+k+'"'+(mode===k?" selected":"")+'>'+esc(v)+'</option>').join("")+'</select></label><button>表示</button></form>';
+ const base=admin?"/admin/collab-board":"/collab-board";
+ if(focus&&!posts.length)return page(admin?"operations":"notices","この募集は現在閲覧できません。",404,'<p><a href="'+base+'">募集一覧へ戻る</a></p>');
+ const filters='<form method="get" action="'+base+'"><label>表示対象<select name="view">'+Object.entries(modes).map(([k,v])=>'<option value="'+k+'"'+(mode===k?" selected":"")+'>'+esc(v)+'</option>').join("")+'</select></label><button>表示</button></form>';
  const pager=(offset?'<a href="'+base+'?view='+mode+'&amp;offset='+Math.max(0,offset-20)+'">前の20件</a>　':"")+(posts.length>20&&offset<100000?'<a href="'+base+'?view='+mode+'&amp;offset='+(offset+20)+'">次の20件</a>':"");
  const form=admin?"":'<h2>新しいコラボ募集</h2><form method="post" action="/collab-board/create">'+inputField("title","募集タイトル",150)+textField("body","募集内容・希望日時など",2000)+'<label>募集人数（募集者を除く）<input type="number" name="capacity" min="1" max="30" required></label><label>募集期限（日本時間）<input type="datetime-local" name="deadline" required></label><button>募集を開始</button></form>';
  let list="";
@@ -3300,7 +3310,7 @@ async function collabBoardPage(env,session,admin,params=new URLSearchParams()){
   }
   list+='<article id="mx-collab-'+esc(p.id)+'"><strong>'+esc(p.title)+'</strong><p>募集者：'+esc(p.owner_name)+' / '+esc(live?boardStates[p.state]:p.state==="open"?"期限終了・受付停止":boardStates[p.state])+'</p><pre>'+esc(p.body)+'</pre><p>承認済み '+esc(p.accepted)+' / '+esc(p.capacity)+'名　期限：'+esc(noticeDateInput(p.deadline).replace("T"," "))+' JST</p>'+actions+'</article>';
  }
- return page(admin?"operations":"notices","",200,(admin?adminBack:memberBack)+'<h2>コラボ募集掲示板</h2><p>メンバー間の募集です。公式HPや配信予定には自動公開されません。</p>'+form+filters+(list||"<p>該当する募集はありません。</p>")+'<p>'+pager+'</p>');
+ return page(admin?"operations":"notices","",200,(admin?adminBack:memberBack)+(focus?'<p><a href="'+base+'?view='+mode+'">募集一覧へ戻る</a></p>':"")+'<h2>コラボ募集掲示板</h2><p>メンバー間の募集です。公式HPや配信予定には自動公開されません。</p>'+form+filters+(list||"<p>該当する募集はありません。</p>")+'<p>'+pager+'</p>');
 }
 async function mutateCollabBoard(env,session,form,path){
  const db=env.DB;
@@ -3358,8 +3368,9 @@ async function surveyCsv(db,id){
  if(s.anonymous)rows.splice(1,rows.length-1,...rows.slice(1).sort((a,b)=>String(a[0]).localeCompare(String(b[0]))));
  return new Response("\uFEFF"+rows.map(row=>row.map(surveyCsvCell).join(",")).join("\r\n"),{headers:{"Content-Type":"text/csv; charset=utf-8","Content-Disposition":'attachment; filename="survey-'+id+'.csv"',"Cache-Control":"no-store","X-Content-Type-Options":"nosniff"}});
 }
-async function surveyPage(env,session,admin){
- const db=env.DB;
+async function surveyPage(env,session,admin,params=new URLSearchParams()){
+ const db=env.DB,focus=params.get("focus");
+ if(focus!==null&&(!safeId(focus)||params.getAll("focus").length!==1))return json({error:"Invalid survey"},400);
  if(admin){
   const [members,surveys]=await Promise.all([db.prepare("SELECT id,member_id FROM accounts WHERE role='member' AND status='active' ORDER BY member_id").all(),db.prepare("SELECT s.* FROM communication_surveys s ORDER BY created_at DESC,id DESC LIMIT 100").all()]);
   const form='<form method="post" action="/admin/surveys/create">'+inputField("title","件名",150)+textField("question","質問",2000)+'<label>回答形式<select name="kind">'+Object.entries(surveyKinds).map(([k,v])=>'<option value="'+k+'">'+v+'</option>').join("")+'</select></label>'+textField("options","選択肢（1行に1項目、自由記述では空欄）",2000)+'<label>配信対象<select name="recipient"><option value="">全員</option>'+members.results.map(m=>'<option value="'+esc(m.id)+'">'+esc(m.member_id)+'</option>').join("")+'</select></label><label>回答期限（日本時間）<input type="datetime-local" name="deadline"></label><label>運営画面で回答者を非表示<input type="checkbox" name="anonymous" value="1"></label><label>回答変更を許可<input type="checkbox" name="allow_change" value="1"></label><label>終了後に選択肢の集計を共有<input type="checkbox" name="share_results" value="1"></label><p>回答者非表示でも、重複回答防止のためDBにはアカウントIDを保存します。</p><button>下書きを作成</button></form>';
@@ -3374,7 +3385,8 @@ async function surveyPage(env,session,admin){
   }
   return page("operations","",200,adminBack+'<h2>アンケート管理</h2>'+form+list);
  }
- const rows=(await db.prepare("SELECT s.*,r.answer_json FROM communication_surveys s LEFT JOIN communication_survey_answers r ON r.survey_id=s.id AND r.account_id=? WHERE "+surveyVisible+" ORDER BY s.created_at DESC,s.id DESC LIMIT 100").bind(session.id,session.id).all()).results;
+ const rows=(await db.prepare("SELECT s.*,r.answer_json FROM communication_surveys s LEFT JOIN communication_survey_answers r ON r.survey_id=s.id AND r.account_id=? WHERE "+surveyVisible+(focus?" AND s.id=?":"")+" ORDER BY s.created_at DESC,s.id DESC LIMIT 100").bind(session.id,session.id,...(focus?[focus]:[])).all()).results;
+ if(focus&&!rows.length)return page("notices","このアンケートは現在閲覧できません。",404,'<p><a href="/surveys">アンケート一覧へ戻る</a></p>');
  let list="";
  for(const v of rows){
   const closed=v.state==="closed"||(v.deadline!=null&&v.deadline<=now()),saved=v.answer_json?JSON.parse(v.answer_json):null,options=JSON.parse(v.options_json);
@@ -3383,7 +3395,7 @@ async function surveyPage(env,session,admin){
   const fields=v.kind==="text"?textField("answer","回答",2000,saved||""):options.map((o,i)=>'<label><input type="'+(v.kind==="single"?"radio":"checkbox")+'" name="answer" value="'+i+'"'+(Array.isArray(saved)&&saved.includes(i)?" checked":"")+'>'+esc(o)+'</label>').join("");
   list+='<article id="mx-survey-'+esc(v.id)+'"><strong>'+esc(v.title)+'</strong><pre>'+esc(v.question)+'</pre><p>'+ (closed?"受付終了":saved!==null?"回答済み":"回答受付中")+'</p>'+(v.deadline?'<p>期限：'+esc(noticeDateInput(v.deadline).replace("T"," "))+' JST</p>':'')+(v.anonymous?'<p>運営画面では回答者を非表示（DBには識別子を保存）</p>':'')+(!closed&&(saved===null||v.allow_change)?'<form method="post" action="/surveys/answer">'+hInput("id",v.id)+fields+'<button>回答を保存</button></form>':'')+result+'</article>';
  }
- return page("notices","",200,memberBack+'<h2>アンケート</h2>'+(list||"<p>アンケートはありません。</p>"));
+ return page("notices","",200,memberBack+(focus?'<p><a href="/surveys">すべてのアンケートへ戻る</a></p>':"")+'<h2>アンケート</h2>'+(list||"<p>アンケートはありません。</p>"));
 }
 async function mutateSurvey(env,session,form,path){
  const db=env.DB;
@@ -6361,7 +6373,7 @@ async function handleRequest(request,env){
  if(request.method==="GET"&&["/member-support","/member-support/goals"].includes(path)){
  const session=await readSession(db,cookie(request));
  if(!memberSupportEnabled(env)||session?.role!=="member"||!memberModeEnabled(env))return json({error:"Forbidden"},403);
- return path.endsWith("/goals")?await memberGoalsPage(env,session):await memberSupportPage(env,session);
+ return path.endsWith("/goals")?await memberGoalsPage(env,session,url.searchParams):await memberSupportPage(env,session);
  }
  if(request.method==="GET"&&path==="/communication-center"){
  const session=await readSession(db,cookie(request));
@@ -6402,7 +6414,7 @@ async function handleRequest(request,env){
  if(request.method==="GET"&&["/surveys","/admin/surveys","/admin/surveys/csv"].includes(path)){
  const session=await readSession(db,cookie(request)),admin=path.startsWith("/admin/");
  if(!surveyEnabled(env)||!session||session.role!==(admin?"admin":"member")||(!admin&&!memberModeEnabled(env)))return json({error:"Forbidden"},403);
- return path==="/admin/surveys/csv"?await surveyCsv(db,new URL(request.url).searchParams.get("id")):await surveyPage(env,session,admin);
+ return path==="/admin/surveys/csv"?await surveyCsv(db,new URL(request.url).searchParams.get("id")):await surveyPage(env,session,admin,url.searchParams);
  }
  if(request.method==="GET"&&["/member-support/goals/export","/member-support/plan/export","/events/export"].includes(path))return await exportMemberRecords(env,await readSession(db,cookie(request)),path==="/events/export"?"events":path.includes("/goals/")?"goals":"plans");
  if(request.method==="GET"&&path==="/activity/export")return await exportMemberActivity(env,await readSession(db,cookie(request)));
