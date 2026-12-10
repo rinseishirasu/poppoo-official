@@ -70,7 +70,14 @@ let r=await req("/health");ok("auth schema",r.status===200&&(await r.json()).acc
 r=await normal("/admin/account-links",approval,memberToken);ok("member approval denied",r.status===403);
 r=await normal("/admin/account-links",{...approval,admin},parent);ok("self approval denied",r.status===400);
 r=await normal("/admin/account-links",approval,parent);ok("independent approval",r.status===303);
-const q=sql.prepare("SELECT * FROM account_link_requests").get();
+// Repeated cancellation/reapproval is normal administration, not a failed
+// password attempt. More than five verified operations must remain possible.
+for(let i=0;i<3;i++){
+ const pending=sql.prepare("SELECT id,revision FROM account_link_pending WHERE admin_id=?").get(ops);
+ ok("cancel approved request "+i,(await normal("/admin/account-links",{action:"cancel",id:pending.id,revision:String(pending.revision),current:pwd,confirm:"yes"},parent)).status===303);
+ ok("reissue approved request "+i,(await normal("/admin/account-links",approval,parent)).status===303);
+}
+const q=sql.prepare("SELECT r.* FROM account_link_requests r JOIN account_link_pending p ON p.id=r.id WHERE r.admin_id=?").get(ops);
 r=await view("/account/integration",opsToken);ok("owner proof page",r.status===200&&(await r.text()).includes("本人確認して統合"));
 const proof={id:q.id,revision:"1",admin_password:pwd,member_password:memberPwd,confirm:"yes"};
 sql.prepare("INSERT INTO management_staff(account_id,enabled,actor_id) VALUES(?,1,?)").run(ops,admin);
@@ -193,6 +200,19 @@ for(const suspended of [false,true]){
   assert.equal(sql.prepare("PRAGMA foreign_key_check").all().length,0);
   sql.exec("ROLLBACK TO recovery_case; RELEASE recovery_case");
 }
+// Five failed password attempts are still enforced across both operations.
+const passwordBucket=hash("account-link-admin:"+admin),opsBucket=hash("account-link-admin-operations:"+admin);
+const failed={...approval,current:"incorrect"};
+const before=sql.prepare("SELECT COUNT(*) AS n FROM account_link_requests").get().n;
+for(let i=0;i<5;i++)ok("failed preapproval password "+i,(await normal("/admin/account-links",failed,parent)).status===403);
+r=await normal("/admin/account-links",{action:"cancel",id:q.id,revision:"1",current:pwd,confirm:"yes"},parent);
+ok("shared password limit across cancellation and approval",r.status===429&&Number(r.headers.get("Retry-After"))>0&&(await r.text()).includes("操作回数の上限"));
+ok("throttled requests do not mutate approvals",sql.prepare("SELECT COUNT(*) AS n FROM account_link_requests").get().n===before);
+sql.prepare("UPDATE login_limits SET window_until=? WHERE bucket_hash=?").run(Math.floor(Date.now()/1000)-1,passwordBucket);
+sql.prepare("UPDATE login_limits SET attempts=30 WHERE bucket_hash=?").run(opsBucket);
+r=await normal("/admin/account-links",approval,parent);
+ok("total operation cap retained",r.status===429&&Number(r.headers.get("Retry-After"))>0&&(await r.text()).includes("管理画面へ戻る"));
+ok("operation cap checked before password reservation",sql.prepare("SELECT window_until FROM login_limits WHERE bucket_hash=?").get(passwordBucket).window_until<Math.floor(Date.now()/1000));
 ok("no public writes",head===initialHead);
 ok("foreign keys",sql.prepare("PRAGMA foreign_key_check").all().length===0);
 console.log("ACCOUNT LINK AUTH INTEGRATION PASS "+count);
