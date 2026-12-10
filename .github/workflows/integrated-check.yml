@@ -37,6 +37,7 @@ jobs:
       - run: node --test portal-worker/tests/db_release_gate.mjs
       - run: node --experimental-sqlite --test portal-worker/tests/db_release_recovery.mjs
       - run: node --experimental-sqlite --test portal-worker/tests/db_release_adapter.mjs
+      - run: node --experimental-sqlite --test portal-worker/tests/db_release_controller.mjs
       - run: node --check scripts/release-hotfix5.mjs
         if: ${{ hashFiles('scripts/release-hotfix5.mjs') != '' }}
       - run: node --experimental-sqlite portal-worker/tests/hotfix5_runner.mjs

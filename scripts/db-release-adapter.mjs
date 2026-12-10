@@ -1,6 +1,6 @@
 // Phase 3-D: production API adapter; no CLI or secret-bearing workflow yet.
 import {createHash} from "node:crypto";
-import {request,bindingList,validateReleaseBindings,multipart,signature,schemaSql,ensureNotBusy,normalHealth} from "./release-renewal.mjs";
+import {request,bindingList,validateReleaseBindings,multipart,signature,schemaSql,ensureNotBusy,normalHealth,waitPublished,poll} from "./release-renewal.mjs";
 import {controlSnapshot} from "./release-automation.mjs";
 import {assertDbRead,verifyLedger,validateBookmark} from "./db-release-inspect.mjs";
 import {approvedBatches,assertExactBatch,strictControls} from "./db-release-execute.mjs";
@@ -37,7 +37,7 @@ export function makeTransports({account,workerToken,d1Token,githubToken,recovery
 }
 // API-shaped adapter. Caller must verify trusted workflow, green exact SHA and scope
 // before construction. No direct invocation from a workflow in this phase.
-export async function createDbAdapter({plan,migrations,history,ledger,database,branch,baseRevision,runId,key,repositoryId,transport,readHealth,probeBlocked,drain,log}){
+export async function createDbAdapter({plan,migrations,history,ledger,database,branch,baseRevision,targetRevision,modules,runId,key,repositoryId,transport,readHealth,probeBlocked,drain,log}){
  demand(UUID.test(database||"")&&/^development\/db-release-[0-9]{4}$/.test(branch||"")&&branch==="development/db-release-"+String(plan.targetVersion).padStart(4,"0")&&/^renewal-hotfix[1-9][0-9]{0,3}$/.test(baseRevision||""),"DB_ADAPTER_CONTEXT");
  const batches=approvedBatches(plan,migrations,ledger),p="/d1/database/"+database;
  const all=[...history,...migrations];
@@ -49,20 +49,22 @@ export async function createDbAdapter({plan,migrations,history,ledger,database,b
  const settings=()=>workerRead("/settings");
  const latest=async()=>{const [v,d]=await Promise.all([workerRead("/versions"),workerRead("/deployments")]);const a=d.deployments?.[0]?.versions;demand(a?.length===1&&a[0].percentage===100&&a[0].version_id===v.items?.[0]?.id&&UUID.test(a[0].version_id||""),"DB_ADAPTER_VERSION_UNCERTAIN");return a[0].version_id;};
  const cron=async()=>{const s=(await workerRead("/schedules")).schedules;demand(Array.isArray(s)&&s.length>0&&s.every(x=>typeof x.cron==="string"),"DB_ADAPTER_CRON_INVALID");return JSON.stringify(s.map(x=>x.cron).sort());};
- const refs=async()=>{demand((await gh("/git/ref/heads/main",{label:"DB_MAIN"})).object?.sha===plan.base&&(await gh("/git/ref/heads/"+branch,{label:"DB_CANDIDATE"})).object?.sha===plan.candidate,"DB_ADAPTER_REF_CHANGED");};
+ const refs=async()=>{demand((await gh("/git/ref/heads/main",{label:"DB_MAIN"})).object?.sha===expectedMain&&(await gh("/git/ref/heads/"+branch,{label:"DB_CANDIDATE"})).object?.sha===plan.candidate,"DB_ADAPTER_REF_CHANGED");};
  const target=async()=>{const m=await d1Read(p,{label:"DB_TARGET"});demand(m?.uuid===database&&m.name==="poppoo-member-portal"&&m.version==="production","DB_ADAPTER_TARGET");};
  const first=await settings(),bindings=first.bindings,normal=controlSnapshot(bindings),bindingHash=frozenBindings(bindings),oldCron=await cron();
  demand(normalControls(normal),"DB_ADAPTER_NOT_NORMAL");
- let version=await latest(),next=0,locked=false,maintenance=false,recoverySaved=false,entered=false;
+ let version=await latest(),next=0,locked=false,maintenance=false,recoverySaved=false,entered=false,expectedMain=plan.base,activeRevision=baseRevision,uploadAttempted=false,publishAttempted=false,pagesConfirmed=false,exitAttempted=false;
  const checkBinding=async expected=>{const s=await settings(),b=s.bindings;demand(Array.isArray(b)&&b.length===bindings.length&&frozenBindings(b)===bindingHash&&sameControls(controlSnapshot(b),expected)&&b.filter(x=>x.name==="DB").length===1&&b.some(x=>x.name==="DB"&&x.type==="d1"&&x.id===database),"DB_ADAPTER_BINDING_CHANGED");return s;};
  const checkRemote=async expected=>{await refs();await target();await checkBinding(expected);demand(await latest()===version&&await cron()===oldCron,"DB_ADAPTER_WORKER_DRIFT");};
- const checkHealth=async strict=>{const h=await readHealth();demand(h?.dbReleaseGateVersion===1&&h.dbReleaseGateActive===strict&&h.hotfixRevision===baseRevision&&h.schemaReady===true&&h.featureConfigurationValid===true&&(strict?(h.maintenanceEnabled===true&&h.productionEnabled===false&&h.publicationEnabled===false&&h.discordEnabled===false):normalHealth(h,normal)),"DB_ADAPTER_GATE_HEALTH");};
+ const checkHealth=async strict=>{const h=await readHealth();demand(h?.dbReleaseGateVersion===1&&h.dbReleaseGateActive===strict&&h.hotfixRevision===activeRevision&&h.schemaReady===true&&h.featureConfigurationValid===true&&(strict?(h.maintenanceEnabled===true&&h.productionEnabled===false&&h.publicationEnabled===false&&h.discordEnabled===false):normalHealth(h,normal)),"DB_ADAPTER_GATE_HEALTH");};
  const idle=async()=>{await ensureNotBusy(rows);demand((await rows(busyExtra))[0]?.n===0,"DB_ADAPTER_MEDIA_BUSY");};
  const counts=await rows(countsSql);
  const integrity=async()=>{demand((await rows("PRAGMA foreign_key_check")).length===0&&same(await rows(countsSql),counts)&&(await rows("SELECT stopped FROM media_legacy_write_policy WHERE singleton=1"))[0]?.stopped===1,"DB_ADAPTER_INTEGRITY");};
  const checkLedger=async v=>{const t=await rows(tableSql),l=verifyLedger(all.slice(0,v),t,t.length?await rows(ledgerSql):null);demand(l===ledger,"DB_ADAPTER_LEDGER_DRIFT");};
  const checkSchema=async schema=>demand(digest(signature(await rows(schemaSql)))===schema,"DB_ADAPTER_SCHEMA_CHANGED");
- const assertMaintenance=async()=>{demand(maintenance&&locked,"DB_ADAPTER_MAINTENANCE_REQUIRED");await checkRemote(strictControls);await checkHealth(true);};
+ const assertMaintenance=async()=>{demand(maintenance&&locked&&!exitAttempted,"DB_ADAPTER_MAINTENANCE_REQUIRED");await checkRemote(strictControls);await checkHealth(true);};
+ const completeDb=async()=>{demand(next===batches.length&&recoverySaved,"DB_ADAPTER_MIGRATIONS_INCOMPLETE");await checkSchema(plan.targetSchemaSha256);await checkLedger(plan.targetVersion);await integrity();};
+ const candidateMaintenance=async()=>{demand(uploadAttempted&&activeRevision===targetRevision,"DB_ADAPTER_CANDIDATE_REQUIRED");await assertMaintenance();await completeDb();};
  return {
   log,
   assertState:async x=>{demand(x.ledger===ledger&&x.version===plan.baselineVersion+next&&x.schema===(next?batches[next-1].schemaSha256:plan.baselineSchemaSha256),"DB_ADAPTER_STAGE_INVALID");await checkRemote(x.phase==="maintenance"?strictControls:normal);await checkSchema(x.schema);await checkLedger(x.version);await integrity();},
@@ -85,6 +87,48 @@ export async function createDbAdapter({plan,migrations,history,ledger,database,b
    // Consume the attempt before network I/O; even an ambiguous failure cannot retry.
    next++;return d1(r.path,{method:r.method,body:r.body,label:"DB_APPROVED_MIGRATION"});
   },
-  assertIntegrity:integrity
+  assertIntegrity:integrity,
+  uploadCandidateWorker:async()=>{
+   demand(!uploadAttempted&&expectedMain===plan.base&&/^renewal-hotfix[1-9][0-9]{0,3}$/.test(targetRevision||"")&&Number(targetRevision.replace('renewal-hotfix',''))>Number(baseRevision.replace('renewal-hotfix','')),"DB_ADAPTER_UPLOAD_CONTEXT");
+   await assertMaintenance();await completeDb();await idle();
+   demand(Array.isArray(modules)&&modules.length>=20&&modules.length<=100&&new Set(modules.map(m=>m.path)).size===modules.length&&modules.every(m=>/^portal-worker\/(?:index\.js|[a-z0-9-]+\.mjs)$/.test(m.path)&&typeof m.content==="string")&&modules.some(m=>m.path==="portal-worker/index.js"&&m.content.includes('hotfixRevision:"'+targetRevision+'"')&&m.content.includes("dbReleaseGateVersion:1")),"DB_ADAPTER_MODULES_INVALID");
+   const current=await checkBinding(strictControls),planned=bindingList(current.bindings);validateReleaseBindings(current.bindings,planned);
+   demand(/^\d{4}-\d{2}-\d{2}$/.test(current.compatibility_date||""),"DB_ADAPTER_METADATA_INVALID");
+   const meta={main_module:"index.js",bindings:planned,compatibility_date:current.compatibility_date,compatibility_flags:current.compatibility_flags||[]};
+   for(const k of ["usage_model","limits","placement","observability","logpush","tail_consumers","cache_options"])if(current[k]!==undefined&&current[k]!==null)meta[k]=current[k];
+   const form=multipart("metadata",meta);for(const m of modules){const n=m.path.split("/").pop();form.append(n,new Blob([m.content],{type:"application/javascript+module"}),n);}
+   uploadAttempted=true;const old=version;
+   await worker(WP,{method:"PUT",body:form,label:"DB_CANDIDATE_WORKER_UPLOAD"});
+   const deployed=await latest();demand(deployed!==old,"DB_ADAPTER_WORKER_UNCHANGED");version=deployed;activeRevision=targetRevision;
+   await poll(async()=>{await checkHealth(true);return true;},"DB_ADAPTER_CANDIDATE_HEALTH");
+   await candidateMaintenance();
+  },
+  assertCandidateMaintenance:candidateMaintenance,
+  publishCandidateMain:async()=>{
+   demand(!publishAttempted&&expectedMain===plan.base,"DB_ADAPTER_MAIN_WRITE_FORBIDDEN");await candidateMaintenance();await idle();publishAttempted=true;
+   const r=await gh("/git/refs/heads/main",{method:"PATCH",body:{sha:plan.candidate,force:false},label:"DB_MAIN_FAST_FORWARD"});
+   demand(r.object?.sha===plan.candidate,"DB_ADAPTER_MAIN_UNCONFIRMED");expectedMain=plan.candidate;
+  },
+  waitCandidatePages:async()=>{
+   demand(publishAttempted&&expectedMain===plan.candidate&&!pagesConfirmed,"DB_ADAPTER_PAGES_CONTEXT");
+   const main=async()=>(await gh("/git/ref/heads/main",{label:"DB_MAIN"})).object?.sha;
+   const r=await waitPublished(gh,main,plan.candidate);
+   demand(r.head===plan.candidate,"DB_ADAPTER_PAGES_HEAD_DRIFT");
+   await candidateMaintenance();pagesConfirmed=true;return r;
+  },
+  exitMaintenance:async()=>{
+   demand(pagesConfirmed&&!exitAttempted,"DB_ADAPTER_EXIT_FORBIDDEN");await candidateMaintenance();await idle();
+   const b=(await checkBinding(strictControls)).bindings,planned=bindingList(b,normal);validateReleaseBindings(b,planned);
+   exitAttempted=true;
+   await worker(WP+"/settings",{method:"PATCH",body:multipart("settings",{bindings:planned}),label:"DB_EXIT_MAINTENANCE"});
+   version=await latest();await checkBinding(normal);
+   await poll(async()=>{await checkHealth(false);return true;},"DB_ADAPTER_NORMAL_HEALTH");maintenance=false;
+  },
+  assertFinalHealth:async()=>{
+   demand(exitAttempted&&!maintenance&&pagesConfirmed,"DB_ADAPTER_FINAL_STATE");await checkRemote(normal);await checkHealth(false);
+   // Once normal operation resumes, account counts may legitimately change.
+   await checkSchema(plan.targetSchemaSha256);await checkLedger(plan.targetVersion);
+   demand((await rows("PRAGMA foreign_key_check")).length===0,"DB_ADAPTER_FINAL_FOREIGN_KEYS");
+  }
  };
 }

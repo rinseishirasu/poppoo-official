@@ -1,0 +1,69 @@
+// Phase 4-A: trusted-controller preparation and integrated execution.
+// No CLI, secrets, or live workflow here. Candidate files are read, never imported.
+import {git,source} from "./release-renewal.mjs";
+import {revision} from "./release-automation.mjs";
+import {inventory,pendingMigrations,planFromGit} from "./db-release-plan.mjs";
+import {executeMigrations} from "./db-release-execute.mjs";
+const SHA=/^[a-f0-9]{40}$/;
+const demand=(v,c)=>{if(!v)throw Error(c)};
+const migration=/^portal-worker\/migrations\/\d{4}_[a-z0-9]+(?:_[a-z0-9]+)*\.sql$/;
+const modulePath=/^portal-worker\/(?:index\.js|[a-z0-9-]+\.mjs)$/;
+export function assertCandidateScope(files){
+ demand(Array.isArray(files)&&files.length>=2&&files.length<=100&&new Set(files.map(x=>x.path)).size===files.length,"DB_RELEASE_SCOPE_INVALID");
+ demand(files.some(x=>x.path==="portal-worker/index.js"&&x.status==="M")&&files.some(x=>migration.test(x.path)&&x.status==="A"),"DB_RELEASE_SCOPE_MISSING");
+ for(const x of files){
+  demand(x.mode==="100644"&&["A","M"].includes(x.status),"DB_RELEASE_FILE_MODE_OR_STATUS");
+  demand((migration.test(x.path)&&x.status==="A")||modulePath.test(x.path)||/^portal-worker\/tests\/[A-Za-z0-9_-]+\.(?:mjs|py)$/.test(x.path)||x.path==="portal-worker/RENEWAL-RELEASE-RUNBOOK.md","DB_RELEASE_SCOPE_FORBIDDEN");
+ }
+}
+export function prepareDbRelease(base,candidate){
+ demand(SHA.test(base||"")&&SHA.test(candidate||"")&&base!==candidate&&git("merge-base",base,candidate)===base,"DB_RELEASE_ANCESTRY");
+ const mode=p=>git("ls-tree",candidate,"--",p).split(" ")[0];
+ const files=git("diff","--name-status","--no-renames",base,candidate).split("\n").map(line=>{const [status,path,...rest]=line.split("\t");demand(!rest.length&&path,"DB_RELEASE_DIFF");return {status,path,mode:mode(path)};});
+ assertCandidateScope(files);
+ const oldIndex=source(base,"portal-worker/index.js"),index=source(candidate,"portal-worker/index.js"),oldRev=revision(oldIndex),newRev=revision(index);
+ demand(newRev>oldRev&&oldIndex.includes("dbReleaseGateVersion:1")&&index.includes("dbReleaseGateVersion:1")&&index.includes("if(dbGate&&!dbReleaseHealthRequest(request))")&&index.includes("if(dbReleaseGateActive(env))return;"),"DB_RELEASE_GATE_OR_REVISION");
+ const load=sha=>inventory(git("ls-tree","-r","--name-only",sha,"portal-worker/migrations").split("\n"),p=>source(sha,p));
+ const history=load(base),migrations=pendingMigrations(history,load(candidate)),plan=planFromGit(base,candidate);
+ const modules=git("ls-tree","-r","--name-only",candidate,"portal-worker").split("\n").filter(p=>modulePath.test(p)).map(path=>{demand(mode(path)==="100644","DB_RELEASE_MODULE_MODE");return {path,content:source(candidate,path)};});
+ demand(modules.length>=20&&modules.length<=100&&modules.some(m=>m.path==="portal-worker/index.js"),"DB_RELEASE_MODULES");
+ return {plan,history,migrations,modules,branch:"development/db-release-"+String(plan.targetVersion).padStart(4,"0"),baseRevision:"renewal-hotfix"+oldRev,targetRevision:"renewal-hotfix"+newRev,files};
+}
+// The adapter must be constructed from independently verified CI and exact git blobs.
+// Keep maintenance held through DB, Worker and confirmed Pages; never auto-retry.
+export async function executeIntegratedRelease({mode,enabled,paused,prepared,ledger,database,io}){
+ demand(["plan","apply"].includes(mode),"DB_INTEGRATED_MODE");
+ const {plan,migrations}=prepared;
+ const args={mode,enabled,paused,plan,migrations,ledger,database,io};
+ if(mode==="plan"){
+  const r=await executeMigrations(args);
+  await io.assertState({phase:"normal",schema:plan.baselineSchemaSha256,ledger,version:plan.baselineVersion});
+  await io.assertStrictGateDeployed();await io.assertIdle();
+  return {...r,workerWrites:0,pagesWrites:0};
+ }
+ demand(enabled===true&&paused===true,"DB_INTEGRATED_NOT_ENABLED");
+ const r=await executeMigrations(args);
+ demand(r.status==="migrated-maintenance-held"&&r.target===plan.targetVersion,"DB_INTEGRATED_MIGRATIONS_UNCONFIRMED");
+ try{
+  await io.assertMaintenance();await io.assertIntegrity();await io.assertIdle();
+  io.log("DB_RELEASE_WORKER_UPLOAD_START");
+  await io.uploadCandidateWorker();
+  await io.assertCandidateMaintenance();
+  io.log("DB_RELEASE_WORKER_HEALTH_OK");
+  await io.assertIntegrity();await io.assertIdle();
+  io.log("DB_RELEASE_MAIN_FAST_FORWARD_START");
+  await io.publishCandidateMain();
+  const published=await io.waitCandidatePages();
+  demand(published?.head===plan.candidate&&Number.isSafeInteger(published.runId)&&published.runId>0,"DB_INTEGRATED_PAGES_UNCONFIRMED");
+  io.log("DB_RELEASE_PAGES_DEPLOYED",{runId:published.runId});
+  await io.assertCandidateMaintenance();await io.assertIntegrity();await io.assertIdle();
+  io.log("DB_RELEASE_MAINTENANCE_EXIT_START");
+  await io.exitMaintenance();
+  await io.assertFinalHealth();
+  io.log("DB_INTEGRATED_RELEASE_SUCCESS");
+  return {status:"applied",target:plan.targetVersion,pagesRunId:published.runId};
+ }catch(e){
+  // After exit has started, maintenance state may be uncertain; never claim it is held.
+  io.log("DB_INTEGRATED_STOP_REVIEW_REQUIRED");throw e;
+ }
+}
