@@ -5,6 +5,7 @@ import {pathToFileURL} from "node:url";
 import {request,git,health} from "./release-renewal.mjs";
 import {prepareDbRelease,executeIntegratedRelease} from "./db-release-controller.mjs";
 import {baselineFromGit,inspectDatabase,assertDbRead} from "./db-release-inspect.mjs";
+import {createControlClient} from "./db-release-control.mjs";
 import {createDbAdapter,makeTransports} from "./db-release-adapter.mjs";
 const REPO="rinseishirasu/poppoo-official",WP="/workers/scripts/poppoo-member-portal",HEALTH_ORIGIN="https://poppoo-member-portal.rinsei-shirasu.workers.dev";
 const SHA=/^[a-f0-9]{40}$/,CFID=/^[a-f0-9]{32}$/,UUID=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
@@ -51,16 +52,15 @@ async function probeBlocked(){
  }
  return true;
 }
-// No live writer barrier is provisioned. Never treat fixed time as a drain proof.
-const drain=()=>{throw Error("DB_WRITER_BARRIER_NOT_PROVISIONED");};
+// Control DB operations use a distinct fixed-path client; no general D1 SQL.
 async function run(){
  const e=process.env,[candidate,mode,paused]=process.argv.slice(2);
  demand(process.argv.length===5,"DB_RELEASE_USAGE");
  validateDbInvocation(e,{candidate,mode,paused});
  const base=e.GITHUB_SHA;
  demand(Number(process.versions.node.split(".")[0])>=22&&git("rev-parse","HEAD")===base&&!git("status","--porcelain","--untracked-files=no"),"DB_RELEASE_CHECKOUT");
- const prepared=prepareDbRelease(base,candidate),database=e.POPPOO_D1_DATABASE_ID,account=e.CLOUDFLARE_ACCOUNT_ID;
- demand(UUID.test(database||"")&&CFID.test(account||""),"DB_RELEASE_TARGET_REQUIRED");
+ const prepared=prepareDbRelease(base,candidate),database=e.POPPOO_D1_DATABASE_ID,controlDatabase=e.POPPOO_RELEASE_CONTROL_DB_ID,account=e.CLOUDFLARE_ACCOUNT_ID;
+ demand(UUID.test(database||"")&&UUID.test(controlDatabase||"")&&database!==controlDatabase&&CFID.test(account||""),"DB_RELEASE_TARGET_REQUIRED");
  const transport=mode==="plan"?makePlanTransports({account,token:e.CLOUDFLARE_API_TOKEN,githubToken:e.GITHUB_TOKEN,database,base,candidate,branch:prepared.branch}):makeTransports({account,workerToken:e.DB_WORKER_TOKEN,d1Token:e.DB_D1_TOKEN,githubToken:e.RELEASE_GITHUB_TOKEN,recoveryToken:e.DB_RECOVERY_TOKEN,candidate,runId:e.GITHUB_RUN_ID});
  const ci=await verifyRemoteCandidate(transport.gh,prepared),baseline=baselineFromGit(base);
  const inspection=await inspectDatabase({cf:(p,o)=>p===WP+"/settings"?transport.worker(p,o):transport.d1(p,o),baseline,expectedDatabase:database,requireIdle:true});
@@ -72,7 +72,10 @@ async function run(){
   const file=join(e.RUNNER_TEMP,"poppoo-db-release-journal.jsonl");closeSync(openSync(file,"wx"));
   log=(step,detail={})=>{demand(/^DB_[A-Z0-9_]+$/.test(step)&&Object.keys(detail).every(k=>["name","runId"].includes(k)),"DB_RELEASE_LOG_POLICY");appendFileSync(file,JSON.stringify({at:new Date().toISOString(),step,...detail})+"\n");console.log(step);};
  }
- const io=await createDbAdapter({...prepared,ledger:inspection.ledger,database,runId:e.GITHUB_RUN_ID,key:e.DB_RECOVERY_KEY,repositoryId:Number(e.DB_RECOVERY_REPOSITORY_ID),transport,readHealth:health,probeBlocked,drain,log});
+ const controlToken=mode==="plan"?e.CLOUDFLARE_API_TOKEN:e.DB_CONTROL_TOKEN;
+ demand(controlToken&&(mode==="plan"||![e.DB_WORKER_TOKEN,e.DB_D1_TOKEN,e.RELEASE_GITHUB_TOKEN,e.DB_RECOVERY_TOKEN].includes(controlToken)),"DB_CONTROL_TOKEN_REQUIRED");
+ const writerBarrier=createControlClient({control:controlDatabase,database,mode,runId:e.GITHUB_RUN_ID,cf:(p,o)=>request("https://api.cloudflare.com/client/v4",controlToken,"/accounts/"+account+p,o)});
+ const io=await createDbAdapter({...prepared,ledger:inspection.ledger,database,controlDatabase,runId:e.GITHUB_RUN_ID,key:e.DB_RECOVERY_KEY,repositoryId:Number(e.DB_RECOVERY_REPOSITORY_ID),transport,readHealth:health,probeBlocked,writerBarrier,log});
  const result=await executeIntegratedRelease({mode,enabled:e.DB_RELEASE_ENABLED==="true",paused:paused==="true",prepared,ledger:inspection.ledger,database,io});
  console.log(mode==="plan"?"DB_RELEASE_PLAN_OK":"DB_RELEASE_APPLY_OK",JSON.stringify({commit:candidate,ci,baseline:baseline.version,target:prepared.plan.targetVersion,status:result.status}));
 }

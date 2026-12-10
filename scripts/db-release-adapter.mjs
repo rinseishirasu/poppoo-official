@@ -4,6 +4,7 @@ import {request,bindingList,validateReleaseBindings,multipart,signature,schemaSq
 import {controlSnapshot} from "./release-automation.mjs";
 import {assertDbRead,verifyLedger,validateBookmark} from "./db-release-inspect.mjs";
 import {approvedBatches,assertExactBatch,strictControls} from "./db-release-execute.mjs";
+import {assertControlBinding,waitForDrain} from "./db-release-control.mjs";
 import {persistCheckpoint,persistSettings} from "./db-release-recovery.mjs";
 const REPO="rinseishirasu/poppoo-official",RECOVERY="/repos/rinseishirasu/poppoo-release-recovery",WP="/workers/scripts/poppoo-member-portal";
 const SHA=/^[a-f0-9]{40}$/,UUID=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/,CFID=/^[a-f0-9]{32}$/;
@@ -40,7 +41,7 @@ export function makeTransports({account,workerToken,d1Token,githubToken,recovery
 }
 // API-shaped adapter. Caller must verify trusted workflow, green exact SHA and scope
 // before construction. No direct invocation from a workflow in this phase.
-export async function createDbAdapter({plan,migrations,history,ledger,database,branch,baseRevision,targetRevision,modules,runId,key,repositoryId,transport,readHealth,probeBlocked,drain,writerBarrier,log}){
+export async function createDbAdapter({plan,migrations,history,ledger,database,controlDatabase,branch,baseRevision,targetRevision,modules,runId,key,repositoryId,transport,readHealth,probeBlocked,writerBarrier,drainOptions,log}){
  demand(UUID.test(database||"")&&/^development\/db-release-[0-9]{4}$/.test(branch||"")&&branch==="development/db-release-"+String(plan.targetVersion).padStart(4,"0")&&/^renewal-hotfix[1-9][0-9]{0,3}$/.test(baseRevision||""),"DB_ADAPTER_CONTEXT");
  const batches=approvedBatches(plan,migrations,ledger),p="/d1/database/"+database;
  const all=[...history,...migrations];
@@ -55,9 +56,9 @@ export async function createDbAdapter({plan,migrations,history,ledger,database,b
  const refs=async()=>{demand((await gh("/git/ref/heads/main",{label:"DB_MAIN"})).object?.sha===expectedMain&&(await gh("/git/ref/heads/"+branch,{label:"DB_CANDIDATE"})).object?.sha===plan.candidate,"DB_ADAPTER_REF_CHANGED");};
  const target=async()=>{const m=await d1Read(p,{label:"DB_TARGET"});demand(m?.uuid===database&&m.name==="poppoo-member-portal"&&m.version==="production","DB_ADAPTER_TARGET");};
  const first=await settings(),bindings=first.bindings,normal=controlSnapshot(bindings),bindingHash=frozenBindings(bindings),oldCron=await cron();
- demand(normalControls(normal),"DB_ADAPTER_NOT_NORMAL");
+ demand(normalControls(normal),"DB_ADAPTER_NOT_NORMAL");assertControlBinding(bindings,controlDatabase,database);
  let version=await latest(),next=0,locked=false,maintenance=false,recoverySaved=false,entered=false,expectedMain=plan.base,activeRevision=baseRevision,uploadAttempted=false,publishAttempted=false,pagesConfirmed=false,exitAttempted=false;
- const checkBinding=async expected=>{const s=await settings(),b=s.bindings;demand(Array.isArray(b)&&b.length===bindings.length&&frozenBindings(b)===bindingHash&&sameControls(controlSnapshot(b),expected)&&b.filter(x=>x.name==="DB").length===1&&b.some(x=>x.name==="DB"&&x.type==="d1"&&x.id===database),"DB_ADAPTER_BINDING_CHANGED");return s;};
+ const checkBinding=async expected=>{const s=await settings(),b=s.bindings;assertControlBinding(b,controlDatabase,database);demand(Array.isArray(b)&&b.length===bindings.length&&frozenBindings(b)===bindingHash&&sameControls(controlSnapshot(b),expected)&&b.filter(x=>x.name==="DB").length===1&&b.some(x=>x.name==="DB"&&x.type==="d1"&&x.id===database),"DB_ADAPTER_BINDING_CHANGED");return s;};
  const checkRemote=async expected=>{await refs();await target();await checkBinding(expected);demand(await latest()===version&&await cron()===oldCron,"DB_ADAPTER_WORKER_DRIFT");};
  const checkHealth=async strict=>{const h=await readHealth();demand(h?.dbReleaseGateVersion===1&&h.dbReleaseTrackingVersion===1&&h.dbReleaseTrackingReady===true&&h.dbReleaseGateActive===strict&&h.hotfixRevision===activeRevision&&h.schemaReady===true&&h.featureConfigurationValid===true&&(strict?(h.maintenanceEnabled===true&&h.productionEnabled===false&&h.publicationEnabled===false&&h.discordEnabled===false):normalHealth(h,normal)),"DB_ADAPTER_GATE_HEALTH");};
  const idle=async()=>{await ensureNotBusy(rows);demand((await rows(busyExtra))[0]?.n===0,"DB_ADAPTER_MEDIA_BUSY");};
@@ -73,7 +74,7 @@ export async function createDbAdapter({plan,migrations,history,ledger,database,b
  return {
   log,
   assertState:async x=>{demand(x.ledger===ledger&&x.version===plan.baselineVersion+next&&x.schema===(next?batches[next-1].schemaSha256:plan.baselineSchemaSha256),"DB_ADAPTER_STAGE_INVALID");await checkRemote(x.phase==="maintenance"?strictControls:normal);await checkSchema(x.schema);await checkLedger(x.version);await integrity();},
-  assertStrictGateDeployed:()=>checkHealth(false),
+  assertStrictGateDeployed:async()=>{await checkHealth(false);demand(writerBarrier&&typeof writerBarrier.status==="function","DB_CONTROL_NOT_PROVISIONED");const s=await writerBarrier.status();demand(s.owner===null,"DB_CONTROL_ALREADY_CLOSED");},
   assertIdle:idle,
   acquireLock:async x=>{demand(!locked&&x.base===plan.base&&x.candidate===plan.candidate&&x.target===plan.targetVersion,"DB_ADAPTER_LOCK_CONTEXT");const ref="refs/tags/poppoo-db-release-attempt/"+String(x.target).padStart(4,"0"),r=await gh("/git/refs",{method:"POST",body:{ref,sha:plan.candidate},label:"DB_ATTEMPT_LOCK"});demand(r.ref===ref&&r.object?.sha===plan.candidate,"DB_ADAPTER_LOCK_UNCONFIRMED");locked=true;},
   enterMaintenance:async controls=>{
@@ -87,7 +88,7 @@ export async function createDbAdapter({plan,migrations,history,ledger,database,b
    version=await latest();await checkBinding(strictControls);await checkHealth(true);maintenance=true;
   },
   assertMaintenance,
-  drainWriters:async()=>{await assertMaintenance();demand(!writerProof,"DB_ADAPTER_WRITER_PROOF_ALREADY_SET");writerProof=await writerBarrier.close(runId);demand(writerProof?.owner===runId&&Number.isSafeInteger(writerProof.epoch)&&writerProof.epoch>0,"DB_ADAPTER_WRITER_LOCK_INVALID");await drain();await assertMaintenance();demand(await probeBlocked()===true,"DB_ADAPTER_GATE_PROBE");await assertDrained();await idle();log("DB_WRITER_DRAIN_CONFIRMED");},
+  drainWriters:async()=>{await assertMaintenance();demand(!writerProof,"DB_ADAPTER_WRITER_PROOF_ALREADY_SET");writerProof=await writerBarrier.close(runId);demand(writerProof?.owner===runId&&Number.isSafeInteger(writerProof.epoch)&&writerProof.epoch>0,"DB_ADAPTER_WRITER_LOCK_INVALID");await waitForDrain({barrier:writerBarrier,proof:writerProof,...drainOptions});await assertMaintenance();demand(await probeBlocked()===true,"DB_ADAPTER_GATE_PROBE");await assertDrained();await idle();log("DB_WRITER_DRAIN_CONFIRMED");},
   getRecoveryPoint:async()=>{await assertMaintenance();await assertDrained();const result=await d1Read(p+"/time_travel/bookmark",{label:"DB_BOOKMARK"});return {bookmark:validateBookmark(result),checkedAt:new Date().toISOString()};},
   persistRecoveryPoint:async point=>{await assertMaintenance();await assertDrained();demand(!recoverySaved&&point.database===database&&point.base===plan.base&&point.candidate===plan.candidate,"DB_ADAPTER_RECOVERY_CONTEXT");const r=await persistCheckpoint({point,runId,key,repositoryId,gh:(path,o)=>{assertRecoveryRequest({path,method:o.method,body:o.body,candidate:plan.candidate,runId});return recovery(path,o);}});recoverySaved=r.verified===true&&r.durable===true;return r;},
   writeBatch:async r=>{
@@ -137,7 +138,7 @@ export async function createDbAdapter({plan,migrations,history,ledger,database,b
    // Once normal operation resumes, account counts may legitimately change.
    await checkSchema(plan.targetSchemaSha256);await checkLedger(plan.targetVersion);
    demand((await rows("PRAGMA foreign_key_check")).length===0,"DB_ADAPTER_FINAL_FOREIGN_KEYS");
-   await assertDrained();await writerBarrier.open(writerProof);
+   await assertDrained();await writerBarrier.open(writerProof);const h=await readHealth();demand(h.dbReleaseTrackingReady===true&&h.dbReleaseTrackingClosed===false,"DB_CONTROL_HEALTH_REOPEN_UNCONFIRMED");
   }
  };
 }

@@ -47,6 +47,7 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           POPPOO_D1_DATABASE_ID: ${{ secrets.POPPOO_D1_DATABASE_ID }}
+          POPPOO_RELEASE_CONTROL_DB_ID: ${{ secrets.POPPOO_RELEASE_CONTROL_DB_ID }}
           GITHUB_TOKEN: ${{ github.token }}
         run: node --experimental-sqlite scripts/db-release-runner.mjs "$APPROVED_COMMIT" plan false
       - name: Apply gate (not certified yet)

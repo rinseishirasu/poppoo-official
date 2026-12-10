@@ -13,7 +13,7 @@ import {verifyCodeOnlySchema} from "../../scripts/release-automation.mjs";
 import {baselineFromGit} from "../../scripts/db-release-inspect.mjs";
 import {schemaSql,signature} from "../../scripts/release-renewal.mjs";
 const root=fileURLToPath(new URL("../",import.meta.url));
-const id="aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",wp="/workers/scripts/poppoo-member-portal",dp="/d1/database/"+id,runId="123",key="ab".repeat(32),repoId=123;
+const id="aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",controlId="bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb",wp="/workers/scripts/poppoo-member-portal",dp="/d1/database/"+id,runId="123",key="ab".repeat(32),repoId=123;
 const bookmark="00000085-0000024c-00004c6d-8e61117bf38d7adb71b934ebbf891683";
 const normal={PORTAL_MAINTENANCE:"false",PORTAL_PUBLICATION_ENABLED:"true",PORTAL_DISCORD_ENABLED:"true",PORTAL_TEST_MODE:"false",PORTAL_RECOVERY_ENABLED:"false",PORTAL_PRODUCTION_ENABLED:"true"};
 const sha=n=>String(n).repeat(40);
@@ -46,10 +46,10 @@ function fixture(fault="",ledger="verified"){
  db.exec("UPDATE media_legacy_write_policy SET stopped=1,activated_at=unixepoch() WHERE singleton=1");
  if(ledger==="verified"){db.exec("CREATE TABLE d1_migrations(id INTEGER PRIMARY KEY,name TEXT UNIQUE,applied_at TEXT DEFAULT CURRENT_TIMESTAMP)");for(const m of history.filter(m=>m.version>70))db.prepare("INSERT INTO d1_migrations(name) VALUES (?)").run(m.name);}
  const rows=sql=>db.prepare(sql).all(),writes=[],logs=[];let head=plan.base,revision=prepared.baseRevision,ver=1,locked=false,content,settingsContent,maintenance=false;
- let bindings=[...Object.entries(normal).map(([name,text])=>({name,type:"plain_text",text})),{name:"DB",type:"d1",id},{name:"MEDIA_KV",type:"kv_namespace",namespace_id:"a".repeat(32)},{name:"PASSWORD_PEPPER",type:"secret_text"},{name:"GITHUB_PUBLISH_TOKEN",type:"secret_text"}];
+ let bindings=[...Object.entries(normal).map(([name,text])=>({name,type:"plain_text",text})),{name:"DB",type:"d1",id},{name:"RELEASE_CONTROL_DB",type:"d1",id:controlId},{name:"MEDIA_KV",type:"kv_namespace",namespace_id:"a".repeat(32)},{name:"PASSWORD_PEPPER",type:"secret_text"},{name:"GITHUB_PUBLISH_TOKEN",type:"secret_text"}];
  const version=()=>String(ver).repeat(8)+"-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
  const touch=s=>{writes.push(s);if(fault===s)throw Error("fixture:"+s);};
- const readHealth=async()=>({ok:true,revision:"renewal-update-rc1",hotfixRevision:revision,dbReleaseGateVersion:1,dbReleaseTrackingVersion:1,dbReleaseTrackingReady:true,dbReleaseGateActive:maintenance,schemaReady:true,featureConfigurationValid:true,productionEnabled:!maintenance,publicationEnabled:!maintenance,maintenanceEnabled:maintenance,scheduledPublicationEnabled:!maintenance,auditDiffSchemaReady:true,passwordKdfConfigValid:true,discordEnabled:!maintenance});
+ const readHealth=async()=>({ok:true,revision:"renewal-update-rc1",hotfixRevision:revision,dbReleaseGateVersion:1,dbReleaseTrackingVersion:1,dbReleaseTrackingReady:true,dbReleaseTrackingClosed:barrierClosed,dbReleaseGateActive:maintenance,schemaReady:true,featureConfigurationValid:true,productionEnabled:!maintenance,publicationEnabled:!maintenance,maintenanceEnabled:maintenance,scheduledPublicationEnabled:!maintenance,auditDiffSchemaReady:true,passwordKdfConfigValid:true,discordEnabled:!maintenance});
  const worker=async(p,o={})=>{
   if(p===wp+"/settings"&&!o.method)return {bindings:structuredClone(bindings),compatibility_date:"2026-01-01",compatibility_flags:[]};
   if(p===wp+"/versions")return {items:[{id:version()}]};
@@ -98,8 +98,8 @@ function fixture(fault="",ledger="verified"){
   }
   return {type:"file",path,sha:sha(3),encoding:"base64",content:fault===(settings?"settings-readback":"checkpoint-readback")?"AAAA":settings?settingsContent:content};
  };
- let barrierClosed=false;const writerBarrier={close:async owner=>{assert.equal(maintenance,true);barrierClosed=true;return {owner,epoch:1};},verify:async t=>{assert.equal(barrierClosed,true);return {closed:true,active:fault==="writer-active"?1:0,owner:t.owner,epoch:t.epoch};},open:async()=>{assert.equal(maintenance,false);barrierClosed=false;}};
- const getIo=()=>createDbAdapter({...prepared,ledger,database:id,runId,key,repositoryId:repoId,transport:{worker,d1,gh,recovery},readHealth,probeBlocked:async()=>fault!=="probe",drain:async()=>{},writerBarrier,log:s=>logs.push(s)});
+ let barrierClosed=false;const writerBarrier={status:async()=>({owner:barrierClosed?runId:null,epoch:barrierClosed?1:0,active:fault==="writer-active"?1:0}),close:async owner=>{assert.equal(maintenance,true);barrierClosed=true;return {owner,epoch:1};},verify:async t=>{assert.equal(barrierClosed,true);return {closed:true,active:fault==="writer-active"?1:0,owner:t.owner,epoch:t.epoch};},open:async()=>{assert.equal(maintenance,false);barrierClosed=false;}};
+ const getIo=()=>createDbAdapter({...prepared,ledger,database:id,controlDatabase:controlId,runId,key,repositoryId:repoId,transport:{worker,d1,gh,recovery},readHealth,probeBlocked:async()=>fault!=="probe",drainOptions:{maxChecks:2,intervalMs:0,sleep:async()=>{}},writerBarrier,log:s=>logs.push(s)});
  return {db,rows,writes,logs,getIo,get maintenance(){return maintenance},get head(){return head},ledger};
 }
 async function run(x,mode="apply"){return executeIntegratedRelease({mode,enabled:true,paused:true,prepared:spec.prepared,ledger:x.ledger,database:id,io:await x.getIo()});}
