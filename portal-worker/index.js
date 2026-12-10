@@ -157,10 +157,10 @@ async function equalSecret(a,b){
  return crypto.subtle.timingSafeEqual(x,y);
 }
 const PORTAL_NAV={
- member:[["home","/","HOME","ダッシュボード"],["mxActivity","/#mx-activity","ACTIVITY HUB","配信活動の入口"],["mxContact","/#mx-contact","CONTACT HUB","連絡の入口"],["mxProfile","/#mx-profile","MY PAGE","マイページの入口"],["mxOther","/#mx-other","MORE","その他の機能"],["profile","/profile","PROFILE","プロフィール"],["avatars","/avatars","AVATAR","画像管理"],["schedule","/schedule","SCHEDULE","配信予定"],["events","/events","EVENTS","参加イベント"],["activity","/activity","ACTIVITY","活動・記念日"],["notices","/notices","NOTICES","お知らせ"],["messages","/messages","MESSAGES","個別メッセージ"],["applications","/applications","REQUESTS","各種申請"],["account","/account","ACCOUNT","アカウント設定"]],
+ member:[["home","/","HOME","ダッシュボード"],["mxActivity","/member/activity","ACTIVITY HUB","配信活動の入口"],["mxContact","/member/contact","CONTACT HUB","連絡の入口"],["mxProfile","/member/profile","MY PAGE","マイページの入口"],["mxOther","/member/more","MORE","その他の機能"],["profile","/profile","PROFILE","プロフィール"],["avatars","/avatars","AVATAR","画像管理"],["schedule","/schedule","SCHEDULE","配信予定"],["events","/events","EVENTS","参加イベント"],["activity","/activity","ACTIVITY","活動・記念日"],["notices","/notices","NOTICES","お知らせ"],["messages","/messages","MESSAGES","個別メッセージ"],["applications","/applications","REQUESTS","各種申請"],["account","/account","ACCOUNT","アカウント設定"]],
  admin:[["admin","/admin","DASHBOARD","運営ダッシュボード"],["adminAccounts","/admin/accounts","ACCOUNTS","アカウント管理"],["reviews","/admin/reviews","REVIEWS","プロフィール・画像審査"],["operations","/admin/operations","OPERATIONS","運営連絡・申請管理"],["adminEvents","/admin/events","EVENTS","参加イベント管理"],["notificationLog","/admin/notifications","DISCORD","通知履歴"],["adminMessages","/admin/messages","MESSAGES","個別メッセージ"],["activityReport","/admin/activity-report","REPORT","活動状況集計"],["tasks","/admin/tasks","TASKS","運営タスク"],["dossier","/admin/dossier","MEMBERS","メンバーカルテ"],["audit","/admin/audit","AUDIT","監査履歴"],["account","/account","ACCOUNT","アカウント設定"]]
 };
-const PORTAL_TITLES={departmentWork:"部署の業務・営業管理",portalCalendar:"配信・参加イベントカレンダー",accountIntegration:"アカウント統合・モード切替",staffHome:"STAFF PORTAL",staffOrganization:"運営組織図",managementContact:"担当者との個別連絡・面談",managerCenter:"MANAGER CENTER",myManagers:"担当マネージャー",managementHistory:"担当変更履歴",events:"参加イベント",adminEvents:"参加イベント管理",accountDelete:"アカウント削除確認",administrators:"運営管理者管理",csrf:"操作画面の再読み込み",setup:"初期管理者登録",login:"ログイン",activate:"初回パスワード設定",home:"ダッシュボード",admin:"運営ダッシュボード",adminAccounts:"アカウント管理",profile:"プロフィール変更申請",avatars:"アバター画像管理",schedule:"配信スケジュール",activity:"活動記録・記念日",notices:"運営からのお知らせ",applications:"各種申請",operations:"運営連絡・申請管理",reviews:"プロフィール・画像審査",account:"アカウント設定",audit:"監査履歴",notificationLog:"Discord通知履歴",messages:"個別メッセージ",adminMessages:"個別メッセージ",activityReport:"活動状況集計",tasks:"運営タスク管理",dossier:"メンバーカルテ"};
+const PORTAL_TITLES={mxActivity:"配信活動",mxContact:"連絡",mxProfile:"マイページ",mxOther:"その他の機能",departmentWork:"部署の業務・営業管理",portalCalendar:"配信・参加イベントカレンダー",accountIntegration:"アカウント統合・モード切替",staffHome:"STAFF PORTAL",staffOrganization:"運営組織図",managementContact:"担当者との個別連絡・面談",managerCenter:"MANAGER CENTER",myManagers:"担当マネージャー",managementHistory:"担当変更履歴",events:"参加イベント",adminEvents:"参加イベント管理",accountDelete:"アカウント削除確認",administrators:"運営管理者管理",csrf:"操作画面の再読み込み",setup:"初期管理者登録",login:"ログイン",activate:"初回パスワード設定",home:"ダッシュボード",admin:"運営ダッシュボード",adminAccounts:"アカウント管理",profile:"プロフィール変更申請",avatars:"アバター画像管理",schedule:"配信スケジュール",activity:"活動記録・記念日",notices:"運営からのお知らせ",applications:"各種申請",operations:"運営連絡・申請管理",reviews:"プロフィール・画像審査",account:"アカウント設定",audit:"監査履歴",notificationLog:"Discord通知履歴",messages:"個別メッセージ",adminMessages:"個別メッセージ",activityReport:"活動状況集計",tasks:"運営タスク管理",dossier:"メンバーカルテ"};
 const PORTAL_NAV_GROUPS={
  member:[["ホーム",["home"]],["配信活動",["mxActivity","schedule","events","activity"]],["連絡",["mxContact","notices","messages"]],["マイページ",["mxProfile","profile","avatars"]],["その他",["mxOther","applications","account"]]],
  admin:[["ホーム",["admin"]],["メンバー・審査",["adminAccounts","reviews","adminEvents","dossier","activityReport"]],["運営業務",["operations","tasks","adminMessages","notificationLog"]],["システム・設定",["audit","account"]]]
@@ -179,13 +179,13 @@ function portalNavGroups(kind,mode){
 // MX01: authenticated member shell only; no new permissions or endpoints.
 const MX_TABS=[
  ["home","/","ホーム","M3 10l9-7 9 7v11h-6v-7H9v7H3z",["home"]],
- ["activity","/#mx-activity","配信活動","M4 5h16v16H4z M4 10h16 M8 3v4 M16 3v4",["schedule","events","activity","portalCalendar"]],
- ["contact","/#mx-contact","連絡","M3 4h18v13H9l-6 4z M7 9h10 M7 13h7",["notices","messages","myManagers","managementContact"]],
- ["profile","/#mx-profile","マイページ","M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8z M4 21v-2a8 8 0 0 1 16 0v2z",["profile","avatars"]],
- ["other","/#mx-other","その他","M4 6h16 M4 12h16 M4 18h16",["applications","account","accountIntegration"]]
+ ["activity","/member/activity","配信活動","M4 5h16v16H4z M4 10h16 M8 3v4 M16 3v4",["mxActivity","schedule","events","activity","portalCalendar"]],
+ ["contact","/member/contact","連絡","M3 4h18v13H9l-6 4z M7 9h10 M7 13h7",["mxContact","notices","messages","myManagers","managementContact"]],
+ ["profile","/member/profile","マイページ","M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8z M4 21v-2a8 8 0 0 1 16 0v2z",["mxProfile","profile","avatars"]],
+ ["other","/member/more","その他","M4 6h16 M4 12h16 M4 18h16",["mxOther","applications","account","accountIntegration"]]
 ];
 function mxBottomNav(mode){
- return '<nav class="mx-bottom-nav" aria-label="メンバー主要メニュー">'+MX_TABS.map(([id,url,label,path,modes])=>'<a data-mx-tab="'+id+'" href="'+url+'"'+(modes.includes(mode)?' class="is-active"':'')+'><svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="'+path+'"/></svg><span>'+label+'</span></a>').join("")+'</nav>';
+ return '<nav class="mx-bottom-nav" aria-label="メンバー主要メニュー">'+MX_TABS.map(([id,url,label,path,modes])=>'<a data-mx-tab="'+id+'" href="'+url+'"'+(modes.includes(mode)?' class="is-active" aria-current="' + (["home","mxActivity","mxContact","mxProfile","mxOther"].includes(mode)?"page":"true") + '"' : '')+'><svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="'+path+'"/></svg><span>'+label+'</span></a>').join("")+'</nav>';
 }
 const MX_STYLE=`
 .mx-next{margin-top:14px;padding:12px 14px;border:1px solid var(--line);border-radius:12px;background:var(--paper);color:var(--ink)}.mx-next small{display:block;font-weight:650}.mx-next strong{display:block;font-size:1.25rem}.mx-next p{margin:4px 0}.mx-next a{display:inline-flex;align-items:center;min-height:44px;font-weight:650}.mx-priority-list{border:1px solid var(--line);border-radius:12px;overflow:hidden}.mx-priority-list a{display:grid;grid-template-columns:minmax(0,1fr) auto auto;align-items:center;gap:10px;padding:10px 12px;min-height:48px;text-decoration:none;color:var(--ink)}.mx-priority-list a+a{border-top:1px solid var(--line)}.mx-priority-list strong{color:var(--blue);white-space:nowrap}.mx-quick-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}.mx-quick-grid a{min-width:0}.mx-quick-grid p{font-size:.82rem;margin:5px 0;color:var(--muted)}.mx-overview{margin:16px 0}.mx-overview .portal-metrics{margin-top:12px}@media(max-width:600px){.mx-quick-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
@@ -198,7 +198,7 @@ function portalRole(mode,role){
  if(mode==="managementHistory")return "admin";
  if(mode==="accountIntegration"||mode==="account")return ["admin","member"].includes(role)?role:"";
  if(["adminEvents","admin","accountDelete","administrators","adminAccounts","reviews","operations","audit","notificationLog","adminMessages","activityReport","tasks","dossier"].includes(mode))return "admin";
- if(["events","home","profile","avatars","schedule","activity","notices","applications","messages"].includes(mode))return "member";
+ if(["mxActivity","mxContact","mxProfile","mxOther","events","home","profile","avatars","schedule","activity","notices","applications","messages"].includes(mode))return "member";
  return "";
 }
 const PORTAL_STYLE=/* css */"\
@@ -269,6 +269,76 @@ async function mxSchedulePreview(env,member,uniqueName,registryError){
   return wrap(next?'<strong>'+esc(next.date.replace(/-/g,"/"))+' '+esc(next.time)+'〜</strong><p>'+esc(typeof next.title==="string"?next.title:"配信予定")+(scheduleIsCollab(next)?' <span class="portal-tag">コラボ</span>':"")+'</p>':'<p>開始時刻が登録された今後の公開予定はありません。</p>');
  }catch{return wrap('<p>配信予定を取得できませんでした。</p>');}
 }
+// MX05–MX07: independent, read-only member destinations; original feature routes own every write.
+function mxHubCards(items){
+ return '<div class="mx-quick-grid">'+items.map(([label,url,detail])=>'<a class="portal-tile overview-shortcut" href="'+esc(url)+'"><strong>'+esc(label)+'</strong><p>'+esc(detail)+'</p></a>').join("")+'</div>';
+}
+async function mxMemberHub(env,session,kind){
+ const db=env.DB,items=[],add=(label,url,detail)=>items.push([label,url,detail]);
+ const hero=(title,description)=>'<div class="portal-hero"><small>MEMBER PORTAL</small><h2>'+esc(title)+'</h2><p>'+esc(description)+'</p></div>';
+ const back='<p><a href="/">ホームへ戻る</a></p>';
+ let content="",mode="";
+ if(kind==="activity"){
+  mode="mxActivity";
+  content=hero("配信活動","日々の配信からイベント、活動の振り返りまで。");
+  add("配信予定","/schedule","予定の登録・変更・確認");
+  add("コラボ配信申請","/schedule","コラボ配信を申請");
+  add("参加イベント","/events","開催中・開催予定のイベント");
+  add("イベント結果","/events?history=1","終了済みイベント・結果登録");
+  add("活動記録・記念日","/activity","本人の活動・記念日を管理");
+  if(calendarEnabled(env))add("カレンダー","/member/calendar","公開配信・イベント予定");
+  if(officialProjectsEnabled(env))add("公式企画","/projects","募集・参加申請");
+  if(collabBoardEnabled(env))add("コラボ募集","/collab-board?view=open","募集の確認・作成・参加");
+  if(memberSupportEnabled(env)){
+   add("活動支援","/member-support","活動実績・目標の集計");
+   add("活動目標","/member-support/goals","目標と進捗を管理");
+   add(activityAnalyticsEnabled(env)?"活動分析":"月別活動集計","/activity/summary","月ごとの活動を確認");
+  }
+  if(monthlyPlanEnabled(env))add("月間活動計画","/member-support/plan","月間の活動計画を管理");
+  if(reflectionsEnabled(env))add("活動振り返り","/member-support/reflections","月別の振り返り");
+ }else if(kind==="contact"){
+  mode="mxContact";
+  content=hero("連絡","運営との連絡・相談をまとめて確認。");
+  add("個別メッセージ","/messages","運営とのメッセージ");
+  add("運営からのお知らせ","/notices","重要連絡・お知らせ");
+  if(communicationCenterEnabled(env))add("通知センター","/communication-center","未確認通知と履歴");
+  if(surveyEnabled(env))add("アンケート","/surveys","運営からのアンケート");
+  if(managementEnabled(env)&&productionReady(env)){
+   add("担当マネージャー","/my-managers","担当者・連絡・面談");
+   try{const managers=await managersForMember(db,session.id);
+    content+='<section class="portal-tile"><h3>担当マネージャー</h3>'+(managers.map(m=>'<p>'+ (m.slot==="primary"?"主担当":"副担当")+'：'+esc(m.label)+'　<a href="'+esc(managementContactUrl(session.id,m.manager_id,m.slot))+'">連絡を開く（未読 '+esc(m.unread)+'件）</a></p>').join("")||'<p>担当者の設定をお待ちください。</p>')+'</section>';
+   }catch{content+='<p class="portal-notice">担当者情報を取得できませんでした。</p>';}
+  }
+  if(memberSupportEnabled(env))add("相談・支援依頼","/member-support/requests","問い合わせと支援依頼");
+  if(memberVoiceEnabled(env))add("意見・改善提案","/member-voice","コミュニティへの提案");
+ }else if(kind==="profile"){
+  mode="mxProfile";
+  content=hero("マイページ","あなたの公開プロフィールと活動実績。");
+  try{
+   const member=(await publishedMembers(env)).find(m=>m.id===session.member_id);
+   content+='<section class="portal-tile"><h3>'+esc(member?.name||"公開プロフィール")+'</h3>'+(member?'<p>'+esc(member.catchphrase||"")+'</p><a href="https://rinseishirasu.github.io/poppoo-official/talent.html?id='+encodeURIComponent(member.id)+'" target="_blank" rel="noopener noreferrer">公式プロフィールを見る</a>':'<p>公開プロフィールが見つかりません。</p>')+'</section>';
+  }catch{content+='<p class="portal-notice">公開プロフィールを取得できませんでした。</p>';}
+  add("プロフィール編集・申請","/profile","公開情報の変更・審査状況");
+  add("画像管理","/avatars","画像・LOOKBOOKの管理");
+  if(mediaIntakeEnabled(env)){add("画像を提出","/media","プロフィール画像提出");add("MEDIA CENTER","/media-center","画像の状態・履歴");}
+  if(achievementBadgesEnabled(env))add("活動実績・記念バッジ","/achievements","獲得したバッジ");
+  if(memberCardsEnabled(env))add("デジタルメンバー証","/account/card","本人のメンバー証");
+ }else{
+  mode="mxOther";
+  content=hero("その他の機能","申請・資料・設定とポータルの切り替え。");
+  add("各種申請","/applications","申請・履歴・差し戻し");
+  add("アカウント設定","/account","パスワード・設定");
+  if(lifecycleEnabled(env))add("加入・活動手続き","/lifecycle","受入状況・活動手続き");
+  if(memberSupportEnabled(env))add("活動支援ライブラリ","/member-support/resources","資料・ナレッジ・公式素材");
+  if(personalDiscordConfigured(env))add("Discord通知設定","/account/discord","個人通知の設定");
+  if(businessNavigationEnabled(env))add("アクションセンター","/action-center","対応が必要な項目");
+  if(unifiedSearchEnabled(env))add("統合検索","/search","ポータル内の検索");
+  if(accountLinkAuthEnabled(env)&&productionReady(env))add("アカウント統合・ポータル切替","/account/integration","連携済みアカウント");
+  if(staffPortalEnabled(env)&&productionReady(env)&&await staffIdentity(db,session))add("STAFF PORTAL","/staff","運営業務");
+  if(managementEnabled(env)&&productionReady(env)&&await db.prepare("SELECT account_id FROM management_active_staff WHERE account_id=?").bind(session.id).first())add("MANAGER CENTER","/manager","担当メンバー管理");
+ }
+ return page(mode,"",200,back+content+'<h2>機能一覧</h2>'+mxHubCards(items),session.role);
+}
 async function memberDashboard(env,session){
  const db=env.DB;
  const base="https://rinseishirasu.github.io/poppoo-official/";
@@ -307,7 +377,7 @@ async function memberDashboard(env,session){
  const activityServices=(officialProjectsEnabled(env)?'<article><h2>公式企画</h2><a href="/projects">公式企画の募集・参加申請</a></article>':"")+calendarLink(env,"member")+(memberSupportEnabled(env)?'<article><h2>活動支援</h2><a href="/member-support">活動支援ダッシュボードを開く</a><p><a href="/activity/summary">'+(activityAnalyticsEnabled(env)?"ライバー活動分析":"月別の活動集計を見る")+'</a></p>'+(monthlyPlanEnabled(env)?'<p><a href="/member-support/plan">月間活動計画</a></p>':"")+'</article>':"")+(collabBoardEnabled(env)?'<article><h2>コラボ募集</h2><a href="/collab-board?view=open">募集中の企画</a>　<a href="/collab-board?view=mine">自分の募集</a>　<a href="/collab-board?view=joined">参加申請した募集</a></article>':"");
  const services=(lifecycleEnabled(env)?'<article><h2>加入・活動手続き</h2><a href="/lifecycle">受入状況・活動手続きを確認</a></article>':"")+(memberCardsEnabled(env)?'<article><h2>デジタルメンバー証</h2><a href="/account/card">自分のIDカードを確認</a></article>':"")+integrationLink+staffLink+managerCenter;
  
- const hub=(id,title,links,extra="")=>'<section class="portal-section mx-hub" id="'+id+'" aria-labelledby="'+id+'-title"><h2 id="'+id+'-title">'+esc(title)+'</h2><div class="mx-hub-links">'+links.map(([label,url])=>'<a href="'+esc(url)+'">'+esc(label)+'</a>').join("")+'</div>'+(extra?'<div class="portal-grid">'+extra+'</div>':"")+'</section>';
+ const hub=(id,title,links,extra="")=>'<section class="portal-section mx-hub" id="'+id+'" aria-labelledby="'+id+'-title"><h2 id="'+id+'-title">'+esc(title)+'</h2><p><a href="/member/'+(id==="mx-other"?"more":id.slice(3))+'">'+esc(title)+'の一覧を開く</a></p><div class="mx-hub-links">'+links.map(([label,url])=>'<a href="'+esc(url)+'">'+esc(label)+'</a>').join("")+'</div>'+(extra?'<div class="portal-grid">'+extra+'</div>':"")+'</section>';
  return page("home","",200,html+hub("mx-activity","配信活動",[["配信予定","/schedule"],["参加イベント","/events"],["活動記録・記念日","/activity"]],activityServices)+hub("mx-contact","連絡",[["運営からのお知らせ","/notices"],["個別メッセージ","/messages"],...(managementEnabled(env)&&productionReady(env)?[["担当マネージャー","/my-managers"]]:[])],centerLink+surveyLink)+hub("mx-profile","マイページ",[["プロフィール編集・申請","/profile"],["画像管理","/avatars"],...(mediaIntakeEnabled(env)?[["MEDIA CENTER","/media-center"]]:[]),...(memberCardsEnabled(env)?[["デジタルメンバー証","/account/card"]]:[])],profileSummary)+hub("mx-other","その他",[["各種申請・履歴","/applications"],["差し戻し申請","/applications?status=returned"],["アカウント設定","/account"]],services)+'<p><a href="'+base+'" target="_blank" rel="noopener noreferrer">ぽっぽー公式サイト</a></p>');
 }
 
@@ -6230,6 +6300,11 @@ async function handleRequest(request,env){
  if(request.method==="GET"&&path==="/setup"){
   if(!env.BOOTSTRAP_SECRET||await db.prepare("SELECT id FROM accounts WHERE role='admin' LIMIT 1").first())return json({error:"Setup unavailable"},404);
   return page("setup");
+ }
+ if(request.method==="GET"&&["/member/activity","/member/contact","/member/profile","/member/more"].includes(path)){
+  const session=await readSession(db,cookie(request));if(!session)return redirect("/");
+  if(session.role!=="member"||!memberModeEnabled(env)||env.PORTAL_MAINTENANCE==="true")return json({error:"Forbidden"},403);
+  return await mxMemberHub(env,session,path.split("/")[2]);
  }
  if(request.method==="GET"&&path==="/"){const session=await readSession(db,cookie(request));return session?.role==="admin"?redirect("/admin"):session&&session.role==="member"&&memberModeEnabled(env)&&env.PORTAL_MAINTENANCE!=="true"?await memberDashboard(env,session):page("login");}
  if(request.method==="GET"&&["/collab-board","/admin/collab-board"].includes(path)){
