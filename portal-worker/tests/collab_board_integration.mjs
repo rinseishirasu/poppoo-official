@@ -83,6 +83,9 @@ r=await view("/collab-board?view=mine",memberB);ok("owner filter excludes others
 r=await view("/collab-board?view=joined",memberB);ok("joined filter keeps own application history",r.status===200&&(await r.text()).includes("Edited fixture"));
 r=await view("/collab-board?view=open",memberToken);ok("open filter excludes cancelled recruitment",r.status===200&&!(await r.text()).includes("Edited fixture"));
 ok("invalid board filter denied",(await view("/collab-board?view=unknown",memberB)).status===400);
+r=await view("/collab-board?view=joined&focus="+p.id,memberB);ok("MX participant focused cancelled recruitment",r.status===200&&(await r.text()).includes('id="mx-collab-'+p.id+'"'));
+ok("MX focus cannot override owner scope",(await view("/collab-board?view=mine&focus="+p.id,memberB)).status===404);
+ok("MX focus cannot override open filter",(await view("/collab-board?view=open&focus="+p.id,memberB)).status===404);
 ok("duplicate board filter denied",(await view("/collab-board?view=mine&view=open",memberB)).status===400);
 r=await normal("/applications/submit",{kind:"pause",body:"APPLICATION_PAUSE_FIXTURE"},memberToken);ok("member applies for pause",r.status===303);
 r=await normal("/applications/submit",{kind:"other",body:"APPLICATION_OTHER_FIXTURE"},memberToken);ok("member submits other application",r.status===303);
