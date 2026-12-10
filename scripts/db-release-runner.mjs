@@ -51,7 +51,8 @@ async function probeBlocked(){
  }
  return true;
 }
-const drain=()=>new Promise(resolve=>setTimeout(resolve,16*60*1000));
+// No live writer barrier is provisioned. Never treat fixed time as a drain proof.
+const drain=()=>{throw Error("DB_WRITER_BARRIER_NOT_PROVISIONED");};
 async function run(){
  const e=process.env,[candidate,mode,paused]=process.argv.slice(2);
  demand(process.argv.length===5,"DB_RELEASE_USAGE");

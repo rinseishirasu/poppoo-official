@@ -40,7 +40,7 @@ export function makeTransports({account,workerToken,d1Token,githubToken,recovery
 }
 // API-shaped adapter. Caller must verify trusted workflow, green exact SHA and scope
 // before construction. No direct invocation from a workflow in this phase.
-export async function createDbAdapter({plan,migrations,history,ledger,database,branch,baseRevision,targetRevision,modules,runId,key,repositoryId,transport,readHealth,probeBlocked,drain,log}){
+export async function createDbAdapter({plan,migrations,history,ledger,database,branch,baseRevision,targetRevision,modules,runId,key,repositoryId,transport,readHealth,probeBlocked,drain,writerBarrier,log}){
  demand(UUID.test(database||"")&&/^development\/db-release-[0-9]{4}$/.test(branch||"")&&branch==="development/db-release-"+String(plan.targetVersion).padStart(4,"0")&&/^renewal-hotfix[1-9][0-9]{0,3}$/.test(baseRevision||""),"DB_ADAPTER_CONTEXT");
  const batches=approvedBatches(plan,migrations,ledger),p="/d1/database/"+database;
  const all=[...history,...migrations];
@@ -66,8 +66,10 @@ export async function createDbAdapter({plan,migrations,history,ledger,database,b
  const checkLedger=async v=>{const t=await rows(tableSql),l=verifyLedger(all.slice(0,v),t,t.length?await rows(ledgerSql):null);demand(l===ledger,"DB_ADAPTER_LEDGER_DRIFT");};
  const checkSchema=async schema=>demand(digest(signature(await rows(schemaSql)))===schema,"DB_ADAPTER_SCHEMA_CHANGED");
  const assertMaintenance=async()=>{demand(maintenance&&locked&&!exitAttempted,"DB_ADAPTER_MAINTENANCE_REQUIRED");await checkRemote(strictControls);await checkHealth(true);};
+ let writerProof=null;
+ const assertDrained=async()=>{demand(writerProof&&writerBarrier,"DB_ADAPTER_WRITER_PROOF_REQUIRED");const p=await writerBarrier.verify(writerProof);demand(p?.closed===true&&p.active===0&&p.owner===runId&&p.epoch===writerProof.epoch,"DB_ADAPTER_WRITER_PROOF_INVALID");};
  const completeDb=async()=>{demand(next===batches.length&&recoverySaved,"DB_ADAPTER_MIGRATIONS_INCOMPLETE");await checkSchema(plan.targetSchemaSha256);await checkLedger(plan.targetVersion);await integrity();};
- const candidateMaintenance=async()=>{demand(uploadAttempted&&activeRevision===targetRevision,"DB_ADAPTER_CANDIDATE_REQUIRED");await assertMaintenance();await completeDb();};
+ const candidateMaintenance=async()=>{demand(uploadAttempted&&activeRevision===targetRevision,"DB_ADAPTER_CANDIDATE_REQUIRED");await assertMaintenance();await assertDrained();await completeDb();};
  return {
   log,
   assertState:async x=>{demand(x.ledger===ledger&&x.version===plan.baselineVersion+next&&x.schema===(next?batches[next-1].schemaSha256:plan.baselineSchemaSha256),"DB_ADAPTER_STAGE_INVALID");await checkRemote(x.phase==="maintenance"?strictControls:normal);await checkSchema(x.schema);await checkLedger(x.version);await integrity();},
@@ -75,7 +77,7 @@ export async function createDbAdapter({plan,migrations,history,ledger,database,b
   assertIdle:idle,
   acquireLock:async x=>{demand(!locked&&x.base===plan.base&&x.candidate===plan.candidate&&x.target===plan.targetVersion,"DB_ADAPTER_LOCK_CONTEXT");const ref="refs/tags/poppoo-db-release-attempt/"+String(x.target).padStart(4,"0"),r=await gh("/git/refs",{method:"POST",body:{ref,sha:plan.candidate},label:"DB_ATTEMPT_LOCK"});demand(r.ref===ref&&r.object?.sha===plan.candidate,"DB_ADAPTER_LOCK_UNCONFIRMED");locked=true;},
   enterMaintenance:async controls=>{
-   demand(locked&&!entered&&sameControls(controls,strictControls),"DB_ADAPTER_ENTER_FORBIDDEN");entered=true;
+   demand(locked&&!entered&&sameControls(controls,strictControls)&&writerBarrier&&["close","verify","open"].every(k=>typeof writerBarrier[k]==="function"),"DB_ADAPTER_ENTER_FORBIDDEN");entered=true;
    await checkRemote(normal);await checkHealth(false);await idle();
    const snapshot=await persistSettings({point:{database,base:plan.base,candidate:plan.candidate,workerVersion:version,bindingDigest:bindingHash,cronDigest:digest(oldCron),controls:normal,checkedAt:new Date().toISOString()},runId,key,repositoryId,gh:(path,o)=>{assertRecoveryRequest({path,method:o.method,body:o.body,candidate:plan.candidate,runId});return recovery(path,o);}});
    demand(snapshot.durable===true&&snapshot.verified===true,"DB_ADAPTER_SETTINGS_NOT_DURABLE");log("DB_PREMAINTENANCE_SETTINGS_CONFIRMED");
@@ -85,18 +87,18 @@ export async function createDbAdapter({plan,migrations,history,ledger,database,b
    version=await latest();await checkBinding(strictControls);await checkHealth(true);maintenance=true;
   },
   assertMaintenance,
-  drainWriters:async()=>{await assertMaintenance();await drain();await assertMaintenance();demand(await probeBlocked()===true,"DB_ADAPTER_GATE_PROBE");await idle();},
-  getRecoveryPoint:async()=>{await assertMaintenance();const result=await d1Read(p+"/time_travel/bookmark",{label:"DB_BOOKMARK"});return {bookmark:validateBookmark(result),checkedAt:new Date().toISOString()};},
-  persistRecoveryPoint:async point=>{await assertMaintenance();demand(!recoverySaved&&point.database===database&&point.base===plan.base&&point.candidate===plan.candidate,"DB_ADAPTER_RECOVERY_CONTEXT");const r=await persistCheckpoint({point,runId,key,repositoryId,gh:(path,o)=>{assertRecoveryRequest({path,method:o.method,body:o.body,candidate:plan.candidate,runId});return recovery(path,o);}});recoverySaved=r.verified===true&&r.durable===true;return r;},
+  drainWriters:async()=>{await assertMaintenance();demand(!writerProof,"DB_ADAPTER_WRITER_PROOF_ALREADY_SET");writerProof=await writerBarrier.close(runId);demand(writerProof?.owner===runId&&Number.isSafeInteger(writerProof.epoch)&&writerProof.epoch>0,"DB_ADAPTER_WRITER_LOCK_INVALID");await drain();await assertMaintenance();demand(await probeBlocked()===true,"DB_ADAPTER_GATE_PROBE");await assertDrained();await idle();log("DB_WRITER_DRAIN_CONFIRMED");},
+  getRecoveryPoint:async()=>{await assertMaintenance();await assertDrained();const result=await d1Read(p+"/time_travel/bookmark",{label:"DB_BOOKMARK"});return {bookmark:validateBookmark(result),checkedAt:new Date().toISOString()};},
+  persistRecoveryPoint:async point=>{await assertMaintenance();await assertDrained();demand(!recoverySaved&&point.database===database&&point.base===plan.base&&point.candidate===plan.candidate,"DB_ADAPTER_RECOVERY_CONTEXT");const r=await persistCheckpoint({point,runId,key,repositoryId,gh:(path,o)=>{assertRecoveryRequest({path,method:o.method,body:o.body,candidate:plan.candidate,runId});return recovery(path,o);}});recoverySaved=r.verified===true&&r.durable===true;return r;},
   writeBatch:async r=>{
-   demand(maintenance&&locked&&recoverySaved&&next<batches.length,"DB_ADAPTER_WRITE_NOT_READY");const approved=batches[next];assertExactBatch({database,...r,approved});await assertMaintenance();await idle();await checkSchema(next?batches[next-1].schemaSha256:plan.baselineSchemaSha256);await checkLedger(plan.baselineVersion+next);
+   demand(maintenance&&locked&&recoverySaved&&next<batches.length,"DB_ADAPTER_WRITE_NOT_READY");const approved=batches[next];assertExactBatch({database,...r,approved});await assertMaintenance();await assertDrained();await idle();await checkSchema(next?batches[next-1].schemaSha256:plan.baselineSchemaSha256);await checkLedger(plan.baselineVersion+next);
    // Consume the attempt before network I/O; even an ambiguous failure cannot retry.
    next++;return d1(r.path,{method:r.method,body:r.body,label:"DB_APPROVED_MIGRATION"});
   },
   assertIntegrity:integrity,
   uploadCandidateWorker:async()=>{
    demand(!uploadAttempted&&expectedMain===plan.base&&/^renewal-hotfix[1-9][0-9]{0,3}$/.test(targetRevision||"")&&Number(targetRevision.replace('renewal-hotfix',''))>Number(baseRevision.replace('renewal-hotfix','')),"DB_ADAPTER_UPLOAD_CONTEXT");
-   await assertMaintenance();await completeDb();await idle();
+   await assertMaintenance();await assertDrained();await completeDb();await idle();
    demand(Array.isArray(modules)&&modules.length>=20&&modules.length<=100&&new Set(modules.map(m=>m.path)).size===modules.length&&modules.every(m=>/^portal-worker\/(?:index\.js|[a-z0-9-]+\.mjs)$/.test(m.path)&&typeof m.content==="string")&&modules.some(m=>m.path==="portal-worker/index.js"&&m.content.includes('hotfixRevision:"'+targetRevision+'"')&&m.content.includes("dbReleaseGateVersion:1")),"DB_ADAPTER_MODULES_INVALID");
    const current=await checkBinding(strictControls),planned=bindingList(current.bindings);validateReleaseBindings(current.bindings,planned);
    demand(/^\d{4}-\d{2}-\d{2}$/.test(current.compatibility_date||""),"DB_ADAPTER_METADATA_INVALID");
@@ -135,6 +137,7 @@ export async function createDbAdapter({plan,migrations,history,ledger,database,b
    // Once normal operation resumes, account counts may legitimately change.
    await checkSchema(plan.targetSchemaSha256);await checkLedger(plan.targetVersion);
    demand((await rows("PRAGMA foreign_key_check")).length===0,"DB_ADAPTER_FINAL_FOREIGN_KEYS");
+   await assertDrained();await writerBarrier.open(writerProof);
   }
  };
 }
