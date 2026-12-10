@@ -39,8 +39,10 @@ export function validateBookmark(result){
 }
 export function baselineFromGit(base){
  demand(SHA.test(base||""),"DB_BASE_SHA_INVALID");
- const migrations=inventory(git("ls-tree","-r","--name-only",base,"portal-worker/migrations").split("\n"),p=>source(base,p));
- const version=migrations.at(-1).version,schema=buildReleaseSchemas(source(base,"portal-worker/install-v1.sql"),migrations).get(version);
+ const migrations=inventory(git("ls-tree","-r","--name-only",base,"portal-worker/migrations").split("\n"),p=>{demand(git("ls-tree",base,"--",p).startsWith("100644 blob "),"DB_BASE_FILE_MODE");return source(base,p);});
+ demand(git("ls-tree",base,"--","portal-worker/install-v1.sql").startsWith("100644 blob "),"DB_INSTALL_FILE_MODE");
+ const version=migrations.at(-1).version,schemas=buildReleaseSchemas(source(base,"portal-worker/install-v1.sql"),migrations),schema=schemas.get(version);
+ demand([...schemas.values()].filter(s=>s===schema).length===1,"DB_BASE_SCHEMA_AMBIGUOUS");
  demand(typeof schema==="string","DB_BASE_SCHEMA_UNAVAILABLE");
  return {version,migrations,schema};
 }

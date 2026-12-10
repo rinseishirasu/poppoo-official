@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {revision,verifyCandidate,validateInvocation,assertRequestPolicy,executeRelease,verifyPinnedHotfix5} from "../../scripts/release-automation.mjs";
+import {revision,verifyCandidate,validateInvocation,assertRequestPolicy,executeRelease,verifyPinnedHotfix5,verifyCodeOnlySchema,gatePresent,gateHealthMatches} from "../../scripts/release-automation.mjs";
 const idx=n=>'return {hotfixRevision:"renewal-hotfix'+n+'"}';
 const change=(filename,status="modified")=>({filename,status});
 test("code-only candidate and branch are derived from revision",()=>{
@@ -83,4 +83,36 @@ test("HF5 bootstrap is restricted to exact approved file set and pinned bytes",(
  const read=(ref,p)=>p==="scripts/release-hotfix5.mjs"?'const BASE="'+(ref===pin?original:base)+'"; r.head_branch==="development/renewal-hotfix5'+(ref===pin?"":"-automation")+'"':p;
  assert.doesNotThrow(()=>verifyPinnedHotfix5(base,sha,read));
  assert.throws(()=>verifyPinnedHotfix5(base,sha,(ref,p)=>ref===sha&&p==="portal-worker/index.js"?"tampered":read(ref,p)),/PIN_MISMATCH/);
+});
+
+test("newer baseline is verified exactly and no DB writes are allowed",async()=>{
+ const {DatabaseSync}=await import("node:sqlite"),{signature,schemaSql}=await import("../../scripts/release-renewal.mjs");
+ const db=new DatabaseSync(":memory:");
+ try{
+  db.exec("CREATE TABLE accounts(id INTEGER PRIMARY KEY); CREATE TABLE media_legacy_write_policy(singleton INTEGER PRIMARY KEY, stopped INTEGER); INSERT INTO media_legacy_write_policy VALUES(1,1);");
+  const oldSchema=signature(db.prepare(schemaSql).all());
+  db.exec("CREATE TABLE new_fixture(id INTEGER PRIMARY KEY); CREATE TABLE d1_migrations(name TEXT PRIMARY KEY);");
+  const migrations=Array.from({length:97},(_,i)=>({version:i+1,name:String(i+1).padStart(4,"0")+"_fixture.sql"}));
+  for(const m of migrations.filter(m=>m.version>70))db.prepare("INSERT INTO d1_migrations VALUES(?)").run(m.name);
+  const baseline={version:97,migrations,schema:signature(db.prepare(schemaSql).all())};
+  const seen=[],rows=async sql=>{assertRequestPolicy({mode:"apply",service:"cf",path:"/d1/database/aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa/query",method:"POST",body:{sql}});seen.push(sql);return db.prepare(sql).all();};
+  assert.equal(await verifyCodeOnlySchema({baseline,rows}),"verified");
+  await assert.rejects(verifyCodeOnlySchema({baseline:{...baseline,version:96,migrations:migrations.slice(0,96),schema:oldSchema},rows}),/NOT_READY/);
+  db.prepare("DELETE FROM d1_migrations WHERE name=?").run(migrations.at(-1).name);
+  await assert.rejects(verifyCodeOnlySchema({baseline,rows}),/LEDGER/);
+  db.exec("DROP TABLE d1_migrations");
+  assert.equal(await verifyCodeOnlySchema({baseline,rows}),"absent");
+  await assert.rejects(verifyCodeOnlySchema({baseline,rows,expectedLedger:"verified"}),/LEDGER_CHANGED/);
+  db.exec("CREATE TABLE unexpected(id INTEGER)");
+  await assert.rejects(verifyCodeOnlySchema({baseline,rows}),/NOT_READY/);
+  assert.ok(seen.every(s=>/^(SELECT|PRAGMA) /.test(s)));
+ }finally{db.close();}
+});
+test("code-only candidate cannot remove an already deployed strict gate",()=>{
+ const markers=' dbReleaseGateVersion:1; if(dbGate&&!dbReleaseHealthRequest(request)); if(dbReleaseGateActive(env))return;';
+ assert.ok(gatePresent(markers));assert.ok(gateHealthMatches({dbReleaseGateVersion:1,dbReleaseGateActive:false},true));
+ assert.equal(gateHealthMatches({dbReleaseGateVersion:1,dbReleaseGateActive:true},true),false);
+ assert.equal(gateHealthMatches({},true),false);assert.equal(gateHealthMatches({},false),true);
+ assert.throws(()=>verifyCandidate([change("portal-worker/index.js")],idx(7)+markers,idx(8)),/GATE_REMOVED/);
+ assert.doesNotThrow(()=>verifyCandidate([change("portal-worker/index.js")],idx(7)+markers,idx(8)+markers));
 });

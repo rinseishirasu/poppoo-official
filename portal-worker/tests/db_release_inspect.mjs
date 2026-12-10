@@ -7,7 +7,7 @@ const bookmark="00000085-0000024c-00004c6d-8e61117bf38d7adb71b934ebbf891683";
 const migrations=Array.from({length:96},(_,i)=>({version:i+1,name:String(i+1).padStart(4,"0")+"_fixture.sql"}));
 const ledger=migrations.filter(x=>x.version>70).map(x=>({name:x.name}));
 const table=[{name:"d1_migrations"}],objects=[{type:"table",name:"accounts",tbl_name:"accounts",sql:"CREATE TABLE accounts(id INTEGER)"}];
-test("trusted repository baseline can be replayed",()=>{const x=baselineFromGit(git("rev-parse","HEAD"));assert.equal(x.version,96);assert.ok(x.schema.length>100);});
+test("trusted repository baseline can be replayed",()=>{const x=baselineFromGit(git("rev-parse","HEAD"));assert.ok(x.version>=96);assert.equal(x.version,x.migrations.length);assert.ok(x.schema.length>100);});
 test("read policy rejects restore, writes, wrong database and unknown SQL",()=>{
  const req=o=>assertDbRead({id,...o});
  for(const path of [wp+"/settings",p,p+"/time_travel/bookmark"])assert.doesNotThrow(()=>req({path}));

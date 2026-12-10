@@ -3,7 +3,8 @@ import {openSync,closeSync,appendFileSync,existsSync} from "node:fs";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {pathToFileURL} from "node:url";
-import {request,health,poll,waitPublished,bindingList,bindingDigest,validateReleaseBindings,buildReleaseSchemas,loadMigrations,identifySchema,schemaSql,normalHealth,ensureNotBusy,multipart,source,git} from "./release-renewal.mjs";
+import {request,health,poll,waitPublished,bindingList,bindingDigest,validateReleaseBindings,signature,schemaSql,normalHealth,ensureNotBusy,multipart,source,git} from "./release-renewal.mjs";
+import {baselineFromGit,verifyLedger} from "./db-release-inspect.mjs";
 const REPO="rinseishirasu/poppoo-official",WORKER="poppoo-member-portal",SHA=/^[a-f0-9]{40}$/,UUID=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/,CFID=/^[a-f0-9]{32}$/;
 const HF5_PIN="4f511f72da6e34e55b491addf341aed37ffcac86",HF5_BASE="07e0d9cd988e5a26af3c6ab439db83bef4de868a",HF5_BRANCH="development/renewal-hotfix5-automation";
 const hf5Paths=["portal-worker/RENEWAL-RELEASE-RUNBOOK.md","portal-worker/index.js","portal-worker/media-compression.mjs","portal-worker/tests/hotfix5_runner.mjs","portal-worker/tests/media_compression.mjs","scripts/Release-Hotfix5.ps1","scripts/check-media-compression-browser.mjs","scripts/release-hotfix5.mjs"];
@@ -15,9 +16,19 @@ export function revision(index){
  const matches=[...index.matchAll(/hotfixRevision:"renewal-hotfix([1-9][0-9]{0,3})"/g)];
  demand(matches.length===1,"RELEASE_REVISION_INVALID");return Number(matches[0][1]);
 }
+export function gatePresent(index){return index.includes("dbReleaseGateVersion:1")&&index.includes("if(dbGate&&!dbReleaseHealthRequest(request))")&&index.includes("if(dbReleaseGateActive(env))return;");}
+export function gateHealthMatches(h,required){return !required||(h.dbReleaseGateVersion===1&&h.dbReleaseGateActive===false);}
+export async function verifyCodeOnlySchema({baseline,rows,expectedLedger}){
+ demand(Number.isInteger(baseline?.version)&&baseline.version>=96&&baseline.migrations?.length===baseline.version&&typeof baseline.schema==="string","HOTFIX_BASELINE_INVALID");
+ demand(signature(await rows(schemaSql))===baseline.schema&&(await rows("PRAGMA foreign_key_check")).length===0&&(await rows("SELECT stopped FROM media_legacy_write_policy WHERE singleton=1"))[0]?.stopped===1,"HOTFIX_DB_NOT_READY");
+ const table=await rows("SELECT name FROM sqlite_master WHERE type='table' AND name='d1_migrations'");
+ const ledger=verifyLedger(baseline.migrations,table,table.length?await rows("SELECT name FROM d1_migrations ORDER BY name"):null);
+ demand(expectedLedger===undefined||ledger===expectedLedger,"HOTFIX_LEDGER_CHANGED");return ledger;
+}
 export function verifyCandidate(files,oldIndex,newIndex){
  const old=revision(oldIndex),next=revision(newIndex);
  demand(next>old,"RELEASE_REVISION_NOT_ADVANCING");
+ demand(!oldIndex.includes("dbReleaseGateVersion:1")||gatePresent(newIndex),"RELEASE_DB_GATE_REMOVED");
  const special=old===2&&next===5;
  if(special){demand(Array.isArray(files)&&files.length===hf5Paths.length&&new Set(files.map(f=>f.filename)).size===hf5Paths.length&&files.every(f=>hf5Paths.includes(f.filename)&&["added","modified"].includes(f.status)),"RELEASE_HF5_SCOPE");return {previous:"renewal-hotfix2",target:"renewal-hotfix5",branch:HF5_BRANCH};}
  const allowed=p=>/^portal-worker\/(?:index\.js|[a-z0-9-]+\.mjs|tests\/[a-zA-Z0-9_-]+\.(?:mjs|py)|RENEWAL-RELEASE-RUNBOOK\.md)$/.test(p);
@@ -44,7 +55,7 @@ const busyQueries=[
  ["review_notifications","state='sending'"],["message_notifications","state='sending'"],
  ["member_communication_deliveries","state='sending'"],["communication_shared_deliveries","state='sending'"]
 ].map(([t,w])=>"SELECT COUNT(*) AS n FROM "+t+" WHERE "+w);
-const readSql=new Set([schemaSql,"PRAGMA foreign_key_check","SELECT stopped FROM media_legacy_write_policy WHERE singleton=1",...busyQueries]);
+const readSql=new Set([schemaSql,"SELECT name FROM sqlite_master WHERE type='table' AND name='d1_migrations'","SELECT name FROM d1_migrations ORDER BY name","PRAGMA foreign_key_check","SELECT stopped FROM media_legacy_write_policy WHERE singleton=1",...busyQueries]);
 export function assertRequestPolicy({mode,service,path,method="GET",body,sha,target}){
  demand(["verify","plan","apply"].includes(mode),"RELEASE_API_MODE");
  const worker="/workers/scripts/"+WORKER;
@@ -121,16 +132,18 @@ async function run(){
  const cmp=await gh("/compare/"+BASE+"..."+sha,{label:"HOTFIX_COMPARE"});demand(cmp.behind_by===0&&cmp.merge_base_commit?.sha===BASE&&cmp.ahead_by>0,"HOTFIX_ANCESTRY");verifyCandidate(cmp.files,source(BASE,"portal-worker/index.js"),source(sha,"portal-worker/index.js"));demand(JSON.stringify(cmp.files.map(f=>f.filename).sort())===JSON.stringify(local.map(f=>f.filename).sort()),"RELEASE_DIFF_MISMATCH");
  demand(!git("diff","--name-only",BASE,sha,"portal-worker/migrations","portal-worker/install-v1.sql"),"HOTFIX_DB_CHANGE_FORBIDDEN");
  }
+ const oldGate=gatePresent(source(BASE,"portal-worker/index.js")),targetGate=gatePresent(source(sha,"portal-worker/index.js"));
  const old=await settings(),b=old.bindings,version=await latest(),h=await health();
- const normal=controlSnapshot(b);demand(normal.PORTAL_MAINTENANCE==="false"&&normal.PORTAL_PRODUCTION_ENABLED==="true"&&normal.PORTAL_PUBLICATION_ENABLED==="true"&&normal.PORTAL_TEST_MODE==="false"&&normal.PORTAL_RECOVERY_ENABLED==="false"&&normalHealth(h,normal)&&h.hotfixRevision===release.previous,"HOTFIX_BASE_HEALTH");
+ const normal=controlSnapshot(b);demand(normal.PORTAL_MAINTENANCE==="false"&&normal.PORTAL_PRODUCTION_ENABLED==="true"&&normal.PORTAL_PUBLICATION_ENABLED==="true"&&normal.PORTAL_TEST_MODE==="false"&&normal.PORTAL_RECOVERY_ENABLED==="false"&&normalHealth(h,normal)&&gateHealthMatches(h,oldGate)&&h.hotfixRevision===release.previous,"HOTFIX_BASE_HEALTH");
  demand(b.some(x=>x.name==="PASSWORD_PEPPER"&&x.type==="secret_text")&&b.some(x=>x.name==="GITHUB_PUBLISH_TOKEN"&&x.type==="secret_text"),"HOTFIX_SECRETS_MISSING");
  const db=b.find(x=>x.name==="DB"&&x.type==="d1"),kv=b.find(x=>x.name==="MEDIA_KV"&&x.type==="kv_namespace");
  demand(UUID.test(db?.id||"")&&CFID.test(kv?.namespace_id||""),"HOTFIX_BINDINGS_MISSING");
  demand((await cf("/d1/database/"+db.id,{label:"DB_ID"})).name===WORKER&&(await cf("/storage/kv/namespaces/"+kv.namespace_id,{label:"KV_ID"})).id===kv.namespace_id,"HOTFIX_TARGET_MISMATCH");
  const rows=async sql=>{const r=await cf("/d1/database/"+db.id+"/query",{method:"POST",body:{sql},label:"D1_READ"});demand(Array.isArray(r)&&r.length&&r.every(x=>x.success===true),"D1_READ_FAILED");return r[0].results;};
- const schemas=buildReleaseSchemas(source(sha,"portal-worker/install-v1.sql"),loadMigrations(sha));
- const integrity=async()=>{demand(identifySchema(schemas,await rows(schemaSql))===96&&(await rows("PRAGMA foreign_key_check")).length===0&&(await rows("SELECT stopped FROM media_legacy_write_policy WHERE singleton=1"))[0]?.stopped===1,"HOTFIX_DB_NOT_READY");};
- await integrity();await ensureNotBusy(rows);
+ // Only trusted main defines the schema; candidate migration history is already required unchanged.
+ const baseline=baselineFromGit(BASE),ledger=await verifyCodeOnlySchema({baseline,rows});
+ const integrity=()=>verifyCodeOnlySchema({baseline,rows,expectedLedger:ledger});
+ await ensureNotBusy(rows);
  const cron=async()=>{const x=(await cf(wp+"/schedules",{label:"CRON_READ"})).schedules;demand(Array.isArray(x)&&x.length>0&&x.every(c=>typeof c.cron==="string"),"HOTFIX_CRON_MISSING");return JSON.stringify(x.map(c=>c.cron).sort())};
  const oldCron=await cron(),planned=bindingList(b);validateReleaseBindings(b,planned);
  const modules=git("ls-tree","-r","--name-only",sha,"portal-worker").split("\n").filter(p=>/^portal-worker\/(?:index\.js|[a-z0-9-]+\.mjs)$/.test(p));demand(modules.length>=20&&modules.includes("portal-worker/index.js"),"HOTFIX_MODULES_INCOMPLETE");
@@ -140,11 +153,11 @@ async function run(){
  const form=multipart("metadata",meta);for(const p of modules){const n=p.split("/").pop();form.append(n,new Blob([source(sha,p)],{type:"application/javascript+module"}),n);}
  const journal=join(process.env.RUNNER_TEMP||tmpdir(),"poppoo-release-journal.jsonl");demand(!existsSync(journal),"HOTFIX_PRIOR_ATTEMPT_REVIEW");
  demand(await main()===BASE&&await latest()===version,"RELEASE_PRECHECK_STATE_CHANGED");assertSettingsSame(b,(await settings()).bindings);demand(await cron()===oldCron,"RELEASE_CRON_CHANGED");
- console.log(mode==="verify"?"RELEASE_VERIFY_OK":"RELEASE_PRECHECK_OK",JSON.stringify({commit:sha,revision:release.target,ci:ci?.run_number??null,modules:modules.length,migrations:0,settingsWrites:0}));
+ console.log(mode==="verify"?"RELEASE_VERIFY_OK":"RELEASE_PRECHECK_OK",JSON.stringify({commit:sha,revision:release.target,ci:ci?.run_number??null,modules:modules.length,schemaVersion:baseline.version,ledger,migrations:0,settingsWrites:0}));
  await executeRelease({mode,sha,base:BASE,release,version,oldCron,main,candidateHead,latest,cron,integrity,gh,cf,wp,form,
   checkSettings:async()=>assertSettingsSame(b,(await settings()).bindings),
   ensureIdle:()=>ensureNotBusy(rows),
-  verifyHealth:async retry=>{const check=async()=>{const n=await health();return normalHealth(n,normal)&&n.hotfixRevision===release.target};if(retry)await poll(check,"HOTFIX_HEALTH_FAILED");else demand(await check(),"HOTFIX_FINAL_HEALTH_FAILED");},
+  verifyHealth:async retry=>{const check=async()=>{const n=await health();return normalHealth(n,normal)&&gateHealthMatches(n,targetGate)&&n.hotfixRevision===release.target};if(retry)await poll(check,"HOTFIX_HEALTH_FAILED");else demand(await check(),"HOTFIX_FINAL_HEALTH_FAILED");},
   createJournal:()=>{const fd=openSync(journal,"wx");closeSync(fd);return (step,detail={})=>{appendFileSync(journal,JSON.stringify({at:new Date().toISOString(),step,...detail})+"\n");console.log(step);};},
   waitPages:()=>waitPublished(gh,main,sha)
  });
