@@ -1,0 +1,12 @@
+import assert from "node:assert/strict";
+import {verifyDiff,controlSnapshot,assertSettingsSame} from "../../scripts/release-mx.mjs";
+const b=["PORTAL_MAINTENANCE","PORTAL_PUBLICATION_ENABLED","PORTAL_DISCORD_ENABLED","PORTAL_TEST_MODE","PORTAL_RECOVERY_ENABLED","PORTAL_PRODUCTION_ENABLED"].map(name=>({name,type:"plain_text",text:"false"}));
+b.push({name:"PASSWORD_PEPPER",type:"secret_text"},{name:"DB",type:"d1",id:"fixture"});
+assert.doesNotThrow(()=>verifyDiff([{filename:"portal-worker/index.js",status:"modified"},{filename:"scripts/release-mx.mjs",status:"added"}]));
+assert.throws(()=>verifyDiff([{filename:"portal-worker/index.js",status:"modified"},{filename:"portal-worker/index.js",status:"modified"}]),/MX_SCOPE/);
+for(const filename of ["data/talents.json","portal-worker/migrations/0097.sql","assets/image/icon.png","assets/css/appearance.css"])assert.throws(()=>verifyDiff([{filename,status:"modified"}]),/MX_SCOPE/);
+assert.throws(()=>verifyDiff([{filename:"portal-worker/index.js",status:"removed"}]),/MX_SCOPE/);
+assert.equal(controlSnapshot(b).PORTAL_MAINTENANCE,"false");assert.doesNotThrow(()=>assertSettingsSame(b,[...b].reverse()));
+assert.throws(()=>assertSettingsSame(b,b.map(x=>x.name==="DB"?{...x,id:"other"}:x)),/MX_BINDINGS/);
+assert.throws(()=>assertSettingsSame(b,b.map(x=>x.name==="PORTAL_MAINTENANCE"?{...x,text:"true"}:x)),/MX_BINDINGS/);
+console.log("PASS MX scope guard and unchanged bindings contract; no production calls");
