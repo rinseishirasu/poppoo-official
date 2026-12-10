@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import {createHash} from "node:crypto";
 import {assertRecoveryRequest,makeTransports,sameControls} from "../../scripts/db-release-adapter.mjs";
 const candidate="b".repeat(40),runId="123",root="/repos/rinseishirasu/poppoo-release-recovery",url=root+"/contents/checkpoints/"+candidate+"/"+runId+".json";
 const env={version:1,algorithm:"AES-256-GCM",candidate,runId,nonce:"1".repeat(24),tag:"2".repeat(32),ciphertext:"YWJj"};
@@ -11,8 +12,16 @@ test("recovery transport only permits encrypted create and exact readback",()=>{
  for(const o of [{path:url,method:"DELETE"},{path:url,method:"PUT",body:{...body,sha:"a".repeat(40)}},{path:url,method:"PUT",body:{...body,content:Buffer.from(JSON.stringify({...env,bookmark:"plaintext"})).toString("base64")}},{path:url+"?ref=other"},{path:root+"/actions/secrets"},{path:url.replace("/123.json","/124.json"),method:"PUT",body}])assert.throws(()=>req(o));
 });
 test("separate tokens required; constructing transports does not call network",()=>{
- const args={account:"a".repeat(32),workerToken:"w",d1Token:"d",githubToken:"g",recoveryToken:"r",candidate,runId};
- assert.equal(typeof makeTransports(args).d1,"function");assert.throws(()=>makeTransports({...args,d1Token:"w"}),/SEPARATE/);assert.throws(()=>makeTransports({...args,recoveryToken:""}),/SEPARATE/);
+ const sql="CREATE TABLE rehearsal_fixture (id INTEGER PRIMARY KEY);",sha256=createHash("sha256").update(sql).digest("hex"),schema="c".repeat(64),name="0097_fixture.sql",base="a".repeat(40);
+ const plan={base,candidate,baselineVersion:96,targetVersion:97,baselineSchemaSha256:schema,targetSchemaSha256:schema,steps:[{version:97,name,sha256,schemaSha256:schema}]};
+ const prepared={plan,branch:"development/db-release-0097",migrations:[{version:97,name,path:"portal-worker/migrations/"+name,sql,digest:sha256}]};
+ const args={account:"a".repeat(32),workerToken:"w",d1Token:"d",githubToken:"g",recoveryToken:"r",prepared,database:"aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",ledger:"absent",runId};
+ const x=makeTransports(args);assert.equal(typeof x.d1,"function");
+ assert.throws(()=>x.d1("/d1/database/bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb/query",{method:"POST",body:{sql:"SELECT 1"}}),/PATH/);
+ assert.throws(()=>x.d1("/d1/database/"+args.database+"/query",{method:"POST",body:{batch:[{sql}]}}),/STAGE/);
+ assert.throws(()=>x.gh("/git/refs/heads/main",{method:"PATCH",body:{sha:candidate,force:false}}),/PUBLISH/);
+ assert.throws(()=>x.gh("/actions/secrets",{}),/READ/);
+ assert.throws(()=>x.worker("/workers/scripts/other",{method:"PUT",body:new FormData()}),/FORBIDDEN/);assert.throws(()=>makeTransports({...args,d1Token:"w"}),/SEPARATE/);assert.throws(()=>makeTransports({...args,recoveryToken:""}),/SEPARATE/);
 });
 
 test("control comparison independent of binding order",()=>{const a={PORTAL_MAINTENANCE:"true",PORTAL_PRODUCTION_ENABLED:"false",PORTAL_PUBLICATION_ENABLED:"false",PORTAL_DISCORD_ENABLED:"false",PORTAL_TEST_MODE:"false",PORTAL_RECOVERY_ENABLED:"false"};const b=Object.fromEntries(Object.entries(a).reverse());assert.equal(sameControls(a,b),true);assert.equal(sameControls(a,{...b,PORTAL_TEST_MODE:"true"}),false);assert.equal(sameControls(a,{...b,extra:"false"}),false);});

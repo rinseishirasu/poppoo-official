@@ -30,12 +30,39 @@ export function assertRecoveryRequest({path,method="GET",body,candidate,runId}){
  }
  throw Error("DB_RECOVERY_REQUEST_FORBIDDEN");
 }
-export function makeTransports({account,workerToken,d1Token,githubToken,recoveryToken,candidate,runId}){
+// Transport boundary: exact target, fixed reads, ordered approved batch writes.
+// Adapter independently validates live state, metadata and reviewed modules.
+export function makeTransports({account,workerToken,d1Token,githubToken,recoveryToken,prepared,database,runId,ledger}){
+ const {plan,migrations,branch}=prepared||{},base=plan?.base,candidate=plan?.candidate;
  demand(CFID.test(account||"")&&[workerToken,d1Token,githubToken,recoveryToken].every(t=>typeof t==="string"&&t.length>0)&&new Set([workerToken,d1Token,githubToken,recoveryToken]).size===4,"DB_RELEASE_SEPARATE_CREDENTIALS_REQUIRED");
+ demand(UUID.test(database||"")&&SHA.test(base||"")&&SHA.test(candidate||"")&&branch==="development/db-release-"+String(plan.targetVersion).padStart(4,"0")&&/^[1-9][0-9]{0,19}$/.test(runId||""),"DB_TRANSPORT_CONTEXT");
+ const batches=approvedBatches(plan,migrations,ledger),dp="/d1/database/"+database;
+ let next=0,workerStage=0,locked=false,published=false;
  const cf=(token,p,o)=>request("https://api.cloudflare.com/client/v4",token,"/accounts/"+account+p,o);
+ const read=o=>(o?.method||"GET")==="GET"&&o?.body===undefined;
  return {
-  worker:(p,o)=>cf(workerToken,p,o),d1:(p,o)=>cf(d1Token,p,o),
-  gh:(p,o)=>request("https://api.github.com",githubToken,"/repos/"+REPO+p,o),
+  worker:(p,o={})=>{
+   if(read(o)&&["/settings","/versions","/deployments","/schedules"].some(s=>p===WP+s))return cf(workerToken,p,o);
+   demand(locked&&o.body instanceof FormData&&((workerStage===0&&p===WP+"/settings"&&o.method==="PATCH")||(workerStage===1&&next===batches.length&&p===WP&&o.method==="PUT")||(workerStage===2&&published&&p===WP+"/settings"&&o.method==="PATCH")),"DB_TRANSPORT_WORKER_WRITE_FORBIDDEN");
+   workerStage++;return cf(workerToken,p,o);
+  },
+  d1:(p,o={})=>{
+   if(o.method==="POST"&&p===dp+"/query"&&o.body?.batch){
+    demand(locked&&workerStage===1&&next<batches.length,"DB_TRANSPORT_BATCH_STAGE");
+    assertExactBatch({database,path:p,method:o.method,body:o.body,approved:batches[next]});next++;return cf(d1Token,p,o);
+   }
+   demand(p===dp||p===dp+"/query"||p===dp+"/time_travel/bookmark","DB_TRANSPORT_D1_PATH");
+   if(!(p===dp+"/query"&&o.method==="POST"&&same(Object.keys(o.body||{}),["sql"])&&[countsSql,busyExtra].includes(o.body.sql)))assertDbRead({path:p,method:o.method,body:o.body,id:database});
+   return cf(d1Token,p,o);
+  },
+  gh:(p,o={})=>{
+   const ref="refs/tags/poppoo-db-release-attempt/"+String(plan.targetVersion).padStart(4,"0");
+   if(read(o))demand(["/git/ref/heads/main","/git/ref/heads/"+branch,"/compare/"+base+"..."+candidate,"/actions/workflows/integrated-check.yml/runs?head_sha="+candidate+"&event=push","/actions/workflows/426837622/runs?head_sha="+candidate+"&branch=main&event=push"].includes(p)||/^\/actions\/runs\/[1-9][0-9]*\/jobs$/.test(p),"DB_TRANSPORT_GITHUB_READ");
+   else if(p==="/git/refs"&&o.method==="POST"){demand(!locked&&same(o.body,{ref,sha:candidate}),"DB_TRANSPORT_LOCK");locked=true;}
+   else if(p==="/git/refs/heads/main"&&o.method==="PATCH"){demand(locked&&!published&&workerStage===2&&same(o.body,{sha:candidate,force:false}),"DB_TRANSPORT_PUBLISH");published=true;}
+   else throw Error("DB_TRANSPORT_GITHUB_WRITE");
+   return request("https://api.github.com",githubToken,"/repos/"+REPO+p,o);
+  },
   recovery:(p,o)=>{assertRecoveryRequest({path:p,method:o?.method,body:o?.body,candidate,runId});return request("https://api.github.com",recoveryToken,p,o);}
  };
 }

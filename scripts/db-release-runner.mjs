@@ -7,6 +7,7 @@ import {prepareDbRelease,executeIntegratedRelease} from "./db-release-controller
 import {baselineFromGit,inspectDatabase,assertDbRead} from "./db-release-inspect.mjs";
 import {createControlClient} from "./db-release-control.mjs";
 import {createDbAdapter,makeTransports} from "./db-release-adapter.mjs";
+import {verifyRecoveryAccess} from "./db-release-recovery.mjs";
 const REPO="rinseishirasu/poppoo-official",WP="/workers/scripts/poppoo-member-portal",HEALTH_ORIGIN="https://poppoo-member-portal.rinsei-shirasu.workers.dev";
 const SHA=/^[a-f0-9]{40}$/,CFID=/^[a-f0-9]{32}$/,UUID=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
 const demand=(v,c)=>{if(!v)throw Error(c)};
@@ -15,6 +16,12 @@ export function validateDbInvocation(e,{candidate,mode,paused}){
  demand(e.GITHUB_ACTIONS==="true"&&e.GITHUB_EVENT_NAME==="workflow_dispatch"&&e.GITHUB_REPOSITORY===REPO&&e.GITHUB_REF==="refs/heads/main"&&e.GITHUB_ACTOR==="rinseishirasu"&&e.GITHUB_TRIGGERING_ACTOR===e.GITHUB_ACTOR&&e.GITHUB_RUN_ATTEMPT==="1","DB_RELEASE_TRUSTED_MAIN_ONLY");
  demand(SHA.test(e.GITHUB_SHA||"")&&SHA.test(candidate||"")&&candidate!==e.GITHUB_SHA&&["plan","apply"].includes(mode),"DB_RELEASE_USAGE");
  if(mode==="apply"){demand(e.DB_RELEASE_ENABLED==="true"&&paused==="true","DB_RELEASE_DISABLED_OR_WRITERS_ACTIVE");demand(APPLY_CERTIFIED,"DB_RELEASE_APPLY_NOT_CERTIFIED");}
+}
+// Validate all final apply credentials before any network calls. Do not log values.
+export function validateApplyCredentials(e){
+ const tokens=[e.DB_WORKER_TOKEN,e.DB_D1_TOKEN,e.DB_CONTROL_TOKEN,e.RELEASE_GITHUB_TOKEN,e.DB_RECOVERY_TOKEN];
+ demand(tokens.every(t=>typeof t==="string"&&t.length>0&&t.trim()===t)&&new Set(tokens).size===tokens.length,"DB_RELEASE_SEPARATE_CREDENTIALS_REQUIRED");
+ demand(/^[a-f0-9]{64}$/i.test(e.DB_RECOVERY_KEY||"")&&/^[1-9][0-9]*$/.test(e.DB_RECOVERY_REPOSITORY_ID||"")&&Number.isSafeInteger(Number(e.DB_RECOVERY_REPOSITORY_ID)),"DB_RELEASE_RECOVERY_CREDENTIALS");
 }
 export async function verifyRemoteCandidate(gh,prepared){
  const {plan,branch,files}=prepared;
@@ -57,14 +64,17 @@ async function run(){
  const e=process.env,[candidate,mode,paused]=process.argv.slice(2);
  demand(process.argv.length===5,"DB_RELEASE_USAGE");
  validateDbInvocation(e,{candidate,mode,paused});
+ if(mode==="apply")validateApplyCredentials(e);
  const base=e.GITHUB_SHA;
  demand(Number(process.versions.node.split(".")[0])>=22&&git("rev-parse","HEAD")===base&&!git("status","--porcelain","--untracked-files=no"),"DB_RELEASE_CHECKOUT");
  const prepared=prepareDbRelease(base,candidate),database=e.POPPOO_D1_DATABASE_ID,controlDatabase=e.POPPOO_RELEASE_CONTROL_DB_ID,account=e.CLOUDFLARE_ACCOUNT_ID;
  demand(UUID.test(database||"")&&UUID.test(controlDatabase||"")&&database!==controlDatabase&&CFID.test(account||""),"DB_RELEASE_TARGET_REQUIRED");
- const transport=mode==="plan"?makePlanTransports({account,token:e.CLOUDFLARE_API_TOKEN,githubToken:e.GITHUB_TOKEN,database,base,candidate,branch:prepared.branch}):makeTransports({account,workerToken:e.DB_WORKER_TOKEN,d1Token:e.DB_D1_TOKEN,githubToken:e.RELEASE_GITHUB_TOKEN,recoveryToken:e.DB_RECOVERY_TOKEN,candidate,runId:e.GITHUB_RUN_ID});
- const ci=await verifyRemoteCandidate(transport.gh,prepared),baseline=baselineFromGit(base);
- const inspection=await inspectDatabase({cf:(p,o)=>p===WP+"/settings"?transport.worker(p,o):transport.d1(p,o),baseline,expectedDatabase:database,requireIdle:true});
+ const readTransport=makePlanTransports({account,token:mode==="plan"?e.CLOUDFLARE_API_TOKEN:e.DB_WORKER_TOKEN,githubToken:mode==="plan"?e.GITHUB_TOKEN:e.RELEASE_GITHUB_TOKEN,database,base,candidate,branch:prepared.branch});
+ const ci=await verifyRemoteCandidate(readTransport.gh,prepared),baseline=baselineFromGit(base);
+ const inspection=await inspectDatabase({cf:(p,o)=>{if(p===WP+"/settings")return readTransport.worker(p,o);if(mode==="plan")return readTransport.d1(p,o);assertDbRead({path:p,method:o.method,body:o.body,id:database});return request("https://api.cloudflare.com/client/v4",e.DB_D1_TOKEN,"/accounts/"+account+p,o);},baseline,expectedDatabase:database,requireIdle:true,requirePrimary:true});
  demand(inspection.version===prepared.plan.baselineVersion,"DB_RELEASE_BASELINE_CHANGED");
+ const transport=mode==="plan"?readTransport:makeTransports({account,workerToken:e.DB_WORKER_TOKEN,d1Token:e.DB_D1_TOKEN,githubToken:e.RELEASE_GITHUB_TOKEN,recoveryToken:e.DB_RECOVERY_TOKEN,prepared,database,ledger:inspection.ledger,runId:e.GITHUB_RUN_ID});
+ if(mode==="apply")await verifyRecoveryAccess({key:e.DB_RECOVERY_KEY,repositoryId:Number(e.DB_RECOVERY_REPOSITORY_ID),gh:transport.recovery});
  let log=()=>{throw Error("DB_PLAN_LOG_FORBIDDEN");};
  if(mode==="apply"){
   // Journal includes only allowlisted public metadata. No response bodies, bookmark or keys.
