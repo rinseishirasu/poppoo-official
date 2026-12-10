@@ -82,8 +82,27 @@ export function assertRequestPolicy({mode,service,path,method="GET",body,sha,tar
  }
  throw Error("RELEASE_API_OPERATION_FORBIDDEN");
 }
+// After a successful upload response, allow only read-only propagation checks.
+// Do not retry the upload or accept a partially deployed version.
+export async function confirmUploadedVersion({previous,latest,sleep=ms=>new Promise(r=>setTimeout(r,ms)),maxChecks=13,intervalMs=5000}){
+ demand(typeof previous==="string"&&previous.length>0&&Number.isInteger(maxChecks)&&maxChecks>=1&&maxChecks<=13&&Number.isInteger(intervalMs)&&intervalMs>=0&&intervalMs<=5000,"VERSION_CONFIRM_CONTEXT");
+ let lastError="HOTFIX_VERSION_NOT_CHANGED";
+ for(let i=0;i<maxChecks;i++){
+  try{
+   const current=await latest();
+   if(typeof current!=="string"||!current)throw Error("WORKER_VERSION_INVALID");
+   if(current!==previous)return current;
+   lastError="HOTFIX_VERSION_NOT_CHANGED";
+  }catch(e){
+   if(e?.message!=="WORKER_VERSION_UNCERTAIN")throw e;
+   lastError="WORKER_VERSION_UNCERTAIN";
+  }
+  if(i+1<maxChecks)await sleep(intervalMs);
+ }
+ throw Error(lastError);
+}
 // The same transaction sequence is used in production and in isolated fault-injection tests.
-export async function executeRelease({mode,sha,base,release,version,oldCron,main,candidateHead,latest,checkSettings,ensureIdle,integrity,cron,verifyHealth,createJournal,gh,cf,wp,form,waitPages}){
+export async function executeRelease({mode,sha,base,release,version,oldCron,main,candidateHead,latest,checkSettings,ensureIdle,integrity,cron,verifyHealth,createJournal,gh,cf,wp,form,waitPages,versionSleep}){
  demand(["verify","plan","apply"].includes(mode),"RELEASE_API_MODE");
  if(mode!=="apply")return {status:mode==="verify"?"verified":"planned"};
  const unchanged=async code=>{demand(await main()===base&&await candidateHead()===sha&&await latest()===version,code);await checkSettings();await ensureIdle();demand(await cron()===oldCron,"RELEASE_CRON_CHANGED");};
@@ -97,7 +116,7 @@ export async function executeRelease({mode,sha,base,release,version,oldCron,main
  await unchanged("RELEASE_STATE_CHANGED_AFTER_LOCK");
  log("RELEASE_WORKER_UPLOAD_START",{commit:sha,base});
  await cf(wp,{method:"PUT",body:form,label:"HOTFIX_WORKER_UPLOAD"});
- const deployed=await latest();demand(deployed!==version,"HOTFIX_VERSION_NOT_CHANGED");
+ const deployed=await confirmUploadedVersion({previous:version,latest,sleep:versionSleep});
  await checkSettings();demand(await cron()===oldCron,"HOTFIX_CRON_CHANGED");
  await verifyHealth(true);log("RELEASE_WORKER_HEALTH_OK");
  demand(await main()===base&&await candidateHead()===sha&&await latest()===deployed,"HOTFIX_BEFORE_MAIN_CHANGED");

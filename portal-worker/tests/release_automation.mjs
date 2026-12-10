@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {revision,verifyCandidate,validateInvocation,assertRequestPolicy,executeRelease,verifyPinnedHotfix5,verifyCodeOnlySchema,gatePresent,gateHealthMatches,trackingHealthMatches} from "../../scripts/release-automation.mjs";
+import {revision,verifyCandidate,validateInvocation,assertRequestPolicy,executeRelease,verifyPinnedHotfix5,verifyCodeOnlySchema,gatePresent,gateHealthMatches,trackingHealthMatches,confirmUploadedVersion} from "../../scripts/release-automation.mjs";
 const idx=n=>'return {hotfixRevision:"renewal-hotfix'+n+'"}';
 const change=(filename,status="modified")=>({filename,status});
 test("code-only candidate and branch are derived from revision",()=>{
@@ -46,7 +46,7 @@ function fixture(fault=""){
   gh:async(path,o)=>{writes.push(o.method+" "+path);if(path==="/git/refs"){if(fault==="duplicate")throw Error("duplicate");locked=true;return {ref:fault==="lock-unconfirmed"?"wrong":o.body.ref,object:{sha}}}
    if(path==="/git/refs/heads/main"){assert.equal(o.body.force,false);if(fault==="main-write")throw Error("main-write");head=sha;return {object:{sha:fault==="main-unconfirmed"?"wrong":sha}}}throw Error("unexpected path")},
   cf:async(path,o)=>{writes.push(o.method+" "+path);if(fault==="upload")throw Error("upload");if(fault!=="version-unchanged")worker="new-version"},
-  wp:"/workers/scripts/poppoo-member-portal",form:new FormData(),
+  wp:"/workers/scripts/poppoo-member-portal",form:new FormData(),versionSleep:async()=>{},
   waitPages:async()=>{calls.push("pages");if(fault==="pages")throw Error("pages");return {head:sha,runId:123}}
  };
  return {f,writes,logs,calls};
@@ -124,4 +124,24 @@ test("configured control DB requires healthy open tracking during code release",
  for(const x of [{...h,dbReleaseTrackingReady:false},{...h,dbReleaseTrackingClosed:true},{}])assert.equal(trackingHealthMatches(x,[db,control],true),false);
  for(const b of [[db,{...control,id:db.id}],[db,{...control,type:"plain_text"}],[db,control,control]])assert.equal(trackingHealthMatches(h,b,true),false);
  assert.equal(trackingHealthMatches(h,[db,control],false),false);
+});
+
+test("post-upload propagation permits only read checks, then confirms a different full version",async()=>{
+ let reads=0,waits=0;const v=await confirmUploadedVersion({previous:"old",latest:async()=>{reads++;if(reads===1)throw Error("WORKER_VERSION_UNCERTAIN");return reads===2?"old":"new";},sleep:async()=>{waits++;}});
+ assert.equal(v,"new");assert.equal(reads,3);assert.equal(waits,2);
+});
+test("bounded propagation checks stop on uncertainty, unchanged version or unrelated error",async()=>{
+ for(const issue of ["WORKER_VERSION_UNCERTAIN","HOTFIX_VERSION_NOT_CHANGED","AUTH_FAILURE"]){
+  let reads=0,waits=0;
+  await assert.rejects(confirmUploadedVersion({previous:"old",latest:async()=>{reads++;if(issue==="HOTFIX_VERSION_NOT_CHANGED")return "old";throw Error(issue);},maxChecks:3,intervalMs:0,sleep:async()=>{waits++;}}),e=>e.message===issue);
+  assert.equal(reads,issue==="AUTH_FAILURE"?1:3);assert.equal(waits,issue==="AUTH_FAILURE"?0:2);
+ }
+});
+test("propagation delay never resubmits upload or advances main on persistent uncertainty",async()=>{
+ for(const persistent of [false,true]){
+  const x=fixture(),original=x.f.latest;let afterUpload=0;
+  x.f.latest=async()=>{if(x.writes.includes(upload)&& (persistent||afterUpload++<2))throw Error("WORKER_VERSION_UNCERTAIN");return original();};
+  if(persistent){await assert.rejects(executeRelease(x.f),/WORKER_VERSION_UNCERTAIN/);assert.deepEqual(x.writes,[tag,upload]);}
+  else{assert.equal((await executeRelease(x.f)).status,"applied");assert.deepEqual(x.writes,[tag,upload,mainWrite]);}
+ }
 });
