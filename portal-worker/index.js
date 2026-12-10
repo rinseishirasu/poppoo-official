@@ -326,9 +326,10 @@ async function mxMemberHub(env,session,kind){
  }else if(kind==="contact"){
   mode="mxContact";
   content=hero("連絡","運営との連絡・相談をまとめて確認。");
-  add("個別メッセージ","/messages","運営とのメッセージ");
+  let messageCount=null;try{messageCount=await unreadMessages(db,session);}catch{}
+  add("個別メッセージ","/messages","未読："+(messageCount===null?"取得不可":messageCount+"件"));
   add("運営からのお知らせ","/notices","重要連絡・お知らせ");
-  if(communicationCenterEnabled(env))add("通知センター","/communication-center","未確認通知と履歴");
+  if(communicationCenterEnabled(env)){let unseen=null;try{unseen=(await communicationEvents(env,session.id)).filter(e=>!e.seen).length;}catch{}add("通知センター","/communication-center?view=unread","未確認："+(unseen===null?"取得不可":unseen+"件"));}
   if(surveyEnabled(env))add("アンケート","/surveys","運営からのアンケート");
   if(managementEnabled(env)&&productionReady(env)){
    add("担当マネージャー","/my-managers","担当者・連絡・面談");
@@ -965,6 +966,7 @@ async function memberPrioritySummary(env,session,messageUnread=null,unread=null)
  tiles.push(["未読の個別メッセージ",messageUnread,"/messages"],["未読のお知らせ",unread,"/notices"]);
  tiles.push(["差し戻された申請",await overviewCount(db,"SELECT COUNT(*) AS n FROM member_applications WHERE account_id=? AND status='returned'",[session.id]),"/applications?status=returned#application-history"]);
  tiles.push(["差し戻されたプロフィール",await overviewCount(db,"SELECT COUNT(*) AS n FROM profile_requests WHERE account_id=? AND status='returned'",[session.id]),"/profile#mx-profile-history"]);
+ tiles.push(["差し戻された参加イベント",await overviewCount(db,"SELECT COUNT(*) AS n FROM participation_events WHERE account_id=? AND state='returned'",[session.id]),"/member/requests"]);
  tiles.push(["終了済みイベントの結果登録・確認",await overviewCount(db,"SELECT COUNT(*) AS n FROM participation_events WHERE account_id=? AND state NOT IN ('cancelled','publishing') AND julianday(json_extract(payload,'$.end'))<=julianday('now') AND COALESCE(json_extract(payload,'$.result'),'')=''",[session.id]),"/events?history=1"]);
  if(memberSupportEnabled(env))tiles.push(["3日以内に期限を迎える未達成目標",await overviewCount(db,"SELECT COUNT(*) AS n FROM member_support_goals WHERE account_id=? AND state='active' AND current_value<target_value AND deadline BETWEEN ? AND date(?,'+3 days')",[session.id,jstDate(),jstDate()]),"/member-support/goals"]);
  if(officialProjectsEnabled(env))tiles.push(["参加審査待ちの公式企画",await overviewCount(db,"SELECT COUNT(*) AS n FROM official_project_entries e JOIN official_projects p ON p.id=e.project_id WHERE e.account_id=? AND e.state='pending' AND p.state<>'cancelled'",[session.id]),"/projects"]);
@@ -2060,7 +2062,7 @@ async function schedulePage(env,session,success=false,params=new URLSearchParams
  const form=enabled?templatePicker+templateNotice+'<form method="post" action="/schedule/save">'+revision+scheduleFields(candidate||{})+(candidate?'<input type="hidden" name="templateId" value="'+esc(templateId)+'"><label><input type="checkbox" name="templateConfirm" value="yes" required>候補内容と配信日を確認しました</label>':"")+'<button>配信予定を公開登録</button></form>':'<p class="portal-notice">公開登録・更新は現在停止しています。</p>';
  const rows=owned.slice().sort((a,b)=>String(a.date).localeCompare(String(b.date))||String(a.time).localeCompare(String(b.time))).map(s=>'<article><strong>'+esc(s.date)+' '+esc(s.time)+' '+esc(s.title)+'</strong><p>'+esc(s.platform||"")+'</p>'+(enabled?'<details><summary>編集する</summary><form method="post" action="/schedule/save">'+revision+'<input type="hidden" name="id" value="'+esc(s.id)+'">'+scheduleFields(s)+'<button>変更を公開</button></form></details><form method="post" action="/schedule/delete">'+revision+'<input type="hidden" name="id" value="'+esc(s.id)+'"><label><input type="checkbox" name="confirm" value="yes" required>この配信予定を削除する</label><button>公開予定を削除</button></form>':"")+'</article>').join("");
  const old=legacy.map(s=>'<article>'+esc(s.date)+' '+esc(s.time)+' '+esc(s.title)+'<p>'+(scheduleIsCollab(s)?"コラボ配信 / ":"")+'運営登録・閲覧のみ</p></article>').join("");
- return page("schedule",success?"GitHubへの更新が完了しました。公式サイトへの配信には反映時間がかかる場合があります。":"",200,'<p><a href="/">ダッシュボードに戻る</a></p><div class="portal-hero"><small>SCHEDULE</small><h2>'+esc(member.name)+'</h2><p>本人の配信予定を管理します。</p></div><h2 id="mx-schedule-new">ソロ配信の新規登録</h2>'+form+collabForm(member,members)+'<p><a href="/applications">コラボ配信の申請状況・取り下げ</a></p><h2>本人の登録済み予定</h2>'+(rows||"<p>登録はありません。</p>")+'<h2>既存の公開予定（運営管理）</h2>'+(old||"<p>該当する予定はありません。</p>"));
+ return page("schedule",success?"GitHubへの更新が完了しました。公式サイトへの配信には反映時間がかかる場合があります。":"",200,'<p><a href="/">ダッシュボードに戻る</a></p><div class="portal-hero"><small>SCHEDULE</small><h2>'+esc(member.name)+'</h2><p>本人の配信予定を管理します。</p></div><h2 id="mx-schedule-new">ソロ配信の新規登録</h2>'+form+collabForm(member,members)+'<p><a href="/applications">コラボ配信の申請状況・取り下げ</a></p><h2 id="mx-schedule-list">本人の登録済み予定</h2>'+(rows||"<p>登録はありません。</p>")+'<h2>既存の公開予定（運営管理）</h2>'+(old||"<p>該当する予定はありません。</p>"));
 }
 async function mutateSchedule(env,session,form,path){
  if(!publicationReady(env))return json({error:"Publication disabled"},403);
@@ -2097,7 +2099,7 @@ async function mutateSchedule(env,session,form,path){
  // After the ref request, transport failure can be ambiguous. Recheck before any retry.
  try{const result=await gitCall(env,"/git/refs/heads/main","PATCH",{sha:commit,force:false});if(result.object?.sha!==commit)throw Error("Unconfirmed ref");}
  catch{return page("schedule","公開結果を確認できませんでした。再登録せず、最新の配信予定を確認してください。",409,'<p><a href="/schedule">配信予定を再読み込み</a></p>');}
- return page("schedule","GitHubへの更新が完了しました。公式サイトへの反映には時間がかかる場合があります。",200,'<p><a href="/schedule">配信予定へ戻る</a></p>');
+ return page("schedule","GitHubへの更新が完了しました。公式サイトへの反映には時間がかかる場合があります。",200,'<p><a href="/schedule#mx-schedule-list">登録済み予定を確認</a></p><p><a href="/schedule#mx-schedule-new">続けて配信予定を登録</a></p><p><a href="/member/activity">配信活動へ戻る</a></p>');
 }
 // Member-only records and operations. No public GitHub writes from these routes.
 const applicationKinds={pause:"活動休止",resume:"活動再開",leave:"退所",other:"その他"};
