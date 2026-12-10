@@ -248,7 +248,7 @@ globalThis.fetch=async url=>{
   const memberLayout=name==="MEMBER PORTAL";
   ok(name+" MX navigation scope",html.includes('class="mx-bottom-nav"')===memberLayout);
   if(memberLayout){
-   for(const [tab,href] of [["home","/"],["activity","/#mx-activity"],["contact","/#mx-contact"],["profile","/#mx-profile"],["other","/#mx-other"]]){
+   for(const [tab,href] of [["home","/"],["activity","/member/activity"],["contact","/member/contact"],["profile","/member/profile"],["other","/member/more"]]){
     ok("MX member tab "+tab,html.includes('data-mx-tab="'+tab+'" href="'+href+'"'));
     if(tab!=="home")ok("MX member hub "+tab,html.includes('id="mx-'+tab+'"'));
    }
@@ -281,6 +281,26 @@ globalThis.fetch=async url=>{
   ok(name+" UI security headers",response.headers.get("Cache-Control")==="no-store"&&response.headers.get("Content-Security-Policy").includes("frame-ancestors 'none'"));
   ok(name+" UI responsive CSS",html.includes("@media(max-width:360px)")&&html.includes("@media(forced-colors:active)")&&html.includes("@media(prefers-reduced-motion:reduce)"));
  }
+ const hubCases=[
+  ["activity","activity","配信活動","/schedule","/member/calendar"],
+  ["contact","contact","連絡","/messages","/my-managers"],
+  ["profile","profile","マイページ","/profile","/avatars"],
+  ["more","other","その他の機能","/applications","/account"]
+ ];
+ for(const [slug,tab,title,href,extra] of hubCases){
+  const path="/member/"+slug,response=await view(path,memberToken,calendarEnv),html=await response.text();
+  ok("MX independent "+slug+" status",response.status===200);
+  ok("MX independent "+slug+" title",html.includes('<h1 id="portal-page-title">'+title+'</h1>'));
+  ok("MX independent "+slug+" current tab",html.includes('data-mx-tab="'+tab+'" href="'+path+'" class="is-active" aria-current="page"'));
+  ok("MX independent "+slug+" existing routes",html.includes('href="'+href+'"')&&html.includes('href="'+extra+'"'));
+  ok("MX independent "+slug+" admin denied",(await view(path,parent,calendarEnv)).status===403);
+  ok("MX independent "+slug+" unauthenticated redirect",(await view(path,"invalid",calendarEnv)).status===303);
+  ok("MX independent "+slug+" member disabled",(await view(path,memberToken,{...calendarEnv,PORTAL_MEMBER_MODE_ENABLED:"false"})).status===403);
+ }
+ const disabledActivity=await (await view("/member/activity",memberToken,{...calendarEnv,PORTAL_CALENDAR_ENABLED:"false"})).text();
+ ok("MX calendar flag respected",!disabledActivity.includes('href="/member/calendar"'));
+ const ordinaryMore=await (await view("/member/more",memberToken,calendarEnv)).text();
+ ok("MX more no staff or manager privilege escalation",!ordinaryMore.includes('href="/staff"')&&!ordinaryMore.includes('href="/manager"'));
  ok("UI staff qualification required",(await view("/staff",memberToken,calendarEnv)).status===403);
  ok("UI manager qualification required",(await view("/manager",outsiderToken,calendarEnv)).status===403);
  ok("UI staff feature disabled",(await view("/staff",managerToken,{...calendarEnv,PORTAL_STAFF_ENABLED:"false"})).status===403);
