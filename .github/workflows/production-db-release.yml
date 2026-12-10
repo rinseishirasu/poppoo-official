@@ -57,3 +57,11 @@ jobs:
           WRITERS_PAUSED: ${{ inputs.writers_paused }}
           DB_RELEASE_ENABLED: ${{ vars.POPPOO_DB_RELEASE_ENABLED }}
         run: node --experimental-sqlite scripts/db-release-runner.mjs "$APPROVED_COMMIT" apply "$WRITERS_PAUSED"
+      - name: Retain non-secret DB attempt journal
+        if: always() && inputs.mode == 'apply'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: db-release-journal-${{ github.run_id }}
+          path: ${{ runner.temp }}/poppoo-db-release-journal.jsonl
+          if-no-files-found: ignore
+          retention-days: 30
