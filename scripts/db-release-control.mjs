@@ -1,12 +1,26 @@
 // Dedicated control D1 REST client. No arbitrary SQL, no schema initialization.
 import {DatabaseSync} from "node:sqlite";
 import {barrierSchema,barrierSql,barrierClient} from "../portal-worker/db-release-barrier.mjs";
-import {signature,schemaSql} from "./release-renewal.mjs";
+import {schemaSql} from "./release-renewal.mjs";
 const demand=(ok,c)=>{if(!ok)throw Error(c)};
 const UUID=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
 const ownerOk=x=>typeof x==="string"&&/^[1-9][0-9]{0,19}$/.test(x);
 const epochOk=x=>Number.isSafeInteger(x)&&x>0;
-const expectedSchema=()=>{const db=new DatabaseSync(":memory:");try{for(const sql of barrierSchema)db.exec(sql);return signature(db.prepare(schemaSql).all());}finally{db.close();}};
+// Control schema is deliberately tiny. Compare exact token sequences, allowing
+// only whitespace between tokens, including after '(' and before ')'.
+// Reject unrecognized syntax/comments rather than weaken the business schema check.
+export function controlSignature(rows){
+ demand(Array.isArray(rows),"DB_CONTROL_SCHEMA_ROWS");
+ const tokenize=sql=>{
+  demand(typeof sql==="string","DB_CONTROL_SCHEMA_SQL");
+  const re=/(?:[ \t\r\n\f]+|'(?:''|[^'])*'|[A-Za-z_][A-Za-z_0-9]*|[0-9]+|>=|<=|<>|!=|[(),=<>;])/gy;
+  const tokens=[];let i=0;
+  while(i<sql.length){re.lastIndex=i;const m=re.exec(sql);demand(m&&m.index===i,"DB_CONTROL_SCHEMA_TOKEN");i=re.lastIndex;if(!/^[ \t\r\n\f]+$/.test(m[0]))tokens.push(m[0]);}
+  return tokens;
+ };
+ return JSON.stringify(rows.map(r=>[r.type,r.name,r.tbl_name,tokenize(r.sql)]).sort((a,b)=>JSON.stringify(a).localeCompare(JSON.stringify(b))));
+}
+const expectedSchema=()=>{const db=new DatabaseSync(":memory:");try{for(const sql of barrierSchema)db.exec(sql);return controlSignature(db.prepare(schemaSql).all());}finally{db.close();}};
 export function assertControlBinding(bindings,control,database){
  demand(UUID.test(control||"")&&UUID.test(database||"")&&control!==database&&Array.isArray(bindings),"DB_CONTROL_TARGET_INVALID");
  const c=bindings.filter(b=>b.name==="RELEASE_CONTROL_DB"),d=bindings.filter(b=>b.name==="DB");
@@ -27,7 +41,7 @@ export function createControlClient({control,database,mode,runId,cf}){
   return r[0].results;
  };
  const client=barrierClient(query);
- const checkTarget=async()=>{const m=await cf(path,{label:"DB_CONTROL_METADATA"});demand(m?.uuid===control&&m.name==="poppoo-release-control"&&m.version==="production","DB_CONTROL_TARGET_MISMATCH");demand(signature(await query(schemaSql,[]))===expectedSchema(),"DB_CONTROL_SCHEMA_MISMATCH");};
+ const checkTarget=async()=>{const m=await cf(path,{label:"DB_CONTROL_METADATA"});demand(m?.uuid===control&&m.name==="poppoo-release-control"&&m.version==="production","DB_CONTROL_TARGET_MISMATCH");demand(controlSignature(await query(schemaSql,[]))===expectedSchema(),"DB_CONTROL_SCHEMA_MISMATCH");};
  const matches=t=>owned&&t?.owner===runId&&t.epoch===owned.epoch;
  return {
   checkTarget,

@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {DatabaseSync} from "node:sqlite";
 import {barrierSchema,barrierSql} from "../db-release-barrier.mjs";
-import {createControlClient,assertControlBinding,waitForDrain} from "../../scripts/db-release-control.mjs";
+import {createControlClient,assertControlBinding,waitForDrain,controlSignature} from "../../scripts/db-release-control.mjs";
 const database="aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",control="bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb",runId="123",path="/d1/database/"+control;
 const bindings=[{name:"DB",type:"d1",id:database},{name:"RELEASE_CONTROL_DB",type:"d1",id:control}];
 function fixture(fault="",mode="apply"){
@@ -39,4 +39,21 @@ test("bounded drain refuses active, drift and unconfirmed reads",async()=>{
  const barrier={status:async()=>{n++;return {...proof,active:1};},verify:async()=>assert.fail("not drained")};
  await assert.rejects(waitForDrain({barrier,proof,maxChecks:2,intervalMs:0,sleep:async()=>{}}),/TIMEOUT/);assert.equal(n,2);
  await assert.rejects(waitForDrain({barrier:{...barrier,status:async()=>({...proof,owner:"124",active:0})},proof}),/DRIFT/);
+});
+
+test("dashboard multiline initialization has same exact control tokens",()=>{
+ const a=new DatabaseSync(":memory:"),b=new DatabaseSync(":memory:");
+ try{
+  for(const s of barrierSchema)a.exec(s);
+  b.exec("CREATE TABLE release_barrier (\n singleton INTEGER PRIMARY KEY CHECK(singleton=1),\n epoch INTEGER NOT NULL CHECK(epoch>=0),\n owner TEXT,\n CHECK(owner IS NULL OR length(owner) BETWEEN 1 AND 20)\n);\nINSERT INTO release_barrier(singleton,epoch,owner) VALUES(1,0,NULL);\nCREATE TABLE release_invocations (\n id TEXT PRIMARY KEY NOT NULL,\n epoch INTEGER NOT NULL,\n kind TEXT NOT NULL CHECK(kind IN ('http','cron'))\n);");
+  const sql="SELECT type,name,tbl_name,sql FROM sqlite_master WHERE sql IS NOT NULL AND name NOT LIKE 'sqlite_%' ORDER BY type,name";
+  const rows=a.prepare(sql).all(),actual=b.prepare(sql).all();
+  assert.equal(controlSignature(rows),controlSignature(actual));
+  for(const change of [s=>s.replace("epoch>=0","epoch>0"),s=>s.replace("'cron'","'cron '"),s=>s.replace("NOT NULL","NULL"),s=>s.replace("BETWEEN 1 AND 20","BETWEEN 1 AND 21")]){
+   const changed=rows.map(r=>({...r,sql:change(r.sql)}));
+   assert.notEqual(controlSignature(rows),controlSignature(changed));
+  }
+  assert.notEqual(controlSignature(rows),controlSignature(rows.slice(1)));
+  assert.throws(()=>controlSignature(rows.map(r=>({...r,sql:r.sql+" -- comment"}))),/TOKEN/);
+ }finally{a.close();b.close();}
 });
