@@ -297,6 +297,19 @@ globalThis.fetch=async url=>{
   ok("MX independent "+slug+" unauthenticated redirect",(await view(path,"invalid",calendarEnv)).status===303);
   ok("MX independent "+slug+" member disabled",(await view(path,memberToken,{...calendarEnv,PORTAL_PRODUCTION_ENABLED:"false",PORTAL_TEST_MODE:"false"})).status===403);
  }
+ const requestCenter=await view("/member/requests",memberToken,calendarEnv),requestHtml=await requestCenter.text();
+ ok("MX request center status and groups",requestCenter.status===200&&["プロフィール変更","各種申請・コラボ配信","参加イベント","旧画像申請"].every(v=>requestHtml.includes(v)));
+ ok("MX request center history links",requestHtml.includes('href="/profile#mx-profile-history"')&&requestHtml.includes('href="/applications?status=returned#application-history"'));
+ ok("MX request center member scope",(await view("/member/requests",parent,calendarEnv)).status===403&&(await view("/member/requests","invalid",calendarEnv)).status===303);
+ ok("MX breadcrumbs",requestHtml.includes('aria-label="パンくずリスト"')&&requestHtml.includes('href="/member/more"'));
+ const {mxNotificationDestination}=await import("data:text/javascript;base64,"+Buffer.from(src).toString("base64"));
+ const nid=uid(9876);
+ ok("MX notice destination",mxNotificationDestination({kind:"global",key:"global:"+nid+":1",path:"/notices"})==="/notices?focus="+nid+"&kind=global#mx-notice-global-"+nid);
+ ok("MX support reply direct destination",mxNotificationDestination({kind:"support_reply",key:"support_reply:"+uid(9877),requestId:nid,path:"/member-support/requests"})==="/member-support/requests?id="+nid);
+ ok("MX notice malformed fallback",mxNotificationDestination({kind:"global",key:"global:bad",path:"/notices"})==="/notices");
+ ok("MX notice invalid focus denied",(await view("/notices?focus=bad&kind=global",memberToken,calendarEnv)).status===400);
+ ok("MX missing global notice not found",(await view("/notices?focus="+nid+"&kind=global",memberToken,calendarEnv)).status===404);
+ ok("MX missing targeted notice not found",(await view("/notices?focus="+nid+"&kind=target",memberToken,calendarEnv)).status===404);
  const disabledActivity=await (await view("/member/activity",memberToken,{...calendarEnv,PORTAL_CALENDAR_ENABLED:"false"})).text();
  ok("MX calendar flag respected",!disabledActivity.includes('href="/member/calendar"'));
  const ordinaryMore=await (await view("/member/more",memberToken,calendarEnv)).text();
