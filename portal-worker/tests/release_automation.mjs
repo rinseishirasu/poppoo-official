@@ -84,3 +84,7 @@ test("HF5 bootstrap is restricted to exact approved file set and pinned bytes",(
  assert.doesNotThrow(()=>verifyPinnedHotfix5(base,sha,read));
  assert.throws(()=>verifyPinnedHotfix5(base,sha,(ref,p)=>ref===sha&&p==="portal-worker/index.js"?"tampered":read(ref,p)),/PIN_MISMATCH/);
 });
+
+// Gate and barrier bootstrap tests; the v1 trusted controller remains unchanged.
+import "./db_release_gate.mjs";
+import "./db_release_barrier.mjs";
