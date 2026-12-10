@@ -188,6 +188,7 @@ function mxBottomNav(mode){
  return '<nav class="mx-bottom-nav" aria-label="メンバー主要メニュー">'+MX_TABS.map(([id,url,label,path,modes])=>'<a data-mx-tab="'+id+'" href="'+url+'"'+(modes.includes(mode)?' class="is-active"':'')+'><svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="'+path+'"/></svg><span>'+label+'</span></a>').join("")+'</nav>';
 }
 const MX_STYLE=`
+.mx-next{margin-top:14px;padding:12px 14px;border:1px solid var(--line);border-radius:12px;background:var(--paper);color:var(--ink)}.mx-next small{display:block;font-weight:650}.mx-next strong{display:block;font-size:1.25rem}.mx-next p{margin:4px 0}.mx-next a{display:inline-flex;align-items:center;min-height:44px;font-weight:650}.mx-priority-list{border:1px solid var(--line);border-radius:12px;overflow:hidden}.mx-priority-list a{display:grid;grid-template-columns:minmax(0,1fr) auto auto;align-items:center;gap:10px;padding:10px 12px;min-height:48px;text-decoration:none;color:var(--ink)}.mx-priority-list a+a{border-top:1px solid var(--line)}.mx-priority-list strong{color:var(--blue);white-space:nowrap}.mx-quick-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}.mx-quick-grid a{min-width:0}.mx-quick-grid p{font-size:.82rem;margin:5px 0;color:var(--muted)}.mx-overview{margin:16px 0}.mx-overview .portal-metrics{margin-top:12px}@media(max-width:600px){.mx-quick-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 .mx-hub{scroll-margin-top:16px}.mx-hub-links{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.mx-hub-links a{display:flex;align-items:center;min-height:48px;border:1px solid var(--line);border-radius:10px;padding:10px 12px;background:var(--soft);color:var(--ink);font-weight:650;text-decoration:none;overflow-wrap:anywhere}.mx-hub-links a:hover{border-color:var(--blue)}.mx-bottom-nav{display:none}
 @media(max-width:900px){body.mx-member{padding-bottom:calc(76px + env(safe-area-inset-bottom,0px))}body.mx-member .mx-bottom-nav{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));position:fixed;left:0;right:0;bottom:0;z-index:20;background:var(--paper);border-top:1px solid var(--line);padding:5px 4px calc(5px + env(safe-area-inset-bottom,0px));box-shadow:0 -4px 18px #142f5610}.mx-bottom-nav a{display:flex;flex-direction:column;gap:3px;align-items:center;justify-content:center;text-align:center;min-height:52px;min-width:0;border-radius:8px;padding:4px 1px;color:var(--muted);font-size:clamp(10px,2.8vw,12px);line-height:1.2;text-decoration:none}.mx-bottom-nav a.is-active{color:var(--blue);background:var(--soft);font-weight:750}body.mx-member:has(.mx-hub:target) .mx-bottom-nav a[data-mx-tab="home"]{background:transparent;color:var(--muted);font-weight:normal}body.mx-member:has(#mx-activity:target) .mx-bottom-nav a[data-mx-tab="activity"],body.mx-member:has(#mx-contact:target) .mx-bottom-nav a[data-mx-tab="contact"],body.mx-member:has(#mx-profile:target) .mx-bottom-nav a[data-mx-tab="profile"],body.mx-member:has(#mx-other:target) .mx-bottom-nav a[data-mx-tab="other"]{background:var(--soft);color:var(--blue);font-weight:750}body.mx-member .portal-footer{padding-bottom:12px}}
 `;
@@ -243,12 +244,37 @@ async function publishedMembers(env){
  const data=await response.json();if(!Array.isArray(data))throw Error("Member registry invalid");
  return data.filter(t=>t&&t.published===true&&typeof t.id==="string"&&/^[A-Za-z0-9_-]{1,100}$/.test(t.id)&&typeof t.name==="string");
 }
+// MX02: only published schedules associated with the current member; Japan time.
+export function mxNextSchedule(data,member,uniqueName,at=Date.now()){
+ if(!Array.isArray(data)||!member)return null;
+ let next=null,nextTime=Infinity;
+ for(const p of data){
+  if(!scheduleRelated(p,member,uniqueName)||typeof p.date!=="string"||typeof p.time!=="string"||!/^\d{4}-\d{2}-\d{2}$/.test(p.date)||!/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(p.time))continue;
+  const local=Date.parse(p.date+"T"+p.time+":00Z");
+  if(!Number.isFinite(local)||new Date(local).toISOString().slice(0,16)!==p.date+"T"+p.time)continue;
+  const time=local-9*3600000;
+  if(time>=at&&time<nextTime){next=p;nextTime=time;}
+ }
+ return next;
+}
+async function mxSchedulePreview(env,member,uniqueName,registryError){
+ const wrap=body=>'<section class="mx-next" aria-label="次回の配信予定"><small>次回の配信予定（日本時間）</small>'+body+'<a href="/schedule">配信予定を確認・管理</a></section>';
+ if(!member)return wrap('<p>'+ (registryError?"公開プロフィールを取得できないため、予定を表示できません。":"公開プロフィール登録後に表示します。")+'</p>');
+ try{
+  let data;
+  if(publicationReady(env))data=(await githubDataset(env,"schedule")).data;
+  else{const res=await fetch("https://rinseishirasu.github.io/poppoo-official/data/schedule.json",{headers:{"Accept":"application/json"},cache:"no-store"});if(!res.ok)throw Error();data=await res.json();}
+  if(!Array.isArray(data))throw Error();
+  const next=mxNextSchedule(data,member,uniqueName);
+  return wrap(next?'<strong>'+esc(next.date.replace(/-/g,"/"))+' '+esc(next.time)+'〜</strong><p>'+esc(typeof next.title==="string"?next.title:"配信予定")+(scheduleIsCollab(next)?' <span class="portal-tag">コラボ</span>':"")+'</p>':'<p>開始時刻が登録された今後の公開予定はありません。</p>');
+ }catch{return wrap('<p>配信予定を取得できませんでした。</p>');}
+}
 async function memberDashboard(env,session){
  const db=env.DB;
  const base="https://rinseishirasu.github.io/poppoo-official/";
- let member=null,registryError=false,requests=null,unread=null,applications=null,messageUnread=null;
+ let member=null,uniqueName=false,registryError=false,requests=null,unread=null,applications=null,messageUnread=null;
  try{messageUnread=await unreadMessages(db,session);}catch{}
- try{member=(await publishedMembers(env)).find(m=>m.id===session.member_id)||null;}catch{registryError=true;}
+ try{const members=await publishedMembers(env);member=members.find(m=>m.id===session.member_id)||null;uniqueName=!!member&&members.filter(m=>m.name===member.name).length===1;}catch{registryError=true;}
  try{requests=(await db.prepare("SELECT status,COUNT(*) AS total FROM profile_requests WHERE account_id=? GROUP BY status").bind(session.id).all()).results;}catch{}
  try{unread=(await db.prepare(communicationEnabled(env)?"SELECT COUNT(*) AS total FROM portal_notices n LEFT JOIN notice_metadata m ON m.notice_id=n.id WHERE "+noticeVisibility+" AND NOT EXISTS(SELECT 1 FROM notice_reads r WHERE r.notice_id=n.id AND r.account_id=?)":"SELECT COUNT(*) AS total FROM portal_notices n WHERE n.published=1 AND NOT EXISTS(SELECT 1 FROM notice_reads r WHERE r.notice_id=n.id AND r.account_id=?)").bind(session.id).first())?.total??0;}catch{}
  try{applications=(await db.prepare("SELECT COUNT(*) AS total FROM member_applications WHERE account_id=? AND status='pending'").bind(session.id).first())?.total??0;}catch{}
@@ -256,7 +282,6 @@ async function memberDashboard(env,session){
  const count=state=>requests===null?"取得できません":String(requests.find(x=>x.status===state)?.total||0)+"件";
  const tags=value=>(Array.isArray(value)?value:typeof value==="string"?[value]:[]).filter(v=>typeof v==="string"&&v.trim()).map(v=>'<span class="portal-tag">'+esc(v)+'</span>').join("");
  const profile=member?'<div>'+tags(member.cohort)+tags(member.roles)+'</div><p>'+esc(member.catchphrase||"")+'</p><a class="portal-link" href="'+base+'talent.html?id='+encodeURIComponent(member.id)+'" target="_blank" rel="noopener noreferrer">公式プロフィールを見る</a>':"<p>"+(registryError?"公開プロフィールを取得できません。":"公開プロフィールが見つかりません。")+"</p>";
- const cards=[["プロフィール・アバター","プロフィール変更申請・非公開画像提出"],["配信スケジュール","本人の配信予定の登録・更新"],["活動記録・記念日","活動実績や記念日の管理"],["運営からのお知らせ","メンバー向けの連絡事項"],["各種申請","活動休止・その他の申請"],["アカウント設定","パスワード変更・アカウント設定"]] .map(([title,description],i)=>'<section class="portal-tile"><span class="portal-card-code">'+["PROFILE / AVATAR","SCHEDULE","ACTIVITY","NOTICES","REQUESTS","ACCOUNT"][i]+'</span><h3>'+esc(title)+'</h3><p>'+esc(description)+'</p>'+(i===0?'<a class="portal-link" href="/profile">プロフィールを編集・申請</a><br><a class="portal-link" href="/avatars">アバター・アイコン画像管理</a>':i===1?'<a class="portal-link" href="/schedule">配信予定を管理</a>':i===2?'<a class="portal-link" href="/activity">活動記録・記念日を管理</a>':i===3?'<a class="portal-link" href="/notices">お知らせを確認</a>':i===4?'<a class="portal-link" href="/applications">申請・履歴を確認</a><br><a class="portal-link" href="/applications?status=returned">差し戻しを確認</a>':'<a class="portal-link" href="/account">パスワードを変更</a>')+'</section>').join("");
  const metrics=[["プロフィール審査待ち",count("pending"),"/profile"],["未読のお知らせ",unread===null?"取得不可":unread+"件","/notices"],["各種申請の審査待ち",applications===null?"取得不可":applications+"件","/applications"],["未読の個別メッセージ",messageUnread===null?"取得不可":messageUnread+"件","/messages"]].map(([label,value,href])=>'<a class="portal-metric" href="'+href+'"><small>'+esc(label)+'</small><strong>'+esc(value)+'</strong></a>').join("");
  let managerSummary="",managerCenter="";
  if(managementEnabled(env)&&productionReady(env)){
@@ -265,11 +290,11 @@ async function memberDashboard(env,session){
   managerSummary='<section class="portal-tile"><h2>担当マネージャー</h2>'+(contacts||'<p>担当者の設定をお待ちください。</p>')+'<a href="/my-managers">担当者・連絡履歴を確認</a></section>';
   if(await db.prepare("SELECT account_id FROM management_active_staff WHERE account_id=?").bind(session.id).first())managerCenter='<article><h2>MANAGER CENTER</h2><a href="/manager">担当メンバーを確認</a></article>';
  }
- const prioritySummary=await memberPrioritySummary(env,session);
- const quickLinks=[["配信予定","/schedule","配信予定の登録・変更"],["参加イベント","/events","イベント参加情報の確認"],["活動記録","/activity","活動・記念日の記録"],["プロフィール","/profile","公開プロフィールの変更申請"]];
- if(mediaIntakeEnabled(env))quickLinks.push(["MEDIA CENTER","/media-center","画像提出・保存状態・履歴"]);
- const quick='<section class="portal-section" aria-labelledby="member-quick-title"><h2 id="member-quick-title">よく使う機能</h2><div class="portal-grid">'+quickLinks.map(([label,url,description])=>'<a class="portal-tile overview-shortcut" href="'+url+'"><strong>'+esc(label)+'</strong><p>'+esc(description)+'</p></a>').join("")+'</div></section>';
- const html='<div class="portal-hero"><small>MEMBER DASHBOARD</small><h2>おかえりなさい'+(member?'、'+esc(member.name)+'さん':'')+'</h2><p>あなたの配信活動を、ひとつの場所から。</p></div><p class="portal-notice">公開機能の利用は運営の案内に従ってください。</p><div class="portal-metrics">'+metrics+'</div>'+prioritySummary+businessNavLink(env,"member")+unifiedSearchLink(env,"member")+quick+'<div class="portal-grid"><section class="portal-tile"><h2>マイプロフィール</h2>'+profile+'</section><section class="portal-tile"><h2>プロフィール申請状況</h2><p>審査待ち：'+esc(count("pending"))+'</p><p>差し戻し：'+esc(count("returned"))+'</p><p>下書き：'+esc(count("draft"))+'</p><small>承認されるまで公式サイトに反映されません。</small></section></div>'+managerSummary;
+ const [prioritySummary,nextSchedule]=await Promise.all([memberPrioritySummary(env,session,messageUnread,unread),mxSchedulePreview(env,member,uniqueName,registryError)]);
+ const quickLinks=[["配信予定を登録",publicationReady(env)?"/schedule#mx-schedule-new":"/schedule",publicationReady(env)?"ソロ配信の公開登録":"公開登録停止中・予定確認"],["イベント参加登録","/events","既存イベントを検索・参加"],["プロフィール編集","/profile","公開情報の変更申請"],["画像を提出",mediaIntakeEnabled(env)?"/media":"/avatars","アイコン・ヘッダー・アバター"],["活動記録","/activity","活動・記念日の記録"],["各種申請","/applications#mx-application-new","運営への申請"]];
+ const quick='<section class="portal-section" aria-labelledby="member-quick-title"><h2 id="member-quick-title">よく使う機能</h2><div class="mx-quick-grid">'+quickLinks.map(([label,url,description])=>'<a class="portal-tile overview-shortcut" href="'+url+'"><strong>'+esc(label)+'</strong><p>'+esc(description)+'</p></a>').join("")+'</div></section>';
+ const profileSummary='<div class="portal-grid"><section class="portal-tile"><h3>公開プロフィール</h3>'+profile+'</section><section class="portal-tile"><h3>プロフィール申請状況</h3><p>審査待ち：'+esc(count("pending"))+'</p><p>差し戻し：'+esc(count("returned"))+'</p><p>下書き：'+esc(count("draft"))+'</p><a href="/profile">申請状況を確認</a><p><small>承認されるまで公式サイトに反映されません。</small></p></section></div>';
+ const html='<div class="portal-hero mx-welcome"><small>MEMBER DASHBOARD</small><h2>おかえりなさい'+(member?'、'+esc(member.name)+'さん':'')+'</h2><p>あなたの配信活動を、ひとつの場所から。</p>'+nextSchedule+'</div>'+prioritySummary+quick+managerSummary+businessNavLink(env,"member")+unifiedSearchLink(env,"member")+'<details class="mx-overview"><summary>審査・通知の集計を確認</summary><div class="portal-metrics">'+metrics+'</div></details><p class="portal-notice">公開機能の利用は運営の案内に従ってください。</p>';
  let surveyLink="";
  if(surveyEnabled(env)){
   const pending=await db.prepare("SELECT COUNT(*) AS total FROM communication_surveys s WHERE s.state='open' AND (s.deadline IS NULL OR s.deadline>unixepoch()) AND (s.recipient_id IS NULL OR s.recipient_id=?) AND NOT EXISTS(SELECT 1 FROM communication_survey_answers r WHERE r.survey_id=s.id AND r.account_id=?)").bind(session.id,session.id).first();
@@ -281,9 +306,9 @@ async function memberDashboard(env,session){
  const staffLink=staffPortalEnabled(env)&&productionReady(env)&&await staffIdentity(db,session)?'<article><h2>STAFF PORTAL</h2><a href="/staff">運営メンバー専用ポータルを開く</a></article>':"";
  const activityServices=(officialProjectsEnabled(env)?'<article><h2>公式企画</h2><a href="/projects">公式企画の募集・参加申請</a></article>':"")+calendarLink(env,"member")+(memberSupportEnabled(env)?'<article><h2>活動支援</h2><a href="/member-support">活動支援ダッシュボードを開く</a><p><a href="/activity/summary">'+(activityAnalyticsEnabled(env)?"ライバー活動分析":"月別の活動集計を見る")+'</a></p>'+(monthlyPlanEnabled(env)?'<p><a href="/member-support/plan">月間活動計画</a></p>':"")+'</article>':"")+(collabBoardEnabled(env)?'<article><h2>コラボ募集</h2><a href="/collab-board?view=open">募集中の企画</a>　<a href="/collab-board?view=mine">自分の募集</a>　<a href="/collab-board?view=joined">参加申請した募集</a></article>':"");
  const services=(lifecycleEnabled(env)?'<article><h2>加入・活動手続き</h2><a href="/lifecycle">受入状況・活動手続きを確認</a></article>':"")+(memberCardsEnabled(env)?'<article><h2>デジタルメンバー証</h2><a href="/account/card">自分のIDカードを確認</a></article>':"")+integrationLink+staffLink+managerCenter;
- const section=(title,content)=>content?'<section class="portal-section"><h2>'+esc(title)+'</h2><div class="portal-grid">'+content+'</div></section>':"";
+ 
  const hub=(id,title,links,extra="")=>'<section class="portal-section mx-hub" id="'+id+'" aria-labelledby="'+id+'-title"><h2 id="'+id+'-title">'+esc(title)+'</h2><div class="mx-hub-links">'+links.map(([label,url])=>'<a href="'+esc(url)+'">'+esc(label)+'</a>').join("")+'</div>'+(extra?'<div class="portal-grid">'+extra+'</div>':"")+'</section>';
- return page("home","",200,html+hub("mx-activity","配信活動",[["配信予定","/schedule"],["参加イベント","/events"],["活動記録・記念日","/activity"]],activityServices)+hub("mx-contact","連絡",[["運営からのお知らせ","/notices"],["個別メッセージ","/messages"],...(managementEnabled(env)&&productionReady(env)?[["担当マネージャー","/my-managers"]]:[])],centerLink+surveyLink)+hub("mx-profile","マイページ",[["プロフィール編集・申請","/profile"],["画像管理","/avatars"],...(mediaIntakeEnabled(env)?[["MEDIA CENTER","/media-center"]]:[]),...(memberCardsEnabled(env)?[["デジタルメンバー証","/account/card"]]:[])])+hub("mx-other","その他",[["各種申請・履歴","/applications"],["差し戻し申請","/applications?status=returned"],["アカウント設定","/account"]],services)+'<p><a href="'+base+'" target="_blank" rel="noopener noreferrer">ぽっぽー公式サイト</a></p>');
+ return page("home","",200,html+hub("mx-activity","配信活動",[["配信予定","/schedule"],["参加イベント","/events"],["活動記録・記念日","/activity"]],activityServices)+hub("mx-contact","連絡",[["運営からのお知らせ","/notices"],["個別メッセージ","/messages"],...(managementEnabled(env)&&productionReady(env)?[["担当マネージャー","/my-managers"]]:[])],centerLink+surveyLink)+hub("mx-profile","マイページ",[["プロフィール編集・申請","/profile"],["画像管理","/avatars"],...(mediaIntakeEnabled(env)?[["MEDIA CENTER","/media-center"]]:[]),...(memberCardsEnabled(env)?[["デジタルメンバー証","/account/card"]]:[])],profileSummary)+hub("mx-other","その他",[["各種申請・履歴","/applications"],["差し戻し申請","/applications?status=returned"],["アカウント設定","/account"]],services)+'<p><a href="'+base+'" target="_blank" rel="noopener noreferrer">ぽっぽー公式サイト</a></p>');
 }
 
 // Only these text fields may be requested by members. Identity, roles, publication and images are administrator-controlled.
@@ -801,15 +826,17 @@ async function importantNoticeCounts(db,id){
  const target=await overviewCount(db,"SELECT COUNT(*) AS n FROM targeted_notices n WHERE n.recipient_id=? AND "+targetedVisibility+" AND n.priority IN ('important','urgent') AND NOT EXISTS(SELECT 1 FROM targeted_notice_reads r WHERE r.notice_id=n.id)",[id]);
  return global===null||target===null?null:global+target;
 }
-async function memberPrioritySummary(env,session){
+async function memberPrioritySummary(env,session,messageUnread=null,unread=null){
  const db=env.DB,tiles=[];
  if(communicationEnabled(env))tiles.push(["重要・緊急の未読連絡",await importantNoticeCounts(db,session.id),"/notices"]);
+ tiles.push(["未読の個別メッセージ",messageUnread,"/messages"],["未読のお知らせ",unread,"/notices"]);
  tiles.push(["差し戻された申請",await overviewCount(db,"SELECT COUNT(*) AS n FROM member_applications WHERE account_id=? AND status='returned'",[session.id]),"/applications?status=returned"]);
  tiles.push(["差し戻されたプロフィール",await overviewCount(db,"SELECT COUNT(*) AS n FROM profile_requests WHERE account_id=? AND status='returned'",[session.id]),"/profile"]);
  tiles.push(["終了済みイベントの結果登録・確認",await overviewCount(db,"SELECT COUNT(*) AS n FROM participation_events WHERE account_id=? AND state NOT IN ('cancelled','publishing') AND julianday(json_extract(payload,'$.end'))<=julianday('now') AND COALESCE(json_extract(payload,'$.result'),'')=''",[session.id]),"/events?history=1"]);
  if(memberSupportEnabled(env))tiles.push(["3日以内に期限を迎える未達成目標",await overviewCount(db,"SELECT COUNT(*) AS n FROM member_support_goals WHERE account_id=? AND state='active' AND current_value<target_value AND deadline BETWEEN ? AND date(?,'+3 days')",[session.id,jstDate(),jstDate()]),"/member-support/goals"]);
  if(officialProjectsEnabled(env))tiles.push(["参加審査待ちの公式企画",await overviewCount(db,"SELECT COUNT(*) AS n FROM official_project_entries e JOIN official_projects p ON p.id=e.project_id WHERE e.account_id=? AND e.state='pending' AND p.state<>'cancelled'",[session.id]),"/projects"]);
- return '<section class="portal-section"><h2>確認が必要な項目</h2><div class="portal-metrics">'+tiles.map(([label,n,path])=>'<a class="portal-metric" href="'+path+'"><small>'+esc(label)+'</small><strong>'+esc(n===null?"取得不可":n+"件")+'</strong></a>').join("")+'</div></section>';
+ const visible=tiles.filter(([,n])=>n===null||Number(n)>0);
+ return '<section class="portal-section" id="mx-priority"><h2>確認が必要な項目</h2>'+(visible.length?'<div class="mx-priority-list">'+visible.map(([label,n,path])=>'<a href="'+esc(path)+'"><span>'+esc(label)+'</span><strong>'+esc(n===null?"取得不可":n+"件")+'</strong><span aria-hidden="true">›</span></a>').join("")+'</div>':'<p class="portal-notice">現在、確認が必要な項目はありません。</p>')+'</section>';
 }
 async function communicationCenterPage(env,session,params=new URLSearchParams()){
  const mode=params.get("view")??"all",kind=params.get("kind")??"all",raw=params.get("offset")??"0";
@@ -1885,7 +1912,7 @@ async function schedulePage(env,session,success=false,params=new URLSearchParams
  const form=enabled?templatePicker+templateNotice+'<form method="post" action="/schedule/save">'+revision+scheduleFields(candidate||{})+(candidate?'<input type="hidden" name="templateId" value="'+esc(templateId)+'"><label><input type="checkbox" name="templateConfirm" value="yes" required>候補内容と配信日を確認しました</label>':"")+'<button>配信予定を公開登録</button></form>':'<p class="portal-notice">公開登録・更新は現在停止しています。</p>';
  const rows=owned.slice().sort((a,b)=>String(a.date).localeCompare(String(b.date))||String(a.time).localeCompare(String(b.time))).map(s=>'<article><strong>'+esc(s.date)+' '+esc(s.time)+' '+esc(s.title)+'</strong><p>'+esc(s.platform||"")+'</p>'+(enabled?'<details><summary>編集する</summary><form method="post" action="/schedule/save">'+revision+'<input type="hidden" name="id" value="'+esc(s.id)+'">'+scheduleFields(s)+'<button>変更を公開</button></form></details><form method="post" action="/schedule/delete">'+revision+'<input type="hidden" name="id" value="'+esc(s.id)+'"><label><input type="checkbox" name="confirm" value="yes" required>この配信予定を削除する</label><button>公開予定を削除</button></form>':"")+'</article>').join("");
  const old=legacy.map(s=>'<article>'+esc(s.date)+' '+esc(s.time)+' '+esc(s.title)+'<p>'+(scheduleIsCollab(s)?"コラボ配信 / ":"")+'運営登録・閲覧のみ</p></article>').join("");
- return page("schedule",success?"GitHubへの更新が完了しました。公式サイトへの配信には反映時間がかかる場合があります。":"",200,'<p><a href="/">ダッシュボードに戻る</a></p><div class="portal-hero"><small>SCHEDULE</small><h2>'+esc(member.name)+'</h2><p>本人の配信予定を管理します。</p></div><h2>ソロ配信の新規登録</h2>'+form+collabForm(member,members)+'<p><a href="/applications">コラボ配信の申請状況・取り下げ</a></p><h2>本人の登録済み予定</h2>'+(rows||"<p>登録はありません。</p>")+'<h2>既存の公開予定（運営管理）</h2>'+(old||"<p>該当する予定はありません。</p>"));
+ return page("schedule",success?"GitHubへの更新が完了しました。公式サイトへの配信には反映時間がかかる場合があります。":"",200,'<p><a href="/">ダッシュボードに戻る</a></p><div class="portal-hero"><small>SCHEDULE</small><h2>'+esc(member.name)+'</h2><p>本人の配信予定を管理します。</p></div><h2 id="mx-schedule-new">ソロ配信の新規登録</h2>'+form+collabForm(member,members)+'<p><a href="/applications">コラボ配信の申請状況・取り下げ</a></p><h2>本人の登録済み予定</h2>'+(rows||"<p>登録はありません。</p>")+'<h2>既存の公開予定（運営管理）</h2>'+(old||"<p>該当する予定はありません。</p>"));
 }
 async function mutateSchedule(env,session,form,path){
  if(!publicationReady(env))return json({error:"Publication disabled"},403);
@@ -3301,7 +3328,7 @@ async function applicationsPage(db,session,params=new URLSearchParams()){
  const filters='<form method="get" action="/applications"><label>状態<select name="status">'+options({all:"すべて",...applicationStatuses},status)+'</select></label><label>申請種別<select name="kind">'+options(kinds,kind)+'</select></label><button>絞り込む</button> <a href="/applications">条件をクリア</a></form>';
  const list=rows.slice(0,50).map(a=>'<article><strong>'+esc(applicationLabel(a))+'</strong> <span class="portal-tag">'+esc(collabStatus(a))+'</span><p><small>申請：'+esc(displayJst(a.created_at))+' / 更新：'+esc(displayJst(a.updated_at))+'</small></p><pre>'+esc(applicationBody(a))+'</pre>'+(a.review_note?'<p>運営コメント：'+esc(a.review_note)+'</p>':"")+(a.status==="pending"&&a.job_state!=="processing"?'<form method="post" action="/applications/withdraw">'+hInput("id",a.id)+'<button>申請を取り下げる</button></form>':"")+'</article>').join("");
  const pager=(offset?'<a href="'+esc(base+"&offset="+Math.max(0,offset-50))+'#application-history">前の50件</a>　':"")+(rows.length>50&&offset<100000?'<a href="'+esc(base+"&offset="+(offset+50))+'#application-history">次の50件</a>':"");
- return page("applications","",200,memberBack+'<div class="portal-hero"><small>REQUESTS</small><h2>各種申請・進捗確認</h2></div><div class="portal-metrics">'+metrics+'</div><p class="portal-notice">申請は運営への連絡です。受付だけでアカウントや公開設定が変更されることはありません。</p><p><a href="/schedule">コラボ配信・配信予定</a>　<a href="/events">参加イベント</a>　<a href="/profile">プロフィール変更</a></p><h2>新規申請</h2><form method="post" action="/applications/submit"><label>申請種別<select name="kind">'+options(applicationKinds,"")+'</select></label>'+textField("body","申請内容（必要な事項のみ）",1000)+'<button>申請する</button></form><h2 id="application-history">申請履歴</h2>'+filters+(list||"<p>該当する申請履歴はありません。</p>")+'<p>'+pager+'</p>');
+ return page("applications","",200,memberBack+'<div class="portal-hero"><small>REQUESTS</small><h2>各種申請・進捗確認</h2></div><div class="portal-metrics">'+metrics+'</div><p class="portal-notice">申請は運営への連絡です。受付だけでアカウントや公開設定が変更されることはありません。</p><p><a href="/schedule">コラボ配信・配信予定</a>　<a href="/events">参加イベント</a>　<a href="/profile">プロフィール変更</a></p><h2 id="mx-application-new">新規申請</h2><form method="post" action="/applications/submit"><label>申請種別<select name="kind">'+options(applicationKinds,"")+'</select></label>'+textField("body","申請内容（必要な事項のみ）",1000)+'<button>申請する</button></form><h2 id="application-history">申請履歴</h2>'+filters+(list||"<p>該当する申請履歴はありません。</p>")+'<p>'+pager+'</p>');
 }
 
 async function operationsPage(env){
