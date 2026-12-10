@@ -1,0 +1,144 @@
+// Phase 3-D: production API adapter; no CLI or secret-bearing workflow yet.
+import {createHash} from "node:crypto";
+import {request,bindingList,validateReleaseBindings,multipart,signature,schemaSql,ensureNotBusy,normalHealth,waitPublished,poll} from "./release-renewal.mjs";
+import {controlSnapshot} from "./release-automation.mjs";
+import {assertDbRead,verifyLedger,validateBookmark} from "./db-release-inspect.mjs";
+import {approvedBatches,assertExactBatch,strictControls} from "./db-release-execute.mjs";
+import {assertControlBinding,waitForDrain} from "./db-release-control.mjs";
+import {persistCheckpoint,persistSettings} from "./db-release-recovery.mjs";
+const REPO="rinseishirasu/poppoo-official",RECOVERY="/repos/rinseishirasu/poppoo-release-recovery",WP="/workers/scripts/poppoo-member-portal";
+const SHA=/^[a-f0-9]{40}$/,UUID=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/,CFID=/^[a-f0-9]{32}$/;
+const demand=(v,c)=>{if(!v)throw Error(c)};
+const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
+export const sameControls=(a,b)=>!!a&&!!b&&Object.keys(a).length===6&&Object.keys(b).length===6&&Object.keys(strictControls).every(k=>Object.hasOwn(a,k)&&Object.hasOwn(b,k)&&a[k]===b[k]);
+const digest=s=>createHash("sha256").update(s).digest("hex");
+const countsSql="SELECT role,status,COUNT(*) AS n FROM accounts GROUP BY role,status ORDER BY role,status";
+const tableSql="SELECT name FROM sqlite_master WHERE type='table' AND name='d1_migrations'",ledgerSql="SELECT name FROM d1_migrations ORDER BY name";
+const busyExtra="SELECT COUNT(*) AS n FROM private_media_objects WHERE state='reserved'";
+const normalControls=c=>c.PORTAL_MAINTENANCE==="false"&&c.PORTAL_PRODUCTION_ENABLED==="true"&&c.PORTAL_PUBLICATION_ENABLED==="true"&&c.PORTAL_TEST_MODE==="false"&&c.PORTAL_RECOVERY_ENABLED==="false";
+const frozenBindings=b=>digest(JSON.stringify(b.filter(x=>!Object.hasOwn(strictControls,x.name)).map(x=>[x.name,x.type,x.type==="plain_text"?x.text:x.type==="json"?x.json:x.type==="d1"?x.id:x.type==="kv_namespace"?x.namespace_id:null]).sort((a,b)=>a[0].localeCompare(b[0]))));
+export function assertRecoveryRequest({path,method="GET",body,candidate,runId}){
+ demand(SHA.test(candidate||"")&&/^[1-9][0-9]{0,19}$/.test(runId||""),"DB_RECOVERY_CONTEXT");
+ const urls=["checkpoints","settings"].map(k=>RECOVERY+"/contents/"+k+"/"+candidate+"/"+runId+".json");
+ const url=urls.find(u=>path===u||path.startsWith(u+"?ref="));
+ if(method==="GET"&&body===undefined&&path===RECOVERY)return;
+ demand(url,"DB_RECOVERY_REQUEST_FORBIDDEN");const settings=url.includes("/contents/settings/");
+ if(method==="GET"&&body===undefined&&(path===RECOVERY||path===url+"?ref=main"||path.startsWith(url+"?ref=")&&SHA.test(path.slice((url+"?ref=").length))))return;
+ if(method==="PUT"&&path===url&&body&&same(Object.keys(body).sort(),["branch","content","message"])&&body.branch==="main"&&body.message===(settings?"Store encrypted D1 pre-maintenance settings":"Store encrypted D1 recovery checkpoint")&&typeof body.content==="string"&&body.content.length<16000){
+  let e;try{e=JSON.parse(Buffer.from(body.content,"base64").toString("utf8"));}catch{}
+  demand(e?.version===(settings?2:1)&&e.algorithm==="AES-256-GCM"&&e.candidate===candidate&&e.runId===runId&&same(Object.keys(e).sort(),["algorithm","candidate","ciphertext","nonce","runId","tag","version"])&&/^[a-f0-9]{24}$/.test(e.nonce||"")&&/^[a-f0-9]{32}$/.test(e.tag||"")&&typeof e.ciphertext==="string"&&/^[A-Za-z0-9+/]+={0,2}$/.test(e.ciphertext),"DB_RECOVERY_CIPHERTEXT_REQUIRED");return;
+ }
+ throw Error("DB_RECOVERY_REQUEST_FORBIDDEN");
+}
+export function makeTransports({account,workerToken,d1Token,githubToken,recoveryToken,candidate,runId}){
+ demand(CFID.test(account||"")&&[workerToken,d1Token,githubToken,recoveryToken].every(t=>typeof t==="string"&&t.length>0)&&new Set([workerToken,d1Token,githubToken,recoveryToken]).size===4,"DB_RELEASE_SEPARATE_CREDENTIALS_REQUIRED");
+ const cf=(token,p,o)=>request("https://api.cloudflare.com/client/v4",token,"/accounts/"+account+p,o);
+ return {
+  worker:(p,o)=>cf(workerToken,p,o),d1:(p,o)=>cf(d1Token,p,o),
+  gh:(p,o)=>request("https://api.github.com",githubToken,"/repos/"+REPO+p,o),
+  recovery:(p,o)=>{assertRecoveryRequest({path:p,method:o?.method,body:o?.body,candidate,runId});return request("https://api.github.com",recoveryToken,p,o);}
+ };
+}
+// API-shaped adapter. Caller must verify trusted workflow, green exact SHA and scope
+// before construction. No direct invocation from a workflow in this phase.
+export async function createDbAdapter({plan,migrations,history,ledger,database,controlDatabase,branch,baseRevision,targetRevision,modules,runId,key,repositoryId,transport,readHealth,probeBlocked,writerBarrier,drainOptions,log}){
+ demand(UUID.test(database||"")&&/^development\/db-release-[0-9]{4}$/.test(branch||"")&&branch==="development/db-release-"+String(plan.targetVersion).padStart(4,"0")&&/^renewal-hotfix[1-9][0-9]{0,3}$/.test(baseRevision||""),"DB_ADAPTER_CONTEXT");
+ const batches=approvedBatches(plan,migrations,ledger),p="/d1/database/"+database;
+ const all=[...history,...migrations];
+ demand(history.length===plan.baselineVersion&&all.every((m,i)=>m.version===i+1),"DB_ADAPTER_HISTORY");
+ const {worker,d1,gh,recovery}=transport;
+ const workerRead=(suffix)=>{demand(["/settings","/versions","/deployments","/schedules"].includes(suffix),"DB_WORKER_READ_FORBIDDEN");return worker(WP+suffix,{label:"DB_WORKER_READ"});};
+ const d1Read=(path,o={})=>{if(!(path===p+"/query"&&o.method==="POST"&&same(Object.keys(o.body||{}),["sql"])&&[countsSql,busyExtra].includes(o.body.sql)))assertDbRead({path,method:o.method,body:o.body,id:database});return d1(path,o)};
+ const rows=async sql=>{const r=await d1Read(p+"/query",{method:"POST",body:{sql},label:"DB_READ"});demand(Array.isArray(r)&&r.length===1&&r[0]?.success===true&&Array.isArray(r[0].results)&&r[0].meta?.served_by_primary===true,"DB_ADAPTER_READ_FAILED");return r[0].results;};
+ const settings=()=>workerRead("/settings");
+ const latest=async()=>{const [v,d]=await Promise.all([workerRead("/versions"),workerRead("/deployments")]);const a=d.deployments?.[0]?.versions;demand(a?.length===1&&a[0].percentage===100&&a[0].version_id===v.items?.[0]?.id&&UUID.test(a[0].version_id||""),"DB_ADAPTER_VERSION_UNCERTAIN");return a[0].version_id;};
+ const cron=async()=>{const s=(await workerRead("/schedules")).schedules;demand(Array.isArray(s)&&s.length>0&&s.every(x=>typeof x.cron==="string"),"DB_ADAPTER_CRON_INVALID");return JSON.stringify(s.map(x=>x.cron).sort());};
+ const refs=async()=>{demand((await gh("/git/ref/heads/main",{label:"DB_MAIN"})).object?.sha===expectedMain&&(await gh("/git/ref/heads/"+branch,{label:"DB_CANDIDATE"})).object?.sha===plan.candidate,"DB_ADAPTER_REF_CHANGED");};
+ const target=async()=>{const m=await d1Read(p,{label:"DB_TARGET"});demand(m?.uuid===database&&m.name==="poppoo-member-portal"&&m.version==="production","DB_ADAPTER_TARGET");};
+ const first=await settings(),bindings=first.bindings,normal=controlSnapshot(bindings),bindingHash=frozenBindings(bindings),oldCron=await cron();
+ demand(normalControls(normal),"DB_ADAPTER_NOT_NORMAL");assertControlBinding(bindings,controlDatabase,database);
+ let version=await latest(),next=0,locked=false,maintenance=false,recoverySaved=false,entered=false,expectedMain=plan.base,activeRevision=baseRevision,uploadAttempted=false,publishAttempted=false,pagesConfirmed=false,exitAttempted=false;
+ const checkBinding=async expected=>{const s=await settings(),b=s.bindings;assertControlBinding(b,controlDatabase,database);demand(Array.isArray(b)&&b.length===bindings.length&&frozenBindings(b)===bindingHash&&sameControls(controlSnapshot(b),expected)&&b.filter(x=>x.name==="DB").length===1&&b.some(x=>x.name==="DB"&&x.type==="d1"&&x.id===database),"DB_ADAPTER_BINDING_CHANGED");return s;};
+ const checkRemote=async expected=>{await refs();await target();await checkBinding(expected);demand(await latest()===version&&await cron()===oldCron,"DB_ADAPTER_WORKER_DRIFT");};
+ const checkHealth=async strict=>{const h=await readHealth();demand(h?.dbReleaseGateVersion===1&&h.dbReleaseTrackingVersion===1&&h.dbReleaseTrackingReady===true&&h.dbReleaseGateActive===strict&&h.hotfixRevision===activeRevision&&h.schemaReady===true&&h.featureConfigurationValid===true&&(strict?(h.maintenanceEnabled===true&&h.productionEnabled===false&&h.publicationEnabled===false&&h.discordEnabled===false):normalHealth(h,normal)),"DB_ADAPTER_GATE_HEALTH");};
+ const idle=async()=>{await ensureNotBusy(rows);demand((await rows(busyExtra))[0]?.n===0,"DB_ADAPTER_MEDIA_BUSY");};
+ const counts=await rows(countsSql);
+ const integrity=async()=>{demand((await rows("PRAGMA foreign_key_check")).length===0&&same(await rows(countsSql),counts)&&(await rows("SELECT stopped FROM media_legacy_write_policy WHERE singleton=1"))[0]?.stopped===1,"DB_ADAPTER_INTEGRITY");};
+ const checkLedger=async v=>{const t=await rows(tableSql),l=verifyLedger(all.slice(0,v),t,t.length?await rows(ledgerSql):null);demand(l===ledger,"DB_ADAPTER_LEDGER_DRIFT");};
+ const checkSchema=async schema=>demand(digest(signature(await rows(schemaSql)))===schema,"DB_ADAPTER_SCHEMA_CHANGED");
+ const assertMaintenance=async()=>{demand(maintenance&&locked&&!exitAttempted,"DB_ADAPTER_MAINTENANCE_REQUIRED");await checkRemote(strictControls);await checkHealth(true);};
+ let writerProof=null;
+ const assertDrained=async()=>{demand(writerProof&&writerBarrier,"DB_ADAPTER_WRITER_PROOF_REQUIRED");const h=await readHealth();demand(h?.dbReleaseTrackingVersion===1&&h.dbReleaseTrackingReady===true&&h.dbReleaseTrackingClosed===true,"DB_ADAPTER_CONTROL_HEALTH_MISMATCH");const p=await writerBarrier.verify(writerProof);demand(p?.closed===true&&p.active===0&&p.owner===runId&&p.epoch===writerProof.epoch,"DB_ADAPTER_WRITER_PROOF_INVALID");};
+ const completeDb=async()=>{demand(next===batches.length&&recoverySaved,"DB_ADAPTER_MIGRATIONS_INCOMPLETE");await checkSchema(plan.targetSchemaSha256);await checkLedger(plan.targetVersion);await integrity();};
+ const candidateMaintenance=async()=>{demand(uploadAttempted&&activeRevision===targetRevision,"DB_ADAPTER_CANDIDATE_REQUIRED");await assertMaintenance();await assertDrained();await completeDb();};
+ return {
+  log,
+  assertState:async x=>{demand(x.ledger===ledger&&x.version===plan.baselineVersion+next&&x.schema===(next?batches[next-1].schemaSha256:plan.baselineSchemaSha256),"DB_ADAPTER_STAGE_INVALID");await checkRemote(x.phase==="maintenance"?strictControls:normal);await checkSchema(x.schema);await checkLedger(x.version);await integrity();},
+  assertStrictGateDeployed:async()=>{await checkHealth(false);demand(writerBarrier&&typeof writerBarrier.status==="function","DB_CONTROL_NOT_PROVISIONED");const s=await writerBarrier.status(),h=await readHealth();demand(s.owner===null&&h.dbReleaseTrackingClosed===false,"DB_CONTROL_ALREADY_CLOSED");},
+  assertIdle:idle,
+  acquireLock:async x=>{demand(!locked&&x.base===plan.base&&x.candidate===plan.candidate&&x.target===plan.targetVersion,"DB_ADAPTER_LOCK_CONTEXT");const ref="refs/tags/poppoo-db-release-attempt/"+String(x.target).padStart(4,"0"),r=await gh("/git/refs",{method:"POST",body:{ref,sha:plan.candidate},label:"DB_ATTEMPT_LOCK"});demand(r.ref===ref&&r.object?.sha===plan.candidate,"DB_ADAPTER_LOCK_UNCONFIRMED");locked=true;},
+  enterMaintenance:async controls=>{
+   demand(locked&&!entered&&sameControls(controls,strictControls)&&writerBarrier&&["close","verify","open"].every(k=>typeof writerBarrier[k]==="function"),"DB_ADAPTER_ENTER_FORBIDDEN");entered=true;
+   await checkRemote(normal);await checkHealth(false);await idle();
+   const snapshot=await persistSettings({point:{database,base:plan.base,candidate:plan.candidate,workerVersion:version,bindingDigest:bindingHash,cronDigest:digest(oldCron),controls:normal,checkedAt:new Date().toISOString()},runId,key,repositoryId,gh:(path,o)=>{assertRecoveryRequest({path,method:o.method,body:o.body,candidate:plan.candidate,runId});return recovery(path,o);}});
+   demand(snapshot.durable===true&&snapshot.verified===true,"DB_ADAPTER_SETTINGS_NOT_DURABLE");log("DB_PREMAINTENANCE_SETTINGS_CONFIRMED");
+   await checkRemote(normal);await checkHealth(false);await idle();
+   const b=(await checkBinding(normal)).bindings,planned=bindingList(b,strictControls);validateReleaseBindings(b,planned);
+   await worker(WP+"/settings",{method:"PATCH",body:multipart("settings",{bindings:planned}),label:"DB_STRICT_MAINTENANCE"});
+   version=await latest();await checkBinding(strictControls);await checkHealth(true);maintenance=true;
+  },
+  assertMaintenance,
+  drainWriters:async()=>{await assertMaintenance();demand(!writerProof,"DB_ADAPTER_WRITER_PROOF_ALREADY_SET");writerProof=await writerBarrier.close(runId);demand(writerProof?.owner===runId&&Number.isSafeInteger(writerProof.epoch)&&writerProof.epoch>0,"DB_ADAPTER_WRITER_LOCK_INVALID");await waitForDrain({barrier:writerBarrier,proof:writerProof,...drainOptions});await assertMaintenance();demand(await probeBlocked()===true,"DB_ADAPTER_GATE_PROBE");await assertDrained();await idle();log("DB_WRITER_DRAIN_CONFIRMED");},
+  getRecoveryPoint:async()=>{await assertMaintenance();await assertDrained();const result=await d1Read(p+"/time_travel/bookmark",{label:"DB_BOOKMARK"});return {bookmark:validateBookmark(result),checkedAt:new Date().toISOString()};},
+  persistRecoveryPoint:async point=>{await assertMaintenance();await assertDrained();demand(!recoverySaved&&point.database===database&&point.base===plan.base&&point.candidate===plan.candidate,"DB_ADAPTER_RECOVERY_CONTEXT");const r=await persistCheckpoint({point,runId,key,repositoryId,gh:(path,o)=>{assertRecoveryRequest({path,method:o.method,body:o.body,candidate:plan.candidate,runId});return recovery(path,o);}});recoverySaved=r.verified===true&&r.durable===true;return r;},
+  writeBatch:async r=>{
+   demand(maintenance&&locked&&recoverySaved&&next<batches.length,"DB_ADAPTER_WRITE_NOT_READY");const approved=batches[next];assertExactBatch({database,...r,approved});await assertMaintenance();await assertDrained();await idle();await checkSchema(next?batches[next-1].schemaSha256:plan.baselineSchemaSha256);await checkLedger(plan.baselineVersion+next);
+   // Consume the attempt before network I/O; even an ambiguous failure cannot retry.
+   next++;return d1(r.path,{method:r.method,body:r.body,label:"DB_APPROVED_MIGRATION"});
+  },
+  assertIntegrity:integrity,
+  uploadCandidateWorker:async()=>{
+   demand(!uploadAttempted&&expectedMain===plan.base&&/^renewal-hotfix[1-9][0-9]{0,3}$/.test(targetRevision||"")&&Number(targetRevision.replace('renewal-hotfix',''))>Number(baseRevision.replace('renewal-hotfix','')),"DB_ADAPTER_UPLOAD_CONTEXT");
+   await assertMaintenance();await assertDrained();await completeDb();await idle();
+   demand(Array.isArray(modules)&&modules.length>=20&&modules.length<=100&&new Set(modules.map(m=>m.path)).size===modules.length&&modules.every(m=>/^portal-worker\/(?:index\.js|[a-z0-9-]+\.mjs)$/.test(m.path)&&typeof m.content==="string")&&modules.some(m=>m.path==="portal-worker/index.js"&&m.content.includes('hotfixRevision:"'+targetRevision+'"')&&m.content.includes("dbReleaseGateVersion:1")),"DB_ADAPTER_MODULES_INVALID");
+   const current=await checkBinding(strictControls),planned=bindingList(current.bindings);validateReleaseBindings(current.bindings,planned);
+   demand(/^\d{4}-\d{2}-\d{2}$/.test(current.compatibility_date||""),"DB_ADAPTER_METADATA_INVALID");
+   const meta={main_module:"index.js",bindings:planned,compatibility_date:current.compatibility_date,compatibility_flags:current.compatibility_flags||[]};
+   for(const k of ["usage_model","limits","placement","observability","logpush","tail_consumers","cache_options"])if(current[k]!==undefined&&current[k]!==null)meta[k]=current[k];
+   const form=multipart("metadata",meta);for(const m of modules){const n=m.path.split("/").pop();form.append(n,new Blob([m.content],{type:"application/javascript+module"}),n);}
+   uploadAttempted=true;const old=version;
+   await worker(WP,{method:"PUT",body:form,label:"DB_CANDIDATE_WORKER_UPLOAD"});
+   const deployed=await latest();demand(deployed!==old,"DB_ADAPTER_WORKER_UNCHANGED");version=deployed;activeRevision=targetRevision;
+   await poll(async()=>{await checkHealth(true);return true;},"DB_ADAPTER_CANDIDATE_HEALTH");
+   await candidateMaintenance();
+  },
+  assertCandidateMaintenance:candidateMaintenance,
+  publishCandidateMain:async()=>{
+   demand(!publishAttempted&&expectedMain===plan.base,"DB_ADAPTER_MAIN_WRITE_FORBIDDEN");await candidateMaintenance();await idle();publishAttempted=true;
+   const r=await gh("/git/refs/heads/main",{method:"PATCH",body:{sha:plan.candidate,force:false},label:"DB_MAIN_FAST_FORWARD"});
+   demand(r.object?.sha===plan.candidate,"DB_ADAPTER_MAIN_UNCONFIRMED");expectedMain=plan.candidate;
+  },
+  waitCandidatePages:async()=>{
+   demand(publishAttempted&&expectedMain===plan.candidate&&!pagesConfirmed,"DB_ADAPTER_PAGES_CONTEXT");
+   const main=async()=>(await gh("/git/ref/heads/main",{label:"DB_MAIN"})).object?.sha;
+   const r=await waitPublished(gh,main,plan.candidate);
+   demand(r.head===plan.candidate,"DB_ADAPTER_PAGES_HEAD_DRIFT");
+   await candidateMaintenance();pagesConfirmed=true;return r;
+  },
+  exitMaintenance:async()=>{
+   demand(pagesConfirmed&&!exitAttempted,"DB_ADAPTER_EXIT_FORBIDDEN");await candidateMaintenance();await idle();
+   const b=(await checkBinding(strictControls)).bindings,planned=bindingList(b,normal);validateReleaseBindings(b,planned);
+   exitAttempted=true;
+   await worker(WP+"/settings",{method:"PATCH",body:multipart("settings",{bindings:planned}),label:"DB_EXIT_MAINTENANCE"});
+   version=await latest();await checkBinding(normal);
+   await poll(async()=>{await checkHealth(false);return true;},"DB_ADAPTER_NORMAL_HEALTH");maintenance=false;
+  },
+  assertFinalHealth:async()=>{
+   demand(exitAttempted&&!maintenance&&pagesConfirmed,"DB_ADAPTER_FINAL_STATE");await checkRemote(normal);await checkHealth(false);
+   // Once normal operation resumes, account counts may legitimately change.
+   await checkSchema(plan.targetSchemaSha256);await checkLedger(plan.targetVersion);
+   demand((await rows("PRAGMA foreign_key_check")).length===0,"DB_ADAPTER_FINAL_FOREIGN_KEYS");
+   await assertDrained();await writerBarrier.open(writerProof);const h=await readHealth();demand(h.dbReleaseTrackingReady===true&&h.dbReleaseTrackingClosed===false,"DB_CONTROL_HEALTH_REOPEN_UNCONFIRMED");
+  }
+ };
+}

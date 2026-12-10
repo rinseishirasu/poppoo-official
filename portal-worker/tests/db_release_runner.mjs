@@ -1,0 +1,33 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {validateDbInvocation,verifyRemoteCandidate,makePlanTransports} from "../../scripts/db-release-runner.mjs";
+const base="a".repeat(40),candidate="b".repeat(40),branch="development/db-release-0097";
+const env={GITHUB_ACTIONS:"true",GITHUB_EVENT_NAME:"workflow_dispatch",GITHUB_REPOSITORY:"rinseishirasu/poppoo-official",GITHUB_REF:"refs/heads/main",GITHUB_ACTOR:"rinseishirasu",GITHUB_TRIGGERING_ACTOR:"rinseishirasu",GITHUB_RUN_ATTEMPT:"1",GITHUB_SHA:base,DB_RELEASE_ENABLED:"true"};
+test("trusted plan invocation, apply hard-disabled even with authorization",()=>{
+ const args={candidate,mode:"plan",paused:"false"};assert.doesNotThrow(()=>validateDbInvocation(env,args));
+ assert.throws(()=>validateDbInvocation(env,{...args,mode:"apply",paused:"true"}),/NOT_CERTIFIED/);
+ for(const e of [{GITHUB_REF:"refs/heads/dev"},{GITHUB_ACTOR:"other"},{GITHUB_RUN_ATTEMPT:"2"},{GITHUB_EVENT_NAME:"push"}])assert.throws(()=>validateDbInvocation({...env,...e},args),/TRUSTED/);
+ assert.throws(()=>validateDbInvocation(env,{...args,candidate:base}),/USAGE/);
+});
+function remote(fault=""){
+ const files=[{path:"portal-worker/index.js",status:"M"},{path:"portal-worker/migrations/0097_fixture.sql",status:"A"}],prepared={plan:{base,candidate},branch,files};
+ let reads=0;
+ const gh=async p=>{
+  if(p==="/git/ref/heads/main"){reads++;return {object:{sha:fault==="drift"&&reads>1?candidate:base}};}
+  if(p==="/git/ref/heads/"+branch)return {object:{sha:candidate}};
+  if(p.startsWith("/compare/"))return {behind_by:fault==="diverged"?1:0,ahead_by:1,merge_base_commit:{sha:base},files:files.map(f=>({filename:f.path,status:fault==="scope"?"removed":f.status==="A"?"added":"modified"}))};
+  if(p.includes("/workflows/"))return {workflow_runs:[{id:123,run_number:9,head_sha:fault==="wrong-sha"?base:candidate,head_branch:branch,event:"push",status:"completed",conclusion:"success"}]};
+  return {jobs:["test","public-browser","cache-build","mobile-media"].map(name=>({name,status:"completed",conclusion:fault==="job"&&name==="mobile-media"?"skipped":"success"}))};
+ };return {gh,prepared};
+}
+test("exact remote scope and all four CI jobs",async()=>{const x=remote();assert.equal(await verifyRemoteCandidate(x.gh,x.prepared),9);for(const fault of ["drift","diverged","scope","wrong-sha","job"]){const y=remote(fault);await assert.rejects(verifyRemoteCandidate(y.gh,y.prepared));}});
+test("plan transport denies all writes before network",()=>{
+ const database="aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",x=makePlanTransports({account:"a".repeat(32),token:"fixture",githubToken:"fixture",database,base,candidate,branch}),p="/d1/database/"+database;
+ assert.throws(()=>x.worker("/workers/scripts/poppoo-member-portal",{method:"PUT",body:new FormData()}),/FORBIDDEN/);
+ assert.throws(()=>x.d1(p+"/query",{method:"POST",body:{batch:[{sql:"CREATE TABLE x(a)"}]}}),/FORBIDDEN|READ_ONLY/);
+ assert.throws(()=>x.d1(p+"/query",{method:"POST",body:{sql:"DELETE FROM accounts"}}),/FORBIDDEN|READ_ONLY/);
+ assert.throws(()=>x.d1(p+"/query",{method:"POST",body:{sql:"SELECT 1; DELETE FROM accounts"}}),/FORBIDDEN|READ_ONLY/);
+ assert.throws(()=>x.d1(p+"/query",{method:"POST",body:{sql:"SELECT * FROM accounts"}}),/FORBIDDEN/);
+ assert.throws(()=>x.gh("/git/refs",{method:"POST",body:{}}),/FORBIDDEN/);
+ assert.throws(()=>x.recovery(),/FORBIDDEN/);
+});

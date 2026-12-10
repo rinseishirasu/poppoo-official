@@ -1,7 +1,7 @@
 name: Integrated update isolated validation
 on:
   push:
-    branches: ['development/integrated-update', 'development/integrated-update-rc2', 'development/integrated-update-rc3', 'development/integrated-update-rc4', 'development/rc4-hotfix1', 'development/event-expiry-display', 'development/reality-membership-link', 'development/renewal-update', 'development/renewal-hotfix1', 'development/renewal-hotfix2', 'development/renewal-hotfix3', 'development/renewal-hotfix4', 'development/renewal-hotfix*', 'development/release-automation', 'development/release-automation-bootstrap']
+    branches: ['development/integrated-update', 'development/integrated-update-rc2', 'development/integrated-update-rc3', 'development/integrated-update-rc4', 'development/rc4-hotfix1', 'development/event-expiry-display', 'development/reality-membership-link', 'development/renewal-update', 'development/renewal-hotfix1', 'development/renewal-hotfix2', 'development/renewal-hotfix3', 'development/renewal-hotfix4', 'development/renewal-hotfix*', 'development/release-automation', 'development/release-automation-bootstrap', 'development/release-automation-v2', 'development/release-automation-v2-bootstrap', 'development/db-release-*']
   workflow_dispatch:
 permissions:
   contents: read
@@ -31,6 +31,18 @@ jobs:
       - run: node --check scripts/release-hotfix3.mjs
       - run: node --experimental-sqlite portal-worker/tests/hotfix3_runner.mjs
       - run: node --experimental-sqlite --test portal-worker/tests/release_automation.mjs
+      - run: node --experimental-sqlite --test portal-worker/tests/db_release_plan.mjs
+      - run: node --experimental-sqlite --test portal-worker/tests/db_release_inspect.mjs
+      - run: node --experimental-sqlite --test portal-worker/tests/db_release_execute.mjs
+      - run: node --test portal-worker/tests/db_release_gate.mjs
+      - run: node --experimental-sqlite --test portal-worker/tests/db_release_recovery.mjs
+      - run: node --experimental-sqlite --test portal-worker/tests/db_release_adapter.mjs
+      - run: node --experimental-sqlite --test portal-worker/tests/db_release_controller.mjs
+      - run: node --experimental-sqlite --test portal-worker/tests/db_release_runner.mjs
+      - run: node --experimental-sqlite --test portal-worker/tests/db_release_e2e.mjs
+      - run: node --experimental-sqlite --test portal-worker/tests/db_release_barrier.mjs
+      - run: node --experimental-sqlite --test portal-worker/tests/db_release_control.mjs
+      - run: node --experimental-sqlite --test portal-worker/tests/db_release_readiness.mjs
       - run: node --check scripts/release-hotfix5.mjs
         if: ${{ hashFiles('scripts/release-hotfix5.mjs') != '' }}
       - run: node --experimental-sqlite portal-worker/tests/hotfix5_runner.mjs
@@ -139,7 +151,7 @@ jobs:
       - run: node scripts/check-cache-build-browser.mjs "$RUNNER_TEMP/poppoo-pages"
 
   mobile-media:
-    if: startsWith(github.ref_name, 'development/renewal-hotfix') || github.ref_name == 'development/release-automation'
+    if: startsWith(github.ref_name, 'development/renewal-hotfix') || github.ref_name == 'development/release-automation' || github.ref_name == 'development/release-automation-v2' || github.ref_name == 'development/release-automation-v2-bootstrap' || startsWith(github.ref_name, 'development/db-release-')
     runs-on: ubuntu-24.04
     timeout-minutes: 8
     steps:
