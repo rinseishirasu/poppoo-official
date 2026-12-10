@@ -1,0 +1,45 @@
+name: POPPOO D1 isolated release rehearsal
+on:
+  workflow_dispatch:
+    inputs:
+      confirmed:
+        description: "Confirm the named rehearsal D1 is empty, separate, unbound; authorize synthetic writes and encrypted private recovery fixture"
+        type: boolean
+        required: true
+        default: false
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: poppoo-production-release
+  cancel-in-progress: false
+jobs:
+  rehearsal:
+    if: github.ref == 'refs/heads/main' && github.actor == 'rinseishirasu' && github.triggering_actor == github.actor && github.run_attempt == 1 && inputs.confirmed
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: production-db-release
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: "22"
+      - run: node --experimental-sqlite --test portal-worker/tests/db_release_rehearsal.mjs
+      - name: Run isolated D1 and recovery fixture
+        env:
+          REHEARSAL_CONFIRMED: ${{ inputs.confirmed }}
+          GITHUB_TOKEN: ${{ github.token }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          POPPOO_D1_DATABASE_ID: ${{ secrets.POPPOO_D1_DATABASE_ID }}
+          POPPOO_RELEASE_CONTROL_DB_ID: ${{ secrets.POPPOO_RELEASE_CONTROL_DB_ID }}
+          DB_REHEARSAL_DATABASE_ID: ${{ secrets.DB_REHEARSAL_DATABASE_ID }}
+          DB_WORKER_READ_TOKEN: ${{ secrets.DB_WORKER_READ_TOKEN }}
+          DB_REHEARSAL_TOKEN: ${{ secrets.DB_REHEARSAL_TOKEN }}
+          DB_RECOVERY_TOKEN: ${{ secrets.DB_RECOVERY_TOKEN }}
+          DB_RECOVERY_KEY: ${{ secrets.DB_RECOVERY_KEY }}
+          DB_RECOVERY_REPOSITORY_ID: ${{ secrets.DB_RECOVERY_REPOSITORY_ID }}
+        run: node --experimental-sqlite scripts/db-release-rehearsal.mjs
