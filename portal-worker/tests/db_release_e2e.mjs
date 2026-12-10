@@ -49,7 +49,7 @@ function fixture(fault="",ledger="verified"){
  let bindings=[...Object.entries(normal).map(([name,text])=>({name,type:"plain_text",text})),{name:"DB",type:"d1",id},{name:"MEDIA_KV",type:"kv_namespace",namespace_id:"a".repeat(32)},{name:"PASSWORD_PEPPER",type:"secret_text"},{name:"GITHUB_PUBLISH_TOKEN",type:"secret_text"}];
  const version=()=>String(ver).repeat(8)+"-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
  const touch=s=>{writes.push(s);if(fault===s)throw Error("fixture:"+s);};
- const readHealth=async()=>({ok:true,revision:"renewal-update-rc1",hotfixRevision:revision,dbReleaseGateVersion:1,dbReleaseGateActive:maintenance,schemaReady:true,featureConfigurationValid:true,productionEnabled:!maintenance,publicationEnabled:!maintenance,maintenanceEnabled:maintenance,scheduledPublicationEnabled:!maintenance,auditDiffSchemaReady:true,passwordKdfConfigValid:true,discordEnabled:!maintenance});
+ const readHealth=async()=>({ok:true,revision:"renewal-update-rc1",hotfixRevision:revision,dbReleaseGateVersion:1,dbReleaseTrackingVersion:1,dbReleaseTrackingReady:true,dbReleaseGateActive:maintenance,schemaReady:true,featureConfigurationValid:true,productionEnabled:!maintenance,publicationEnabled:!maintenance,maintenanceEnabled:maintenance,scheduledPublicationEnabled:!maintenance,auditDiffSchemaReady:true,passwordKdfConfigValid:true,discordEnabled:!maintenance});
  const worker=async(p,o={})=>{
   if(p===wp+"/settings"&&!o.method)return {bindings:structuredClone(bindings),compatibility_date:"2026-01-01",compatibility_flags:[]};
   if(p===wp+"/versions")return {items:[{id:version()}]};

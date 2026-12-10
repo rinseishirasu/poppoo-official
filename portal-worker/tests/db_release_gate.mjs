@@ -1,13 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import * as barrierModule from "../db-release-barrier.mjs";
 const source=fs.readFileSync(new URL("../index.js",import.meta.url),"utf8");
-const entry=source.slice(source.indexOf("const dbReleaseGateActive=")).replace("export default {","const worker={");
-const build=()=>{const calls=[];const track=(name,value)=>{calls.push(name);return value;};const f=new Function("track",entry+
- ";return {worker,dbReleaseGateActive,dbReleaseHealthRequest};");
+const entry=source.slice(source.indexOf("const dbReleaseGateActive=")).replace("export default {","const worker={").replace('import("./db-release-barrier.mjs")','Promise.resolve(barrierModule)');
+const build=()=>{const calls=[];const track=(name,value)=>{calls.push(name);return value;};
  // Inject spies into actual entrypoint source; no database/network connections.
- const pre='const resolveFeatureEnvironment=e=>track("resolve",e.invalid?null:e);const json=(v,status)=>new Response(JSON.stringify(v),{status});const PORTAL_REVISION="fixture";const portalHealth=async e=>{if(e.badHealth)throw Error("fixture");return track("health",{schemaReady:!e.schemaBad,dbReleaseGateVersion:1,dbReleaseGateActive:dbReleaseGateActive(e)});};const handleRequest=async()=>track("route",new Response("normal",{status:200}));const preserveCsrf=(r,s)=>track("csrf",s);const notificationEnabled=()=>false;const deliverNotifications=async()=>track("notification");const deliverMemberCommunication=async()=>track("communication");const deliverSharedCommunication=async()=>track("shared");const runScheduledProjectPublications=async()=>track("projects");const runScheduledNewsPublications=async()=>track("news");const mediaIntakeEnabled=()=>false;';
- const actual=new Function("track",pre+entry+";return {worker,dbReleaseGateActive,dbReleaseHealthRequest};")(track);return {...actual,calls};
+ const pre='const resolveFeatureEnvironment=e=>track("resolve",e.invalid?null:e);const json=(v,status)=>new Response(JSON.stringify(v),{status});const PORTAL_REVISION="fixture";const portalHealth=async e=>{if(e.badHealth)throw Error("fixture");return track("health",{schemaReady:!e.schemaBad,dbReleaseGateVersion:1,dbReleaseGateActive:dbReleaseGateActive(e)});};const handleRequest=async(r,e)=>track("route",new Response("normal",{status:e.notify?303:200}));const preserveCsrf=(r,s)=>track("csrf",s);const notificationEnabled=e=>!!e.notify;const deliverNotifications=async e=>{track("notification");if(e.pending)await e.pending;};const deliverMemberCommunication=async()=>track("communication");const deliverSharedCommunication=async()=>track("shared");const runScheduledProjectPublications=async()=>track("projects");const runScheduledNewsPublications=async()=>track("news");const mediaIntakeEnabled=()=>false;';
+ const actual=new Function("track","barrierModule",pre+entry+";return {worker,dbReleaseGateActive,dbReleaseHealthRequest,dbReleaseTrackingStatus};")(track,barrierModule);return {...actual,calls};
 };
 const strict={PORTAL_MAINTENANCE:"true",PORTAL_PRODUCTION_ENABLED:"false",PORTAL_PUBLICATION_ENABLED:"false",PORTAL_DISCORD_ENABLED:"false",PORTAL_TEST_MODE:"false",PORTAL_RECOVERY_ENABLED:"false"};
 const request=(path,method="GET")=>new Request("https://fixture.example"+path,{method});
@@ -37,4 +37,40 @@ test("normal and ordinary maintenance paths retain existing routing",async()=>{
 test("health marker and gate precede all ordinary request routing",()=>{
  assert.match(source,/dbReleaseGateVersion:1,dbReleaseGateActive:dbReleaseGateActive\(env\)/);
  assert.ok(source.indexOf("if(dbGate&&!dbReleaseHealthRequest(request))")<source.lastIndexOf("await handleRequest(request,env)"));
+});
+
+function controlFixture(){
+ let owner=null,epoch=0;const active=new Map(),calls=[];
+ const binding={withSession(mode){assert.equal(mode,"first-primary");return {prepare(sql){return {bind(...params){return {all:async()=>{
+  calls.push(sql);let results=[];
+  if(sql===barrierModule.barrierSql.admit&&owner===null){const [id]=params;active.set(id,epoch);results=[{id,epoch}];}
+  if(sql===barrierModule.barrierSql.finish&&active.get(params[0])===params[1]){active.delete(params[0]);results=[{id:params[0]}];}
+  if(sql===barrierModule.barrierSql.status)results=[{owner,epoch,active:active.size}];
+  return {success:true,results};
+ }};}};}};}};
+ return {binding,calls,active,close(){owner="123";epoch++;}};
+}
+test("configured HTTP and Cron use shared barrier, closed gate blocks ordinary work",async()=>{
+ const x=build(),b=controlFixture(),env={RELEASE_CONTROL_DB:b.binding};
+ assert.deepEqual(await x.dbReleaseTrackingStatus(env),{ready:true,closed:false});
+ assert.equal((await x.worker.fetch(request("/admin"),env,{})).status,200);assert.equal(b.active.size,0);
+ await x.worker.scheduled({},env,{});assert.equal(b.active.size,0);
+ assert.equal(b.calls.filter(s=>s===barrierModule.barrierSql.admit).length,2);
+ assert.equal(b.calls.filter(s=>s===barrierModule.barrierSql.finish).length,2);
+ b.close();assert.deepEqual(await x.dbReleaseTrackingStatus(env),{ready:true,closed:true});
+ x.calls.length=0;assert.equal((await x.worker.fetch(request("/admin"),env,{})).status,503);await x.worker.scheduled({},env,{});
+ assert.ok(!x.calls.includes("route")&&!x.calls.includes("news"));assert.equal(b.active.size,0);
+});
+test("HTTP notification remains tracked until settled",async()=>{
+ const x=build(),b=controlFixture();let release;const pending=new Promise(r=>release=r);
+ const work=x.worker.fetch(request("/profile/save","POST"),{RELEASE_CONTROL_DB:b.binding,notify:true,pending},{});
+ for(let i=0;i<20&&!x.calls.includes("notification");i++)await Promise.resolve();
+ assert.ok(x.calls.includes("notification"));assert.equal(b.active.size,1);b.close();release();
+ assert.equal((await work).status,303);assert.equal(b.active.size,0);
+});
+test("configured but broken binding fails closed; unconfigured mode remains compatible",async()=>{
+ const x=build();assert.deepEqual(await x.dbReleaseTrackingStatus({}),{ready:false,closed:null});
+ assert.deepEqual(await x.dbReleaseTrackingStatus({RELEASE_CONTROL_DB:null}),{ready:false,closed:null});
+ assert.equal((await x.worker.fetch(request("/admin"),{RELEASE_CONTROL_DB:null},{})).status,503);
+ await x.worker.scheduled({}, {RELEASE_CONTROL_DB:null}, {});assert.ok(!x.calls.includes("route")&&!x.calls.includes("news"));
 });

@@ -22,7 +22,7 @@ export function prepareDbRelease(base,candidate){
  const files=git("diff","--name-status","--no-renames",base,candidate).split("\n").map(line=>{const [status,path,...rest]=line.split("\t");demand(!rest.length&&path,"DB_RELEASE_DIFF");return {status,path,mode:mode(path)};});
  assertCandidateScope(files);
  const oldIndex=source(base,"portal-worker/index.js"),index=source(candidate,"portal-worker/index.js"),oldRev=revision(oldIndex),newRev=revision(index);
- demand(newRev>oldRev&&oldIndex.includes("dbReleaseGateVersion:1")&&index.includes("dbReleaseGateVersion:1")&&index.includes("if(dbGate&&!dbReleaseHealthRequest(request))")&&index.includes("if(dbReleaseGateActive(env))return;"),"DB_RELEASE_GATE_OR_REVISION");
+ demand(newRev>oldRev&&oldIndex.includes("dbReleaseTrackingVersion:1")&&index.includes("dbReleaseTrackingVersion:1")&&oldIndex.includes("dbReleaseTrack(env,")&&index.includes("dbReleaseTrack(env,")&&oldIndex.includes("dbReleaseGateVersion:1")&&index.includes("dbReleaseGateVersion:1")&&index.includes("if(dbGate&&!dbReleaseHealthRequest(request))")&&index.includes("if(dbReleaseGateActive(env))return;"),"DB_RELEASE_GATE_OR_REVISION");
  const load=sha=>inventory(git("ls-tree","-r","--name-only",sha,"portal-worker/migrations").split("\n"),p=>source(sha,p));
  const history=load(base),migrations=pendingMigrations(history,load(candidate)),plan=planFromGit(base,candidate);
  const modules=git("ls-tree","-r","--name-only",candidate,"portal-worker").split("\n").filter(p=>modulePath.test(p)).map(path=>{demand(mode(path)==="100644","DB_RELEASE_MODULE_MODE");return {path,content:source(candidate,path)};});

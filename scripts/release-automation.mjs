@@ -17,6 +17,7 @@ export function revision(index){
  demand(matches.length===1,"RELEASE_REVISION_INVALID");return Number(matches[0][1]);
 }
 export function gatePresent(index){return index.includes("dbReleaseGateVersion:1")&&index.includes("if(dbGate&&!dbReleaseHealthRequest(request))")&&index.includes("if(dbReleaseGateActive(env))return;");}
+export function trackingPresent(index){return index.includes("dbReleaseTrackingVersion:1")&&index.includes("dbReleaseTrack(env,");}
 export function gateHealthMatches(h,required){return !required||(h.dbReleaseGateVersion===1&&h.dbReleaseGateActive===false);}
 export async function verifyCodeOnlySchema({baseline,rows,expectedLedger}){
  demand(Number.isInteger(baseline?.version)&&baseline.version>=96&&baseline.migrations?.length===baseline.version&&typeof baseline.schema==="string","HOTFIX_BASELINE_INVALID");
@@ -29,6 +30,7 @@ export function verifyCandidate(files,oldIndex,newIndex){
  const old=revision(oldIndex),next=revision(newIndex);
  demand(next>old,"RELEASE_REVISION_NOT_ADVANCING");
  demand(!oldIndex.includes("dbReleaseGateVersion:1")||gatePresent(newIndex),"RELEASE_DB_GATE_REMOVED");
+ demand(!trackingPresent(oldIndex)||trackingPresent(newIndex),"RELEASE_DB_TRACKING_REMOVED");
  const special=old===2&&next===5;
  if(special){demand(Array.isArray(files)&&files.length===hf5Paths.length&&new Set(files.map(f=>f.filename)).size===hf5Paths.length&&files.every(f=>hf5Paths.includes(f.filename)&&["added","modified"].includes(f.status)),"RELEASE_HF5_SCOPE");return {previous:"renewal-hotfix2",target:"renewal-hotfix5",branch:HF5_BRANCH};}
  const allowed=p=>/^portal-worker\/(?:index\.js|[a-z0-9-]+\.mjs|tests\/[a-zA-Z0-9_-]+\.(?:mjs|py)|RENEWAL-RELEASE-RUNBOOK\.md)$/.test(p);
