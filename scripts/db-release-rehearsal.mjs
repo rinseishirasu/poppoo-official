@@ -19,6 +19,28 @@ const migrationName="0097_rehearsal_fixture.sql";
 const insertSql="INSERT INTO rehearsal_fixture(id,label) VALUES (?,?) RETURNING id,label";
 const selectSql="SELECT id,label FROM rehearsal_fixture ORDER BY id";
 const fkSql="PRAGMA foreign_key_check";
+const faults=[
+ {body:{batch:[{sql:"CREATE TABLE rehearsal_rollback_probe (id INTEGER PRIMARY KEY)"},{sql:"CREATE TABLE rehearsal_fixture (id INTEGER PRIMARY KEY)"}]},kind:"ddl",message:/table rehearsal_fixture already exists/i},
+ {body:{batch:[{sql:insertSql,params:["2","rollback-probe"]},{sql:insertSql,params:["1","duplicate"]}]},kind:"dml",message:/UNIQUE constraint failed: rehearsal_fixture\.id/i}
+];
+// Only a specific expected SQLite error counts as a fault test.
+export function confirmExpectedFailure(result,kind){
+ const f=faults.find(x=>x.kind===kind);
+ demand(f&&result&&[200,400].includes(result.status)&&result.json?.success===false&&Array.isArray(result.json.errors)&&result.json.errors.length===1&&result.json.errors[0].code===7500&&typeof result.json.errors[0].message==="string"&&f.message.test(result.json.errors[0].message),"REHEARSAL_EXPECTED_SQL_ERROR_UNCONFIRMED");
+}
+export function makeFaultTransport({account,token,rehearsalDatabase}){
+ demand(/^[a-f0-9]{32}$/.test(account||"")&&typeof token==="string"&&token.length>0&&UUID.test(rehearsalDatabase||""),"REHEARSAL_FAULT_CONTEXT");
+ const path="/d1/database/"+rehearsalDatabase+"/query";
+ const used=new Set();
+ return async(p,body)=>{
+  const f=faults.find(x=>same(x.body,body));
+  demand(p===path&&f&&!used.has(f.kind),"REHEARSAL_FAULT_WRITE_FORBIDDEN");
+  used.add(f.kind);
+  let response;try{response=await fetch("https://api.cloudflare.com/client/v4/accounts/"+account+p,{method:"POST",headers:{Authorization:"Bearer "+token,Accept:"application/json","Content-Type":"application/json"},body:JSON.stringify(body),redirect:"error",signal:AbortSignal.timeout(120000)});}catch{throw Error("REHEARSAL_FAULT_NETWORK_OR_TIMEOUT");}
+  let json;try{json=await response.json();}catch{throw Error("REHEARSAL_FAULT_RESPONSE_INVALID");}
+  return {status:response.status,json};
+ };
+}
 const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
 export function fixturePlan(base,runId){
  demand(SHA.test(base||"")&&RUN.test(runId||""),"REHEARSAL_CONTEXT");
@@ -35,7 +57,7 @@ export function fixturePlan(base,runId){
   return {candidate,baseline,target,batch:approvedBatches(plan,[m],"absent")[0]};
  }finally{db.close();}
 }
-export async function rehearseD1({base,runId,database,controlDatabase,rehearsalDatabase,readWorker,cf,ghMain}){
+export async function rehearseD1({base,runId,database,controlDatabase,rehearsalDatabase,readWorker,cf,ghMain,faultQuery}){
  demand([database,controlDatabase,rehearsalDatabase].every(id=>UUID.test(id||""))&&new Set([database,controlDatabase,rehearsalDatabase]).size===3,"REHEARSAL_DATABASE_IDENTITY");
  const f=fixturePlan(base,runId),path="/d1/database/"+rehearsalDatabase;
  const check=async()=>{
@@ -75,9 +97,18 @@ export async function rehearseD1({base,runId,database,controlDatabase,rehearsalD
  demand(signature(await rows(schemaSql))===f.target,"REHEARSAL_TARGET_SCHEMA");
  demand(same(await rows(insertSql,["1","synthetic"]),[{id:1,label:"synthetic"}])&&same(await rows(selectSql),[{id:1,label:"synthetic"}]),"REHEARSAL_PARAM_READBACK");
  demand((await rows(fkSql)).length===0,"REHEARSAL_INTEGRITY");
+ demand(typeof faultQuery==="function","REHEARSAL_FAULT_TRANSPORT_REQUIRED");
+ for(const f of faults){
+  await check();
+  const beforeSchema=signature(await rows(schemaSql)),beforeRows=await rows(selectSql),beforeBarrier=await b.status();
+  confirmExpectedFailure(await faultQuery(path+"/query",f.body),f.kind);
+  // Independently confirm no earlier statement survived.
+  await check();
+  demand(signature(await rows(schemaSql))===beforeSchema&&same(await rows(selectSql),beforeRows)&&same(await b.status(),beforeBarrier)&&(await rows(fkSql)).length===0,"REHEARSAL_BATCH_ROLLBACK_FAILED");
+ }
  const bookmark=validateBookmark(await cf(path+"/time_travel/bookmark",{label:"REHEARSAL_BOOKMARK"}));
  await check();
- return {candidate:f.candidate,bookmark,checkedAt:new Date().toISOString(),database:rehearsalDatabase,base,runId,report:{isolatedD1:true,controlBarrier:true,batch:true,parameterBinding:true,bookmarkAvailable:true,productionWrites:0,applyCertified:false}};
+ return {candidate:f.candidate,bookmark,checkedAt:new Date().toISOString(),database:rehearsalDatabase,base,runId,report:{isolatedD1:true,controlBarrier:true,batch:true,parameterBinding:true,failedDdlBatchAtomic:true,failedDmlBatchAtomic:true,bookmarkAvailable:true,productionWrites:0,applyCertified:false}};
 }
 export async function rehearseRecovery({point,key,repositoryId,gh}){
  const {base,candidate,database,bookmark,runId}=point;
@@ -103,7 +134,7 @@ async function run(){
  const cf=(p,o)=>request("https://api.cloudflare.com/client/v4",d1Token,"/accounts/"+account+p,o);
  const readWorker=()=>request("https://api.cloudflare.com/client/v4",readToken,"/accounts/"+account+WP+"/settings",{label:"REHEARSAL_WORKER_READ"});
  const ghMain=async()=>(await request("https://api.github.com",gt,"/repos/"+REPO+"/git/ref/heads/main",{label:"REHEARSAL_MAIN_READ"})).object?.sha;
- const point=await rehearseD1({base,runId:e.GITHUB_RUN_ID,database,controlDatabase,rehearsalDatabase,readWorker,cf,ghMain});
+ const point=await rehearseD1({base,runId:e.GITHUB_RUN_ID,database,controlDatabase,rehearsalDatabase,readWorker,cf,ghMain,faultQuery:makeFaultTransport({account,token:d1Token,rehearsalDatabase})});
  console.log("DB_REHEARSAL_D1_OK",JSON.stringify(point.report));
  const gh=(p,o)=>request("https://api.github.com",recovery,p,o);
  const result=await rehearseRecovery({point,key,repositoryId,gh});
