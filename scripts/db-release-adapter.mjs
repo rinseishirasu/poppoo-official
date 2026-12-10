@@ -9,6 +9,7 @@ const REPO="rinseishirasu/poppoo-official",RECOVERY="/repos/rinseishirasu/poppoo
 const SHA=/^[a-f0-9]{40}$/,UUID=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/,CFID=/^[a-f0-9]{32}$/;
 const demand=(v,c)=>{if(!v)throw Error(c)};
 const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
+export const sameControls=(a,b)=>!!a&&!!b&&Object.keys(a).length===6&&Object.keys(b).length===6&&Object.keys(strictControls).every(k=>Object.hasOwn(a,k)&&Object.hasOwn(b,k)&&a[k]===b[k]);
 const digest=s=>createHash("sha256").update(s).digest("hex");
 const countsSql="SELECT role,status,COUNT(*) AS n FROM accounts GROUP BY role,status ORDER BY role,status";
 const tableSql="SELECT name FROM sqlite_master WHERE type='table' AND name='d1_migrations'",ledgerSql="SELECT name FROM d1_migrations ORDER BY name";
@@ -53,7 +54,7 @@ export async function createDbAdapter({plan,migrations,history,ledger,database,b
  const first=await settings(),bindings=first.bindings,normal=controlSnapshot(bindings),bindingHash=frozenBindings(bindings),oldCron=await cron();
  demand(normalControls(normal),"DB_ADAPTER_NOT_NORMAL");
  let version=await latest(),next=0,locked=false,maintenance=false,recoverySaved=false,entered=false;
- const checkBinding=async expected=>{const s=await settings(),b=s.bindings;demand(Array.isArray(b)&&b.length===bindings.length&&frozenBindings(b)===bindingHash&&same(controlSnapshot(b),expected)&&b.filter(x=>x.name==="DB").length===1&&b.some(x=>x.name==="DB"&&x.type==="d1"&&x.id===database),"DB_ADAPTER_BINDING_CHANGED");return s;};
+ const checkBinding=async expected=>{const s=await settings(),b=s.bindings;demand(Array.isArray(b)&&b.length===bindings.length&&frozenBindings(b)===bindingHash&&sameControls(controlSnapshot(b),expected)&&b.filter(x=>x.name==="DB").length===1&&b.some(x=>x.name==="DB"&&x.type==="d1"&&x.id===database),"DB_ADAPTER_BINDING_CHANGED");return s;};
  const checkRemote=async expected=>{await refs();await target();await checkBinding(expected);demand(await latest()===version&&await cron()===oldCron,"DB_ADAPTER_WORKER_DRIFT");};
  const checkHealth=async strict=>{const h=await readHealth();demand(h?.dbReleaseGateVersion===1&&h.dbReleaseGateActive===strict&&h.hotfixRevision===baseRevision&&h.schemaReady===true&&h.featureConfigurationValid===true&&(strict?(h.maintenanceEnabled===true&&h.productionEnabled===false&&h.publicationEnabled===false&&h.discordEnabled===false):normalHealth(h,normal)),"DB_ADAPTER_GATE_HEALTH");};
  const idle=async()=>{await ensureNotBusy(rows);demand((await rows(busyExtra))[0]?.n===0,"DB_ADAPTER_MEDIA_BUSY");};
@@ -69,7 +70,7 @@ export async function createDbAdapter({plan,migrations,history,ledger,database,b
   assertIdle:idle,
   acquireLock:async x=>{demand(!locked&&x.base===plan.base&&x.candidate===plan.candidate&&x.target===plan.targetVersion,"DB_ADAPTER_LOCK_CONTEXT");const ref="refs/tags/poppoo-db-release-attempt/"+String(x.target).padStart(4,"0"),r=await gh("/git/refs",{method:"POST",body:{ref,sha:plan.candidate},label:"DB_ATTEMPT_LOCK"});demand(r.ref===ref&&r.object?.sha===plan.candidate,"DB_ADAPTER_LOCK_UNCONFIRMED");locked=true;},
   enterMaintenance:async controls=>{
-   demand(locked&&!entered&&same(controls,strictControls),"DB_ADAPTER_ENTER_FORBIDDEN");entered=true;
+   demand(locked&&!entered&&sameControls(controls,strictControls),"DB_ADAPTER_ENTER_FORBIDDEN");entered=true;
    await checkRemote(normal);await checkHealth(false);await idle();
    const b=(await checkBinding(normal)).bindings,planned=bindingList(b,strictControls);validateReleaseBindings(b,planned);
    await worker(WP+"/settings",{method:"PATCH",body:multipart("settings",{bindings:planned}),label:"DB_STRICT_MAINTENANCE"});
