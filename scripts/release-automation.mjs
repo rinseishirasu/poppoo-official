@@ -19,6 +19,14 @@ export function revision(index){
 export function gatePresent(index){return index.includes("dbReleaseGateVersion:1")&&index.includes("if(dbGate&&!dbReleaseHealthRequest(request))")&&index.includes("if(dbReleaseGateActive(env))return;");}
 export function trackingPresent(index){return index.includes("dbReleaseTrackingVersion:1")&&index.includes("dbReleaseTrack(env,");}
 export function gateHealthMatches(h,required){return !required||(h.dbReleaseGateVersion===1&&h.dbReleaseGateActive===false);}
+export function trackingHealthMatches(h,bindings,required){
+ const tracked=bindings.filter(b=>b.name==="RELEASE_CONTROL_DB");
+ // Prior bootstrap with no binding remains supported; a configured binding
+ // must be unique, distinct from business D1, and healthy/open.
+ if(!tracked.length)return true;
+ const db=bindings.filter(b=>b.name==="DB");
+ return required&&tracked.length===1&&db.length===1&&tracked[0].type==="d1"&&db[0].type==="d1"&&UUID.test(tracked[0].id||"")&&UUID.test(db[0].id||"")&&tracked[0].id!==db[0].id&&h.dbReleaseTrackingVersion===1&&h.dbReleaseTrackingReady===true&&h.dbReleaseTrackingClosed===false;
+}
 export async function verifyCodeOnlySchema({baseline,rows,expectedLedger}){
  demand(Number.isInteger(baseline?.version)&&baseline.version>=96&&baseline.migrations?.length===baseline.version&&typeof baseline.schema==="string","HOTFIX_BASELINE_INVALID");
  demand(signature(await rows(schemaSql))===baseline.schema&&(await rows("PRAGMA foreign_key_check")).length===0&&(await rows("SELECT stopped FROM media_legacy_write_policy WHERE singleton=1"))[0]?.stopped===1,"HOTFIX_DB_NOT_READY");
@@ -136,7 +144,7 @@ async function run(){
  }
  const oldGate=gatePresent(source(BASE,"portal-worker/index.js")),targetGate=gatePresent(source(sha,"portal-worker/index.js"));
  const old=await settings(),b=old.bindings,version=await latest(),h=await health();
- const normal=controlSnapshot(b);demand(normal.PORTAL_MAINTENANCE==="false"&&normal.PORTAL_PRODUCTION_ENABLED==="true"&&normal.PORTAL_PUBLICATION_ENABLED==="true"&&normal.PORTAL_TEST_MODE==="false"&&normal.PORTAL_RECOVERY_ENABLED==="false"&&normalHealth(h,normal)&&gateHealthMatches(h,oldGate)&&h.hotfixRevision===release.previous,"HOTFIX_BASE_HEALTH");
+ const normal=controlSnapshot(b);demand(normal.PORTAL_MAINTENANCE==="false"&&normal.PORTAL_PRODUCTION_ENABLED==="true"&&normal.PORTAL_PUBLICATION_ENABLED==="true"&&normal.PORTAL_TEST_MODE==="false"&&normal.PORTAL_RECOVERY_ENABLED==="false"&&normalHealth(h,normal)&&gateHealthMatches(h,oldGate)&&trackingHealthMatches(h,b,trackingPresent(source(BASE,"portal-worker/index.js")))&&h.hotfixRevision===release.previous,"HOTFIX_BASE_HEALTH");
  demand(b.some(x=>x.name==="PASSWORD_PEPPER"&&x.type==="secret_text")&&b.some(x=>x.name==="GITHUB_PUBLISH_TOKEN"&&x.type==="secret_text"),"HOTFIX_SECRETS_MISSING");
  const db=b.find(x=>x.name==="DB"&&x.type==="d1"),kv=b.find(x=>x.name==="MEDIA_KV"&&x.type==="kv_namespace");
  demand(UUID.test(db?.id||"")&&CFID.test(kv?.namespace_id||""),"HOTFIX_BINDINGS_MISSING");
@@ -159,7 +167,7 @@ async function run(){
  await executeRelease({mode,sha,base:BASE,release,version,oldCron,main,candidateHead,latest,cron,integrity,gh,cf,wp,form,
   checkSettings:async()=>assertSettingsSame(b,(await settings()).bindings),
   ensureIdle:()=>ensureNotBusy(rows),
-  verifyHealth:async retry=>{const check=async()=>{const n=await health();return normalHealth(n,normal)&&gateHealthMatches(n,targetGate)&&n.hotfixRevision===release.target};if(retry)await poll(check,"HOTFIX_HEALTH_FAILED");else demand(await check(),"HOTFIX_FINAL_HEALTH_FAILED");},
+  verifyHealth:async retry=>{const check=async()=>{const n=await health();return normalHealth(n,normal)&&gateHealthMatches(n,targetGate)&&trackingHealthMatches(n,b,trackingPresent(source(sha,"portal-worker/index.js")))&&n.hotfixRevision===release.target};if(retry)await poll(check,"HOTFIX_HEALTH_FAILED");else demand(await check(),"HOTFIX_FINAL_HEALTH_FAILED");},
   createJournal:()=>{const fd=openSync(journal,"wx");closeSync(fd);return (step,detail={})=>{appendFileSync(journal,JSON.stringify({at:new Date().toISOString(),step,...detail})+"\n");console.log(step);};},
   waitPages:()=>waitPublished(gh,main,sha)
  });

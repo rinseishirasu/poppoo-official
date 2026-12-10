@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {revision,verifyCandidate,validateInvocation,assertRequestPolicy,executeRelease,verifyPinnedHotfix5,verifyCodeOnlySchema,gatePresent,gateHealthMatches} from "../../scripts/release-automation.mjs";
+import {revision,verifyCandidate,validateInvocation,assertRequestPolicy,executeRelease,verifyPinnedHotfix5,verifyCodeOnlySchema,gatePresent,gateHealthMatches,trackingHealthMatches} from "../../scripts/release-automation.mjs";
 const idx=n=>'return {hotfixRevision:"renewal-hotfix'+n+'"}';
 const change=(filename,status="modified")=>({filename,status});
 test("code-only candidate and branch are derived from revision",()=>{
@@ -115,4 +115,13 @@ test("code-only candidate cannot remove an already deployed strict gate",()=>{
  assert.equal(gateHealthMatches({},true),false);assert.equal(gateHealthMatches({},false),true);
  assert.throws(()=>verifyCandidate([change("portal-worker/index.js")],idx(7)+markers,idx(8)),/GATE_REMOVED/);
  assert.doesNotThrow(()=>verifyCandidate([change("portal-worker/index.js")],idx(7)+markers,idx(8)+markers));
+});
+
+test("configured control DB requires healthy open tracking during code release",()=>{
+ const db={name:"DB",type:"d1",id:"aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"},control={name:"RELEASE_CONTROL_DB",type:"d1",id:"bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"},h={dbReleaseTrackingVersion:1,dbReleaseTrackingReady:true,dbReleaseTrackingClosed:false};
+ assert.equal(trackingHealthMatches(h,[db,control],true),true);
+ assert.equal(trackingHealthMatches({},[db],false),true);
+ for(const x of [{...h,dbReleaseTrackingReady:false},{...h,dbReleaseTrackingClosed:true},{}])assert.equal(trackingHealthMatches(x,[db,control],true),false);
+ for(const b of [[db,{...control,id:db.id}],[db,{...control,type:"plain_text"}],[db,control,control]])assert.equal(trackingHealthMatches(h,b,true),false);
+ assert.equal(trackingHealthMatches(h,[db,control],false),false);
 });

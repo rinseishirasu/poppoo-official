@@ -63,7 +63,7 @@ async function run(){
  demand(UUID.test(database||"")&&UUID.test(controlDatabase||"")&&database!==controlDatabase&&CFID.test(account||""),"DB_RELEASE_TARGET_REQUIRED");
  const transport=mode==="plan"?makePlanTransports({account,token:e.CLOUDFLARE_API_TOKEN,githubToken:e.GITHUB_TOKEN,database,base,candidate,branch:prepared.branch}):makeTransports({account,workerToken:e.DB_WORKER_TOKEN,d1Token:e.DB_D1_TOKEN,githubToken:e.RELEASE_GITHUB_TOKEN,recoveryToken:e.DB_RECOVERY_TOKEN,candidate,runId:e.GITHUB_RUN_ID});
  const ci=await verifyRemoteCandidate(transport.gh,prepared),baseline=baselineFromGit(base);
- const inspection=await inspectDatabase({cf:(p,o)=>p===WP+"/settings"?transport.worker(p,o):transport.d1(p,o),baseline,expectedDatabase:database,requireIdle:true});
+ const inspection=await inspectDatabase({cf:(p,o)=>p===WP+"/settings"?transport.worker(p,o):transport.d1(p,o),baseline,expectedDatabase:database,requireIdle:true,requirePrimary:true});
  demand(inspection.version===prepared.plan.baselineVersion,"DB_RELEASE_BASELINE_CHANGED");
  let log=()=>{throw Error("DB_PLAN_LOG_FORBIDDEN");};
  if(mode==="apply"){
