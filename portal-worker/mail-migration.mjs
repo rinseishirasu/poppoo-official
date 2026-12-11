@@ -54,3 +54,23 @@ export async function isReservedLegacyLogin(db,email){
  if(typeof email!=="string")return false;
  return !!await db.prepare("SELECT 1 AS reserved FROM mail_login_migrations WHERE legacy_email=? COLLATE NOCASE LIMIT 1").bind(email.trim().toLowerCase()).first();
 }
+
+export async function migrateLinkedMemberLogin(env,actor,memberId,registry,at=clock()){
+ if(env.POPPOO_MAIL_MIGRATION_ENABLED!=="true"||env.POPPOO_MAIL_MIGRATION_WRITE_ENABLED!=="true"||env.POPPOO_MAIL_LOGIN_ENABLED!=="true"||env.POPPOO_MAIL_LINKED_LOGIN_ENABLED!=="true"||actor?.role!=="admin"||typeof actor.id!=="string")throw Error("mail-linked-migration-disabled");
+ const db=env.DB,official=memberMailAddress(memberId);
+ const matches=Array.isArray(registry)?registry.filter(m=>typeof m?.id==="string"&&m.id.toLowerCase()===memberId.toLowerCase()):[];
+ if(matches.length!==1||matches[0].id!==memberId||matches[0].isRetired===true||matches[0].published!==true)throw Error("mail-linked-migration-ineligible");
+ const current=await db.prepare("SELECT m.id,m.email,l.admin_id,l.id AS link_id,l.revision FROM accounts m JOIN account_links_active l ON l.member_id=m.id WHERE m.member_id=? AND m.role='member' AND m.status='active' AND m.password_hash='linked-secondary-disabled-v1'").bind(memberId).first();
+ if(!current||current.email.toLowerCase().endsWith("@poppoo.jp"))throw Error("mail-linked-migration-ineligible");
+ const op=crypto.randomUUID(),guard="EXISTS(SELECT 1 FROM accounts actor JOIN administrator_authority p ON p.account_id=actor.id WHERE actor.id=? AND actor.role='admin' AND actor.status='active' AND p.level='system')";
+ const claim="EXISTS(SELECT 1 FROM mail_login_migrations m WHERE m.account_id=? AND m.operation_id=?)";
+ const result=await db.batch([
+  db.prepare("INSERT INTO mail_login_migrations(account_id,member_id,legacy_email,official_email,operation_id,migrated_at,legacy_expires_at,actor_id) SELECT m.id,m.member_id,lower(m.email),r.address,?,?,?,? FROM accounts m JOIN account_links_active l ON l.member_id=m.id JOIN mail_member_addresses r ON r.member_id=m.member_id AND r.state='reserved' AND r.address=? JOIN accounts a ON a.id=l.admin_id AND a.role='admin' AND a.status='active' WHERE m.id=? AND m.email=? AND m.role='member' AND m.status='active' AND m.password_hash='linked-secondary-disabled-v1' AND l.id=? AND l.revision=? AND l.admin_id=? AND NOT EXISTS(SELECT 1 FROM accounts other WHERE other.email=r.address COLLATE NOCASE AND other.id<>m.id) AND NOT EXISTS(SELECT 1 FROM mail_login_migrations h WHERE h.legacy_email COLLATE NOCASE IN(m.email,r.address) OR h.official_email=r.address COLLATE NOCASE) AND "+guard+" RETURNING 1 AS affected").bind(op,at,at,actor.id,official,current.id,current.email,current.link_id,current.revision,current.admin_id,actor.id),
+  db.prepare("UPDATE accounts SET email=?,updated_at=CURRENT_TIMESTAMP WHERE id=? AND "+claim+" RETURNING 1 AS affected").bind(official,current.id,current.id,op),
+  db.prepare("DELETE FROM sessions WHERE account_id IN (?,?) AND "+claim).bind(current.id,current.admin_id,current.id,op),
+  db.prepare("DELETE FROM activation_tokens WHERE account_id=? AND "+claim).bind(current.id,current.id,op),
+  db.prepare("INSERT INTO audit_log(id,actor_id,action,target_id) SELECT ?,?,'mail.linked.login.migrated',? WHERE "+claim).bind(crypto.randomUUID(),actor.id,current.id,current.id,op)
+ ]);
+ if(!one(result[0])||!one(result[1]))throw Error("mail-linked-migration-conflict");
+ return {memberId,officialAddress:official};
+}
