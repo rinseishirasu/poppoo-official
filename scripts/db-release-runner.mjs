@@ -1,4 +1,4 @@
-// Trusted main only. APPLY remains hard-disabled until Phase 4-D certification.
+// Trusted main only. Generic apply remains disabled; the frozen domain profile has a bounded first-attempt gate.
 import {openSync,closeSync,appendFileSync} from "node:fs";
 import {join} from "node:path";
 import {pathToFileURL} from "node:url";
@@ -16,7 +16,21 @@ export function validateDbInvocation(e,{candidate,mode,paused}){
  demand(e.GITHUB_ACTIONS==="true"&&e.GITHUB_EVENT_NAME==="workflow_dispatch"&&e.GITHUB_REPOSITORY===REPO&&e.GITHUB_REF==="refs/heads/main"&&e.GITHUB_ACTOR==="rinseishirasu"&&e.GITHUB_TRIGGERING_ACTOR===e.GITHUB_ACTOR&&e.GITHUB_RUN_ATTEMPT==="1","DB_RELEASE_TRUSTED_MAIN_ONLY");
  demand(SHA.test(e.GITHUB_SHA||"")&&SHA.test(candidate||"")&&candidate!==e.GITHUB_SHA&&["plan","apply"].includes(mode),"DB_RELEASE_USAGE");
  demand(e.DB_RELEASE_DOMAIN_MAIL_PLAN!=="true"||mode==="plan","DB_DOMAIN_PLAN_READ_ONLY");
- if(mode==="apply"){demand(e.DB_RELEASE_ENABLED==="true"&&paused==="true","DB_RELEASE_DISABLED_OR_WRITERS_ACTIVE");demand(APPLY_CERTIFIED,"DB_RELEASE_APPLY_NOT_CERTIFIED");}
+ demand(e.DB_RELEASE_DOMAIN_MAIL_APPLY!=="true"||mode==="apply","DB_DOMAIN_APPLY_PROFILE_ONLY");
+ if(mode==="apply"){
+  demand(e.DB_RELEASE_ENABLED==="true"&&paused==="true","DB_RELEASE_DISABLED_OR_WRITERS_ACTIVE");
+  // This exception only reaches the frozen-delta validator, not a generic
+  // certification. All live inspections, locks and recovery gates still run.
+  demand(APPLY_CERTIFIED||e.DB_RELEASE_DOMAIN_MAIL_APPLY==="true","DB_RELEASE_APPLY_NOT_CERTIFIED");
+ }
+}
+// First source/DB deployment must not activate domains or new mail services.
+export function assertDomainMailDormant(e,settings){
+ demand(!e.POPPOO_PUBLIC_DOMAIN&&!e.POPPOO_PORTAL_DOMAIN,"DB_DOMAIN_CUTOVER_NOT_DORMANT");
+ demand(Array.isArray(settings?.bindings),"DB_DOMAIN_BINDINGS_UNAVAILABLE");
+ for(const b of settings.bindings){
+  if(/^POPPOO_MAIL_[A-Z_]+_ENABLED$/.test(b.name))demand(b.type==="plain_text"&&b.text==="false","DB_DOMAIN_MAIL_FLAGS_NOT_DORMANT");
+ }
 }
 // Validate all final apply credentials before any network calls. Do not log values.
 export function validateApplyCredentials(e){
@@ -69,12 +83,14 @@ async function run(){
  const base=e.GITHUB_SHA;
  demand(Number(process.versions.node.split(".")[0])>=22&&git("rev-parse","HEAD")===base&&!git("status","--porcelain","--untracked-files=no"),"DB_RELEASE_CHECKOUT");
  const domainMailPlanOnly=mode==="plan"&&e.DB_RELEASE_DOMAIN_MAIL_PLAN==="true";
- const prepared=prepareDbRelease(base,candidate,{domainMailPlanOnly}),database=e.POPPOO_D1_DATABASE_ID,controlDatabase=e.POPPOO_RELEASE_CONTROL_DB_ID,account=e.CLOUDFLARE_ACCOUNT_ID;
+ const domainMailApplyProfile=mode==="apply"&&e.DB_RELEASE_DOMAIN_MAIL_APPLY==="true";
+ const prepared=prepareDbRelease(base,candidate,{domainMailPlanOnly,domainMailApplyProfile}),database=e.POPPOO_D1_DATABASE_ID,controlDatabase=e.POPPOO_RELEASE_CONTROL_DB_ID,account=e.CLOUDFLARE_ACCOUNT_ID;
  demand(UUID.test(database||"")&&UUID.test(controlDatabase||"")&&database!==controlDatabase&&CFID.test(account||""),"DB_RELEASE_TARGET_REQUIRED");
  const readTransport=makePlanTransports({account,token:mode==="plan"?e.CLOUDFLARE_API_TOKEN:e.DB_WORKER_TOKEN,githubToken:mode==="plan"?e.GITHUB_TOKEN:e.RELEASE_GITHUB_TOKEN,database,base,candidate,branch:prepared.branch});
  const ci=await verifyRemoteCandidate(readTransport.gh,prepared),baseline=baselineFromGit(base);
  const inspection=await inspectDatabase({cf:(p,o)=>{if(p===WP+"/settings")return readTransport.worker(p,o);if(mode==="plan")return readTransport.d1(p,o);assertDbRead({path:p,method:o.method,body:o.body,id:database});return request("https://api.cloudflare.com/client/v4",e.DB_D1_TOKEN,"/accounts/"+account+p,o);},baseline,expectedDatabase:database,requireIdle:true,requirePrimary:true});
  demand(inspection.version===prepared.plan.baselineVersion,"DB_RELEASE_BASELINE_CHANGED");
+ if(domainMailApplyProfile)assertDomainMailDormant(e,await readTransport.worker(WP+"/settings",{label:"DB_DOMAIN_DORMANT_SETTINGS"}));
  const transport=mode==="plan"?readTransport:makeTransports({account,workerToken:e.DB_WORKER_TOKEN,d1Token:e.DB_D1_TOKEN,githubToken:e.RELEASE_GITHUB_TOKEN,recoveryToken:e.DB_RECOVERY_TOKEN,prepared,database,ledger:inspection.ledger,runId:e.GITHUB_RUN_ID});
  if(mode==="apply")await verifyRecoveryAccess({key:e.DB_RECOVERY_KEY,repositoryId:Number(e.DB_RECOVERY_REPOSITORY_ID),gh:transport.recovery});
  let log=()=>{throw Error("DB_PLAN_LOG_FORBIDDEN");};
