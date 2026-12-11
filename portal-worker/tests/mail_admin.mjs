@@ -4,13 +4,14 @@ import {readFileSync} from "node:fs";
 import {DatabaseSync} from "node:sqlite";
 import {classifyAdditive} from "../../scripts/db-release-plan.mjs";
 import {commonAssignmentOverview,saveCommonAssignment,memberCommonConsentOverview,saveCommonConsent} from "../mail-common.mjs";
+import {activateCommonRoute,stopCommonRoute} from "../mail-common-provider.mjs";
 import {planExistingMailMigration} from "../mail-migration.mjs";
 const migration=name=>readFileSync(new URL("../migrations/"+name,import.meta.url),"utf8");
 function fixture(){
  const sql=new DatabaseSync(":memory:");
- for(const name of ["0001_initial.sql","0097_mail_member_registry.sql","0099_mail_common_assignments.sql","0100_mail_common_consent.sql"])sql.exec(migration(name));
+ for(const name of ["0001_initial.sql","0097_mail_member_registry.sql","0099_mail_common_assignments.sql","0100_mail_common_consent.sql","0101_mail_common_routes.sql"])sql.exec(migration(name));
  sql.exec("CREATE TABLE administrator_authority(account_id TEXT PRIMARY KEY,level TEXT NOT NULL); INSERT INTO accounts(id,email,role,status,password_hash) VALUES('admin','admin@example.net','admin','active','fixture'); INSERT INTO administrator_authority VALUES('admin','system');");
- const stmt=(q,p=[])=>({bind:(...args)=>stmt(q,args),all:async()=>({results:sql.prepare(q).all(...p)}),run:async()=>({meta:{changes:Number(sql.prepare(q).run(...p).changes)}})});
+ const stmt=(q,p=[])=>({bind:(...args)=>stmt(q,args),all:async()=>({results:sql.prepare(q).all(...p)}),first:async()=>sql.prepare(q).get(...p)||null,run:async()=>({meta:{changes:Number(sql.prepare(q).run(...p).changes)}})});
  const db={prepare:q=>stmt(q),async batch(ops){sql.exec("BEGIN");try{const out=[];for(const op of ops)out.push(await op.run());sql.exec("COMMIT");return out;}catch(e){sql.exec("ROLLBACK");throw e;}}};
  const add=(id,email,status="active",password="fixture")=>{sql.prepare("INSERT INTO accounts(id,email,member_id,role,status,password_hash) VALUES(?,?,?,'member',?,?)").run(id,email,id,status,password);sql.prepare("INSERT INTO mail_member_addresses VALUES(?,?,'reserved',100,NULL)").run(id+"@poppoo.jp",id);};
  return {sql,db,add};
@@ -71,5 +72,33 @@ test("consent migration additive and consent bound to assigned active account an
   assert.deepEqual(await memberCommonConsentOverview(db,one),[]);
   await assert.rejects(saveCommonConsent(db,one,"info",1,2,"accepted"),/conflict/);
   assert.equal(sql.prepare("SELECT count(*) n FROM audit_log WHERE action LIKE 'mail.common.consent.%'").get().n,3);
+ }finally{sql.close();}
+});
+
+test("common routing requires consent, verifies external writes, and stops only owned rules",async()=>{
+ assert.equal(classifyAdditive(migration("0101_mail_common_routes.sql")).length,3);
+ const {sql,db,add}=fixture();try{
+  add("one","one@poppoo.jp");
+  const admin={id:"admin",role:"admin"},one={id:"one",role:"member",member_id:"one"};
+  const env={DB:db,POPPOO_MAIL_COMMON_ENABLED:"true",POPPOO_MAIL_COMMON_CONSENT_ENABLED:"true",POPPOO_MAIL_COMMON_ROUTING_ENABLED:"true"};
+  const id="a".repeat(32),destId="b".repeat(32),target="private@example.net";
+  let rule=null,writes=0;
+  const payload=(action)=>({id,name:"POPPŌ common info@poppoo.jp",enabled:true,matchers:[{type:"literal",field:"to",value:"info@poppoo.jp"}],actions:[action]});
+  const client={getCatchAll:async()=>({enabled:false}),listRules:async()=>rule?[rule]:[],getRule:async()=>rule,getDestination:async()=>({id:destId,email:target,verified:"2026-01-01T00:00:00Z"}),writeCommonRule:async()=>{writes++;return rule=payload({type:"forward",value:[target]});},stopCommonRule:async()=>{writes++;return rule=payload({type:"drop"});}};
+  await saveCommonAssignment(db,admin,"info","one",0);
+  sql.prepare("INSERT INTO mail_member_routes VALUES('one','member-rule',?,1,'active',100)").run(target);
+  sql.prepare("INSERT INTO mail_forwarding_requests(member_id,destination,provider_destination_id,proof_verified_at,state,revision,updated_at) VALUES('one',?,?,100,'active',1,100)").run(target,destId);
+  await assert.rejects(activateCommonRoute(env,admin,"info",client),/claim-conflict/);
+  assert.equal(writes,0);
+  await saveCommonConsent(db,one,"info",1,1,"accepted");
+  await activateCommonRoute(env,admin,"info",client);
+  assert.equal(sql.prepare("SELECT state FROM mail_common_routes").get().state,"active");
+  await assert.rejects(activateCommonRoute(env,admin,"info",client),/stop-required/);
+  await stopCommonRoute(env,admin,"info",client);
+  assert.equal(sql.prepare("SELECT state FROM mail_common_routes").get().state,"stopped");
+  assert.equal(writes,2);
+  await saveCommonConsent(db,one,"info",1,1,"withdrawn");
+  await assert.rejects(activateCommonRoute(env,admin,"info",client),/claim-conflict/);
+  assert.equal(writes,2);
  }finally{sql.close();}
 });
