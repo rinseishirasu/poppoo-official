@@ -94,7 +94,27 @@ export async function prepareMemberForwarding(db,session,destination,at=clock())
   if(!state||state.reservation_state!=="reserved"||state.address!==state.email.toLowerCase())throw Error("mail-setup-unavailable");
   const target=forwardingAddress(destination);
   // Avoid resetting proof on repeated submission of the same address.
-  if(state.pending_destination===target&&state.request_state==="pending")return {unchanged:true};
+  if(state.pending_destination===target&&["pending","proof_verified"].includes(state.request_state))return {unchanged:true};
   if(state.ready&&state.active_destination===target)return {unchanged:true};
   return beginForwardingRequest(db,session.member_id,target,at);
+}
+
+// Separate member-bound verification from Cloudflare's account-wide destination
+// verification. The raw code is returned only to the trusted delivery service.
+const proofDigest=async value=>Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(value))),x=>x.toString(16).padStart(2,"0")).join("");
+const activeAccountGuard="EXISTS(SELECT 1 FROM accounts a JOIN mail_member_addresses r ON r.member_id=a.member_id WHERE a.id=? AND a.member_id=mail_forwarding_requests.member_id AND a.role='member' AND a.status='active' AND a.email=r.address COLLATE NOCASE AND r.state='reserved')";
+export async function issueMemberMailProof(db,session,at=clock()){
+  const state=await memberMailSetupState(db,session);
+  if(!state||state.reservation_state!=="reserved"||state.address!==state.email.toLowerCase()||state.request_state!=="pending"||!state.pending_destination)throw Error("mail-proof-unavailable");
+  const code=Array.from(crypto.getRandomValues(new Uint8Array(32)),x=>x.toString(16).padStart(2,"0")).join("");
+  const hash=await proofDigest(code);
+  const updated=await db.prepare("UPDATE mail_forwarding_requests SET proof_hash=?,proof_expires_at=?,proof_verified_at=NULL,updated_at=? WHERE member_id=? AND revision=? AND destination=? AND state='pending' AND "+activeAccountGuard).bind(hash,at+900,at,session.member_id,state.request_revision,state.pending_destination,session.id).run();
+  if(affected(updated)!==1)throw Error("mail-proof-unavailable");
+  return {code,destination:state.pending_destination,revision:state.request_revision,expiresAt:at+900};
+}
+export async function acceptMemberMailProof(db,session,code,at=clock()){
+  if(session?.role!=="member"||typeof session.member_id!=="string"||typeof code!=="string"||!/^[a-f0-9]{64}$/.test(code))return false;
+  const hash=await proofDigest(code);
+  const result=await db.prepare("UPDATE mail_forwarding_requests SET proof_hash=NULL,proof_expires_at=NULL,proof_verified_at=?,state='proof_verified',updated_at=? WHERE member_id=? AND state='pending' AND proof_hash=? AND proof_expires_at>? AND "+activeAccountGuard).bind(at,at,session.member_id,hash,at,session.id).run();
+  return affected(result)===1;
 }
