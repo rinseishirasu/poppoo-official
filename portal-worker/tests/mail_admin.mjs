@@ -229,3 +229,36 @@ test("linked migration preserves canonical admin credentials and blocks stale of
   assert.equal(await findLinkedOfficialLogin(db,"one@poppoo.jp"),null);
  }finally{sql.close();}
 });
+
+test("withdrawal between provider activation and database commit blocks active state and allows verified stop",async()=>{
+ const {sql,db,add}=fixture();try{
+  add("one","one@poppoo.jp");
+  const admin={id:"admin",role:"admin"},one={id:"one",role:"member",member_id:"one"};
+  const env={DB:db,POPPOO_MAIL_COMMON_ENABLED:"true",POPPOO_MAIL_COMMON_CONSENT_ENABLED:"true",POPPOO_MAIL_COMMON_ROUTING_ENABLED:"true",POPPOO_MAIL_RECOVERY_ENABLED:"true"};
+  const id="a".repeat(32),destId="b".repeat(32),target="private@example.net";
+  let rule=null,writes=0;
+  const payload=action=>({id,name:"POPPŌ common info@poppoo.jp",enabled:true,matchers:[{type:"literal",field:"to",value:"info@poppoo.jp"}],actions:[action]});
+  const client={getCatchAll:async()=>({enabled:false}),listRules:async()=>rule?[rule]:[],getRule:async()=>rule,getDestination:async()=>({id:destId,email:target,verified:"2026-01-01T00:00:00Z"}),writeCommonRule:async()=>{writes++;return rule=payload({type:"forward",value:[target]});},stopCommonRule:async()=>{writes++;return rule=payload({type:"drop"});}};
+  await saveCommonAssignment(db,admin,"info","one",0);
+  sql.prepare("INSERT INTO mail_member_routes VALUES('one','member-rule',?,1,'active',100)").run(target);
+  sql.prepare("INSERT INTO mail_forwarding_requests(member_id,destination,provider_destination_id,proof_verified_at,state,revision,updated_at) VALUES('one',?,?,100,'active',1,100)").run(target,destId);
+  await saveCommonConsent(db,one,"info",1,1,"accepted");
+  const batch=db.batch.bind(db);
+  let withdraw=true;
+  db.batch=async ops=>{
+   if(withdraw&&rule?.actions[0]?.type==="forward"){
+    withdraw=false;
+    sql.exec("UPDATE mail_common_consents SET decision='withdrawn' WHERE local_part='info'");
+   }
+   return batch(ops);
+  };
+  await assert.rejects(activateCommonRoute(env,admin,"info",client),/activation-review/);
+  assert.equal(sql.prepare("SELECT state FROM mail_common_routes").get().state,"activation_review");
+  await assert.rejects(saveCommonConsent(db,one,"info",1,1,"accepted"),/conflict/);
+  await assert.rejects(reconcileCommonRoute(env,admin,"info",client),/stop-required/);
+  await stopWithdrawnCommonRoute(env,one,"info",1,1,client);
+  assert.equal(sql.prepare("SELECT state FROM mail_common_routes").get().state,"stopped");
+  assert.equal(writes,2);
+  await saveCommonConsent(db,one,"info",1,1,"accepted");
+ }finally{sql.close();}
+});
