@@ -8,8 +8,10 @@ const verifiedMember=(member,id)=>member&&member.id===id&&member.isRetired!==tru
 const get=(db,id)=>db.prepare("SELECT member_id,address,state,created_at,retired_at FROM mail_member_addresses WHERE member_id=?").bind(id).first();
 
 export async function reserveMemberMail(db,memberId,registry,at=clock()){
-  if(!Array.isArray(registry)||registry.filter(m=>verifiedMember(m,memberId)).length!==1)
+  if(!Array.isArray(registry)||typeof memberId!=="string"||registry.filter(m=>verifiedMember(m,memberId)).length!==1)
     throw Error("mail-member-not-eligible");
+  if(registry.filter(m=>typeof m?.id==="string"&&m.id.toLowerCase()===memberId.toLowerCase()).length!==1)
+    throw Error("mail-registry-id-conflict");
   const address=memberMailAddress(memberId);
   const current=await get(db,memberId);
   if(current){
