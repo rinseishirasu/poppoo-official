@@ -6934,7 +6934,7 @@ async function handleRequest(request,env){
   if(operation!==null&&operation!=="")return json({error:"Invalid operation"},400);
   const rev=form.get("revision")||"";
   if(!/^(0|[1-9][0-9]{0,8})$/.test(rev))return json({error:"Invalid revision"},400);
-  try{const {saveCommonAssignment}=await import("./mail-common.mjs");await saveCommonAssignment(db,session,form.get("local"),form.get("member_id"),Number(rev));return redirect("/admin/mail");}
+  try{const {saveCommonAssignment}=await import("./mail-common.mjs");await saveCommonAssignment(db,session,form.get("local"),form.get("member_id"),Number(rev),now(),env.POPPOO_MAIL_COMMON_ROUTING_ENABLED==="true");return redirect("/admin/mail");}
   catch{return adminMailManagementPage(env,session,"担当者案を保存できません。登録状態を確認してください。",409);}
  }
  if(path==="/admin/mail/reconcile"){
