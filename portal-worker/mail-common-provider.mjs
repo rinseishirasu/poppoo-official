@@ -61,15 +61,25 @@ export async function activateCommonRoute(env,actor,local,client=emailRoutingCli
  }catch{
   // A verified provider identity may be stopped explicitly; ambiguous writes are not replayed.
   await transition(db,local,operation,"activating",attempted?"activation_review":"activation_rejected",providerId,actor).catch(()=>{});
+  if(providerId){
+   // Only a known rule, still ineligible at the atomic stop claim, can be
+   // compensated. Unidentified provider writes remain in review.
+   try{await stopCommonRouteInternal(env,{id:null},local,client,true);}catch{}
+  }
   throw Error(attempted?"common-activation-review":"common-activation-rejected");
  }
 }
 export async function stopCommonRoute(env,actor,local,client=emailRoutingClient(env)){
+ return stopCommonRouteInternal(env,actor,local,client,false);
+}
+async function stopCommonRouteInternal(env,actor,local,client,lifecycle){
  const member=actor?.role==="member";
- const address=guard(env,member?{id:actor.id,role:"admin"}:actor,local),db=env.DB,operation=crypto.randomUUID();
+ const address=lifecycle?commonMailCatalog.find(x=>x.local===local)?.address:guard(env,member?{id:actor.id,role:"admin"}:actor,local),db=env.DB,operation=crypto.randomUUID();
+ if(!address)throw Error("common-alias-invalid");
  // A member may only stop an owned route for which their withdrawal is recorded.
  const memberGuard="EXISTS(SELECT 1 FROM accounts a JOIN mail_common_consents c ON c.account_id=a.id WHERE a.id=? AND a.role='member' AND a.status='active' AND a.member_id=mail_common_routes.member_id AND c.member_id=a.member_id AND c.local_part=mail_common_routes.local_part AND c.assignment_revision=mail_common_routes.assignment_revision AND c.route_revision=mail_common_routes.route_revision AND c.decision='withdrawn')";
- const result=await db.prepare("UPDATE mail_common_routes SET state='stopping',operation_id=?,updated_at=? WHERE local_part=? AND (state='active' OR (state IN ('activation_review','stop_review') AND provider_rule_id IS NOT NULL)) AND "+(member?memberGuard:adminGuard)).bind(operation,now(),local,actor.id).run();
+ const lifecycleGuard="NOT EXISTS(SELECT 1 FROM ("+candidateSql+") x WHERE x.assignment_revision=mail_common_routes.assignment_revision AND x.member_id=mail_common_routes.member_id AND x.route_revision=mail_common_routes.route_revision AND x.destination=mail_common_routes.destination)";
+ const result=await db.prepare("UPDATE mail_common_routes SET state='stopping',operation_id=?,updated_at=? WHERE local_part=? AND (state='active' OR (state IN ('activation_review','stop_review') AND provider_rule_id IS NOT NULL)) AND "+(lifecycle?lifecycleGuard:member?memberGuard:adminGuard)).bind(operation,now(),local,lifecycle?local:actor.id).run();
  if(!changed(result))throw Error("common-stop-conflict");
  let attempted=false;
  try{
@@ -141,4 +151,18 @@ export async function reconcileCommonRoute(env,actor,local,client=emailRoutingCl
  ]);
  if(!changed(result[0]))throw Error("common-recovery-conflict");
  return true;
+}
+
+export async function syncIneligibleCommonRoutes(env,client=emailRoutingClient(env)){
+ if(env.POPPOO_MAIL_LIFECYCLE_ENABLED!=="true"||env.POPPOO_MAIL_ROUTING_ENABLED!=="true")throw Error("common-lifecycle-disabled");
+ const db=env.DB,table=await db.prepare("SELECT 1 AS present FROM sqlite_master WHERE type='table' AND name='mail_common_routes'").first();
+ if(!table)return {stopped:0,review:0};
+ const rows=(await db.prepare("SELECT local_part,state,assignment_revision,member_id,route_revision,destination FROM mail_common_routes WHERE state NOT IN ('stopped','activation_rejected')").all()).results||[];
+ let stopped=0,review=0;
+ for(const row of rows){
+  if(!commonMailCatalog.some(x=>x.local===row.local_part)){review++;continue;}
+  if(same(row,await db.prepare(candidateSql).bind(row.local_part).first()))continue;
+  try{await stopCommonRouteInternal(env,{id:null},row.local_part,client,true);stopped++;}catch{review++;}
+ }
+ return {stopped,review};
 }
