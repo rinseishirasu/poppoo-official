@@ -1,0 +1,71 @@
+import {memberMailAddress, forwardingAddress} from "./mail-routing.mjs";
+
+// These operations are server-side only. Callers must authenticate the actor and
+// fetch authoritative member records before passing them to this module.
+const clock=()=>Math.floor(Date.now()/1000);
+const affected=r=>Number(r?.meta?.changes??0);
+const verifiedMember=(member,id)=>member&&member.id===id&&member.isRetired!==true;
+const get=(db,id)=>db.prepare("SELECT member_id,address,state,created_at,retired_at FROM mail_member_addresses WHERE member_id=?").bind(id).first();
+
+export async function reserveMemberMail(db,memberId,registry,at=clock()){
+  if(!Array.isArray(registry)||registry.filter(m=>verifiedMember(m,memberId)).length!==1)
+    throw Error("mail-member-not-eligible");
+  const address=memberMailAddress(memberId);
+  const current=await get(db,memberId);
+  if(current){
+    if(current.address!==address||current.state!=="reserved")throw Error("mail-reservation-unavailable");
+    return current;
+  }
+  // A different account using the address must never be overwritten.
+  // Reservation and uniqueness check are executed in one SQL statement.
+  await db.prepare("INSERT INTO mail_member_addresses(address,member_id,state,created_at) SELECT ?,?,'reserved',? WHERE NOT EXISTS(SELECT 1 FROM accounts WHERE email=? COLLATE NOCASE AND (member_id IS NULL OR member_id<>?)) ON CONFLICT DO NOTHING")
+    .bind(address,memberId,at,address,memberId).run();
+  const row=await get(db,memberId);
+  if(!row||row.address!==address||row.state!=="reserved")throw Error("mail-reservation-conflict");
+  return row;
+}
+
+export async function reserveRegistryMail(db,registry,at=clock()){
+  if(!Array.isArray(registry))throw Error("mail-registry-invalid");
+  const normalized=new Map();
+  for(const m of registry){
+    if(typeof m?.id!=="string")continue;
+    const key=m.id.toLowerCase();
+    normalized.set(key,(normalized.get(key)||0)+1);
+  }
+  const result=[];
+  for(const m of registry){
+    if(m?.isRetired===true)continue;
+    try{
+      if(typeof m?.id!=="string"||normalized.get(m.id.toLowerCase())!==1)throw Error("mail-registry-id-conflict");
+      const row=await reserveMemberMail(db,m.id,registry,at);
+      result.push({memberId:m.id,address:row.address,state:"reserved"});
+    }catch(e){
+      // Return only known error codes. No private data or raw DB errors.
+      const code=typeof e?.message==="string"&&/^(?:mail-|member-id-mail-)[a-z-]+$/.test(e.message)?e.message:"mail-reservation-failed";
+      result.push({memberId:typeof m?.id==="string"?m.id:null,address:null,state:"blocked",reason:code});
+    }
+  }
+  return result;
+}
+
+// Request preparation only: this does NOT send email, verify a destination,
+// change account credentials, or activate an external forwarding rule.
+export async function beginForwardingRequest(db,memberId,destination,at=clock()){
+  const target=forwardingAddress(destination);
+  const row=await get(db,memberId);
+  if(row?.state!=="reserved")throw Error("mail-reservation-unavailable");
+  // Keep existing active route separate until new proof and provider checks pass.
+  const result=await db.prepare("INSERT INTO mail_forwarding_requests(member_id,destination,state,revision,updated_at) SELECT ?,?,'pending',1,? WHERE EXISTS(SELECT 1 FROM mail_member_addresses WHERE member_id=? AND state='reserved') ON CONFLICT(member_id) DO UPDATE SET destination=excluded.destination,provider_destination_id=NULL,proof_hash=NULL,proof_expires_at=NULL,proof_verified_at=NULL,state='pending',revision=mail_forwarding_requests.revision+1,updated_at=excluded.updated_at")
+    .bind(memberId,target,at,memberId).run();
+  if(affected(result)!==1)throw Error("mail-request-unavailable");
+  return db.prepare("SELECT member_id,state,revision,updated_at FROM mail_forwarding_requests WHERE member_id=?").bind(memberId).first();
+}
+
+// Retirement keeps the address occupied forever. Refuse to retire while a
+// provider route exists; live route disable/reconciliation must happen first.
+export async function retireMemberMail(db,memberId,at=clock()){
+  const result=await db.prepare("UPDATE mail_member_addresses SET state='retired',retired_at=? WHERE member_id=? AND state='reserved' AND NOT EXISTS(SELECT 1 FROM mail_member_routes WHERE member_id=?) AND NOT EXISTS(SELECT 1 FROM mail_forwarding_requests WHERE member_id=?)")
+    .bind(at,memberId,memberId,memberId).run();
+  return affected(result)===1;
+}
