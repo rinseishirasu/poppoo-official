@@ -1,0 +1,46 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {readFileSync} from "node:fs";
+import {DatabaseSync} from "node:sqlite";
+import {classifyAdditive} from "../../scripts/db-release-plan.mjs";
+import {commonAssignmentOverview,saveCommonAssignment} from "../mail-common.mjs";
+import {planExistingMailMigration} from "../mail-migration.mjs";
+const migration=name=>readFileSync(new URL("../migrations/"+name,import.meta.url),"utf8");
+function fixture(){
+ const sql=new DatabaseSync(":memory:");
+ for(const name of ["0001_initial.sql","0097_mail_member_registry.sql","0099_mail_common_assignments.sql"])sql.exec(migration(name));
+ sql.exec("CREATE TABLE administrator_authority(account_id TEXT PRIMARY KEY,level TEXT NOT NULL); INSERT INTO accounts(id,email,role,status,password_hash) VALUES('admin','admin@example.net','admin','active','fixture'); INSERT INTO administrator_authority VALUES('admin','system');");
+ const stmt=(q,p=[])=>({bind:(...args)=>stmt(q,args),all:async()=>({results:sql.prepare(q).all(...p)}),run:async()=>({meta:{changes:Number(sql.prepare(q).run(...p).changes)}})});
+ const db={prepare:q=>stmt(q),async batch(ops){sql.exec("BEGIN");try{const out=[];for(const op of ops)out.push(await op.run());sql.exec("COMMIT");return out;}catch(e){sql.exec("ROLLBACK");throw e;}}};
+ const add=(id,email,status="active",password="fixture")=>{sql.prepare("INSERT INTO accounts(id,email,member_id,role,status,password_hash) VALUES(?,?,?,'member',?,?)").run(id,email,id,status,password);sql.prepare("INSERT INTO mail_member_addresses VALUES(?,?,'reserved',100,NULL)").run(id+"@poppoo.jp",id);};
+ return {sql,db,add};
+}
+test("common assignment migration is additive",()=>assert.equal(classifyAdditive(migration("0099_mail_common_assignments.sql")).length,2));
+test("only system admin can save eligible member assignment drafts; stale revision rejected and no rule changes",async()=>{
+ const {sql,db,add}=fixture();try{
+  add("one","one@poppoo.jp");add("two","two@poppoo.jp");add("legacy","private@example.net");add("stopped","stopped@poppoo.jp","suspended");
+  const actor={id:"admin",role:"admin"};
+  assert.deepEqual((await commonAssignmentOverview(db)).eligible,["one","two"]);
+  await assert.rejects(saveCommonAssignment(db,{id:"one",role:"member"},"info","one",0),/invalid/);
+  await assert.rejects(saveCommonAssignment(db,actor,"info","legacy",0),/conflict/);
+  await assert.rejects(saveCommonAssignment(db,actor,"fake","one",0),/invalid/);
+  await saveCommonAssignment(db,actor,"info","one",0);
+  await assert.rejects(saveCommonAssignment(db,actor,"info","two",0),/conflict/);
+  await saveCommonAssignment(db,actor,"info","two",1);
+  assert.deepEqual((await commonAssignmentOverview(db)).assignments,[{local_part:"info",member_id:"two",revision:2}]);
+  sql.exec("UPDATE administrator_authority SET level='operator'");
+  await assert.rejects(saveCommonAssignment(db,actor,"info","one",2),/conflict/);
+  assert.equal(sql.prepare("SELECT count(*) n FROM audit_log").get().n,2);
+  assert.equal(sql.prepare("SELECT count(*) n FROM mail_member_routes").get().n,0);
+ }finally{sql.close();}
+});
+test("migration inventory separates legacy, linked, inactive, conflicting and official accounts without private data",async()=>{
+ const {sql,db,add}=fixture();try{
+  add("one","one@poppoo.jp");add("legacy","private@example.net");add("linked","linked-private@example.net","active","linked-secondary-disabled-v1");add("stopped","stopped@example.net","suspended");add("clash","clash-private@example.net");
+  sql.exec("INSERT INTO accounts(id,email,role,status,password_hash) VALUES('other','clash@poppoo.jp','admin','active','fixture')");
+  const result=await planExistingMailMigration(db),state=Object.fromEntries(result.map(x=>[x.memberId,x.state]));
+  assert.deepEqual(state,{clash:"conflict",legacy:"legacy-review",linked:"linked-review",one:"official-setup",stopped:"inactive-review"});
+  assert.ok(!JSON.stringify(result).includes("example.net"));assert.ok(!JSON.stringify(result).includes("disabled-v1"));
+  assert.equal(sql.prepare("SELECT email FROM accounts WHERE id='legacy'").get().email,"private@example.net");
+ }finally{sql.close();}
+});
