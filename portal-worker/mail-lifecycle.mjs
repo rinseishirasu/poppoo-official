@@ -81,6 +81,20 @@ export async function syncMailLifecycle(env,registry,client=emailRoutingClient(e
  // Retired addresses with a confirmed drop rule are permanently reserved.
  // Missing/untracked routes and interrupted writes require reconciliation first.
  const current=await loadMailLifecycleRows(env.DB),after=await client.listRules();
+ const unconfigured=current.filter(row=>lifecycleDecision(row,registry)==="retire"&&row.reservation_state==="reserved"&&!row.provider_rule_id&&!row.route_state&&!locked.has(row.request_state));
+ let catchAllDisabled=false;
+ if(unconfigured.length)try{catchAllDisabled=(await client.getCatchAll())?.enabled===false;}catch{}
+ for(const row of unconfigured){
+  if(!catchAllDisabled||after.some(r=>sameAddress(r,row.address))){review++;continue;}
+  // Atomic tombstone: claiming activation requires a reserved address, while
+  // retiring requires no route or in-flight activation. Keep the address unique.
+  const at=now(),db=env.DB;
+  const result=await db.batch([
+   db.prepare("UPDATE mail_member_addresses SET state='retired',retired_at=? WHERE member_id=? AND address=? AND state='reserved' AND NOT EXISTS(SELECT 1 FROM mail_member_routes t WHERE t.member_id=mail_member_addresses.member_id) AND NOT EXISTS(SELECT 1 FROM mail_forwarding_requests q WHERE q.member_id=mail_member_addresses.member_id AND q.state IN ('activating','activation_review'))").bind(at,row.member_id,row.address),
+   db.prepare("DELETE FROM mail_forwarding_requests WHERE member_id=? AND EXISTS(SELECT 1 FROM mail_member_addresses r WHERE r.member_id=mail_forwarding_requests.member_id AND r.state='retired' AND r.retired_at=?) AND state NOT IN ('activating','activation_review')").bind(row.member_id,at)
+  ]);
+  if(affected(result[0])!==1)review++;
+ }
  for(const row of current){
   if(lifecycleDecision(row,registry)!=="retire"||row.reservation_state==="retired"||row.route_state!=="stopped"||locked.has(row.request_state))continue;
   const matches=after.filter(r=>sameAddress(r,row.address));
