@@ -272,6 +272,16 @@ test("withdrawal between provider activation and database commit blocks active s
   assert.deepEqual(await syncIneligibleCommonRoutes(lifecycle,client),{stopped:1,review:0});
   assert.equal(rule.actions[0].type,"drop");
   assert.equal(writes,4);
+  sql.exec("UPDATE accounts SET status='active' WHERE id='one'");
+  await activateCommonRoute(env,admin,"info",client);
+  assert.deepEqual(await syncIneligibleCommonRoutes(lifecycle,client,[{id:"one",isRetired:true},{id:"ONE",isRetired:false}]),{stopped:0,review:0});
+  assert.equal(rule.actions[0].type,"forward");
+  assert.deepEqual(await syncIneligibleCommonRoutes(lifecycle,client,[{id:"one",isRetired:true}]),{stopped:1,review:0});
+  assert.equal(rule.actions[0].type,"drop");
+  assert.equal(sql.prepare("SELECT status FROM accounts WHERE id='one'").get().status,"active");
+  assert.equal(sql.prepare("SELECT state FROM mail_member_routes WHERE member_id='one'").get().state,"active");
+  assert.equal(sql.prepare("SELECT decision FROM mail_common_consents WHERE local_part='info'").get().decision,"withdrawn");
+  assert.equal(writes,6);
  }finally{sql.close();}
 });
 
