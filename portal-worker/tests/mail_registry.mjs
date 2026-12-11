@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
 import {DatabaseSync} from "node:sqlite";
 import {classifyAdditive} from "../../scripts/db-release-plan.mjs";
-import {reserveMemberMail,reserveLoginAddress,reserveRegistryMail,beginForwardingRequest,retireMemberMail,memberMailSetupState,prepareMemberForwarding} from "../mail-registry.mjs";
+import {reserveMemberMail,reserveLoginAddress,reserveRegistryMail,beginForwardingRequest,retireMemberMail,memberMailSetupState,prepareMemberForwarding,issueMemberMailProof,acceptMemberMailProof} from "../mail-registry.mjs";
 
 const sqlText=readFileSync(new URL("../migrations/0097_mail_member_registry.sql",import.meta.url),"utf8");
 function fixture(){
@@ -102,5 +102,36 @@ test("first-login setup is member-bound and cannot be completed by a pending des
   assert.equal(changing.pending_destination,"new@example.net");
   sql.prepare("UPDATE accounts SET status='suspended' WHERE id='acct1'").run();
   assert.equal(await memberMailSetupState(db,member),null);
+ }finally{sql.close();}
+});
+
+test("mail proof is member-bound, expires, is single-use and never enables forwarding itself",async()=>{
+ const {sql,db}=fixture();
+ try{
+  const registry=[{id:"one"},{id:"two"}];
+  for(const id of ["one","two"]){
+   await reserveMemberMail(db,id,registry,100);
+   sql.prepare("INSERT INTO accounts(id,email,member_id,role,status,password_hash) VALUES(?,?,?,'member','active','fixture')").run(id,id+"@poppoo.jp",id);
+  }
+  const one={id:"one",member_id:"one",role:"member"},two={id:"two",member_id:"two",role:"member"};
+  await prepareMemberForwarding(db,one,"private@example.net",100);
+  await prepareMemberForwarding(db,two,"private@example.net",100);
+  const first=await issueMemberMailProof(db,one,100);
+  assert.match(first.code,/^[a-f0-9]{64}$/);
+  assert.notEqual(sql.prepare("SELECT proof_hash FROM mail_forwarding_requests WHERE member_id='one'").get().proof_hash,first.code);
+  assert.equal(await acceptMemberMailProof(db,two,first.code,101),false);
+  assert.equal(await acceptMemberMailProof(db,one,first.code,1000),false);
+  const second=await issueMemberMailProof(db,one,1001);
+  await prepareMemberForwarding(db,one,"changed@example.net",1002);
+  assert.equal(await acceptMemberMailProof(db,one,second.code,1003),false);
+  const third=await issueMemberMailProof(db,one,1004);
+  assert.equal(await acceptMemberMailProof(db,one,third.code,1005),true);
+  assert.equal(await acceptMemberMailProof(db,one,third.code,1006),false);
+  const state=await memberMailSetupState(db,one);
+  assert.equal(state.request_state,"proof_verified");
+  assert.equal(state.ready,false);
+  assert.equal((await prepareMemberForwarding(db,one,"changed@example.net",1007)).unchanged,true);
+  assert.equal(sql.prepare("SELECT count(*) n FROM mail_member_routes").get().n,0);
+  await assert.rejects(issueMemberMailProof(db,one,1008),/unavailable/);
  }finally{sql.close();}
 });
