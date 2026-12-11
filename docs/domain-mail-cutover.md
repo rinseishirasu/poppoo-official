@@ -50,3 +50,9 @@
 - POPPOO_MAIL_LIFECYCLE_ENABLED (also requires reservation and routing gates) stages periodic suspension of known, exact owned rules. An explicit drop action avoids forwarding suspended mail via a catch-all. Activity breaks without account suspension are not stopped.
 - A confirmed stopped route may be marked retired based on explicit authoritative isRetired=true; the address stays reserved permanently. Missing registry records and duplicate/untracked rules require review.
 - Interrupted activation or stop writes remain locked. Recovery, immediate suspension coordination, safe reactivation, retirement before initial activation, catch-all verification and linked account migration are still release blockers. Do not enable lifecycle, activation or forced onboarding in production.
+
+## DM14 / DM27 recovery and resumption
+- POPPOO_MAIL_RECOVERY_ENABLED gates read-back-only recovery of activation_review (member's own authenticated setup) and stop_review (system administrator in /admin/mail).
+- Recovery adopts only exact, unique, already-confirmed provider rules and matching DB revisions; it does not replay a provider write. In-flight states activating/stopping, absent rules, duplicate rules and mismatched destinations remain locked for operator investigation.
+- A confirmed stop invalidates earlier proof in the same D1 batch as the stopped-state update. For an active account with a reserved address, fresh proof and verified provider destination permit replacing the owned drop rule. Activation and activation recovery also recheck the authoritative member registry at the HTTP entrypoint.
+- Still required before release: coordinate immediate account suspension with external routing (including in-flight requests), handle retirement without a route, audit/recovery for interrupted operations, validate catch-all policy and actual Cloudflare responses, complete migration and common mailbox management. Do not enable any production mail gates yet.
