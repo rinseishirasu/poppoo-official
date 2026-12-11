@@ -6,13 +6,13 @@ import {classifyAdditive} from "../../scripts/db-release-plan.mjs";
 import {commonAssignmentOverview,saveCommonAssignment,memberCommonConsentOverview,saveCommonConsent} from "../mail-common.mjs";
 import {activateCommonRoute,stopCommonRoute,stopWithdrawnCommonRoute,reconcileCommonRoute} from "../mail-common-provider.mjs";
 import {sendAccountRecoveryMail,redeemMailAccountRecovery} from "../mail-account-recovery.mjs";
-import {planExistingMailMigration} from "../mail-migration.mjs";
+import {planExistingMailMigration,migrateExistingMemberLogin,findLegacyLoginAccount,isReservedLegacyLogin,LEGACY_LOGIN_GRACE_SECONDS} from "../mail-migration.mjs";
 const migration=name=>readFileSync(new URL("../migrations/"+name,import.meta.url),"utf8");
 function fixture(){
  const sql=new DatabaseSync(":memory:");
  for(const name of ["0001_initial.sql","0097_mail_member_registry.sql","0099_mail_common_assignments.sql","0100_mail_common_consent.sql","0101_mail_common_routes.sql"])sql.exec(migration(name));
  sql.exec("CREATE TABLE administrator_authority(account_id TEXT PRIMARY KEY,level TEXT NOT NULL); INSERT INTO accounts(id,email,role,status,password_hash) VALUES('admin','admin@example.net','admin','active','fixture'); INSERT INTO administrator_authority VALUES('admin','system');");
- const stmt=(q,p=[])=>({bind:(...args)=>stmt(q,args),all:async()=>({results:sql.prepare(q).all(...p)}),first:async()=>sql.prepare(q).get(...p)||null,run:async()=>({meta:{changes:Number(sql.prepare(q).run(...p).changes)}})});
+ const stmt=(q,p=[])=>({bind:(...args)=>stmt(q,args),all:async()=>({results:sql.prepare(q).all(...p)}),first:async()=>sql.prepare(q).get(...p)||null,run:async()=>q.includes(" RETURNING ")?{results:sql.prepare(q).all(...p)}:{meta:{changes:Number(sql.prepare(q).run(...p).changes)}}});
  const db={prepare:q=>stmt(q),async batch(ops){sql.exec("BEGIN");try{const out=[];for(const op of ops)out.push(await op.run());sql.exec("COMMIT");return out;}catch(e){sql.exec("ROLLBACK");throw e;}}};
  const add=(id,email,status="active",password="fixture")=>{sql.prepare("INSERT INTO accounts(id,email,member_id,role,status,password_hash) VALUES(?,?,?,'member',?,?)").run(id,email,id,status,password);sql.prepare("INSERT INTO mail_member_addresses VALUES(?,?,'reserved',100,NULL)").run(id+"@poppoo.jp",id);};
  return {sql,db,add};
@@ -164,5 +164,37 @@ test("email recovery uses verified recipient, expires, rejects replay, and revok
   assert.equal(sql.prepare("SELECT password_hash FROM accounts WHERE id='one'").get().password_hash,"new-fixture-hash");
   assert.equal(sql.prepare("SELECT count(*) n FROM sessions WHERE account_id='one'").get().n,0);
   assert.equal(sql.prepare("SELECT count(*) n FROM mail_account_recovery").get().n,1);
+ }finally{sql.close();}
+});
+
+test("member login migration preserves identity and credentials and bounds legacy login",async()=>{
+ assert.equal(classifyAdditive(migration("0103_mail_login_migrations.sql")).length,3);
+ const {sql,db,add}=fixture();try{
+  sql.exec(migration("0103_mail_login_migrations.sql"));
+  sql.exec("CREATE TABLE account_links(member_id TEXT)");
+  add("one","Legacy@example.net");add("two","two@example.net");add("linked","linked@example.net");add("stopped","stopped@example.net","suspended");
+  sql.exec("INSERT INTO account_links VALUES('linked'); INSERT INTO sessions(token_hash,account_id,expires_at) VALUES('s1','one',9999999999); INSERT INTO activation_tokens(token_hash,account_id,expires_at) VALUES('a1','one',9999999999)");
+  const registry=["one","two","linked","stopped"].map(id=>({id,published:true}));
+  const admin={id:"admin",role:"admin"},env={DB:db,POPPOO_MAIL_MIGRATION_ENABLED:"true",POPPOO_MAIL_LOGIN_ENABLED:"true",POPPOO_MAIL_LEGACY_LOGIN_ENABLED:"true"};
+  const t=1000000;
+  await assert.rejects(migrateExistingMemberLogin(env,{id:"one",role:"member"},"one",registry,t),/disabled/);
+  await assert.rejects(migrateExistingMemberLogin(env,admin,"one",[...registry,{id:"ONE",published:true}],t),/ineligible/);
+  await assert.rejects(migrateExistingMemberLogin(env,admin,"linked",registry,t),/conflict/);
+  await assert.rejects(migrateExistingMemberLogin(env,admin,"stopped",registry,t),/ineligible/);
+  const result=await migrateExistingMemberLogin(env,admin,"one",registry,t);
+  assert.equal(result.officialAddress,"one@poppoo.jp");
+  assert.equal(result.legacyExpiresAt,t+LEGACY_LOGIN_GRACE_SECONDS);
+  const account=sql.prepare("SELECT id,member_id,email,password_hash FROM accounts WHERE id='one'").get();
+  assert.equal(account.id,"one");assert.equal(account.member_id,"one");assert.equal(account.email,"one@poppoo.jp");assert.equal(account.password_hash,"fixture");
+  assert.equal(sql.prepare("SELECT count(*) n FROM sessions WHERE account_id='one'").get().n,0);
+  assert.equal(sql.prepare("SELECT count(*) n FROM activation_tokens WHERE account_id='one'").get().n,0);
+  assert.equal((await findLegacyLoginAccount(db,"LEGACY@example.net",t)).id,"one");
+  assert.equal((await findLegacyLoginAccount(db,"legacy@example.net",result.legacyExpiresAt-1)).id,"one");
+  assert.equal(await findLegacyLoginAccount(db,"legacy@example.net",result.legacyExpiresAt),null);
+  assert.equal(await isReservedLegacyLogin(db,"LEGACY@example.net"),true);
+  await assert.rejects(migrateExistingMemberLogin(env,admin,"one",registry,t),/ineligible/);
+  sql.exec("UPDATE accounts SET status='suspended' WHERE id='one'");
+  assert.equal(await findLegacyLoginAccount(db,"legacy@example.net",t),null);
+  assert.equal(sql.prepare("SELECT count(*) n FROM mail_login_migrations").get().n,1);
  }finally{sql.close();}
 });
