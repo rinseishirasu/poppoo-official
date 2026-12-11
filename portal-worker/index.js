@@ -6470,7 +6470,7 @@ async function memberMailSetupPage(env,session,message="",status=200){
  if(state.reservation_state!=="reserved"||state.address!==state.email.toLowerCase())return page("mailSetup","メールアドレスの登録状態を運営に確認してください。",409,info+logout);
  const form='<form method="post" action="/account/mail"><label>転送先メールアドレス<input name="destination" type="email" maxlength="90" autocomplete="email" required></label><label><input name="confirm" type="checkbox" value="yes" required>受信専用であること、本人認証が必要なことを確認しました。</label><button>転送先を登録</button></form>';
  const verification=state.request_state==="pending"&&env.POPPOO_MAIL_SEND_ENABLED==="true"&&typeof env.POPPOO_MAIL_SENDER?.send==="function"?'<form method="post" action="/account/mail"><input type="hidden" name="action" value="send-proof"><button>本人確認メールを送信・再送信</button></form><form method="post" action="/account/mail"><input type="hidden" name="action" value="verify-proof"><label>メールに記載された認証コード<input name="code" required minlength="64" maxlength="64" autocomplete="off" spellcheck="false"></label><button>本人確認</button></form>':"";
- const proofDone=state.request_state==="proof_verified"?'<p>本人確認が完了しました。Cloudflareの転送先認証と受信設定が必要です。</p>':"";
+ const proofDone=state.request_state==="proof_verified"?'<p>本人確認が完了しました。Cloudflareの転送先認証と受信設定が必要です。</p>'+(env.POPPOO_MAIL_ROUTING_ENABLED==="true"?'<form method="post" action="/account/mail"><input type="hidden" name="action" value="provider-check"><button>転送先認証を登録・確認</button></form>':"'):"";
  const pending=state.pending_destination?'<p>設定中の転送先：'+esc(state.pending_destination)+'</p><p>本人認証・転送ルール設定の完了までは新しい転送先で受信できません。</p>':'';
  const active=state.ready?'<p>利用中の転送先：'+esc(state.active_destination)+'</p><p><a href="/">ポータルに戻る</a></p>':'';
  return page("mailSetup",message,status,info+active+pending+proofDone+verification+form+logout);
@@ -6478,6 +6478,12 @@ async function memberMailSetupPage(env,session,message="",status=200){
 async function memberMailSetupSubmit(env,session,form){
  if(!mailSetupEnabled(env)||session?.role!=="member")return json({error:"Forbidden"},403);
  const action=form.get("action");
+ if(action==="provider-check"){
+  if(env.POPPOO_MAIL_ROUTING_ENABLED!=="true")return json({error:"Mail routing disabled"},403);
+  if(!await limit(env.DB,"mail-provider:"+session.id,5))return json({error:"Too many attempts"},429);
+  try{const {checkMemberProviderDestination}=await import("./mail-provider.mjs");const result=await checkMemberProviderDestination(env,session);return memberMailSetupPage(env,session,result.verified?"Cloudflareの転送先認証が完了しています。受信設定の有効化をお待ちください。":"Cloudflareの転送先認証メールを確認し、認証後に再度このボタンを押してください。");}
+  catch{return memberMailSetupPage(env,session,"転送先認証を確認できません。時間をおいて再試行してください。",409);}
+ }
  if(action==="send-proof"||action==="verify-proof"){
   if(!await limit(env.DB,"mail-proof:"+session.id,5))return json({error:"Too many attempts"},429);
   if(action==="send-proof"){
