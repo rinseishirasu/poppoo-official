@@ -5,7 +5,7 @@ import {DatabaseSync} from "node:sqlite";
 import {classifyAdditive} from "../../scripts/db-release-plan.mjs";
 import {reserveMemberMail,prepareMemberForwarding,acceptMemberMailProof} from "../mail-registry.mjs";
 import {claimMailSend,sendMemberMailProof,MAIL_SEND_LIMIT} from "../mail-send.mjs";
-import {checkMemberProviderDestination,activateMemberRoute} from "../mail-provider.mjs";
+import {checkMemberProviderDestination,activateMemberRoute,reconcileMemberActivation} from "../mail-provider.mjs";
 import {issueMemberMailProof,memberMailSetupState} from "../mail-registry.mjs";
 const migration=name=>readFileSync(new URL("../migrations/"+name,import.meta.url),"utf8");
 const fixture=()=>{
@@ -115,5 +115,17 @@ test("rule activation creates and replaces an owned rule, rejects collision and 
   await assert.rejects(prepareMemberForwarding(db,session,"fourth@example.net"),/in-progress/);
   await assert.rejects(activateMemberRoute(env,session,client),/unavailable/);
   assert.equal(updates,2);
+  await assert.rejects(reconcileMemberActivation(env,session,client),/disabled/);
+  assert.equal(await reconcileMemberActivation({...env,POPPOO_MAIL_RECOVERY_ENABLED:"true"},session,client),true);
+  assert.equal(updates,2);
+  assert.equal((await memberMailSetupState(db,session)).active_destination,"third@example.net");
+  assert.equal((await memberMailSetupState(db,session)).ready,true);
+  sql.exec("UPDATE mail_member_routes SET state='stopped'; UPDATE mail_forwarding_requests SET state='stopped',proof_verified_at=NULL,provider_destination_id=NULL");
+  rule={...rule,actions:[{type:"drop"}]};ambiguous=false;
+  await assert.rejects(activateMemberRoute(env,session,client),/unavailable/);
+  await prepare(400);
+  assert.equal(await activateMemberRoute(env,session,client),true);
+  assert.equal(updates,3);assert.equal(creates,1);
+  assert.equal((await memberMailSetupState(db,session)).ready,true);
  }finally{sql.close();}
 });
