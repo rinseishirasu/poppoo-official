@@ -35,3 +35,11 @@
 - Reserve memberID@poppoo.jp (lowercase) at registration; validate local-part, collisions and reserved addresses; do not derive from activity name.
 - First login: member enters and verifies forwarding destination before activation. No dependency on reception at unconfigured alias for initial access.
 - No additional subscription; monitor existing Workers usage. Cloudflare API secrets belong only in Worker secret storage.
+
+## Staged mail setup (DM15/DM22)
+- Apply additive migrations 0097 and 0098 using the reviewed DB-release plan, not the old fixed-96 migration runner.
+- Onboard Email Service sending for poppoo.jp and create a send_email binding named POPPOO_MAIL_SENDER, restricted to noreply@poppoo.jp. Confirm the existing Workers plan and account-level included quota. Keep POPPOO_MAIL_SEND_ENABLED unset until approved.
+- Routing uses a scoped secret POPPOO_MAIL_CF_TOKEN and the configured account/zone IDs. Keep POPPOO_MAIL_ROUTING_ENABLED unset until the domain's routing/DNS and provider permissions are checked. No secrets in Git.
+- The portal charges its own attempt budget before sending: 300 attempts across 31 rolling days, five per member per day, one per member per minute. Other Cloudflare workloads are outside this cap.
+- The member must confirm a single-use POPPŌ proof before registering/checking a Cloudflare destination. Existing verified provider addresses do not bypass member proof.
+- Neither proof nor destination verification alone activates a forwarding rule. Final activation, idempotent reconciliation, suspend/retire handling and destination replacement remain release blockers; do not enable POPPOO_MAIL_SETUP_ENABLED or POPPOO_MAIL_LOGIN_ENABLED in production yet.
