@@ -1,5 +1,5 @@
 import {emailRoutingClient} from "./mail-routing.mjs";
-import {memberMailSetupState,saveMemberProviderDestination} from "./mail-registry.mjs";
+import {memberMailSetupState,saveMemberProviderDestination,claimMemberRouteActivation,releaseMemberRouteClaim,finishMemberRouteActivation} from "./mail-registry.mjs";
 
 // The caller is the authenticated member, not an arbitrary submitted recipient.
 // Registration is separate from route activation and cannot release onboarding.
@@ -23,4 +23,43 @@ export async function checkMemberProviderDestination(env,session,client=emailRou
  if(row?.email!==target||typeof row.id!=="string"||! /^[a-f0-9]{32}$/i.test(row.id)||state.provider_destination_id&&row.id!==state.provider_destination_id)throw Error("mail-provider-destination-mismatch");
  if(!await saveMemberProviderDestination(env.DB,session,state.request_revision,target,row.id))throw Error("mail-provider-stale-request");
  return {verified:typeof row.verified==="string"&&Number.isFinite(Date.parse(row.verified))};
+}
+
+const matchesAddress=(rule,address)=>Array.isArray(rule?.matchers)&&rule.matchers.some(m=>m?.type==="literal"&&m.field==="to"&&typeof m.value==="string"&&m.value.toLowerCase()===address);
+const exactRule=(rule,address,destination)=>rule?.enabled===true&&rule.name==="POPPŌ member "+address&&(!rule.source||rule.source==="api")&&rule.matchers?.length===1&&matchesAddress(rule,address)&&rule.actions?.length===1&&rule.actions[0]?.type==="forward"&&rule.actions[0].value?.length===1&&rule.actions[0].value[0]===destination&&/^[a-f0-9]{32}$/i.test(rule.id||"");
+const verifiedDestination=(row,state)=>row?.id===state.provider_destination_id&&row.email===state.pending_destination&&typeof row.verified==="string"&&Number.isFinite(Date.parse(row.verified));
+
+export async function activateMemberRoute(env,session,client=emailRoutingClient(env)){
+ if(env.POPPOO_MAIL_ACTIVATION_ENABLED!=="true")throw Error("mail-activation-disabled");
+ const state=await memberMailSetupState(env.DB,session);
+ if(!state||state.reservation_state!=="reserved"||state.address!==state.email.toLowerCase()||state.request_state!=="proof_verified"||!state.provider_destination_id)throw Error("mail-activation-unavailable");
+ if(!await claimMemberRouteActivation(env.DB,session,state))throw Error("mail-activation-conflict");
+ let writeAttempted=false;
+ try{
+  const destination=await client.getDestination(state.provider_destination_id);
+  if(!verifiedDestination(destination,state))throw Error("mail-provider-unverified");
+  const inventory=await client.listRules();
+  if(!Array.isArray(inventory))throw Error("mail-rule-inventory-invalid");
+  const matching=inventory.filter(r=>matchesAddress(r,state.address));
+  if(state.route_id){
+   if(matching.length!==1||matching[0].id!==state.route_id||state.route_state!=="active")throw Error("mail-rule-conflict");
+   const current=await client.getRule(state.route_id);
+   if(current.id!==state.route_id||!exactRule(current,state.address,state.active_destination))throw Error("mail-rule-drift");
+  }else if(matching.length)throw Error("mail-rule-conflict");
+  const fresh=await memberMailSetupState(env.DB,session);
+  if(!fresh||fresh.request_state!=="activating"||fresh.reservation_state!=="reserved"||fresh.email!==state.email||fresh.request_revision!==state.request_revision||fresh.pending_destination!==state.pending_destination||fresh.provider_destination_id!==state.provider_destination_id)throw Error("mail-activation-stale");
+  const proof={memberId:session.member_id,destination:state.pending_destination,verified:true};
+  writeAttempted=true;
+  const result=state.route_id?await client.updateMemberRule(state.route_id,session.member_id,state.pending_destination,destination,proof):await client.createMemberRule(session.member_id,state.pending_destination,destination,proof);
+  if(!result?.id||state.route_id&&result.id!==state.route_id||!exactRule(result,state.address,state.pending_destination))throw Error("mail-rule-response-invalid");
+  const confirmed=await client.getRule(result.id);
+  if(confirmed.id!==result.id||!exactRule(confirmed,state.address,state.pending_destination))throw Error("mail-rule-confirmation-failed");
+  await finishMemberRouteActivation(env.DB,session,state,result.id);
+  return true;
+ }catch{
+  // No blind retry after a possibly successful external write.
+  // A stale account or an uncertain response requires operator reconciliation.
+  await releaseMemberRouteClaim(env.DB,session,state,writeAttempted).catch(()=>{});
+  throw Error(writeAttempted?"mail-activation-review":"mail-activation-rejected");
+ }
 }
