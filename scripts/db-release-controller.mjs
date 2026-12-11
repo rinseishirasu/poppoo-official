@@ -46,16 +46,28 @@ export function assertDomainMailPlanScope(files){
  assertCandidateScope(files.filter(f=>!Object.hasOwn(domainMailPlanPins,f.path)));
  demand(files.length<=100&&new Set(files.map(f=>f.path)).size===files.length,"DB_DOMAIN_PLAN_SCOPE_INVALID");
 }
-export function prepareDbRelease(base,candidate,{domainMailPlanOnly=false}={}){
+// The independently green, production-planned application delta is immutable.
+export const domainMailFrozenBase="22ad63bc41923a74fbe67227b9a302240b7d88a1";
+export const domainMailFrozenCandidate="dcf7fc45efaaf0111b8592c8171957b7409aaf25";
+const certificationPaths=new Set(["scripts/db-release-controller.mjs","scripts/db-release-runner.mjs",".github/workflows/production-db-release.yml","portal-worker/tests/db_release_controller.mjs","portal-worker/tests/db_release_runner.mjs",".github/workflows/domain-mail-plan-rehearsal.yml"]);
+export function assertFrozenDomainMailDelta(base,candidate){
+ demand(git("merge-base",domainMailFrozenBase,base)===domainMailFrozenBase,"DB_DOMAIN_CERT_BASE_ANCESTRY");
+ const changed=git("diff","--name-only","--no-renames",domainMailFrozenBase,base).split("\n").filter(Boolean);
+ demand(changed.every(p=>certificationPaths.has(p)),"DB_DOMAIN_CERT_BASE_DRIFT");
+ const raw=(a,b)=>git("diff","--raw","--no-abbrev","--no-renames",a,b);
+ demand(raw(base,candidate)===raw(domainMailFrozenBase,domainMailFrozenCandidate),"DB_DOMAIN_CERT_DELTA_CHANGED");
+}
+export function prepareDbRelease(base,candidate,{domainMailPlanOnly=false,domainMailApplyProfile=false}={}){
+ demand(!(domainMailPlanOnly&&domainMailApplyProfile),"DB_DOMAIN_PROFILE_CONFLICT");
  demand(SHA.test(base||"")&&SHA.test(candidate||"")&&base!==candidate&&git("merge-base",base,candidate)===base,"DB_RELEASE_ANCESTRY");
  const mode=p=>git("ls-tree",candidate,"--",p).split(" ")[0];
  const files=git("diff","--name-status","--no-renames",base,candidate).split("\n").map(line=>{const [status,path,...rest]=line.split("\t");demand(!rest.length&&path,"DB_RELEASE_DIFF");return {status,path,mode:mode(path),sha:git("ls-tree",candidate,"--",path).split(/\s+/)[2]};});
- if(domainMailPlanOnly)assertDomainMailPlanScope(files);else assertCandidateScope(files);
+ if(domainMailApplyProfile){assertFrozenDomainMailDelta(base,candidate);assertDomainMailPlanScope(files);}else if(domainMailPlanOnly)assertDomainMailPlanScope(files);else assertCandidateScope(files);
  const oldIndex=source(base,"portal-worker/index.js"),index=source(candidate,"portal-worker/index.js"),oldRev=revision(oldIndex),newRev=revision(index);
  demand(newRev>oldRev&&oldIndex.includes("dbReleaseTrackingVersion:1")&&index.includes("dbReleaseTrackingVersion:1")&&oldIndex.includes("dbReleaseTrack(env,")&&index.includes("dbReleaseTrack(env,")&&oldIndex.includes("dbReleaseGateVersion:1")&&index.includes("dbReleaseGateVersion:1")&&index.includes("if(dbGate&&!dbReleaseHealthRequest(request))")&&index.includes("if(dbReleaseGateActive(env))return;"),"DB_RELEASE_GATE_OR_REVISION");
  const load=sha=>inventory(git("ls-tree","-r","--name-only",sha,"portal-worker/migrations").split("\n"),p=>source(sha,p));
  const history=load(base),migrations=pendingMigrations(history,load(candidate)),plan=planFromGit(base,candidate);
- if(domainMailPlanOnly)demand(plan.baselineVersion===96&&plan.targetVersion===103,"DB_DOMAIN_PLAN_VERSION");
+ if(domainMailPlanOnly||domainMailApplyProfile)demand(plan.baselineVersion===96&&plan.targetVersion===103,"DB_DOMAIN_PLAN_VERSION");
  const modules=git("ls-tree","-r","--name-only",candidate,"portal-worker").split("\n").filter(p=>modulePath.test(p)).map(path=>{demand(mode(path)==="100644","DB_RELEASE_MODULE_MODE");return {path,content:source(candidate,path)};});
  demand(modules.length>=20&&modules.length<=100&&modules.some(m=>m.path==="portal-worker/index.js"),"DB_RELEASE_MODULES");
  return {plan,history,migrations,modules,branch:"development/db-release-"+String(plan.targetVersion).padStart(4,"0"),baseRevision:"renewal-hotfix"+oldRev,targetRevision:"renewal-hotfix"+newRev,files};

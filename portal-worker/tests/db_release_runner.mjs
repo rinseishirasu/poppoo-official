@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {validateDbInvocation,verifyRemoteCandidate,makePlanTransports,validateApplyCredentials} from "../../scripts/db-release-runner.mjs";
+import {assertDomainMailDormant,validateDbInvocation,verifyRemoteCandidate,makePlanTransports,validateApplyCredentials} from "../../scripts/db-release-runner.mjs";
 const base="a".repeat(40),candidate="b".repeat(40),branch="development/db-release-0097";
 const env={GITHUB_ACTIONS:"true",GITHUB_EVENT_NAME:"workflow_dispatch",GITHUB_REPOSITORY:"rinseishirasu/poppoo-official",GITHUB_REF:"refs/heads/main",GITHUB_ACTOR:"rinseishirasu",GITHUB_TRIGGERING_ACTOR:"rinseishirasu",GITHUB_RUN_ATTEMPT:"1",GITHUB_SHA:base,DB_RELEASE_ENABLED:"true"};
 test("trusted plan invocation, apply hard-disabled even with authorization",()=>{
@@ -44,4 +44,13 @@ test("domain-mail profile cannot invoke apply and requires both additional CI jo
  assert.throws(()=>validateDbInvocation(e,{candidate,mode:"apply",paused:"true"}),/DB_DOMAIN_PLAN_READ_ONLY/);
  const x=remote("",true);assert.equal(await verifyRemoteCandidate(x.gh,x.prepared),9);
  for(const fault of ["missing-domain","db-plan","job"]){const y=remote(fault,true);await assert.rejects(verifyRemoteCandidate(y.gh,y.prepared),/CI_JOBS_NOT_GREEN/);}
+});
+
+test("initial domain mail source deployment refuses active domain or mail flags",()=>{
+ const settings={bindings:[{name:"DB",type:"d1"},{name:"POPPOO_MAIL_ROUTING_ENABLED",type:"plain_text",text:"false"}]};
+ assert.doesNotThrow(()=>assertDomainMailDormant({},settings));
+ assert.doesNotThrow(()=>assertDomainMailDormant({POPPOO_PUBLIC_DOMAIN:"",POPPOO_PORTAL_DOMAIN:""},{bindings:[]}));
+ for(const e of [{POPPOO_PUBLIC_DOMAIN:"poppoo.jp"},{POPPOO_PORTAL_DOMAIN:"portal.poppoo.jp"}])assert.throws(()=>assertDomainMailDormant(e,settings),/CUTOVER_NOT_DORMANT/);
+ for(const b of [{name:"POPPOO_MAIL_ROUTING_ENABLED",type:"plain_text",text:"true"},{name:"POPPOO_MAIL_SEND_ENABLED",type:"secret_text"},{name:"POPPOO_MAIL_ACCOUNT_RECOVERY_ENABLED",type:"plain_text",text:"invalid"}])assert.throws(()=>assertDomainMailDormant({},{bindings:[b]}),/FLAGS_NOT_DORMANT/);
+ assert.throws(()=>assertDomainMailDormant({},null),/BINDINGS_UNAVAILABLE/);
 });
