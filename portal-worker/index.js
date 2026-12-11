@@ -1645,7 +1645,7 @@ async function oxAdminCatalog(env,session){
  if(businessNavigationEnabled(env))links.push(["APPROVAL CENTER","審査待ち・復旧対象をまとめて確認","/admin/approval-center"],["ACTION CENTER","優先対応と期限を確認","/admin/action-center"]);
  if(officialProjectsEnabled(env)&&system)links.push(["公式企画管理","募集・参加申請・公開承認","/admin/projects"]);
  if(mediaIntakeEnabled(env))links.push(["MEDIA CENTER","画像申請・公開ジョブ・容量管理","/admin/media-center"]);
- if(system){if(mediaIntakeEnabled(env))links.push(["旧画像移行管理","既存画像棚卸し・段階的KV移行","/admin/media-migration"]);if(inactiveGovernanceEnabled(env))links.push(["退所・利用停止データ管理","活動状態・ログイン状態・履歴保持状況","/admin/inactive-governance"]);if(retentionEnabled(env))links.push(["データ保持方針管理","保存期間・見直し方針・変更履歴","/admin/retention"]);links.push(["運営管理者管理","管理者の招待・権限・停止","/admin/administrators"]);links.push(["データ整合性診断","割当・組織・公開処理の確認","/admin/diagnostics"]);links.push(["SYSTEM MONITOR","システム状態・機能設定の確認","/admin/system-monitor"]);links.push(["RECOVERY CENTER","公開処理の保留状況・復旧手順","/admin/recovery-center"]);if(recurringOperationsEnabled(env))links.push(["定期業務管理","テンプレート・運営タスク生成","/admin/recurring"]);if(incidentCenterEnabled(env))links.push(["INCIDENT CENTER","障害対応・再発防止の記録","/admin/incidents"]);if(lifecycleEnabled(env))links.push(["ONBOARDING / LIFECYCLE","加入・活動手続きの確認","/admin/lifecycle"]);}
+ if(system){if(env.POPPOO_MAIL_MANAGEMENT_ENABLED==="true")links.push(["MAIL MANAGEMENT","公式メール・転送設定の整合性確認","/admin/mail"]);if(mediaIntakeEnabled(env))links.push(["旧画像移行管理","既存画像棚卸し・段階的KV移行","/admin/media-migration"]);if(inactiveGovernanceEnabled(env))links.push(["退所・利用停止データ管理","活動状態・ログイン状態・履歴保持状況","/admin/inactive-governance"]);if(retentionEnabled(env))links.push(["データ保持方針管理","保存期間・見直し方針・変更履歴","/admin/retention"]);links.push(["運営管理者管理","管理者の招待・権限・停止","/admin/administrators"]);links.push(["データ整合性診断","割当・組織・公開処理の確認","/admin/diagnostics"]);links.push(["SYSTEM MONITOR","システム状態・機能設定の確認","/admin/system-monitor"]);links.push(["RECOVERY CENTER","公開処理の保留状況・復旧手順","/admin/recovery-center"]);if(recurringOperationsEnabled(env))links.push(["定期業務管理","テンプレート・運営タスク生成","/admin/recurring"]);if(incidentCenterEnabled(env))links.push(["INCIDENT CENTER","障害対応・再発防止の記録","/admin/incidents"]);if(lifecycleEnabled(env))links.push(["ONBOARDING / LIFECYCLE","加入・活動手続きの確認","/admin/lifecycle"]);}
  if(managementEnabled(env)&&productionReady(env)&&await managementAssignmentActor(db,session))links.push(["担当マネージャー管理","任命・担当割当・未割当確認","/admin/management"]);
  if(managementEnabled(env)&&productionReady(env)&&await db.prepare("SELECT account_id FROM management_active_staff WHERE account_id=?").bind(session.id).first())links.push(["MANAGER CENTER","担当メンバーを確認","/manager"]);
  if(organizationEnabled(env)&&productionReady(env)&&system)links.push(["ORGANIZATION CENTER","部署・役職・運営メンバー管理","/admin/organization"]);
@@ -1668,7 +1668,7 @@ async function oxAdminCatalog(env,session){
  ["運営業務・コミュニケーション",["/admin/action-center","/admin/tasks","/admin/recurring","/admin/messages","/admin/notifications","/admin/operations#ox-notice-new","/admin/member-support/requests","/admin/member-support/resources","/admin/surveys","/admin/collab-board","/admin/staff-notices"]],
  ["公式サイト・CMS",["/admin/cms-media","/admin/news-reservations","/admin/media-center","/admin/projects"]],
  ["組織・担当者管理",["/admin/management","/admin/organization","/admin/administrators","/admin/account-links"]],
- ["データ・システム管理",["/admin/media-migration","/admin/inactive-governance","/admin/retention","/admin/audit","/admin/diagnostics","/admin/system-monitor","/admin/recovery-center","/admin/incidents"]],
+ ["データ・システム管理",["/admin/mail","/admin/media-migration","/admin/inactive-governance","/admin/retention","/admin/audit","/admin/diagnostics","/admin/system-monitor","/admin/recovery-center","/admin/incidents"]],
  ["ポータル切替",["/staff","/manager","/account/integration","/portals","/account"]]
  ];
 
@@ -6509,6 +6509,19 @@ async function memberMailSetupSubmit(env,session,form){
  catch{return memberMailSetupPage(env,session,"転送先を登録できません。アドレスまたは登録状態を確認してください。",400);}
  return redirect("/account/mail");
 }
+async function adminMailManagementPage(env,session){
+ if(env.POPPOO_MAIL_MANAGEMENT_ENABLED!=="true"||!await systemAdmin(env.DB,session))return json({error:"Forbidden"},403);
+ const {loadMailLifecycleRows,inspectMailLifecycle}=await import("./mail-lifecycle.mjs");
+ const rows=await loadMailLifecycleRows(env.DB);
+ let report=null;
+ if(publicationReady(env)&&env.POPPOO_MAIL_ROUTING_ENABLED==="true"){
+  try{const {data}=await githubDataset(env,"talents"),{emailRoutingClient}=await import("./mail-routing.mjs");report=inspectMailLifecycle(rows,data,await emailRoutingClient(env).listRules());}catch{}
+ }
+ const items=report||rows.map(r=>({memberId:r.member_id,address:r.address,reservation:r.reservation_state,account:r.account_status||"unissued",route:r.route_state||"unconfigured",request:r.request_state||"none",issue:"unverified"}));
+ const labels={none:"正常（照合時点）",unverified:"未照合",duplicate:"重複",untracked:"未管理ルール",drift:"設定不一致","operation-review":"操作結果の確認が必要","registry-review":"登録情報の確認が必要","stop-required":"転送停止が必要"};
+ const card=items.map(r=>'<article><h3>'+esc(r.memberId)+'</h3><p>'+esc(r.address)+'</p><p>確保：'+esc(r.reservation)+' / アカウント：'+esc(r.account)+' / 転送：'+esc(r.route)+' / 申請：'+esc(r.request)+'</p><p>診断：'+esc(labels[r.issue]||"要確認")+'</p></article>').join("");
+ return page("admin","",200,adminBack+'<div class="portal-hero"><small>MAIL MANAGEMENT</small><h2>公式メール管理</h2><p>読み取り専用のメール設定診断です。個人の転送先や認証コードは表示しません。</p></div><p>登録件数：'+items.length+' / 外部照合：'+(report?"取得成功":"未実施・取得不可")+'</p>'+card+'<p><a href="/admin/mail">再確認</a></p>');
+}
 async function handleRequest(request,env){
  const url=new URL(request.url),path=url.pathname,db=env.DB;
  let step="request";
@@ -6682,6 +6695,7 @@ async function handleRequest(request,env){
  if(request.method==="GET"&&path==="/admin/config-history")return await configHistoryPage(env,await readSession(db,cookie(request)));
  if(request.method==="GET"&&path==="/admin/incidents")return await incidentCenterPage(env,await readSession(db,cookie(request)),url);
  if(request.method==="GET"&&path==="/admin/recovery-center")return await adminRecoveryCenter(env,await readSession(db,cookie(request)));
+ if(request.method==="GET"&&path==="/admin/mail")return await adminMailManagementPage(env,await readSession(db,cookie(request)));
  if(request.method==="GET"&&path==="/admin/system-monitor")return await adminSystemMonitor(env,await readSession(db,cookie(request)));
  if(request.method==="GET"&&path==="/admin/diagnostics")return adminDiagnosticsPage(env,await readSession(db,cookie(request)));
  if(request.method==="GET"&&path==="/admin/management")return managementAdminPage(env,await readSession(db,cookie(request)));
