@@ -6545,9 +6545,20 @@ async function adminMailManagementPage(env,session,message="",status=200){
  let report=null,rules=null,catchAllStatus="未照合";
  const {inspectCommonMail,commonAssignmentOverview}=await import("./mail-common.mjs");
  const drafts=env.POPPOO_MAIL_COMMON_ENABLED==="true"?await commonAssignmentOverview(env.DB):null;
+ const commonRoutingEnabled=env.POPPOO_MAIL_COMMON_ENABLED==="true"&&env.POPPOO_MAIL_COMMON_CONSENT_ENABLED==="true"&&env.POPPOO_MAIL_COMMON_ROUTING_ENABLED==="true";
+ const commonRouting=commonRoutingEnabled?await (await import("./mail-common-provider.mjs")).commonRouteOverview(env.DB):[];
+ const commonControls=r=>{
+  const item=commonRouting.find(x=>x.local===r.local);
+  if(!item)return "";
+  const labels={unconfigured:"未設定",active:"転送有効",stopped:"停止済み",activating:"有効化処理中",stopping:"停止処理中",activation_review:"有効化結果要確認",stop_review:"停止結果要確認",activation_rejected:"有効化失敗"};
+  const action=item.state==="active"?"stop":item.consentReady&&["unconfigured","stopped"].includes(item.state)?"activate":null;
+  return '<p>本人同意：'+(item.consentReady?"有効":"未確認・無効")+' / 管理状態：'+esc(labels[item.state]||"要確認")+'</p>'+(action?'<form method="post" action="/admin/mail/common">'+hInput("local",r.local)+hInput("operation",action)+'<label><input type="checkbox" name="confirm" value="yes" required>対象窓口と操作内容を確認しました。</label><button>'+(action==="stop"?"転送を停止する":"転送を有効にする")+'</button></form>':"");
+ };
  const assignmentForm=r=>{
   if(!drafts)return "";
   const saved=drafts.assignments.find(x=>x.local_part===r.local);
+  const routing=commonRouting.find(x=>x.local===r.local);
+  if(routing&&!["unconfigured","stopped"].includes(routing.state))return '<p>担当者：'+esc(saved?.member_id||"未設定")+'</p><p>担当者変更には転送停止・設定照合が必要です。</p>';
   const options=drafts.eligible.map(id=>'<option value="'+esc(id)+'"'+(saved?.member_id===id?' selected':'')+'>'+esc(id)+'</option>').join("");
   return '<p>担当者案：'+esc(saved?.member_id||"未設定")+'</p>'+(options?'<form method="post" action="/admin/mail/common">'+hInput("local",r.local)+hInput("revision",String(saved?.revision||0))+'<label>担当メンバー<select name="member_id" required><option value="">選択してください</option>'+options+'</select></label><button>担当者案を保存</button></form>':"");
  };
@@ -6567,7 +6578,7 @@ async function adminMailManagementPage(env,session,message="",status=200){
  }
  const common=inspectCommonMail(rules);
  const commonLabels={"unverified":"未照合","unconfigured":"未設定","forward-configured":"転送ルールあり（受信未検証）","disabled":"停止中","duplicate":"重複","review":"要確認"};
- const commonCards=["公式窓口","運営・部署","技術・管理"].map(group=>'<h3>'+esc(group)+'</h3>'+common.filter(r=>r.group===group).map(r=>'<article><strong>'+esc(r.address)+'</strong><p>'+esc(r.label)+' / '+(r.initial?"初期整備候補":"予約済み・必要時整備")+'</p><p>'+esc(commonLabels[r.state])+'</p>'+assignmentForm(r)+'</article>').join("")).join("");
+ const commonCards=["公式窓口","運営・部署","技術・管理"].map(group=>'<h3>'+esc(group)+'</h3>'+common.filter(r=>r.group===group).map(r=>'<article><strong>'+esc(r.address)+'</strong><p>'+esc(r.label)+' / '+(r.initial?"初期整備候補":"予約済み・必要時整備")+'</p><p>'+esc(commonLabels[r.state])+'</p>'+assignmentForm(r)+commonControls(r)+'</article>').join("")).join("");
  const items=report||rows.map(r=>({memberId:r.member_id,address:r.address,reservation:r.reservation_state,account:r.account_status||"unissued",route:r.route_state||"unconfigured",request:r.request_state||"none",issue:"unverified"}));
  const labels={none:"正常（照合時点）",unverified:"未照合",duplicate:"重複",untracked:"未管理ルール",drift:"設定不一致","operation-review":"操作結果の確認が必要","registry-review":"登録情報の確認が必要","stop-required":"転送停止が必要"};
  const card=items.map(r=>'<article><h3>'+esc(r.memberId)+'</h3><p>'+esc(r.address)+'</p><p>確保：'+esc(r.reservation)+' / アカウント：'+esc(r.account)+' / 転送：'+esc(r.route)+' / 申請：'+esc(r.request)+'</p><p>診断：'+esc(labels[r.issue]||"要確認")+'</p>'+(r.route==="stop_review"&&env.POPPOO_MAIL_RECOVERY_ENABLED==="true"?'<form method="post" action="/admin/mail/reconcile">'+hInput("member_id",r.memberId)+'<label><input type="checkbox" name="confirm" value="yes" required>停止済み設定の照合結果をDBに反映する</label><button>停止結果を照合</button></form>':"")+'</article>').join("");
@@ -6914,6 +6925,13 @@ async function handleRequest(request,env){
  if(path==="/admin/mail/common"){
   if(!productionReady(env)||env.POPPOO_MAIL_MANAGEMENT_ENABLED!=="true"||env.POPPOO_MAIL_COMMON_ENABLED!=="true"||!await systemAdmin(db,session))return json({error:"Forbidden"},403);
   if(!await limit(db,"mail-common:"+session.id,30))return json({error:"Too many attempts"},429);
+  const operation=form.get("operation");
+  if(operation==="activate"||operation==="stop"){
+   if(env.POPPOO_MAIL_COMMON_CONSENT_ENABLED!=="true"||env.POPPOO_MAIL_COMMON_ROUTING_ENABLED!=="true"||form.get("confirm")!=="yes")return json({error:"Forbidden"},403);
+   try{const {activateCommonRoute,stopCommonRoute}=await import("./mail-common-provider.mjs");await (operation==="activate"?activateCommonRoute:stopCommonRoute)(env,session,form.get("local"));return redirect("/admin/mail");}
+   catch{return adminMailManagementPage(env,session,"転送操作を完了できません。設定の状態を確認してください。",409);}
+  }
+  if(operation!==null&&operation!=="")return json({error:"Invalid operation"},400);
   const rev=form.get("revision")||"";
   if(!/^(0|[1-9][0-9]{0,8})$/.test(rev))return json({error:"Invalid revision"},400);
   try{const {saveCommonAssignment}=await import("./mail-common.mjs");await saveCommonAssignment(db,session,form.get("local"),form.get("member_id"),Number(rev));return redirect("/admin/mail");}
