@@ -327,6 +327,15 @@ globalThis.fetch=async url=>{
  ok("MX portal chooser authorized manager",managerPortals.includes('href="/manager"'));
  const adminPortals=await view("/portals",parent,calendarEnv),adminPortalsHtml=await adminPortals.text();
  ok("MX portal chooser admin role",adminPortals.status===200&&adminPortalsHtml.includes("現在のアカウントモード：ADMIN CENTER"));
+ // Shared portal chooser layout must not depend on MEMBER-only styles.
+ for(const [role,html] of [["member",ordinaryPortalsHtml],["manager",managerPortals],["admin",adminPortalsHtml]]){
+  const style=html.match(/<style nonce="[^"]+">([\s\S]*?)<\/style>/)?.[1]||"";
+  const main=html.match(/<main\b[\s\S]*?<\/main>/)?.[0]||"";
+  ok("HOTFIX11 "+role+" shared chooser grid",main.includes('class="mx-quick-grid portal-hub-grid portal-chooser-grid"')&&style.includes(".mx-quick-grid.portal-chooser-grid{grid-template-columns:repeat(2,minmax(0,1fr))}"));
+  ok("HOTFIX11 "+role+" block card layout",style.includes(".portal-hub-grid>a.portal-tile{display:flex;flex-direction:column")&&style.includes("min-height:88px")&&style.includes(".portal-hub-grid>a.portal-tile p{margin:0"));
+  ok("HOTFIX11 "+role+" mobile one column",style.includes(".mx-quick-grid.portal-chooser-grid{grid-template-columns:minmax(0,1fr)}"));
+  ok("HOTFIX11 "+role+" complete card links",/<a class="portal-tile overview-shortcut" href="[^"]+"><strong>[^<]+<\/strong><p>[^<]+<\/p><\/a>/.test(main));
+ }
  ok("MX portal chooser anonymous redirect",(await view("/portals","invalid",calendarEnv)).status===303);
  const memberHomeResponse=await view("/",memberToken,calendarEnv),memberHomeHtml=await memberHomeResponse.text();
  const managerHomeHtml=await (await view("/",managerToken,calendarEnv)).text();
