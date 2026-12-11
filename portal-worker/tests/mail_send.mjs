@@ -5,14 +5,14 @@ import {DatabaseSync} from "node:sqlite";
 import {classifyAdditive} from "../../scripts/db-release-plan.mjs";
 import {reserveMemberMail,prepareMemberForwarding,acceptMemberMailProof} from "../mail-registry.mjs";
 import {claimMailSend,sendMemberMailProof,MAIL_SEND_LIMIT} from "../mail-send.mjs";
-import {checkMemberProviderDestination} from "../mail-provider.mjs";
+import {checkMemberProviderDestination,activateMemberRoute} from "../mail-provider.mjs";
 import {issueMemberMailProof,memberMailSetupState} from "../mail-registry.mjs";
 const migration=name=>readFileSync(new URL("../migrations/"+name,import.meta.url),"utf8");
 const fixture=()=>{
  const sql=new DatabaseSync(":memory:");
  for(const name of ["0001_initial.sql","0097_mail_member_registry.sql","0098_mail_send_budget.sql"])sql.exec(migration(name));
  const stmt=(q,p=[])=>({bind:(...args)=>stmt(q,args),first:async()=>sql.prepare(q).get(...p)??null,run:async()=>({meta:{changes:Number(sql.prepare(q).run(...p).changes)}})});
- const db={prepare:q=>stmt(q)},session={id:"one",member_id:"one",role:"member"};
+ const db={prepare:q=>stmt(q),async batch(ops){sql.exec("BEGIN");try{const out=[];for(const op of ops)out.push(await op.run());sql.exec("COMMIT");return out;}catch(e){sql.exec("ROLLBACK");throw e;}}},session={id:"one",member_id:"one",role:"member"};
  sql.prepare("INSERT INTO accounts(id,email,member_id,role,status,password_hash) VALUES('one','one@poppoo.jp','one','member','active','fixture')").run();
  return {sql,db,session};
 };
@@ -70,5 +70,50 @@ test("provider registration follows member proof, reuses existing destination an
   await prepareMemberForwarding(db,session,"changed@example.net",104);
   await assert.rejects(checkMemberProviderDestination({DB:db},session,client),/unavailable/);
   assert.equal((await memberMailSetupState(db,session)).provider_destination_id,null);
+ }finally{sql.close();}
+});
+
+test("rule activation creates and replaces an owned rule, rejects collision and locks ambiguous writes",async()=>{
+ const {sql,db,session}=fixture();
+ try{
+  await reserveMemberMail(db,"one",[{id:"one"}],100);
+  const id="a".repeat(32),ruleId="b".repeat(32);
+  let target="private@example.net",rule=null,creates=0,updates=0,ambiguous=false,verified=true;
+  const providerRow=()=>({id,email:target,verified:verified?"2026-12-12T00:00:00Z":null});
+  const ruleRow=(destination)=>({id:ruleId,name:"POPPŌ member one@poppoo.jp",enabled:true,matchers:[{type:"literal",field:"to",value:"one@poppoo.jp"}],actions:[{type:"forward",value:[destination]}]});
+  const client={findDestination:async()=>providerRow(),getDestination:async()=>providerRow(),listRules:async()=>rule?[rule]:[],getRule:async()=>rule,
+   createMemberRule:async(_id,destination)=>{creates++;rule=ruleRow(destination);return rule;},
+   updateMemberRule:async(_rid,_id,destination)=>{updates++;rule=ruleRow(destination);if(ambiguous)throw Error("timeout");return rule;}};
+  const env={DB:db,POPPOO_MAIL_ACTIVATION_ENABLED:"true"};
+  async function prepare(at){await prepareMemberForwarding(db,session,target,at);const p=await issueMemberMailProof(db,session,at+1);assert.equal(await acceptMemberMailProof(db,session,p.code,at+2),true);await checkMemberProviderDestination(env,session,client);}
+  await prepare(100);
+  verified=false;
+  await assert.rejects(activateMemberRoute(env,session,client),/rejected/);
+  assert.equal(creates,0);
+  verified=true;
+  rule=ruleRow("unowned@example.net");
+  await assert.rejects(activateMemberRoute(env,session,client),/rejected/);
+  assert.equal(creates,0);
+  rule=null;
+  assert.equal(await activateMemberRoute(env,session,client),true);
+  assert.equal(creates,1);
+  assert.equal((await memberMailSetupState(db,session)).ready,true);
+  await assert.rejects(activateMemberRoute(env,session,client),/unavailable/);
+  target="changed@example.net";
+  await prepare(200);
+  assert.equal((await memberMailSetupState(db,session)).active_destination,"private@example.net");
+  assert.equal(await activateMemberRoute(env,session,client),true);
+  assert.equal(updates,1);
+  assert.equal((await memberMailSetupState(db,session)).active_destination,target);
+  target="third@example.net";
+  await prepare(300);ambiguous=true;
+  await assert.rejects(activateMemberRoute(env,session,client),/review/);
+  const state=await memberMailSetupState(db,session);
+  assert.equal(state.request_state,"activation_review");
+  assert.equal(state.ready,false);
+  assert.equal(state.active_destination,"changed@example.net");
+  await assert.rejects(prepareMemberForwarding(db,session,"fourth@example.net"),/in-progress/);
+  await assert.rejects(activateMemberRoute(env,session,client),/unavailable/);
+  assert.equal(updates,2);
  }finally{sql.close();}
 });
