@@ -1,0 +1,37 @@
+# DOMAIN & MAIL UPDATE — DM05 / DM06–10 cutover notes
+
+## Verified baseline
+- GitHub Pages Actions build; source and generated SEO currently use the legacy project URL.
+- Existing portal worker serves member, admin, staff and manager routes in one application.
+- Session and CSRF cookies are __Host- cookies; Secure, HttpOnly, SameSite=Strict.
+- Normal mutations require an exact same-origin request and valid CSRF token.
+- HP Admin GitHub OAuth worker uses FRONTEND_ORIGIN; CMS event API separately checks its public origin.
+
+## Implementation staged
+- Pages artifact switch is explicitly gated by repository variable POPPOO_PUBLIC_DOMAIN=poppoo.jp.
+- PORTAL_CMS_PUBLIC_ORIGIN is a single exact origin: unset/empty defaults to the legacy origin, https://poppoo.jp selects the new origin, any other value rejects CMS event access.
+- CORS and popup postMessage target the same configured origin. No wildcard or broad subdomain allowance.
+- Do not configure either switch on production until integrated release is approved.
+
+## Proposed host design (not yet activated)
+- poppoo.jp: GitHub Pages public site including existing /admin.html (HP CMS).
+- www.poppoo.jp: redirect to canonical public host.
+- portal.poppoo.jp: existing portal worker, preserving /, /admin, /staff and /manager routes and role checks.
+- admin.poppoo.jp and manager.poppoo.jp: optional HTTPS entry aliases redirecting to /admin and /manager on portal.poppoo.jp; no cross-host cookie sharing.
+- api.poppoo.jp: scope and exact service mapping to be determined; do not collapse distinct OAuth and portal endpoints by assumption.
+- Keep current workers.dev URLs operational during migration. Sessions are host-bound; new host requires reauthentication. Do not redirect credential POSTs across hosts.
+
+## Release blockers / verification
+1. Verify custom-domain ownership and DNS in GitHub Pages and Cloudflare; check Pages HTTPS as well as Cloudflare edge certificate.
+2. Inventory legacy site and worker URLs in runtime HTML/JS, worker fetches and Discord links; update through explicit configuration or coordinated cutover.
+3. Verify OAuth FRONTEND_ORIGIN and callback settings; retain old callback host until a separately verified migration.
+4. Verify ordinary form same-origin and CSRF checks on new portal host, role switching, scoped CMS popup authorization, old-host behavior, media and API links.
+5. Align public-site switch and CMS origin switch; avoid a period where production CMS links target an untrusted origin. Maintain rollback instructions.
+6. Do not enable paid zone add-ons, publish private forwarding addresses or apply live DNS/Worker changes from development.
+
+## Mail constraints
+- Existing MEMBER ID is manually assigned in HP Admin, not a fixed-format serial.
+- Existing account issuance and password procedures must be retained.
+- Reserve memberID@poppoo.jp (lowercase) at registration; validate local-part, collisions and reserved addresses; do not derive from activity name.
+- First login: member enters and verifies forwarding destination before activation. No dependency on reception at unconfigured alias for initial access.
+- No additional subscription; monitor existing Workers usage. Cloudflare API secrets belong only in Worker secret storage.
