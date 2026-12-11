@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
 import {DatabaseSync} from "node:sqlite";
 import {classifyAdditive} from "../../scripts/db-release-plan.mjs";
-import {reserveMemberMail,reserveLoginAddress,reserveRegistryMail,beginForwardingRequest,retireMemberMail} from "../mail-registry.mjs";
+import {reserveMemberMail,reserveLoginAddress,reserveRegistryMail,beginForwardingRequest,retireMemberMail,memberMailSetupState,prepareMemberForwarding} from "../mail-registry.mjs";
 
 const sqlText=readFileSync(new URL("../migrations/0097_mail_member_registry.sql",import.meta.url),"utf8");
 function fixture(){
@@ -70,5 +70,37 @@ test("official login address only from published member, not from submitted emai
   await assert.rejects(reserveLoginAddress(db,"Member_1",[...registry,{id:"member_1",published:true}]),/conflict/);
   assert.equal(sql.prepare("SELECT count(*) n FROM accounts").get().n,0);
   assert.equal(sql.prepare("SELECT count(*) n FROM mail_member_addresses").get().n,1);
+ }finally{sql.close();}
+});
+
+test("first-login setup is member-bound and cannot be completed by a pending destination",async()=>{
+ const {sql,db}=fixture();
+ try{
+  await reserveMemberMail(db,"one",[{id:"one"}],100);
+  await reserveMemberMail(db,"two",[{id:"two"}],100);
+  sql.prepare("INSERT INTO accounts(id,email,member_id,role,status,password_hash) VALUES(?,?,?,'member','active','fixture')").run("acct1","one@poppoo.jp","one");
+  sql.prepare("INSERT INTO accounts(id,email,member_id,role,status,password_hash) VALUES(?,?,?,'member','active','fixture')").run("acct2","two@example.net","two");
+  const member={id:"acct1",member_id:"one",role:"member"};
+  assert.equal((await memberMailSetupState(db,member)).ready,false);
+  assert.equal(await memberMailSetupState(db,{...member,member_id:"two"}),null);
+  assert.equal(await memberMailSetupState(db,{...member,role:"admin"}),null);
+  assert.equal(await memberMailSetupState(db,{id:"acct2",member_id:"two",role:"member"}),null);
+  await assert.rejects(prepareMemberForwarding(db,{...member,member_id:"two"},"private@example.net"),/unavailable/);
+  const saved=await prepareMemberForwarding(db,member,"private@example.net",101);
+  assert.equal(saved.revision,1);
+  assert.equal((await prepareMemberForwarding(db,member,"private@example.net",102)).unchanged,true);
+  const pending=await memberMailSetupState(db,member);
+  assert.equal(pending.ready,false);
+  assert.equal(pending.pending_destination,"private@example.net");
+  assert.equal(pending.request_revision,1);
+  sql.prepare("INSERT INTO mail_member_routes VALUES('one','rule','private@example.net',1,'active',103)").run();
+  assert.equal((await memberMailSetupState(db,member)).ready,true);
+  await prepareMemberForwarding(db,member,"new@example.net",104);
+  const changing=await memberMailSetupState(db,member);
+  assert.equal(changing.ready,true);
+  assert.equal(changing.active_destination,"private@example.net");
+  assert.equal(changing.pending_destination,"new@example.net");
+  sql.prepare("UPDATE accounts SET status='suspended' WHERE id='acct1'").run();
+  assert.equal(await memberMailSetupState(db,member),null);
  }finally{sql.close();}
 });
