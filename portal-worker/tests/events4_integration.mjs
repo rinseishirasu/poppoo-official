@@ -53,6 +53,14 @@ const publicData=k=>JSON.parse(Buffer.from(blobs.get(trees.get(commits.get(head)
 let r=await req("/health");ok("migration health",r.status===200&&(await r.json()).schemaReady);
 r=await req("/cms/events",{headers:{Origin:"https://evil.example",Authorization:"Bearer "+parent}});ok("foreign origin rejected",r.status===403&&!r.headers.get("Access-Control-Allow-Origin"));
 r=await req("/cms/events",{method:"OPTIONS",headers:{Origin:site}});ok("allowed preflight",r.status===204&&r.headers.get("Access-Control-Allow-Origin")===site&&!r.headers.get("Access-Control-Allow-Credentials"));
+const customSite="https://poppoo.jp",customEnv={...env,PORTAL_CMS_PUBLIC_ORIGIN:customSite};
+r=await req("/cms/events",{method:"OPTIONS",headers:{Origin:customSite}});ok("custom origin denied before cutover",r.status===403&&!r.headers.get("Access-Control-Allow-Origin"));
+r=await req("/cms/events",{method:"OPTIONS",headers:{Origin:customSite}},customEnv);ok("custom domain preflight",r.status===204&&r.headers.get("Access-Control-Allow-Origin")===customSite&&!r.headers.get("Access-Control-Allow-Credentials"));
+r=await req("/cms/events",{method:"OPTIONS",headers:{Origin:site}},customEnv);ok("legacy origin denied after cutover",r.status===403&&!r.headers.get("Access-Control-Allow-Origin"));
+for(const value of ["*","https://poppoo.jp.evil.example","https://poppoo.jp/","https://admin.poppoo.jp"]){
+ r=await req("/cms/events",{method:"OPTIONS",headers:{Origin:customSite}},{...env,PORTAL_CMS_PUBLIC_ORIGIN:value});ok("invalid origin setting fails closed: "+value,r.status===403&&!r.headers.get("Access-Control-Allow-Origin"));
+}
+r=await normal("/admin/events/connect",{challenge:"f".repeat(64),confirm:"yes"},parent,customEnv);const customHtml=await r.text();ok("custom domain scoped grant targets configured origin",r.status===200&&customHtml.includes(',"https://poppoo.jp");')&&!customHtml.includes(site));
 const challenge="e".repeat(64);
 r=await normal("/admin/events/connect",{challenge,confirm:"yes"},memberToken);ok("member cannot delegate",r.status===403);
 r=await req("/admin/events/connect",{method:"POST",headers:{Origin:base,Cookie:"__Host-poppoo_session="+parent},body:new URLSearchParams({challenge,confirm:"yes"})});ok("delegation requires CSRF",r.status===403);
