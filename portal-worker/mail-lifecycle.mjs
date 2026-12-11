@@ -1,0 +1,67 @@
+import {emailRoutingClient,memberMailAddress} from "./mail-routing.mjs";
+const now=()=>Math.floor(Date.now()/1000);
+const affected=r=>Number(r?.meta?.changes??0);
+const locked=new Set(["activating","activation_review"]);
+const sameAddress=(r,address)=>Array.isArray(r?.matchers)&&r.matchers.some(m=>m.type==="literal"&&m.field==="to"&&String(m.value).toLowerCase()===address);
+const owned=(r,row)=>r?.id===row.provider_rule_id&&r.name==="POPPŌ member "+row.address&&(!r.source||r.source==="api")&&r.enabled===true&&r.matchers?.length===1&&sameAddress(r,row.address)&&r.actions?.length===1;
+const forward=(r,row)=>owned(r,row)&&r.actions[0].type==="forward"&&r.actions[0].value?.length===1&&r.actions[0].value[0]===row.destination;
+const drop=(r,row)=>owned(r,row)&&r.actions[0].type==="drop"&&(!r.actions[0].value||r.actions[0].value.length===0);
+export async function loadMailLifecycleRows(db){
+ const result=await db.prepare("SELECT r.member_id,r.address,r.state AS reservation_state,a.status AS account_status,a.email AS account_email,t.provider_rule_id,t.destination,t.revision,t.state AS route_state,q.state AS request_state FROM mail_member_addresses r LEFT JOIN accounts a ON a.member_id=r.member_id AND a.role='member' LEFT JOIN mail_member_routes t ON t.member_id=r.member_id LEFT JOIN mail_forwarding_requests q ON q.member_id=r.member_id ORDER BY r.member_id").all();
+ return result.results||[];
+}
+export function lifecycleDecision(row,registry){
+ if(!Array.isArray(registry))throw Error("mail-lifecycle-registry-invalid");
+ const entries=registry.filter(m=>typeof m?.id==="string"&&m.id.toLowerCase()===String(row.member_id).toLowerCase());
+ const registered=entries.length===1&&entries[0].id===row.member_id;
+ if(entries.length>1||entries.length===1&&!registered)return "review";
+ if(row.reservation_state==="retired"||registered&&entries[0].isRetired===true)return "retire";
+ // An absent registry entry could be a deletion or bad data; do not silently
+ // classify it as retirement. A known inactive account still requires stopping.
+ if(row.account_status!=="active"&&row.provider_rule_id)return "stop";
+ if(!registered)return "review";
+ if(row.account_status==="active"&&String(row.account_email).toLowerCase()!==row.address&&row.provider_rule_id)return "stop";
+ return "keep";
+}
+export function inspectMailLifecycle(rows,registry,rules){
+ if(!Array.isArray(rules))throw Error("mail-lifecycle-inventory-invalid");
+ return rows.map(row=>{
+  const matches=rules.filter(r=>sameAddress(r,row.address));
+  const rule=matches.length===1?matches[0]:null;
+  let issue="none";
+  if(locked.has(row.request_state)||["stopping","stop_review"].includes(row.route_state))issue="operation-review";
+  else if(matches.length>1)issue="duplicate";
+  else if(!row.provider_rule_id&&matches.length)issue="untracked";
+  else if(row.provider_rule_id&&(!rule||!(row.route_state==="stopped"?drop(rule,row):forward(rule,row))))issue="drift";
+  const desired=lifecycleDecision(row,registry);
+  if(issue==="none"&&desired==="review")issue="registry-review";
+  if(issue==="none"&&["stop","retire"].includes(desired)&&row.route_state==="active")issue="stop-required";
+  return {memberId:row.member_id,address:row.address,reservation:row.reservation_state,account:row.account_status||"unissued",route:row.route_state||"unconfigured",request:row.request_state||"none",desired,issue};
+ });
+}
+
+// Execute only for a known owned route, with a durable claim. Uncertain writes
+// are never retried automatically. No credentials or destinations are returned.
+export async function stopKnownMemberRoute(env,row,desired,client=emailRoutingClient(env)){
+ if(env.POPPOO_MAIL_LIFECYCLE_ENABLED!=="true"||!["stop","retire"].includes(desired))throw Error("mail-lifecycle-disabled");
+ if(row.route_state!=="active"||locked.has(row.request_state)||memberMailAddress(row.member_id)!==row.address)throw Error("mail-stop-unavailable");
+ const db=env.DB;
+ const claim=await db.prepare("UPDATE mail_member_routes SET state='stopping',updated_at=? WHERE member_id=? AND provider_rule_id=? AND revision=? AND state='active' AND NOT EXISTS(SELECT 1 FROM mail_forwarding_requests q WHERE q.member_id=mail_member_routes.member_id AND q.state IN ('activating','activation_review'))").bind(now(),row.member_id,row.provider_rule_id,row.revision).run();
+ if(affected(claim)!==1)throw Error("mail-stop-conflict");
+ let attempted=false;
+ try{
+  const rules=await client.listRules(),matches=rules.filter(r=>sameAddress(r,row.address));
+  if(matches.length!==1||!forward(matches[0],row))throw Error("mail-stop-drift");
+  const current=await client.getRule(row.provider_rule_id);
+  if(!forward(current,row))throw Error("mail-stop-drift");
+  attempted=true;
+  const result=await client.stopMemberRule(row.provider_rule_id,row.member_id);
+  if(!drop(result,row)||!drop(await client.getRule(row.provider_rule_id),row))throw Error("mail-stop-confirmation-failed");
+  const finished=await db.prepare("UPDATE mail_member_routes SET state='stopped',updated_at=? WHERE member_id=? AND provider_rule_id=? AND revision=? AND state='stopping'").bind(now(),row.member_id,row.provider_rule_id,row.revision).run();
+  if(affected(finished)!==1)throw Error("mail-stop-commit-failed");
+  return true;
+ }catch{
+  await db.prepare("UPDATE mail_member_routes SET state=?,updated_at=? WHERE member_id=? AND provider_rule_id=? AND revision=? AND state='stopping'").bind(attempted?"stop_review":"active",now(),row.member_id,row.provider_rule_id,row.revision).run().catch(()=>{});
+  throw Error(attempted?"mail-stop-review":"mail-stop-rejected");
+ }
+}
