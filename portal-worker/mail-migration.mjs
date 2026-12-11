@@ -44,3 +44,8 @@ export async function migrateExistingMemberLogin(env,actor,memberId,registry,at=
  if(!one(results[0])||!one(results[1]))throw Error("mail-migration-conflict");
  return {memberId,officialAddress:official,legacyExpiresAt:at+LEGACY_LOGIN_GRACE_SECONDS};
 }
+
+export async function findLegacyLoginAccount(db,email,at=clock()){
+ if(typeof email!=="string")return null;
+ return db.prepare("SELECT a.id,a.status,a.password_hash,a.role,a.email FROM mail_login_migrations m JOIN accounts a ON a.id=m.account_id AND a.member_id=m.member_id AND a.email=m.official_email COLLATE NOCASE JOIN mail_member_addresses r ON r.member_id=a.member_id AND r.address=a.email COLLATE NOCASE AND r.state='reserved' WHERE m.legacy_email=? COLLATE NOCASE AND m.legacy_expires_at>? AND a.role='member' AND a.status='active' AND a.password_hash<>'linked-secondary-disabled-v1' AND NOT EXISTS(SELECT 1 FROM account_links l WHERE l.member_id=a.id) AND NOT EXISTS(SELECT 1 FROM accounts other WHERE other.email=m.legacy_email COLLATE NOCASE) ").bind(email,at).first();
+}
