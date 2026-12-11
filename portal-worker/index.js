@@ -2000,6 +2000,14 @@ async function githubDataset(env,kind,ref="main"){
  if(!Array.isArray(data)||data.some(x=>!x||typeof x!=="object"||Array.isArray(x)))throw new GitHubFailure(operation,"invalid-dataset");
  return {data,sha:f.sha};
 }
+// Reserve mail addresses only from the authoritative, saved HP registry.
+async function syncRegisteredMemberMail(env){
+ if(env.POPPOO_MAIL_RESERVATION_ENABLED!=="true"||!publicationReady(env))return;
+ const {data}=await githubDataset(env,"talents");
+ const {reserveRegistryMail}=await import("./mail-registry.mjs");
+ const result=await reserveRegistryMail(env.DB,data);
+ if(result.some(row=>row.state==="blocked"))console.warn("Mail reservation requires review",result.filter(row=>row.state==="blocked").length);
+}
 function encodeGitHubJson(data){
  const bytes=encoder.encode(JSON.stringify(data,null,2)+"\n");
  if(bytes.length>900000)throw Error("Dataset too large");
@@ -6886,7 +6894,7 @@ export default {
  },
  async scheduled(controller,env,ctx){if(dbReleaseGateActive(env))return;
   env=resolveFeatureEnvironment(env);if(!env){console.error("Invalid feature configuration; scheduled processing skipped");return;}
-  const work=()=>Promise.all([deliverNotifications(env).catch(()=>{}),deliverMemberCommunication(env).catch(()=>{}),deliverSharedCommunication(env).catch(()=>{}),runScheduledProjectPublications(env).catch(()=>{console.error("Scheduled project publication failed");}).then(()=>runScheduledNewsPublications(env)).catch(()=>{console.error("Scheduled NEWS publication failed");}),mediaIntakeEnabled(env)?import("./media-maintenance.mjs").then(m=>m.runMediaMaintenance(env.DB,env.MEDIA_KV)).catch(()=>{console.error("Media maintenance failed");}):Promise.resolve()]);
+  const work=()=>Promise.all([syncRegisteredMemberMail(env).catch(()=>{console.error("Mail reservation sync failed");}),deliverNotifications(env).catch(()=>{}),deliverMemberCommunication(env).catch(()=>{}),deliverSharedCommunication(env).catch(()=>{}),runScheduledProjectPublications(env).catch(()=>{console.error("Scheduled project publication failed");}).then(()=>runScheduledNewsPublications(env)).catch(()=>{console.error("Scheduled NEWS publication failed");}),mediaIntakeEnabled(env)?import("./media-maintenance.mjs").then(m=>m.runMediaMaintenance(env.DB,env.MEDIA_KV)).catch(()=>{console.error("Media maintenance failed");}):Promise.resolve()]);
   if(!dbReleaseTrackingConfigured(env)){ctx.waitUntil(work());return;}
   // The invocation token remains live until all scheduled promises settle.
   try{await dbReleaseTrack(env,"cron",async defer=>{defer(work());});}
