@@ -2019,6 +2019,8 @@ async function syncRegisteredMemberMail(env){
  if(env.POPPOO_MAIL_LIFECYCLE_ENABLED==="true"&&env.POPPOO_MAIL_ROUTING_ENABLED==="true"){
   const {syncMailLifecycle}=await import("./mail-lifecycle.mjs"),status=await syncMailLifecycle(env,data);
   if(status.review)console.warn("Mail lifecycle requires review",status.review);
+  const {syncIneligibleCommonRoutes}=await import("./mail-common-provider.mjs"),commonStatus=await syncIneligibleCommonRoutes(env);
+  if(commonStatus.review)console.warn("Common mail lifecycle requires review",commonStatus.review);
  }
 }
 function encodeGitHubJson(data){
@@ -7047,6 +7049,12 @@ async function handleRequest(request,env){
  db.prepare("DELETE FROM activation_tokens WHERE account_id IN (SELECT id FROM accounts WHERE id=? AND role='member' AND status='suspended')").bind(id)
  ]);
  if(!oneAffected(stopped[0]))return json({error:"Account unavailable or publication in progress"},409);
+ if(env.POPPOO_MAIL_LIFECYCLE_ENABLED==="true"&&env.POPPOO_MAIL_ROUTING_ENABLED==="true"){
+  try{
+   const {syncIneligibleCommonRoutes}=await import("./mail-common-provider.mjs"),result=await syncIneligibleCommonRoutes(env);
+   if(result.review)return json({error:"Account suspended; common mail stop requires review"},409);
+  }catch{return json({error:"Account suspended; common mail stop requires review"},409);}
+ }
  return redirect("/admin/accounts");
  }
  if(!validEmail(email)||encoder.encode(password).length>1024)return page(path==="/setup"?"setup":"login","入力内容を確認してください。",400);
