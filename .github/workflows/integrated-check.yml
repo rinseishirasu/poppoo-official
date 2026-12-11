@@ -1,7 +1,7 @@
 name: Integrated update isolated validation
 on:
   push:
-    branches: ['development/integrated-update', 'development/integrated-update-rc2', 'development/integrated-update-rc3', 'development/integrated-update-rc4', 'development/rc4-hotfix1', 'development/event-expiry-display', 'development/reality-membership-link', 'development/renewal-update', 'development/renewal-hotfix1', 'development/renewal-hotfix2', 'development/renewal-hotfix3', 'development/renewal-hotfix4', 'development/renewal-hotfix*', 'development/release-automation', 'development/release-automation-bootstrap', 'development/release-automation-v2', 'development/release-automation-v2-bootstrap', 'development/db-release-*']
+    branches: ['development/integrated-update', 'development/integrated-update-rc2', 'development/integrated-update-rc3', 'development/integrated-update-rc4', 'development/rc4-hotfix1', 'development/event-expiry-display', 'development/reality-membership-link', 'development/renewal-update', 'development/renewal-hotfix1', 'development/renewal-hotfix2', 'development/renewal-hotfix3', 'development/renewal-hotfix4', 'development/renewal-hotfix*', 'development/release-automation', 'development/release-automation-bootstrap', 'development/release-automation-v2', 'development/release-automation-v2-bootstrap', 'development/db-release-*', 'development/domain-mail-update']
   workflow_dispatch:
 permissions:
   contents: read
@@ -150,6 +150,47 @@ jobs:
       - run: npm install --no-save --package-lock=false playwright@1.56.1
       - run: npx playwright install --with-deps chromium
       - run: node scripts/check-cache-build-browser.mjs "$RUNNER_TEMP/poppoo-pages"
+
+  custom-domain:
+    if: github.ref_name == 'development/domain-mail-update'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: |
+          mkdir -p "$RUNNER_TEMP/poppoo-domain"
+          git archive HEAD | tar -x -C "$RUNNER_TEMP/poppoo-domain"
+          cd "$RUNNER_TEMP/poppoo-domain"
+          python3 scripts/generate-seo.py
+          python3 scripts/prepare-custom-domain.py .
+          node --check assets/js/site.js
+          python3 scripts/stamp-public-assets.py .
+          python3 - <<'PY'
+          from pathlib import Path
+          from xml.etree import ElementTree as ET
+          old = 'https://rinseishirasu.github.io/poppoo-official/'
+          new = 'https://poppoo.jp/'
+          files = [*Path('.').glob('*.html'), Path('sitemap.xml'), Path('robots.txt'), Path('assets/js/site.js')]
+          assert all(old not in p.read_text(encoding='utf-8') for p in files)
+          assert 'rel="canonical" href="' + new + '"' in Path('index.html').read_text()
+          locations = ET.parse('sitemap.xml').findall('.//{http://www.sitemaps.org/schemas/sitemap/0.9}loc')
+          assert locations and all(x.text.startswith(new) for x in locations)
+          assert 'Sitemap: ' + new + 'sitemap.xml' in Path('robots.txt').read_text()
+          PY
+          node <<'JS'
+          const assert = require('node:assert/strict');
+          const src = require('node:fs').readFileSync('assets/js/site.js','utf8');
+          const base = src.match(/const SHARE_BASE="([^"]+)";/)[1];
+          assert.equal(base, 'https://poppoo.jp/');
+          const url = new URL('talent.html', base);
+          url.pathname = new URL('share-member-example.html', base).pathname;
+          assert.equal(url.href, base + 'share-member-example.html');
+          assert.equal(new URL('.', base).href, base);
+          JS
+      - run: git diff --exit-code
 
   mobile-media:
     if: startsWith(github.ref_name, 'development/renewal-hotfix') || github.ref_name == 'development/release-automation' || github.ref_name == 'development/release-automation-v2' || github.ref_name == 'development/release-automation-v2-bootstrap' || startsWith(github.ref_name, 'development/db-release-')
