@@ -17,6 +17,11 @@ on:
         required: true
         type: boolean
         default: false
+      domain_mail_apply:
+        description: "Use the exact frozen DOMAIN & MAIL 0103 apply scope (currently disabled)"
+        required: true
+        type: boolean
+        default: false
       writers_paused:
         description: "I have paused all other CMS/admin/GitHub/D1 writers"
         required: true
@@ -48,6 +53,9 @@ jobs:
       - name: Reject domain-mail profile for apply
         if: inputs.domain_mail_plan && inputs.mode != 'plan'
         run: exit 1
+      - name: Reject apply profile for plan or simultaneous profiles
+        if: inputs.domain_mail_apply && (inputs.mode != 'apply' || inputs.domain_mail_plan)
+        run: exit 1
       - name: Read-only plan
         if: inputs.mode == 'plan'
         env:
@@ -65,6 +73,19 @@ jobs:
           APPROVED_COMMIT: ${{ inputs.approved_commit }}
           WRITERS_PAUSED: ${{ inputs.writers_paused }}
           DB_RELEASE_ENABLED: ${{ vars.POPPOO_DB_RELEASE_ENABLED }}
+          DB_RELEASE_DOMAIN_MAIL_APPLY: ${{ inputs.domain_mail_apply }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          POPPOO_D1_DATABASE_ID: ${{ secrets.POPPOO_D1_DATABASE_ID }}
+          POPPOO_RELEASE_CONTROL_DB_ID: ${{ secrets.POPPOO_RELEASE_CONTROL_DB_ID }}
+          DB_WORKER_TOKEN: ${{ secrets.DB_WORKER_TOKEN }}
+          DB_D1_TOKEN: ${{ secrets.DB_D1_TOKEN }}
+          DB_CONTROL_TOKEN: ${{ secrets.DB_CONTROL_TOKEN }}
+          RELEASE_GITHUB_TOKEN: ${{ secrets.RELEASE_GITHUB_TOKEN }}
+          DB_RECOVERY_TOKEN: ${{ secrets.DB_RECOVERY_TOKEN }}
+          DB_RECOVERY_KEY: ${{ secrets.DB_RECOVERY_KEY }}
+          DB_RECOVERY_REPOSITORY_ID: ${{ secrets.DB_RECOVERY_REPOSITORY_ID }}
+          POPPOO_PUBLIC_DOMAIN: ${{ vars.POPPOO_PUBLIC_DOMAIN }}
+          POPPOO_PORTAL_DOMAIN: ${{ vars.POPPOO_PORTAL_DOMAIN }}
         run: node --experimental-sqlite scripts/db-release-runner.mjs "$APPROVED_COMMIT" apply "$WRITERS_PAUSED"
       - name: Retain non-secret DB attempt journal
         if: always() && inputs.mode == 'apply'
