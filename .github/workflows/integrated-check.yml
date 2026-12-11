@@ -158,7 +158,7 @@ jobs:
       - run: node scripts/check-cache-build-browser.mjs "$RUNNER_TEMP/poppoo-pages"
 
   custom-domain:
-    if: github.ref_name == 'development/domain-mail-update'
+    if: github.ref_name == 'development/domain-mail-update' || github.ref_name == 'development/db-release-0103'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -231,7 +231,7 @@ jobs:
       - run: node scripts/check-media-compression-browser.mjs --webkit
 
   domain-mail-db-plan:
-    if: github.ref_name == 'development/domain-mail-update'
+    if: github.ref_name == 'development/domain-mail-update' || github.ref_name == 'development/db-release-0103'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -252,4 +252,23 @@ jobs:
           git diff --exit-code "$base" "$main" -- portal-worker/migrations portal-worker/install-v1.sql scripts/db-release-plan.mjs scripts/release-renewal.mjs
           echo "Main: $main / DB baseline: $base / candidate: $(git rev-parse HEAD)"
           node --experimental-sqlite scripts/db-release-plan.mjs "$base" "$(git rev-parse HEAD)"
+          if [ "$GITHUB_REF_NAME" = development/db-release-0103 ]; then
+            test "$base" = "$main"
+            node --input-type=module - <<'JS'
+            import {execFileSync} from "node:child_process";
+            import assert from "node:assert/strict";
+            import {revision} from "./scripts/release-automation.mjs";
+            const git=(...args)=>execFileSync("git",args,{encoding:"utf8"}).trim();
+            const base=git("rev-parse","FETCH_HEAD"),head=git("rev-parse","HEAD");
+            assert.ok(revision(git("show",head+":portal-worker/index.js"))>revision(git("show",base+":portal-worker/index.js")));
+            const extra=new Map([[".github/workflows/integrated-check.yml","M"],[".github/workflows/pages.yml","M"],["docs/domain-mail-cutover.md","A"],["scripts/prepare-custom-domain.py","A"]]);
+            for(const line of git("diff","--name-status","--no-renames",base,head).split("\\n")){
+              const [status,path,...rest]=line.split("\\t");
+              assert.ok(!rest.length&&["A","M"].includes(status),line);
+              assert.ok(git("ls-tree",head,"--",path).startsWith("100644 blob "),line);
+              assert.ok(extra.get(path)===status||(/^portal-worker\\/migrations\\/\\d{4}_[a-z0-9_]+\\.sql$/.test(path)&&status==="A")||/^portal-worker\\/(?:index\\.js|[a-z0-9-]+\\.mjs|tests\\/[A-Za-z0-9_-]+\\.(?:mjs|py))$/.test(path),line);
+            }
+            console.log("DOMAIN_MAIL_OFFLINE_SCOPE_OK",head);
+          JS
+          fi
           git diff --exit-code
