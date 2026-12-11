@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
 import {DatabaseSync} from "node:sqlite";
-import {inspectMailLifecycle,loadMailLifecycleRows,syncMailLifecycle,stopKnownMemberRoute} from "../mail-lifecycle.mjs";
+import {inspectMailLifecycle,loadMailLifecycleRows,syncMailLifecycle,stopKnownMemberRoute,reconcileStoppedRoute} from "../mail-lifecycle.mjs";
 const id="b".repeat(32),address="one@poppoo.jp",destination="private@example.net";
 function fixture(){
  const sql=new DatabaseSync(":memory:");
@@ -12,7 +12,7 @@ function fixture(){
  const stmt=(q,p=[])=>({bind:(...args)=>stmt(q,args),all:async()=>({results:sql.prepare(q).all(...p)}),run:async()=>({meta:{changes:Number(sql.prepare(q).run(...p).changes)}})});
  let rule={id,name:"POPPŌ member "+address,enabled:true,matchers:[{type:"literal",field:"to",value:address}],actions:[{type:"forward",value:[destination]}]},writes=0,ambiguous=false;
  const client={listRules:async()=>[rule],getRule:async()=>rule,stopMemberRule:async()=>{writes++;rule={...rule,actions:[{type:"drop"}]};if(ambiguous)throw Error("timeout");return rule;}};
- return {sql,env:{DB:{prepare:q=>stmt(q)},POPPOO_MAIL_LIFECYCLE_ENABLED:"true"},client,writes:()=>writes,ambiguous:()=>{ambiguous=true;}};
+ return {sql,env:{DB:{prepare:q=>stmt(q),async batch(ops){sql.exec("BEGIN");try{const result=[];for(const op of ops)result.push(await op.run());sql.exec("COMMIT");return result;}catch(e){sql.exec("ROLLBACK");throw e;}}},POPPOO_MAIL_LIFECYCLE_ENABLED:"true"},client,writes:()=>writes,ambiguous:()=>{ambiguous=true;}};
 }
 test("inspection does not expose destination; activity break preserves receipt",async()=>{
  const f=fixture();try{
@@ -45,5 +45,20 @@ test("in-flight activation blocks stop; uncertain stop requires review without r
   assert.equal(f.sql.prepare("SELECT state FROM mail_member_routes").get().state,"stop_review");
   assert.equal((await syncMailLifecycle(f.env,[{id:"one"}],f.client)).review,1);
   assert.equal(f.writes(),1);
+ }finally{f.sql.close();}
+});
+
+test("confirmed stop recovery is read-only and invalidates earlier proof",async()=>{
+ const f=fixture();try{
+  f.sql.exec("UPDATE accounts SET status='suspended'; INSERT INTO mail_forwarding_requests(member_id,destination,state,revision,updated_at,proof_verified_at) VALUES('one','new@example.net','proof_verified',2,100,100)");
+  f.ambiguous();
+  await syncMailLifecycle(f.env,[{id:"one"}],f.client);
+  assert.equal(f.sql.prepare("SELECT state FROM mail_member_routes").get().state,"stop_review");
+  await assert.rejects(reconcileStoppedRoute(f.env,"one",f.client),/disabled/);
+  assert.equal(await reconcileStoppedRoute({...f.env,POPPOO_MAIL_RECOVERY_ENABLED:"true"},"one",f.client),true);
+  assert.equal(f.writes(),1);
+  assert.equal(f.sql.prepare("SELECT state FROM mail_member_routes").get().state,"stopped");
+  const q=f.sql.prepare("SELECT state,proof_verified_at FROM mail_forwarding_requests").get();
+  assert.equal(q.state,"stopped");assert.equal(q.proof_verified_at,null);
  }finally{f.sql.close();}
 });
