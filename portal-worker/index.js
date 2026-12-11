@@ -6469,12 +6469,26 @@ async function memberMailSetupPage(env,session,message="",status=200){
  const info='<h2>POPPŌ MAIL 初回設定</h2><p>公式メールアドレス：<strong>'+esc(state.email)+'</strong></p><p>受信専用のメールです。普段使用しているメールアドレスへ転送します。転送先は公式HPに公開しません。</p>';
  if(state.reservation_state!=="reserved"||state.address!==state.email.toLowerCase())return page("mailSetup","メールアドレスの登録状態を運営に確認してください。",409,info+logout);
  const form='<form method="post" action="/account/mail"><label>転送先メールアドレス<input name="destination" type="email" maxlength="90" autocomplete="email" required></label><label><input name="confirm" type="checkbox" value="yes" required>受信専用であること、本人認証が必要なことを確認しました。</label><button>転送先を登録</button></form>';
+ const verification=state.request_state==="pending"&&env.POPPOO_MAIL_SEND_ENABLED==="true"&&typeof env.POPPOO_MAIL_SENDER?.send==="function"?'<form method="post" action="/account/mail"><input type="hidden" name="action" value="send-proof"><button>本人確認メールを送信・再送信</button></form><form method="post" action="/account/mail"><input type="hidden" name="action" value="verify-proof"><label>メールに記載された認証コード<input name="code" required minlength="64" maxlength="64" autocomplete="off" spellcheck="false"></label><button>本人確認</button></form>':"";
+ const proofDone=state.request_state==="proof_verified"?'<p>本人確認が完了しました。Cloudflareの転送先認証と受信設定が必要です。</p>':"";
  const pending=state.pending_destination?'<p>設定中の転送先：'+esc(state.pending_destination)+'</p><p>本人認証・転送ルール設定の完了までは新しい転送先で受信できません。</p>':'';
  const active=state.ready?'<p>利用中の転送先：'+esc(state.active_destination)+'</p><p><a href="/">ポータルに戻る</a></p>':'';
- return page("mailSetup",message,status,info+active+pending+form+logout);
+ return page("mailSetup",message,status,info+active+pending+proofDone+verification+form+logout);
 }
 async function memberMailSetupSubmit(env,session,form){
  if(!mailSetupEnabled(env)||session?.role!=="member")return json({error:"Forbidden"},403);
+ const action=form.get("action");
+ if(action==="send-proof"||action==="verify-proof"){
+  if(!await limit(env.DB,"mail-proof:"+session.id,5))return json({error:"Too many attempts"},429);
+  if(action==="send-proof"){
+   try{const {sendMemberMailProof}=await import("./mail-send.mjs");await sendMemberMailProof(env,session);return memberMailSetupPage(env,session,"認証メールを送信しました。メールに記載されたコードを入力してください。");}
+   catch{return memberMailSetupPage(env,session,"認証メールを送信できません。時間をおいて再試行するか、運営へお問い合わせください。",409);}
+  }
+  const {acceptMemberMailProof}=await import("./mail-registry.mjs");
+  if(!await acceptMemberMailProof(env.DB,session,String(form.get("code")||"").trim()))return memberMailSetupPage(env,session,"認証コードが無効か、有効期限が切れています。",400);
+  return redirect("/account/mail");
+ }
+ if(action!==null&&action!=="")return json({error:"Invalid mail action"},400);
  if(form.get("confirm")!=="yes")return memberMailSetupPage(env,session,"利用条件を確認してください。",400);
  if(!await limit(env.DB,"mail-setup:"+session.id,5))return json({error:"Too many attempts"},429);
  try{const {prepareMemberForwarding}=await import("./mail-registry.mjs");await prepareMemberForwarding(env.DB,session,form.get("destination"));}
