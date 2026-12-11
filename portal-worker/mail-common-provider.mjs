@@ -64,14 +64,19 @@ export async function activateCommonRoute(env,actor,local,client=emailRoutingCli
  }
 }
 export async function stopCommonRoute(env,actor,local,client=emailRoutingClient(env)){
- const address=guard(env,actor,local),db=env.DB,operation=crypto.randomUUID();
- const result=await db.prepare("UPDATE mail_common_routes SET state='stopping',operation_id=?,updated_at=? WHERE local_part=? AND state='active' AND "+adminGuard).bind(operation,now(),local,actor.id).run();
+ const member=actor?.role==="member";
+ const address=guard(env,member?{id:actor.id,role:"admin"}:actor,local),db=env.DB,operation=crypto.randomUUID();
+ // A member may only stop an owned route for which their withdrawal is recorded.
+ const memberGuard="EXISTS(SELECT 1 FROM accounts a JOIN mail_common_consents c ON c.account_id=a.id WHERE a.id=? AND a.role='member' AND a.status='active' AND a.member_id=mail_common_routes.member_id AND c.member_id=a.member_id AND c.local_part=mail_common_routes.local_part AND c.assignment_revision=mail_common_routes.assignment_revision AND c.route_revision=mail_common_routes.route_revision AND c.decision='withdrawn')";
+ const result=await db.prepare("UPDATE mail_common_routes SET state='stopping',operation_id=?,updated_at=? WHERE local_part=? AND state='active' AND "+(member?memberGuard:adminGuard)).bind(operation,now(),local,actor.id).run();
  if(!changed(result))throw Error("common-stop-conflict");
  let attempted=false;
  try{
   const row=await db.prepare(routeSql).bind(local).first();
   if(row?.operation_id!==operation||!validId(row.provider_rule_id))throw Error("common-stop-stale");
-  const matches=await inventory(client,address);
+  const rules=await client.listRules();
+  if(!Array.isArray(rules))throw Error("common-inventory-invalid");
+  const matches=rules.filter(r=>matching(r,address));
   if(matches.length!==1||!exact(matches[0],address,row.destination,row.provider_rule_id)||!exact(await client.getRule(row.provider_rule_id),address,row.destination,row.provider_rule_id))throw Error("common-rule-drift");
   attempted=true;
   const response=await client.stopCommonRule(row.provider_rule_id,local);
@@ -92,4 +97,15 @@ export async function commonRouteOverview(db){
   out.push({local:item.local,consentReady:!!candidate,state:rows.find(r=>r.local_part===item.local)?.state||"unconfigured"});
  }
  return out;
+}
+
+export async function stopWithdrawnCommonRoute(env,actor,local,revision,routeRevision,client){
+ if(actor?.role!=="member"||typeof actor.id!=="string"||!commonMailCatalog.some(x=>x.local===local))throw Error("common-withdraw-invalid");
+ const db=env.DB;
+ const consent=await db.prepare("SELECT c.local_part FROM mail_common_consents c JOIN accounts a ON a.id=c.account_id AND a.member_id=c.member_id WHERE c.local_part=? AND c.assignment_revision=? AND c.route_revision=? AND c.decision='withdrawn' AND a.id=? AND a.role='member' AND a.status='active'").bind(local,revision,routeRevision,actor.id).first();
+ if(!consent)throw Error("common-withdraw-not-recorded");
+ const row=await db.prepare(routeSql).bind(local).first();
+ if(!row||row.state==="stopped")return true;
+ if(row.member_id!==actor.member_id||row.assignment_revision!==revision||row.route_revision!==routeRevision||row.state!=="active")throw Error("common-withdraw-stop-pending");
+ return stopCommonRoute(env,actor,local,client);
 }
