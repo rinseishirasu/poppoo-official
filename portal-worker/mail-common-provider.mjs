@@ -26,8 +26,9 @@ async function inventory(client,address){
  return rules.filter(r=>matching(r,address));
 }
 async function transition(db,local,operation,from,to,id,actor){
+ const condition=to==="active"&&from==="activating"?" AND "+adminGuard+" AND EXISTS(SELECT 1 FROM ("+candidateSql+") x WHERE x.assignment_revision=mail_common_routes.assignment_revision AND x.member_id=mail_common_routes.member_id AND x.route_revision=mail_common_routes.route_revision AND x.destination=mail_common_routes.destination)":"";
  const result=await db.batch([
-  db.prepare("UPDATE mail_common_routes SET state=?,provider_rule_id=COALESCE(?,provider_rule_id),updated_at=? WHERE local_part=? AND operation_id=? AND state=?").bind(to,id,now(),local,operation,from),
+  db.prepare("UPDATE mail_common_routes SET state=?,provider_rule_id=COALESCE(?,provider_rule_id),updated_at=? WHERE local_part=? AND operation_id=? AND state=?"+condition).bind(to,id,now(),local,operation,from,...(condition?[actor.id,local]:[])),
   db.prepare("INSERT INTO audit_log(id,actor_id,action,target_id) SELECT ?,?,?,? WHERE changes()=1").bind(crypto.randomUUID(),actor.id,"mail.common.route."+to,local)
  ]);
  if(!changed(result[0]))throw Error("common-route-transition-conflict");
@@ -58,7 +59,7 @@ export async function activateCommonRoute(env,actor,local,client=emailRoutingCli
   await transition(db,local,operation,"activating","active",providerId,actor);
   return true;
  }catch{
-  // Preserve an uncertain write for operator review; never blindly replay it.
+  // A verified provider identity may be stopped explicitly; ambiguous writes are not replayed.
   await transition(db,local,operation,"activating",attempted?"activation_review":"activation_rejected",providerId,actor).catch(()=>{});
   throw Error(attempted?"common-activation-review":"common-activation-rejected");
  }
@@ -68,7 +69,7 @@ export async function stopCommonRoute(env,actor,local,client=emailRoutingClient(
  const address=guard(env,member?{id:actor.id,role:"admin"}:actor,local),db=env.DB,operation=crypto.randomUUID();
  // A member may only stop an owned route for which their withdrawal is recorded.
  const memberGuard="EXISTS(SELECT 1 FROM accounts a JOIN mail_common_consents c ON c.account_id=a.id WHERE a.id=? AND a.role='member' AND a.status='active' AND a.member_id=mail_common_routes.member_id AND c.member_id=a.member_id AND c.local_part=mail_common_routes.local_part AND c.assignment_revision=mail_common_routes.assignment_revision AND c.route_revision=mail_common_routes.route_revision AND c.decision='withdrawn')";
- const result=await db.prepare("UPDATE mail_common_routes SET state='stopping',operation_id=?,updated_at=? WHERE local_part=? AND state='active' AND "+(member?memberGuard:adminGuard)).bind(operation,now(),local,actor.id).run();
+ const result=await db.prepare("UPDATE mail_common_routes SET state='stopping',operation_id=?,updated_at=? WHERE local_part=? AND (state='active' OR (state IN ('activation_review','stop_review') AND provider_rule_id IS NOT NULL)) AND "+(member?memberGuard:adminGuard)).bind(operation,now(),local,actor.id).run();
  if(!changed(result))throw Error("common-stop-conflict");
  let attempted=false;
  try{
@@ -84,7 +85,7 @@ export async function stopCommonRoute(env,actor,local,client=emailRoutingClient(
   await transition(db,local,operation,"stopping","stopped",row.provider_rule_id,actor);
   return true;
  }catch{
-  await transition(db,local,operation,"stopping",attempted?"stop_review":"active",null,actor).catch(()=>{});
+  await transition(db,local,operation,"stopping","stop_review",null,actor).catch(()=>{});
   throw Error(attempted?"common-stop-review":"common-stop-rejected");
  }
 }
@@ -106,7 +107,7 @@ export async function stopWithdrawnCommonRoute(env,actor,local,revision,routeRev
  if(!consent)throw Error("common-withdraw-not-recorded");
  const row=await db.prepare(routeSql).bind(local).first();
  if(!row||row.state==="stopped")return true;
- if(row.member_id!==actor.member_id||row.assignment_revision!==revision||row.route_revision!==routeRevision||row.state!=="active")throw Error("common-withdraw-stop-pending");
+ if(row.member_id!==actor.member_id||row.assignment_revision!==revision||row.route_revision!==routeRevision||!["active","activation_review","stop_review"].includes(row.state))throw Error("common-withdraw-stop-pending");
  return stopCommonRoute(env,actor,local,client);
 }
 
