@@ -102,6 +102,13 @@ export function emailRoutingClient(env, transport=fetch) {
       if(!validProviderId(id))throw Error("rule-id-invalid");
       return request("GET",rules+"/"+id);
     },
+    stopMemberRule:(id,memberId)=>{
+      if(!validProviderId(id))throw Error("rule-id-invalid");
+      const address=memberMailAddress(memberId);
+      // Explicit drop instead of disabled forwarding: a catch-all must not
+      // receive messages intended for a suspended or retired member.
+      return request("PUT",rules+"/"+id,{name:"POPPŌ member "+address,enabled:true,matchers:[{type:"literal",field:"to",value:address}],actions:[{type:"drop"}]});
+    },
     updateMemberRule:(id,memberId,destination,verifiedDestination,memberProof)=>{
       if(!validProviderId(id))throw Error("rule-id-invalid");
       return request("PUT",rules+"/"+id,forwardRulePayload(memberId,destination,verifiedDestination,memberProof));
