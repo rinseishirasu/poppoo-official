@@ -2010,6 +2010,10 @@ async function syncRegisteredMemberMail(env){
  const {reserveRegistryMail}=await import("./mail-registry.mjs");
  const result=await reserveRegistryMail(env.DB,data);
  if(result.some(row=>row.state==="blocked"))console.warn("Mail reservation requires review",result.filter(row=>row.state==="blocked").length);
+ if(env.POPPOO_MAIL_LIFECYCLE_ENABLED==="true"&&env.POPPOO_MAIL_ROUTING_ENABLED==="true"){
+  const {syncMailLifecycle}=await import("./mail-lifecycle.mjs"),status=await syncMailLifecycle(env,data);
+  if(status.review)console.warn("Mail lifecycle requires review",status.review);
+ }
 }
 function encodeGitHubJson(data){
  const bytes=encoder.encode(JSON.stringify(data,null,2)+"\n");
