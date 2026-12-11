@@ -46,7 +46,7 @@ test("migration inventory separates legacy, linked, inactive, conflicting and of
 });
 
 test("consent migration additive and consent bound to assigned active account and verified route revision",async()=>{
- assert.equal(classifyAdditive(migration("0100_mail_common_consent.sql")).length,2);
+ assert.equal(classifyAdditive(migration("0100_mail_common_consent.sql")).length,3);
  const {sql,db,add}=fixture();try{
   add("one","one@poppoo.jp");add("two","two@poppoo.jp");
   const admin={id:"admin",role:"admin"},one={id:"one",role:"member",member_id:"one"},two={id:"two",role:"member",member_id:"two"};
