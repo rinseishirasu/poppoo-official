@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
 import {DatabaseSync} from "node:sqlite";
 import {classifyAdditive} from "../../scripts/db-release-plan.mjs";
-import {reserveMemberMail,reserveRegistryMail,beginForwardingRequest,retireMemberMail} from "../mail-registry.mjs";
+import {reserveMemberMail,reserveLoginAddress,reserveRegistryMail,beginForwardingRequest,retireMemberMail} from "../mail-registry.mjs";
 
 const sqlText=readFileSync(new URL("../migrations/0097_mail_member_registry.sql",import.meta.url),"utf8");
 function fixture(){
@@ -57,5 +57,18 @@ test("forwarding preparation revokes old proof but never alters current route or
   assert.equal(sql.prepare("SELECT destination FROM mail_member_routes").get().destination,"old@example.net");
   assert.equal(await retireMemberMail(db,"one"),false);
   assert.equal(sql.prepare("SELECT count(*) n FROM accounts").get().n,0);
+ }finally{sql.close();}
+});
+
+test("official login address only from published member, not from submitted email",async()=>{
+ const {sql,db}=fixture();
+ try{
+  const registry=[{id:"Member_1",published:true},{id:"draft",published:false},{id:"retired",published:true,isRetired:true}];
+  assert.equal(await reserveLoginAddress(db,"Member_1",registry,100),"member_1@poppoo.jp");
+  await assert.rejects(reserveLoginAddress(db,"draft",registry),/not-eligible/);
+  await assert.rejects(reserveLoginAddress(db,"retired",registry),/not-eligible/);
+  await assert.rejects(reserveLoginAddress(db,"Member_1",[...registry,{id:"member_1",published:true}]),/conflict/);
+  assert.equal(sql.prepare("SELECT count(*) n FROM accounts").get().n,0);
+  assert.equal(sql.prepare("SELECT count(*) n FROM mail_member_addresses").get().n,1);
  }finally{sql.close();}
 });
