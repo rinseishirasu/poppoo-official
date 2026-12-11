@@ -7,7 +7,7 @@ import {commonAssignmentOverview,saveCommonAssignment,memberCommonConsentOvervie
 import {activateCommonRoute,stopCommonRoute,stopWithdrawnCommonRoute,reconcileCommonRoute} from "../mail-common-provider.mjs";
 import {sendAccountRecoveryMail,redeemMailAccountRecovery} from "../mail-account-recovery.mjs";
 import {findLinkedOfficialLogin,claimLinkedOfficialSession} from "../mail-linked-login.mjs";
-import {planExistingMailMigration,migrateLinkedMemberLogin,migrateExistingMemberLogin,findLegacyLoginAccount,isReservedLegacyLogin,LEGACY_LOGIN_GRACE_SECONDS} from "../mail-migration.mjs";
+import {planExistingMailMigration,migrateLinkedMemberLogin,migrateExistingMemberLogin,findLegacyLoginAccount,claimLegacyLoginSession,isReservedLegacyLogin,LEGACY_LOGIN_GRACE_SECONDS} from "../mail-migration.mjs";
 const migration=name=>readFileSync(new URL("../migrations/"+name,import.meta.url),"utf8");
 function fixture(){
  const sql=new DatabaseSync(":memory:");
@@ -192,6 +192,12 @@ test("member login migration preserves identity and credentials and bounds legac
   assert.equal((await findLegacyLoginAccount(db,"LEGACY@example.net",t)).id,"one");
   assert.equal((await findLegacyLoginAccount(db,"legacy@example.net",result.legacyExpiresAt-1)).id,"one");
   assert.equal(await findLegacyLoginAccount(db,"legacy@example.net",result.legacyExpiresAt),null);
+  const legacy=await findLegacyLoginAccount(db,"legacy@example.net",t);
+  assert.equal(await claimLegacyLoginSession(db,"legacy@example.net",legacy,"d".repeat(64),result.legacyExpiresAt),false);
+  assert.equal(await claimLegacyLoginSession(db,"legacy@example.net",legacy,"e".repeat(64),result.legacyExpiresAt-1),true);
+  sql.exec("INSERT INTO account_links VALUES('one')");
+  assert.equal(await claimLegacyLoginSession(db,"legacy@example.net",legacy,"f".repeat(64),t),false);
+  sql.exec("DELETE FROM account_links WHERE member_id='one'");
   assert.equal(await isReservedLegacyLogin(db,"LEGACY@example.net"),true);
   await assert.rejects(migrateExistingMemberLogin(env,admin,"one",registry,t),/ineligible/);
   sql.exec("UPDATE accounts SET status='suspended' WHERE id='one'");
