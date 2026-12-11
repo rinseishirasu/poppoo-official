@@ -5,6 +5,12 @@ import {memberMailAddress, forwardingAddress} from "./mail-routing.mjs";
 const clock=()=>Math.floor(Date.now()/1000);
 const affected=r=>Number(r?.meta?.changes??0);
 const verifiedMember=(member,id)=>member&&member.id===id&&member.isRetired!==true;
+// Older schemas may not yet have common routing. Once installed, pending or
+// active common forwards block personal route changes even if feature flags are off.
+async function commonRouteGuard(db){
+ const table=await db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='mail_common_routes'").first();
+ return table?" AND NOT EXISTS(SELECT 1 FROM mail_common_routes c WHERE c.member_id=? AND c.state<>'stopped' AND c.state<>'activation_rejected')":"";
+}
 const get=(db,id)=>db.prepare("SELECT member_id,address,state,created_at,retired_at FROM mail_member_addresses WHERE member_id=?").bind(id).first();
 
 export async function reserveMemberMail(db,memberId,registry,at=clock()){
@@ -66,8 +72,9 @@ export async function beginForwardingRequest(db,memberId,destination,at=clock())
   const row=await get(db,memberId);
   if(row?.state!=="reserved")throw Error("mail-reservation-unavailable");
   // Keep existing active route separate until new proof and provider checks pass.
-  const result=await db.prepare("INSERT INTO mail_forwarding_requests(member_id,destination,state,revision,updated_at) SELECT ?,?,'pending',1,? WHERE EXISTS(SELECT 1 FROM mail_member_addresses WHERE member_id=? AND state='reserved') ON CONFLICT(member_id) DO UPDATE SET destination=excluded.destination,provider_destination_id=NULL,proof_hash=NULL,proof_expires_at=NULL,proof_verified_at=NULL,state='pending',revision=mail_forwarding_requests.revision+1,updated_at=excluded.updated_at WHERE mail_forwarding_requests.state NOT IN ('activating','activation_review')")
-    .bind(memberId,target,at,memberId).run();
+  const commonGuard=await commonRouteGuard(db);
+  const result=await db.prepare("INSERT INTO mail_forwarding_requests(member_id,destination,state,revision,updated_at) SELECT ?,?,'pending',1,? WHERE EXISTS(SELECT 1 FROM mail_member_addresses WHERE member_id=? AND state='reserved')"+commonGuard+" ON CONFLICT(member_id) DO UPDATE SET destination=excluded.destination,provider_destination_id=NULL,proof_hash=NULL,proof_expires_at=NULL,proof_verified_at=NULL,state='pending',revision=mail_forwarding_requests.revision+1,updated_at=excluded.updated_at WHERE mail_forwarding_requests.state NOT IN ('activating','activation_review')")
+    .bind(memberId,target,at,memberId,...(commonGuard?[memberId]:[])).run();
   if(affected(result)!==1)throw Error("mail-request-unavailable");
   return db.prepare("SELECT member_id,state,revision,updated_at FROM mail_forwarding_requests WHERE member_id=?").bind(memberId).first();
 }
@@ -130,7 +137,8 @@ export async function saveMemberProviderDestination(db,session,revision,destinat
 // ambiguous write stays locked for reconciliation; never blindly retry it.
 export async function claimMemberRouteActivation(db,session,state,at=clock()){
  if(session?.role!=="member"||!state?.provider_destination_id)return false;
- const r=await db.prepare("UPDATE mail_forwarding_requests SET state='activating',updated_at=? WHERE member_id=? AND revision=? AND destination=? AND provider_destination_id=? AND state='proof_verified' AND proof_verified_at IS NOT NULL AND NOT EXISTS(SELECT 1 FROM mail_member_routes t WHERE t.member_id=mail_forwarding_requests.member_id AND t.state NOT IN ('active','stopped')) AND "+activeAccountGuard).bind(at,session.member_id,state.request_revision,state.pending_destination,state.provider_destination_id,session.id).run();
+ const commonGuard=await commonRouteGuard(db);
+ const r=await db.prepare("UPDATE mail_forwarding_requests SET state='activating',updated_at=? WHERE member_id=? AND revision=? AND destination=? AND provider_destination_id=? AND state='proof_verified' AND proof_verified_at IS NOT NULL AND NOT EXISTS(SELECT 1 FROM mail_member_routes t WHERE t.member_id=mail_forwarding_requests.member_id AND t.state NOT IN ('active','stopped')) AND "+activeAccountGuard+commonGuard).bind(at,session.member_id,state.request_revision,state.pending_destination,state.provider_destination_id,session.id,...(commonGuard?[session.member_id]:[])).run();
  return affected(r)===1;
 }
 export async function releaseMemberRouteClaim(db,session,state,uncertain,at=clock()){
