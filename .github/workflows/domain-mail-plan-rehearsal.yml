@@ -1,0 +1,43 @@
+name: Domain mail trusted planner rehearsal (offline)
+on:
+  push:
+    branches: ['development/db-release-domain-automation']
+permissions:
+  contents: read
+jobs:
+  planner:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: "22"
+      - name: Read-only controller rehearsal using actual candidate Git objects
+        env:
+          BASE: ff4ded6b6ad9c2b87448fd43785f6661b02ac0fd
+          CANDIDATE: b76e22524c5c525abfc17e0a9b536f3bf42114d6
+        run: |
+          set -euo pipefail
+          git cat-file -e "$BASE^{commit}"
+          git cat-file -e "$CANDIDATE^{commit}"
+          node --experimental-sqlite --input-type=module <<'JS'
+          import assert from "node:assert/strict";
+          import {prepareDbRelease} from "./scripts/db-release-controller.mjs";
+          import {validateDbInvocation} from "./scripts/db-release-runner.mjs";
+          const {BASE,CANDIDATE}=process.env;
+          const p=prepareDbRelease(BASE,CANDIDATE,{domainMailPlanOnly:true});
+          assert.equal(p.plan.baselineVersion,96);
+          assert.equal(p.plan.targetVersion,103);
+          assert.equal(p.migrations.length,7);
+          assert.equal(p.branch,"development/db-release-0103");
+          assert.equal(p.targetRevision,"renewal-hotfix12");
+          assert.throws(()=>prepareDbRelease(BASE,CANDIDATE),/SCOPE_FORBIDDEN/);
+          const e={GITHUB_ACTIONS:"true",GITHUB_EVENT_NAME:"workflow_dispatch",GITHUB_REPOSITORY:"rinseishirasu/poppoo-official",GITHUB_REF:"refs/heads/main",GITHUB_ACTOR:"rinseishirasu",GITHUB_TRIGGERING_ACTOR:"rinseishirasu",GITHUB_RUN_ATTEMPT:"1",GITHUB_SHA:BASE,DB_RELEASE_ENABLED:"true",DB_RELEASE_DOMAIN_MAIL_PLAN:"true"};
+          assert.throws(()=>validateDbInvocation(e,{candidate:CANDIDATE,mode:"apply",paused:"true"}),/DB_DOMAIN_PLAN_READ_ONLY/);
+          console.log("DOMAIN_MAIL_TRUSTED_PLANNER_OFFLINE_OK",JSON.stringify({base:BASE,candidate:CANDIDATE,from:p.plan.baselineVersion,to:p.plan.targetVersion,migrations:p.migrations.length,revision:p.targetRevision,liveWrites:0}));
+          JS
+          git diff --exit-code

@@ -9,15 +9,15 @@ test("trusted plan invocation, apply hard-disabled even with authorization",()=>
  for(const e of [{GITHUB_REF:"refs/heads/dev"},{GITHUB_ACTOR:"other"},{GITHUB_RUN_ATTEMPT:"2"},{GITHUB_EVENT_NAME:"push"}])assert.throws(()=>validateDbInvocation({...env,...e},args),/TRUSTED/);
  assert.throws(()=>validateDbInvocation(env,{...args,candidate:base}),/USAGE/);
 });
-function remote(fault=""){
- const files=[{path:"portal-worker/index.js",status:"M"},{path:"portal-worker/migrations/0097_fixture.sql",status:"A"}],prepared={plan:{base,candidate},branch,files};
+function remote(fault="",domain=false){
+ const files=[{path:"portal-worker/index.js",status:"M"},{path:"portal-worker/migrations/0097_fixture.sql",status:"A"}],prepared={plan:{base,candidate,...(domain?{targetVersion:103}:{})},branch,files};
  let reads=0;
  const gh=async p=>{
   if(p==="/git/ref/heads/main"){reads++;return {object:{sha:fault==="drift"&&reads>1?candidate:base}};}
   if(p==="/git/ref/heads/"+branch)return {object:{sha:candidate}};
   if(p.startsWith("/compare/"))return {behind_by:fault==="diverged"?1:0,ahead_by:1,merge_base_commit:{sha:base},files:files.map(f=>({filename:f.path,status:fault==="scope"?"removed":f.status==="A"?"added":"modified"}))};
   if(p.includes("/workflows/"))return {workflow_runs:[{id:123,run_number:9,head_sha:fault==="wrong-sha"?base:candidate,head_branch:branch,event:"push",status:"completed",conclusion:"success"}]};
-  return {jobs:["test","public-browser","cache-build","mobile-media"].map(name=>({name,status:"completed",conclusion:fault==="job"&&name==="mobile-media"?"skipped":"success"}))};
+  return {jobs:["test","public-browser","cache-build","mobile-media",...(domain?["custom-domain","domain-mail-db-plan"]:[])].filter(name=>!(fault==="missing-domain"&&name==="custom-domain")).map(name=>({name,status:"completed",conclusion:(fault==="job"&&name==="mobile-media")||(fault==="db-plan"&&name==="domain-mail-db-plan")?"skipped":"success"}))};
  };return {gh,prepared};
 }
 test("exact remote scope and all four CI jobs",async()=>{const x=remote();assert.equal(await verifyRemoteCandidate(x.gh,x.prepared),9);for(const fault of ["drift","diverged","scope","wrong-sha","job"]){const y=remote(fault);await assert.rejects(verifyRemoteCandidate(y.gh,y.prepared));}});
@@ -36,4 +36,12 @@ test("final credentials must be present, distinct and syntactically valid before
  const e={DB_WORKER_TOKEN:"worker",DB_D1_TOKEN:"business",DB_CONTROL_TOKEN:"control",RELEASE_GITHUB_TOKEN:"github",DB_RECOVERY_TOKEN:"recovery",DB_RECOVERY_KEY:"a".repeat(64),DB_RECOVERY_REPOSITORY_ID:"1491232812"};
  assert.doesNotThrow(()=>validateApplyCredentials(e));
  for(const patch of [{DB_CONTROL_TOKEN:"business"},{DB_WORKER_TOKEN:""},{DB_RECOVERY_KEY:"invalid"},{DB_RECOVERY_REPOSITORY_ID:"0"},{DB_RECOVERY_REPOSITORY_ID:"999999999999999999999999"}])assert.throws(()=>validateApplyCredentials({...e,...patch}));
+});
+
+test("domain-mail profile cannot invoke apply and requires both additional CI jobs",async()=>{
+ const e={...env,DB_RELEASE_DOMAIN_MAIL_PLAN:"true"};
+ assert.doesNotThrow(()=>validateDbInvocation(e,{candidate,mode:"plan",paused:"false"}));
+ assert.throws(()=>validateDbInvocation(e,{candidate,mode:"apply",paused:"true"}),/DB_DOMAIN_PLAN_READ_ONLY/);
+ const x=remote("",true);assert.equal(await verifyRemoteCandidate(x.gh,x.prepared),9);
+ for(const fault of ["missing-domain","db-plan","job"]){const y=remote(fault,true);await assert.rejects(verifyRemoteCandidate(y.gh,y.prepared),/CI_JOBS_NOT_GREEN/);}
 });
