@@ -79,3 +79,22 @@ export async function retireMemberMail(db,memberId,at=clock()){
     .bind(at,memberId,memberId,memberId).run();
   return affected(result)===1;
 }
+
+// Only the authenticated member account may access its own official address.
+// Linked administrator accounts are not treated as the member identity.
+export async function memberMailSetupState(db,session){
+  if(session?.role!=="member"||typeof session.member_id!=="string")return null;
+  const row=await db.prepare("SELECT a.email,r.address,r.state AS reservation_state,q.destination AS pending_destination,q.state AS request_state,q.revision AS request_revision,t.destination AS active_destination,t.state AS route_state FROM accounts a LEFT JOIN mail_member_addresses r ON r.member_id=a.member_id LEFT JOIN mail_forwarding_requests q ON q.member_id=a.member_id LEFT JOIN mail_member_routes t ON t.member_id=a.member_id WHERE a.id=? AND a.member_id=? AND a.role='member' AND a.status='active'").bind(session.id,session.member_id).first();
+  if(!row||!row.email.toLowerCase().endsWith("@poppoo.jp"))return null;
+  return {...row,ready:row.reservation_state==="reserved"&&row.email.toLowerCase()===row.address&&row.route_state==="active"&&!!row.active_destination};
+}
+
+export async function prepareMemberForwarding(db,session,destination,at=clock()){
+  const state=await memberMailSetupState(db,session);
+  if(!state||state.reservation_state!=="reserved"||state.address!==state.email.toLowerCase())throw Error("mail-setup-unavailable");
+  const target=forwardingAddress(destination);
+  // Avoid resetting proof on repeated submission of the same address.
+  if(state.pending_destination===target&&state.request_state==="pending")return {unchanged:true};
+  if(state.ready&&state.active_destination===target)return {unchanged:true};
+  return beginForwardingRequest(db,session.member_id,target,at);
+}
