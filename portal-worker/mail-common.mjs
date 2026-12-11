@@ -25,3 +25,24 @@ export function inspectCommonMail(rules=null){
   return {...item,state};
  });
 }
+
+// Draft assignments identify a member, never a personal address. They do not
+// authorize forwarding, create a provider rule, or imply recipient consent.
+export async function commonAssignmentOverview(db){
+ const [assigned,eligible]=await Promise.all([
+  db.prepare("SELECT local_part,member_id,revision FROM mail_common_assignments ORDER BY local_part").all(),
+  db.prepare("SELECT r.member_id FROM mail_member_addresses r JOIN accounts a ON a.member_id=r.member_id AND a.role='member' WHERE r.state='reserved' AND a.status='active' AND a.email=r.address COLLATE NOCASE ORDER BY r.member_id").all()
+ ]);
+ return {assignments:assigned.results||[],eligible:(eligible.results||[]).map(r=>r.member_id)};
+}
+export async function saveCommonAssignment(db,actor,local,memberId,revision,at=Math.floor(Date.now()/1000)){
+ if(actor?.role!=="admin"||typeof actor.id!=="string"||!commonMailCatalog.some(x=>x.local===local)||typeof memberId!=="string"||! /^[A-Za-z0-9_-]{1,64}$/.test(memberId)||!Number.isSafeInteger(revision)||revision<0)throw Error("common-assignment-invalid");
+ const admin="EXISTS(SELECT 1 FROM administrator_authority p JOIN accounts a ON a.id=p.account_id WHERE p.account_id=? AND p.level='system' AND a.role='admin' AND a.status='active')";
+ const recipient="EXISTS(SELECT 1 FROM mail_member_addresses r JOIN accounts a ON a.member_id=r.member_id AND a.role='member' WHERE r.member_id=? AND r.state='reserved' AND a.status='active' AND a.email=r.address COLLATE NOCASE)";
+ const statement=revision===0?
+ db.prepare("INSERT INTO mail_common_assignments(local_part,member_id,revision,updated_by,updated_at) SELECT ?,?,1,?,? WHERE "+admin+" AND "+recipient+" ON CONFLICT DO NOTHING").bind(local,memberId,actor.id,at,actor.id,memberId):
+ db.prepare("UPDATE mail_common_assignments SET member_id=?,revision=revision+1,updated_by=?,updated_at=? WHERE local_part=? AND revision=? AND "+admin+" AND "+recipient).bind(memberId,actor.id,at,local,revision,actor.id,memberId);
+ const result=await db.batch([statement,db.prepare("INSERT INTO audit_log(id,actor_id,action,target_id) SELECT ?,?,'mail.common.assignment.draft',? WHERE changes()=1").bind(crypto.randomUUID(),actor.id,local)]);
+ if(Number(result[0]?.meta?.changes??0)!==1)throw Error("common-assignment-conflict");
+ return true;
+}
