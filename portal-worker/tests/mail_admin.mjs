@@ -5,6 +5,7 @@ import {DatabaseSync} from "node:sqlite";
 import {classifyAdditive} from "../../scripts/db-release-plan.mjs";
 import {commonAssignmentOverview,saveCommonAssignment,memberCommonConsentOverview,saveCommonConsent} from "../mail-common.mjs";
 import {activateCommonRoute,stopCommonRoute,stopWithdrawnCommonRoute,reconcileCommonRoute} from "../mail-common-provider.mjs";
+import {sendAccountRecoveryMail,redeemMailAccountRecovery} from "../mail-account-recovery.mjs";
 import {planExistingMailMigration} from "../mail-migration.mjs";
 const migration=name=>readFileSync(new URL("../migrations/"+name,import.meta.url),"utf8");
 function fixture(){
@@ -128,5 +129,40 @@ test("withdrawal and uncertain stop are scoped to the recipient and recovered by
   assert.equal(sql.prepare("SELECT state FROM mail_common_routes").get().state,"stopped");
   assert.equal(writes,2);
   await saveCommonAssignment(db,admin,"info","two",1,100,true);
+ }finally{sql.close();}
+});
+
+test("email recovery uses verified recipient, expires, rejects replay, and revokes sessions",async()=>{
+ assert.equal(classifyAdditive(migration("0102_mail_account_recovery.sql")).length,2);
+ const {sql,db,add}=fixture();try{
+  sql.exec(migration("0102_mail_account_recovery.sql"));
+  sql.exec("CREATE TABLE account_links(member_id TEXT); CREATE TABLE mail_send_attempts(id TEXT PRIMARY KEY,account_id TEXT,attempted_at INTEGER)");
+  add("one","one@poppoo.jp");add("linked","linked@poppoo.jp");
+  sql.exec("INSERT INTO account_links VALUES('linked'); INSERT INTO mail_member_routes VALUES('one','r1','private@example.net',1,'active',100),('linked','r2','linked@example.net',1,'active',100); INSERT INTO mail_forwarding_requests(member_id,destination,provider_destination_id,proof_verified_at,state,revision,updated_at) VALUES('one','private@example.net','p1',100,'active',1,100),('linked','linked@example.net','p2',100,'active',1,100); INSERT INTO sessions(token_hash,account_id,expires_at) VALUES('session1','one',9999999999)");
+  const messages=[],env={DB:db,POPPOO_MAIL_ACCOUNT_RECOVERY_ENABLED:"true",POPPOO_MAIL_SEND_ENABLED:"true",POPPOO_MAIL_SENDER:{send:async msg=>messages.push(msg)}};
+  db.prepare=q=>{
+   const wrap=(stmt,args=[])=>({bind:(...p)=>wrap(stmt,p),first:async()=>stmt.get(...args)||null,all:async()=>({results:stmt.all(...args)}),run:async()=>q.includes(" RETURNING ")?{results:stmt.all(...args)}:{meta:{changes:Number(stmt.run(...args).changes)}}});
+   return wrap(sql.prepare(q));
+  };
+  const t=Math.floor(Date.now()/1000),password="a sufficiently long new password",hashPassword=async()=>"new-fixture-hash";
+  assert.equal(await sendAccountRecoveryMail(env,"missing@poppoo.jp",t),false);
+  assert.equal(await sendAccountRecoveryMail(env,"linked@poppoo.jp",t),false);
+  assert.equal(await sendAccountRecoveryMail(env,"one@poppoo.jp",t-1000),true);
+  let code=messages[0].text.match(/[a-f0-9]{64}/)[0];
+  assert.equal(await redeemMailAccountRecovery(env,code,password,hashPassword,t),false);
+  assert.equal(await sendAccountRecoveryMail(env,"one@poppoo.jp",t-120),true);
+  code=messages[1].text.match(/[a-f0-9]{64}/)[0];
+  assert.equal(messages[1].to,"private@example.net");
+  assert.ok(!JSON.stringify(sql.prepare("SELECT * FROM mail_account_recovery").all()).includes(code));
+  sql.exec("UPDATE mail_member_routes SET revision=2 WHERE member_id='one'; UPDATE mail_forwarding_requests SET revision=2 WHERE member_id='one'");
+  assert.equal(await redeemMailAccountRecovery(env,code,password,hashPassword,t),false);
+  assert.equal(await sendAccountRecoveryMail(env,"one@poppoo.jp",t),true);
+  code=messages[2].text.match(/[a-f0-9]{64}/)[0];
+  assert.equal(await sendAccountRecoveryMail(env,"one@poppoo.jp",t),false);
+  assert.equal(await redeemMailAccountRecovery(env,code,password,hashPassword,t),true);
+  assert.equal(await redeemMailAccountRecovery(env,code,password,hashPassword,t),false);
+  assert.equal(sql.prepare("SELECT password_hash FROM accounts WHERE id='one'").get().password_hash,"new-fixture-hash");
+  assert.equal(sql.prepare("SELECT count(*) n FROM sessions WHERE account_id='one'").get().n,0);
+  assert.equal(sql.prepare("SELECT count(*) n FROM mail_account_recovery").get().n,1);
  }finally{sql.close();}
 });
