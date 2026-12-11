@@ -4,7 +4,7 @@ import {readFileSync} from "node:fs";
 import {DatabaseSync} from "node:sqlite";
 import {classifyAdditive} from "../../scripts/db-release-plan.mjs";
 import {commonAssignmentOverview,saveCommonAssignment,memberCommonConsentOverview,saveCommonConsent} from "../mail-common.mjs";
-import {activateCommonRoute,stopCommonRoute} from "../mail-common-provider.mjs";
+import {activateCommonRoute,stopCommonRoute,stopWithdrawnCommonRoute,reconcileCommonRoute} from "../mail-common-provider.mjs";
 import {planExistingMailMigration} from "../mail-migration.mjs";
 const migration=name=>readFileSync(new URL("../migrations/"+name,import.meta.url),"utf8");
 function fixture(){
@@ -100,5 +100,33 @@ test("common routing requires consent, verifies external writes, and stops only 
   await saveCommonConsent(db,one,"info",1,1,"withdrawn");
   await assert.rejects(activateCommonRoute(env,admin,"info",client),/claim-conflict/);
   assert.equal(writes,2);
+ }finally{sql.close();}
+});
+
+test("withdrawal and uncertain stop are scoped to the recipient and recovered by read-back only",async()=>{
+ const {sql,db,add}=fixture();try{
+  add("one","one@poppoo.jp");add("two","two@poppoo.jp");
+  const admin={id:"admin",role:"admin"},one={id:"one",role:"member",member_id:"one"},two={id:"two",role:"member",member_id:"two"};
+  const env={DB:db,POPPOO_MAIL_COMMON_ENABLED:"true",POPPOO_MAIL_COMMON_CONSENT_ENABLED:"true",POPPOO_MAIL_COMMON_ROUTING_ENABLED:"true",POPPOO_MAIL_RECOVERY_ENABLED:"true"};
+  const id="a".repeat(32),destId="b".repeat(32),target="private@example.net";
+  let rule=null,writes=0;
+  const payload=action=>({id,name:"POPPŌ common info@poppoo.jp",enabled:true,matchers:[{type:"literal",field:"to",value:"info@poppoo.jp"}],actions:[action]});
+  const client={getCatchAll:async()=>({enabled:false}),listRules:async()=>rule?[rule]:[],getRule:async()=>rule,getDestination:async()=>({id:destId,email:target,verified:"2026-01-01T00:00:00Z"}),writeCommonRule:async()=>{writes++;return rule=payload({type:"forward",value:[target]});},stopCommonRule:async()=>{writes++;rule=payload({type:"drop"});throw Error("lost response");}};
+  await saveCommonAssignment(db,admin,"info","one",0);
+  sql.prepare("INSERT INTO mail_member_routes VALUES('one','member-rule',?,1,'active',100)").run(target);
+  sql.prepare("INSERT INTO mail_forwarding_requests(member_id,destination,provider_destination_id,proof_verified_at,state,revision,updated_at) VALUES('one',?,?,100,'active',1,100)").run(target,destId);
+  await saveCommonConsent(db,one,"info",1,1,"accepted");
+  await activateCommonRoute(env,admin,"info",client);
+  await assert.rejects(saveCommonAssignment(db,admin,"info","two",1,100,true),/conflict/);
+  await assert.rejects(stopCommonRoute(env,one,"info",client),/conflict/);
+  await saveCommonConsent(db,one,"info",1,1,"withdrawn");
+  await assert.rejects(stopWithdrawnCommonRoute(env,two,"info",1,1,client),/not-recorded/);
+  await assert.rejects(stopWithdrawnCommonRoute(env,one,"info",1,1,client),/stop-review/);
+  assert.equal(sql.prepare("SELECT state FROM mail_common_routes").get().state,"stop_review");
+  await assert.rejects(reconcileCommonRoute(env,one,"info",client),/disabled/);
+  await reconcileCommonRoute(env,admin,"info",client);
+  assert.equal(sql.prepare("SELECT state FROM mail_common_routes").get().state,"stopped");
+  assert.equal(writes,2);
+  await saveCommonAssignment(db,admin,"info","two",1,100,true);
  }finally{sql.close();}
 });
