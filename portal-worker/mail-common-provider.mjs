@@ -83,3 +83,13 @@ export async function stopCommonRoute(env,actor,local,client=emailRoutingClient(
   throw Error(attempted?"common-stop-review":"common-stop-rejected");
  }
 }
+
+export async function commonRouteOverview(db){
+ const rows=(await db.prepare("SELECT local_part,state FROM mail_common_routes ORDER BY local_part").all()).results||[];
+ const out=[];
+ for(const item of commonMailCatalog){
+  const candidate=await db.prepare(candidateSql).bind(item.local).first();
+  out.push({local:item.local,consentReady:!!candidate,state:rows.find(r=>r.local_part===item.local)?.state||"unconfigured"});
+ }
+ return out;
+}
