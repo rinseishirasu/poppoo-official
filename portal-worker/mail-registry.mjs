@@ -27,6 +27,14 @@ export async function reserveMemberMail(db,memberId,registry,at=clock()){
   return row;
 }
 
+// Account issuance still requires a published, non-retired member.
+export async function reserveLoginAddress(db,memberId,registry,at=clock()){
+  if(!Array.isArray(registry)||registry.filter(m=>verifiedMember(m,memberId)&&m.published===true).length!==1)
+    throw Error("mail-login-member-not-eligible");
+  const row=await reserveMemberMail(db,memberId,registry,at);
+  return row.address;
+}
+
 export async function reserveRegistryMail(db,registry,at=clock()){
   if(!Array.isArray(registry))throw Error("mail-registry-invalid");
   const normalized=new Map();
