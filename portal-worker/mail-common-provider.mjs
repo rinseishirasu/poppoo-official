@@ -153,10 +153,22 @@ export async function reconcileCommonRoute(env,actor,local,client=emailRoutingCl
  return true;
 }
 
-export async function syncIneligibleCommonRoutes(env,client=emailRoutingClient(env)){
+export async function syncIneligibleCommonRoutes(env,client=emailRoutingClient(env),registry=null){
  if(env.POPPOO_MAIL_LIFECYCLE_ENABLED!=="true"||env.POPPOO_MAIL_ROUTING_ENABLED!=="true")throw Error("common-lifecycle-disabled");
  const db=env.DB,table=await db.prepare("SELECT 1 AS present FROM sqlite_master WHERE type='table' AND name='mail_common_routes'").first();
  if(!table)return {stopped:0,review:0};
+ if(registry!==null){
+  if(!Array.isArray(registry))throw Error("common-lifecycle-registry-invalid");
+  const counts=new Map();
+  for(const m of registry)if(typeof m?.id==="string")counts.set(m.id.toLowerCase(),(counts.get(m.id.toLowerCase())||0)+1);
+  for(const m of registry){
+   if(typeof m?.id!=="string"||m.isRetired!==true||counts.get(m.id.toLowerCase())!==1)continue;
+   await db.batch([
+    db.prepare("UPDATE mail_common_consents SET decision='withdrawn',decided_at=? WHERE member_id=? AND decision='accepted'").bind(now(),m.id),
+    db.prepare("INSERT INTO audit_log(id,actor_id,action,target_id) SELECT ?,NULL,'mail.common.consent.retired',? WHERE changes()>0").bind(crypto.randomUUID(),m.id)
+   ]);
+  }
+ }
  const rows=(await db.prepare("SELECT local_part,state,assignment_revision,member_id,route_revision,destination FROM mail_common_routes WHERE state NOT IN ('stopped','activation_rejected')").all()).results||[];
  let stopped=0,review=0;
  for(const row of rows){
