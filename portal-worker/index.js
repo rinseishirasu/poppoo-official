@@ -2017,10 +2017,13 @@ async function syncRegisteredMemberMail(env){
  const result=await reserveRegistryMail(env.DB,data);
  if(result.some(row=>row.state==="blocked"))console.warn("Mail reservation requires review",result.filter(row=>row.state==="blocked").length);
  if(env.POPPOO_MAIL_LIFECYCLE_ENABLED==="true"&&env.POPPOO_MAIL_ROUTING_ENABLED==="true"){
+  // Retired recipients are ineligible even if personal provider stop fails.
+  try{
+   const {syncIneligibleCommonRoutes}=await import("./mail-common-provider.mjs"),commonStatus=await syncIneligibleCommonRoutes(env,undefined,data);
+   if(commonStatus.review)console.warn("Common mail lifecycle requires review",commonStatus.review);
+  }catch{console.warn("Common mail lifecycle requires review");}
   const {syncMailLifecycle}=await import("./mail-lifecycle.mjs"),status=await syncMailLifecycle(env,data);
   if(status.review)console.warn("Mail lifecycle requires review",status.review);
-  const {syncIneligibleCommonRoutes}=await import("./mail-common-provider.mjs"),commonStatus=await syncIneligibleCommonRoutes(env);
-  if(commonStatus.review)console.warn("Common mail lifecycle requires review",commonStatus.review);
  }
 }
 function encodeGitHubJson(data){
@@ -6514,6 +6517,11 @@ async function memberMailSetupSubmit(env,session,form){
   if(!await limit(env.DB,"mail-common-consent:"+session.id,10))return json({error:"Too many attempts"},429);
   try{
    const {saveCommonConsent}=await import("./mail-common.mjs"),decision=form.get("decision"),local=form.get("local");
+   if(decision==="accepted"){
+    const {data}=await githubDataset(env,"talents");
+    const matches=data.filter(m=>typeof m.id==="string"&&m.id.toLowerCase()===String(session.member_id).toLowerCase());
+    if(matches.length!==1||matches[0].id!==session.member_id||matches[0].isRetired===true||matches[0].published!==true)throw Error("common-consent-registry-ineligible");
+   }
    await saveCommonConsent(env.DB,session,local,Number(revision),Number(routeRevision),decision);
    if(decision==="withdrawn"&&env.POPPOO_MAIL_COMMON_ROUTING_ENABLED==="true"){
     try{const {stopWithdrawnCommonRoute}=await import("./mail-common-provider.mjs");await stopWithdrawnCommonRoute(env,session,local,Number(revision),Number(routeRevision));}
@@ -6988,7 +6996,14 @@ async function handleRequest(request,env){
   const operation=form.get("operation");
   if(operation==="activate"||operation==="stop"||operation==="reconcile"){
    if(env.POPPOO_MAIL_COMMON_CONSENT_ENABLED!=="true"||env.POPPOO_MAIL_COMMON_ROUTING_ENABLED!=="true"||form.get("confirm")!=="yes")return json({error:"Forbidden"},403);
-   try{const {activateCommonRoute,stopCommonRoute,reconcileCommonRoute}=await import("./mail-common-provider.mjs");await (operation==="activate"?activateCommonRoute:operation==="reconcile"?reconcileCommonRoute:stopCommonRoute)(env,session,form.get("local"));return redirect("/admin/mail");}
+   try{
+    if(operation!=="stop"){
+     const assignment=await db.prepare("SELECT member_id FROM mail_common_assignments WHERE local_part=?").bind(form.get("local")).first();
+     const {data}=await githubDataset(env,"talents");
+     const matches=data.filter(m=>typeof m.id==="string"&&m.id.toLowerCase()===String(assignment?.member_id).toLowerCase());
+     if(!assignment||matches.length!==1||matches[0].id!==assignment.member_id||matches[0].isRetired===true||matches[0].published!==true)throw Error("common-assignment-registry-ineligible");
+    }
+    const {activateCommonRoute,stopCommonRoute,reconcileCommonRoute}=await import("./mail-common-provider.mjs");await (operation==="activate"?activateCommonRoute:operation==="reconcile"?reconcileCommonRoute:stopCommonRoute)(env,session,form.get("local"));return redirect("/admin/mail");}
    catch{return adminMailManagementPage(env,session,"転送操作を完了できません。設定の状態を確認してください。",409);}
   }
   if(operation!==null&&operation!=="")return json({error:"Invalid operation"},400);
