@@ -15,6 +15,7 @@ const APPLY_CERTIFIED=false;
 export function validateDbInvocation(e,{candidate,mode,paused}){
  demand(e.GITHUB_ACTIONS==="true"&&e.GITHUB_EVENT_NAME==="workflow_dispatch"&&e.GITHUB_REPOSITORY===REPO&&e.GITHUB_REF==="refs/heads/main"&&e.GITHUB_ACTOR==="rinseishirasu"&&e.GITHUB_TRIGGERING_ACTOR===e.GITHUB_ACTOR&&e.GITHUB_RUN_ATTEMPT==="1","DB_RELEASE_TRUSTED_MAIN_ONLY");
  demand(SHA.test(e.GITHUB_SHA||"")&&SHA.test(candidate||"")&&candidate!==e.GITHUB_SHA&&["plan","apply"].includes(mode),"DB_RELEASE_USAGE");
+ demand(e.DB_RELEASE_DOMAIN_MAIL_PLAN!=="true"||mode==="plan","DB_DOMAIN_PLAN_READ_ONLY");
  if(mode==="apply"){demand(e.DB_RELEASE_ENABLED==="true"&&paused==="true","DB_RELEASE_DISABLED_OR_WRITERS_ACTIVE");demand(APPLY_CERTIFIED,"DB_RELEASE_APPLY_NOT_CERTIFIED");}
 }
 // Validate all final apply credentials before any network calls. Do not log values.
