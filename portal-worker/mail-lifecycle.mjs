@@ -46,7 +46,7 @@ export async function stopKnownMemberRoute(env,row,desired,client=emailRoutingCl
  if(env.POPPOO_MAIL_LIFECYCLE_ENABLED!=="true"||!["stop","retire"].includes(desired))throw Error("mail-lifecycle-disabled");
  if(row.route_state!=="active"||locked.has(row.request_state)||memberMailAddress(row.member_id)!==row.address)throw Error("mail-stop-unavailable");
  const db=env.DB;
- const claim=await db.prepare("UPDATE mail_member_routes SET state='stopping',updated_at=? WHERE member_id=? AND provider_rule_id=? AND revision=? AND state='active' AND NOT EXISTS(SELECT 1 FROM mail_forwarding_requests q WHERE q.member_id=mail_member_routes.member_id AND q.state IN ('activating','activation_review'))").bind(now(),row.member_id,row.provider_rule_id,row.revision).run();
+ const claim=await db.prepare("UPDATE mail_member_routes SET state='stopping',updated_at=? WHERE member_id=? AND provider_rule_id=? AND revision=? AND state='active' AND NOT EXISTS(SELECT 1 FROM mail_forwarding_requests q WHERE q.member_id=mail_member_routes.member_id AND q.state IN ('activating','activation_review')) AND (?='retire' OR NOT EXISTS(SELECT 1 FROM accounts a JOIN mail_member_addresses r ON r.member_id=a.member_id WHERE a.member_id=mail_member_routes.member_id AND a.role='member' AND a.status='active' AND a.email=r.address COLLATE NOCASE))").bind(now(),row.member_id,row.provider_rule_id,row.revision,desired).run();
  if(affected(claim)!==1)throw Error("mail-stop-conflict");
  let attempted=false;
  try{
@@ -64,4 +64,29 @@ export async function stopKnownMemberRoute(env,row,desired,client=emailRoutingCl
   await db.prepare("UPDATE mail_member_routes SET state=?,updated_at=? WHERE member_id=? AND provider_rule_id=? AND revision=? AND state='stopping'").bind(attempted?"stop_review":"active",now(),row.member_id,row.provider_rule_id,row.revision).run().catch(()=>{});
   throw Error(attempted?"mail-stop-review":"mail-stop-rejected");
  }
+}
+
+export async function syncMailLifecycle(env,registry,client=emailRoutingClient(env)){
+ if(env.POPPOO_MAIL_LIFECYCLE_ENABLED!=="true")throw Error("mail-lifecycle-disabled");
+ const rows=await loadMailLifecycleRows(env.DB);
+ const inventory=await client.listRules();
+ const report=inspectMailLifecycle(rows,registry,inventory);
+ let stopped=0,review=0;
+ for(const item of report){
+  if(item.issue==="stop-required"){
+   const row=rows.find(r=>r.member_id===item.memberId);
+   try{await stopKnownMemberRoute(env,row,item.desired,client);stopped++;}
+   catch{review++;}
+  }else if(item.issue!=="none")review++;
+ }
+ // Retired addresses with a confirmed drop rule are permanently reserved.
+ // Missing/untracked routes and interrupted writes require reconciliation first.
+ const current=await loadMailLifecycleRows(env.DB),after=await client.listRules();
+ for(const row of current){
+  if(lifecycleDecision(row,registry)!=="retire"||row.reservation_state==="retired"||row.route_state!=="stopped"||locked.has(row.request_state))continue;
+  const matches=after.filter(r=>sameAddress(r,row.address));
+  if(matches.length!==1||!drop(matches[0],row)){review++;continue;}
+  await env.DB.prepare("UPDATE mail_member_addresses SET state='retired',retired_at=? WHERE member_id=? AND state='reserved' AND EXISTS(SELECT 1 FROM mail_member_routes t WHERE t.member_id=mail_member_addresses.member_id AND t.state='stopped' AND t.provider_rule_id=?) AND NOT EXISTS(SELECT 1 FROM mail_forwarding_requests q WHERE q.member_id=mail_member_addresses.member_id AND q.state IN ('activating','activation_review'))").bind(now(),row.member_id,row.provider_rule_id).run();
+ }
+ return {stopped,review};
 }
