@@ -6559,8 +6559,8 @@ async function adminMailManagementPage(env,session,message="",status=200){
   const item=commonRouting.find(x=>x.local===r.local);
   if(!item)return "";
   const labels={unconfigured:"未設定",active:"転送有効",stopped:"停止済み",activating:"有効化処理中",stopping:"停止処理中",activation_review:"有効化結果要確認",stop_review:"停止結果要確認",activation_rejected:"有効化失敗"};
-  const action=item.state==="active"?"stop":item.consentReady&&["unconfigured","stopped"].includes(item.state)?"activate":null;
-  return '<p>本人同意：'+(item.consentReady?"有効":"未確認・無効")+' / 管理状態：'+esc(labels[item.state]||"要確認")+'</p>'+(action?'<form method="post" action="/admin/mail/common">'+hInput("local",r.local)+hInput("operation",action)+'<label><input type="checkbox" name="confirm" value="yes" required>対象窓口と操作内容を確認しました。</label><button>'+(action==="stop"?"転送を停止する":"転送を有効にする")+'</button></form>':"");
+  const action=item.state==="active"?"stop":env.POPPOO_MAIL_RECOVERY_ENABLED==="true"&&["activation_review","stop_review"].includes(item.state)?"reconcile":item.consentReady&&["unconfigured","stopped"].includes(item.state)?"activate":null;
+  return '<p>本人同意：'+(item.consentReady?"有効":"未確認・無効")+' / 管理状態：'+esc(labels[item.state]||"要確認")+'</p>'+(action?'<form method="post" action="/admin/mail/common">'+hInput("local",r.local)+hInput("operation",action)+'<label><input type="checkbox" name="confirm" value="yes" required>対象窓口と操作内容を確認しました。</label><button>'+(action==="stop"?"転送を停止する":action==="reconcile"?"設定結果を照合する":"転送を有効にする")+'</button></form>':"");
  };
  const assignmentForm=r=>{
   if(!drafts)return "";
@@ -6934,9 +6934,9 @@ async function handleRequest(request,env){
   if(!productionReady(env)||env.POPPOO_MAIL_MANAGEMENT_ENABLED!=="true"||env.POPPOO_MAIL_COMMON_ENABLED!=="true"||!await systemAdmin(db,session))return json({error:"Forbidden"},403);
   if(!await limit(db,"mail-common:"+session.id,30))return json({error:"Too many attempts"},429);
   const operation=form.get("operation");
-  if(operation==="activate"||operation==="stop"){
+  if(operation==="activate"||operation==="stop"||operation==="reconcile"){
    if(env.POPPOO_MAIL_COMMON_CONSENT_ENABLED!=="true"||env.POPPOO_MAIL_COMMON_ROUTING_ENABLED!=="true"||form.get("confirm")!=="yes")return json({error:"Forbidden"},403);
-   try{const {activateCommonRoute,stopCommonRoute}=await import("./mail-common-provider.mjs");await (operation==="activate"?activateCommonRoute:stopCommonRoute)(env,session,form.get("local"));return redirect("/admin/mail");}
+   try{const {activateCommonRoute,stopCommonRoute,reconcileCommonRoute}=await import("./mail-common-provider.mjs");await (operation==="activate"?activateCommonRoute:operation==="reconcile"?reconcileCommonRoute:stopCommonRoute)(env,session,form.get("local"));return redirect("/admin/mail");}
    catch{return adminMailManagementPage(env,session,"転送操作を完了できません。設定の状態を確認してください。",409);}
   }
   if(operation!==null&&operation!=="")return json({error:"Invalid operation"},400);
