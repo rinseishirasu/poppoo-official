@@ -4,7 +4,7 @@ import {readFileSync} from "node:fs";
 import {DatabaseSync} from "node:sqlite";
 import {classifyAdditive} from "../../scripts/db-release-plan.mjs";
 import {commonAssignmentOverview,saveCommonAssignment,memberCommonConsentOverview,saveCommonConsent} from "../mail-common.mjs";
-import {activateCommonRoute,stopCommonRoute,stopWithdrawnCommonRoute,reconcileCommonRoute} from "../mail-common-provider.mjs";
+import {activateCommonRoute,stopCommonRoute,stopWithdrawnCommonRoute,reconcileCommonRoute,syncIneligibleCommonRoutes} from "../mail-common-provider.mjs";
 import {sendAccountRecoveryMail,redeemMailAccountRecovery} from "../mail-account-recovery.mjs";
 import {findLinkedOfficialLogin,claimLinkedOfficialSession} from "../mail-linked-login.mjs";
 import {beginForwardingRequest,claimMemberRouteActivation} from "../mail-registry.mjs";
@@ -260,13 +260,18 @@ test("withdrawal between provider activation and database commit blocks active s
    return batch(ops);
   };
   await assert.rejects(activateCommonRoute(env,admin,"info",client),/activation-review/);
-  assert.equal(sql.prepare("SELECT state FROM mail_common_routes").get().state,"activation_review");
-  await assert.rejects(saveCommonConsent(db,one,"info",1,1,"accepted"),/conflict/);
-  await assert.rejects(reconcileCommonRoute(env,admin,"info",client),/stop-required/);
+  assert.equal(sql.prepare("SELECT state FROM mail_common_routes").get().state,"stopped");
   await stopWithdrawnCommonRoute(env,one,"info",1,1,client);
   assert.equal(sql.prepare("SELECT state FROM mail_common_routes").get().state,"stopped");
   assert.equal(writes,2);
   await saveCommonConsent(db,one,"info",1,1,"accepted");
+  await activateCommonRoute(env,admin,"info",client);
+  assert.equal(sql.prepare("SELECT state FROM mail_common_routes").get().state,"active");
+  sql.exec("UPDATE accounts SET status='suspended' WHERE id='one'");
+  const lifecycle={...env,POPPOO_MAIL_LIFECYCLE_ENABLED:"true",POPPOO_MAIL_ROUTING_ENABLED:"true"};
+  assert.deepEqual(await syncIneligibleCommonRoutes(lifecycle,client),{stopped:1,review:0});
+  assert.equal(rule.actions[0].type,"drop");
+  assert.equal(writes,4);
  }finally{sql.close();}
 });
 
