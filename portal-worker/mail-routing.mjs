@@ -1,0 +1,88 @@
+// POPPOO mail primitives. No live calls until a caller supplies an enabled binding.
+export const MAIL_DOMAIN = "poppoo.jp";
+const reserved = new Set(("info contact recruit business press event support report privacy office president vice-president pr sales management member-support planning creative system accounting admin webmaster postmaster hostmaster abuse security billing alerts dmarc noreply notification root mail www portal manager staff api").split(" "));
+const memberLocal = /^[a-z0-9_-]{1,64}$/;
+
+export function memberMailAddress(memberId) {
+  if (typeof memberId !== "string" || !/^[A-Za-z0-9_-]{1,64}$/.test(memberId)) throw new Error("member-id-mail-format");
+  const local = memberId.toLowerCase();
+  if (reserved.has(local)) throw new Error("member-id-mail-reserved");
+  return local + "@" + MAIL_DOMAIN;
+}
+
+export function planMemberMail(memberIds, occupied = []) {
+  const used = new Set(occupied.map(x => String(x).toLowerCase()));
+  const result = [];
+  for (const memberId of memberIds) {
+    try {
+      const address = memberMailAddress(memberId);
+      if (used.has(address)) throw new Error("member-id-mail-conflict");
+      used.add(address);
+      result.push({memberId, address, state:"reserved"});
+    } catch (err) {
+      result.push({memberId, address:null, state:"blocked", reason:err.message});
+    }
+  }
+  return result;
+}
+
+export function forwardingAddress(value) {
+  if (typeof value !== "string") throw new Error("destination-invalid");
+  const email = value.trim();
+  // Conservative ASCII dot-atom subset; Cloudflare API imposes a 90-character limit.
+  const match = /^([A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+(?:\.[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+)*)@([A-Za-z0-9.-]+)$/.exec(email);
+  if (!match || email.length > 90 || match[1].length > 64) throw new Error("destination-invalid");
+  const domain = match[2].toLowerCase(), labels=domain.split(".");
+  if (labels.length < 2 || labels.some(s=>! /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(s))) throw new Error("destination-invalid");
+  if (domain===MAIL_DOMAIN || domain.endsWith("."+MAIL_DOMAIN)) throw new Error("destination-loop");
+  return match[1]+"@"+domain;
+}
+
+export function forwardRulePayload(memberId, destination, verifiedDestination, memberProof) {
+  const address = memberMailAddress(memberId), target = forwardingAddress(destination);
+  // Cloudflare account-wide verification alone is NOT proof for this member.
+  // The calling service must establish and persist fresh member-bound proof.
+  if (!verifiedDestination || verifiedDestination.email !== target ||
+      typeof verifiedDestination.verified !== "string" ||
+      !Number.isFinite(Date.parse(verifiedDestination.verified)) ||
+      !memberProof || memberProof.memberId !== memberId ||
+      memberProof.destination !== target || memberProof.verified !== true)
+    throw new Error("destination-unverified");
+  return {name:"POPPŌ member "+address,enabled:true,
+    matchers:[{type:"literal",field:"to",value:address}],
+    actions:[{type:"forward",value:[target]}]};
+}
+
+const validProviderId = id => typeof id==="string" && /^[a-f0-9]{32}$/i.test(id);
+export function emailRoutingClient(env, transport=fetch) {
+  if (env.POPPOO_MAIL_ROUTING_ENABLED!=="true") throw new Error("routing-disabled");
+  const account = env.POPPOO_MAIL_CF_ACCOUNT_ID, zone = env.POPPOO_MAIL_CF_ZONE_ID;
+  const token = env.POPPOO_MAIL_CF_TOKEN;
+  if (!validProviderId(account)||!validProviderId(zone)||typeof token!=="string"||! /^[A-Za-z0-9_-]+$/.test(token))
+    throw new Error("routing-config-invalid");
+  const base="https://api.cloudflare.com/client/v4";
+  const addresses="/accounts/"+account+"/email/routing/addresses";
+  const rules="/zones/"+zone+"/email/routing/rules";
+  async function request(method,path,body){
+    let response, data;
+    try{
+      response=await transport(base+path,{method,redirect:"error",
+        headers:{Authorization:"Bearer "+token,Accept:"application/json",...(body?{"Content-Type":"application/json"}:{})},
+        ...(body?{body:JSON.stringify(body)}:{})});
+      data=await response.json();
+    }catch{throw new Error("routing-transport-failed");}
+    if (!response.ok || data?.success!==true || !data.result || typeof data.result!=="object")
+      throw new Error("routing-provider-rejected");
+    return data.result;
+  }
+  return Object.freeze({
+    registerDestination:email=>request("POST",addresses,{email:forwardingAddress(email)}),
+    getDestination:id=>{
+      if(!validProviderId(id))throw new Error("destination-id-invalid");
+      return request("GET",addresses+"/"+id);
+    },
+    // Only call after a durable reservation, collision check and member-bound verification.
+    createMemberRule:(memberId,destination,verifiedDestination,memberProof)=>
+      request("POST",rules,forwardRulePayload(memberId,destination,verifiedDestination,memberProof))
+  });
+}
