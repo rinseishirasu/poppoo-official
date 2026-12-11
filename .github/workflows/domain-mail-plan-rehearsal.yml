@@ -44,7 +44,10 @@ jobs:
           const e={GITHUB_ACTIONS:"true",GITHUB_EVENT_NAME:"workflow_dispatch",GITHUB_REPOSITORY:"rinseishirasu/poppoo-official",GITHUB_REF:"refs/heads/main",GITHUB_ACTOR:"rinseishirasu",GITHUB_TRIGGERING_ACTOR:"rinseishirasu",GITHUB_RUN_ATTEMPT:"1",GITHUB_SHA:BASE,DB_RELEASE_ENABLED:"true",DB_RELEASE_DOMAIN_MAIL_PLAN:"true"};
           assert.throws(()=>validateDbInvocation(e,{candidate:CANDIDATE,mode:"apply",paused:"true"}),/DB_DOMAIN_PLAN_READ_ONLY/);
           const applyEnv={...e,DB_RELEASE_DOMAIN_MAIL_PLAN:"false",DB_RELEASE_DOMAIN_MAIL_APPLY:"true"};
-          assert.throws(()=>validateDbInvocation(applyEnv,{candidate:CANDIDATE,mode:"apply",paused:"true"}),/NOT_CERTIFIED/);
+          assert.doesNotThrow(()=>validateDbInvocation(applyEnv,{candidate:CANDIDATE,mode:"apply",paused:"true"}));
+          assert.throws(()=>validateDbInvocation({...applyEnv,DB_RELEASE_ENABLED:"false"},{candidate:CANDIDATE,mode:"apply",paused:"true"}),/DISABLED_OR_WRITERS_ACTIVE/);
+          assert.throws(()=>validateDbInvocation(applyEnv,{candidate:CANDIDATE,mode:"apply",paused:"false"}),/DISABLED_OR_WRITERS_ACTIVE/);
+          assert.throws(()=>validateDbInvocation({...applyEnv,DB_RELEASE_DOMAIN_MAIL_APPLY:"false"},{candidate:CANDIDATE,mode:"apply",paused:"true"}),/NOT_CERTIFIED/);
           assert.throws(()=>validateDbInvocation(applyEnv,{candidate:CANDIDATE,mode:"plan",paused:"false"}),/APPLY_PROFILE_ONLY/);
           console.log("DOMAIN_MAIL_TRUSTED_PLANNER_OFFLINE_OK",JSON.stringify({base:BASE,candidate:CANDIDATE,from:p.plan.baselineVersion,to:p.plan.targetVersion,migrations:p.migrations.length,revision:p.targetRevision,liveWrites:0}));
           JS
