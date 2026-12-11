@@ -84,7 +84,7 @@ export async function retireMemberMail(db,memberId,at=clock()){
 // Linked administrator accounts are not treated as the member identity.
 export async function memberMailSetupState(db,session){
   if(session?.role!=="member"||typeof session.member_id!=="string")return null;
-  const row=await db.prepare("SELECT a.email,r.address,r.state AS reservation_state,q.destination AS pending_destination,q.state AS request_state,q.revision AS request_revision,t.destination AS active_destination,t.state AS route_state FROM accounts a LEFT JOIN mail_member_addresses r ON r.member_id=a.member_id LEFT JOIN mail_forwarding_requests q ON q.member_id=a.member_id LEFT JOIN mail_member_routes t ON t.member_id=a.member_id WHERE a.id=? AND a.member_id=? AND a.role='member' AND a.status='active'").bind(session.id,session.member_id).first();
+  const row=await db.prepare("SELECT a.email,r.address,r.state AS reservation_state,q.destination AS pending_destination,q.state AS request_state,q.revision AS request_revision,q.provider_destination_id AS provider_destination_id,t.destination AS active_destination,t.state AS route_state FROM accounts a LEFT JOIN mail_member_addresses r ON r.member_id=a.member_id LEFT JOIN mail_forwarding_requests q ON q.member_id=a.member_id LEFT JOIN mail_member_routes t ON t.member_id=a.member_id WHERE a.id=? AND a.member_id=? AND a.role='member' AND a.status='active'").bind(session.id,session.member_id).first();
   if(!row||!row.email.toLowerCase().endsWith("@poppoo.jp"))return null;
   return {...row,ready:row.reservation_state==="reserved"&&row.email.toLowerCase()===row.address&&row.route_state==="active"&&!!row.active_destination};
 }
@@ -116,5 +116,11 @@ export async function acceptMemberMailProof(db,session,code,at=clock()){
   if(session?.role!=="member"||typeof session.member_id!=="string"||typeof code!=="string"||!/^[a-f0-9]{64}$/.test(code))return false;
   const hash=await proofDigest(code);
   const result=await db.prepare("UPDATE mail_forwarding_requests SET proof_hash=NULL,proof_expires_at=NULL,proof_verified_at=?,state='proof_verified',updated_at=? WHERE member_id=? AND state='pending' AND proof_hash=? AND proof_expires_at>? AND "+activeAccountGuard).bind(at,at,session.member_id,hash,at,session.id).run();
+  return affected(result)===1;
+}
+
+export async function saveMemberProviderDestination(db,session,revision,destination,providerId,at=clock()){
+  if(session?.role!=="member"||typeof providerId!=="string"||!/^[a-f0-9]{32}$/i.test(providerId))return false;
+  const result=await db.prepare("UPDATE mail_forwarding_requests SET provider_destination_id=?,updated_at=? WHERE member_id=? AND revision=? AND destination=? AND state='proof_verified' AND proof_verified_at IS NOT NULL AND (provider_destination_id IS NULL OR provider_destination_id=?) AND "+activeAccountGuard).bind(providerId,at,session.member_id,revision,destination,providerId,session.id).run();
   return affected(result)===1;
 }
