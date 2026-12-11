@@ -59,6 +59,7 @@ export async function stopKnownMemberRoute(env,row,desired,client=emailRoutingCl
   if(!drop(result,row)||!drop(await client.getRule(row.provider_rule_id),row))throw Error("mail-stop-confirmation-failed");
   const finished=await db.prepare("UPDATE mail_member_routes SET state='stopped',updated_at=? WHERE member_id=? AND provider_rule_id=? AND revision=? AND state='stopping'").bind(now(),row.member_id,row.provider_rule_id,row.revision).run();
   if(affected(finished)!==1)throw Error("mail-stop-commit-failed");
+  await invalidateStoppedProof(db,row.member_id);
   return true;
  }catch{
   await db.prepare("UPDATE mail_member_routes SET state=?,updated_at=? WHERE member_id=? AND provider_rule_id=? AND revision=? AND state='stopping'").bind(attempted?"stop_review":"active",now(),row.member_id,row.provider_rule_id,row.revision).run().catch(()=>{});
@@ -89,4 +90,23 @@ export async function syncMailLifecycle(env,registry,client=emailRoutingClient(e
   await env.DB.prepare("UPDATE mail_member_addresses SET state='retired',retired_at=? WHERE member_id=? AND state='reserved' AND EXISTS(SELECT 1 FROM mail_member_routes t WHERE t.member_id=mail_member_addresses.member_id AND t.state='stopped' AND t.provider_rule_id=?) AND NOT EXISTS(SELECT 1 FROM mail_forwarding_requests q WHERE q.member_id=mail_member_addresses.member_id AND q.state IN ('activating','activation_review'))").bind(now(),row.member_id,row.provider_rule_id).run();
  }
  return {stopped,review};
+}
+
+async function invalidateStoppedProof(db,memberId){
+ await db.prepare("UPDATE mail_forwarding_requests SET state='stopped',proof_hash=NULL,proof_expires_at=NULL,proof_verified_at=NULL,provider_destination_id=NULL,updated_at=? WHERE member_id=? AND state NOT IN ('activating','activation_review') AND EXISTS(SELECT 1 FROM mail_member_routes t WHERE t.member_id=mail_forwarding_requests.member_id AND t.state='stopped')").bind(now(),memberId).run();
+}
+
+// A confirmed drop is the only stop-review result adopted automatically.
+// No provider mutation is performed by recovery, and an in-flight stop is
+// deliberately not recoverable through this function.
+export async function reconcileStoppedRoute(env,memberId,client=emailRoutingClient(env)){
+ if(env.POPPOO_MAIL_RECOVERY_ENABLED!=="true")throw Error("mail-recovery-disabled");
+ const row=(await loadMailLifecycleRows(env.DB)).find(r=>r.member_id===memberId);
+ if(!row||row.route_state!=="stop_review"||locked.has(row.request_state))throw Error("mail-recovery-unavailable");
+ const matches=(await client.listRules()).filter(r=>sameAddress(r,row.address));
+ if(matches.length!==1||!drop(matches[0],row)||!drop(await client.getRule(row.provider_rule_id),row))throw Error("mail-recovery-conflict");
+ const r=await env.DB.prepare("UPDATE mail_member_routes SET state='stopped',updated_at=? WHERE member_id=? AND provider_rule_id=? AND revision=? AND state='stop_review'").bind(now(),row.member_id,row.provider_rule_id,row.revision).run();
+ if(affected(r)!==1)throw Error("mail-recovery-conflict");
+ await invalidateStoppedProof(env.DB,row.member_id);
+ return true;
 }
