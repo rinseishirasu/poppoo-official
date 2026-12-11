@@ -23,6 +23,7 @@ jobs:
       - run: node --test portal-worker/tests/mail_routing.mjs
       - run: node --experimental-sqlite --test portal-worker/tests/mail_registry.mjs
       - run: node --experimental-sqlite --test portal-worker/tests/mail_send.mjs
+      - run: node --experimental-sqlite --test portal-worker/tests/mail_lifecycle.mjs
       - run: node --experimental-sqlite portal-worker/tests/release_runner.mjs
       - run: node --check scripts/release-renewal.mjs
       - run: node --check scripts/release-hotfix1.mjs
