@@ -181,6 +181,19 @@ ok("ineligible assignee rejected",(await save({...item,assignee:a})).status===40
 ok("partnership created",(await save(item)).status===303);
 ok("retry cannot duplicate item",(await save(item)).status===409);
 ok("department task created",(await save(task)).status===303);
+for(const key of ["work","contact","people","more"]){
+ const hub="/staff/hub/"+key,response=await workView(hub,memberB),html=await response.text();
+ ok("OX staff hub "+key,response.status===200&&html.includes('data-ox-context="staff"')&&html.includes('href="'+hub+'"'));
+ ok("OX staff hub "+key+" unappointed denied",(await workView(hub,parent)).status===403);
+ ok("OX staff hub "+key+" disabled denied",(await view(hub,memberB,{...workEnv,PORTAL_STAFF_ENABLED:"false"})).status===403);
+}
+const ownWorkHub=await (await workView("/staff/hub/work",memberB)).text();
+ok("OX assigned work shows both assigned items",ownWorkHub.includes('id="ox-staff-assigned"')&&ownWorkHub.includes(item.title)&&ownWorkHub.includes(task.title));
+const disabledWorkHub=await (await view("/staff/hub/work",memberB,env)).text();
+ok("OX assigned work disabled flag",!disabledWorkHub.includes(item.title)&&!disabledWorkHub.includes('href="/staff/work"'));
+const staffHomeOx=await (await workView("/staff",memberB)).text();
+ok("OX staff quick actions",staffHomeOx.includes('data-mx-quick-save')&&staffHomeOx.includes('data-mx-quick-key=')&&staffHomeOx.includes('href="/staff/hub/work#ox-staff-assigned"'));
+
 let casePage=await (await workView(salesUrl,memberB)).text();
 ok("sales page escapes partner and isolates tasks",casePage.includes("相手先 &lt;A&gt;")&&!casePage.includes(task.title));
 ok("member cannot access ungranted kind",(await workView(workUrl+"?department="+d.id+"&kind=partnership",memberB)).status===404);
@@ -191,6 +204,8 @@ ok("stale edit rejected",(await save({...item,revision:"1",state:"closed"})).sta
 r=await save({...item,revision:"2",state:"closed"});
 ok("closed cases have a reachable archive",r.status===303&&r.headers.get("Location")===salesUrl+"&closed=1"&&(await (await workView(salesUrl+"&closed=1",memberB)).text()).includes(item.title));
 ok("active list excludes completed case",!(await (await workView(salesUrl,memberB)).text()).includes(item.title));
+ok("OX own work excludes completed cases",!(await (await workView("/staff/hub/work",memberB)).text()).includes(item.title));
+
 ok("department flag off blocks writes",(await normal(workUrl,{...task,revision:"1"},memberB,env)).status===403);
 const caseNotes=salesUrl+"&item="+item.id;
 const note={...item,revision:"3",note_id:uid(91),body:"次の窓口に共有 <担当交代>"};
