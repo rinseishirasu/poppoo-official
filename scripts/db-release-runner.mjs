@@ -1,4 +1,4 @@
-// Trusted main only. APPLY remains hard-disabled until Phase 4-D certification.
+// Trusted main only. Generic apply remains disabled; the frozen domain profile has a bounded first-attempt gate.
 import {openSync,closeSync,appendFileSync} from "node:fs";
 import {join} from "node:path";
 import {pathToFileURL} from "node:url";
@@ -17,7 +17,12 @@ export function validateDbInvocation(e,{candidate,mode,paused}){
  demand(SHA.test(e.GITHUB_SHA||"")&&SHA.test(candidate||"")&&candidate!==e.GITHUB_SHA&&["plan","apply"].includes(mode),"DB_RELEASE_USAGE");
  demand(e.DB_RELEASE_DOMAIN_MAIL_PLAN!=="true"||mode==="plan","DB_DOMAIN_PLAN_READ_ONLY");
  demand(e.DB_RELEASE_DOMAIN_MAIL_APPLY!=="true"||mode==="apply","DB_DOMAIN_APPLY_PROFILE_ONLY");
- if(mode==="apply"){demand(e.DB_RELEASE_ENABLED==="true"&&paused==="true","DB_RELEASE_DISABLED_OR_WRITERS_ACTIVE");demand(APPLY_CERTIFIED,"DB_RELEASE_APPLY_NOT_CERTIFIED");}
+ if(mode==="apply"){
+  demand(e.DB_RELEASE_ENABLED==="true"&&paused==="true","DB_RELEASE_DISABLED_OR_WRITERS_ACTIVE");
+  // This exception only reaches the frozen-delta validator, not a generic
+  // certification. All live inspections, locks and recovery gates still run.
+  demand(APPLY_CERTIFIED||e.DB_RELEASE_DOMAIN_MAIL_APPLY==="true","DB_RELEASE_APPLY_NOT_CERTIFIED");
+ }
 }
 // First source/DB deployment must not activate domains or new mail services.
 export function assertDomainMailDormant(e,settings){
