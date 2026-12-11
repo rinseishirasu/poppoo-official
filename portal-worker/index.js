@@ -6249,11 +6249,12 @@ async function accountIntegrationPage(env,session){
  const back=session.role==="admin"?adminBack:memberBack;
  if(link){
  const live=await db.prepare("SELECT 1 FROM account_links_active WHERE id=?").bind(link.id).first();
+ const officialAlias=live&&env.POPPOO_MAIL_LOGIN_ENABLED==="true"&&env.POPPOO_MAIL_LINKED_LOGIN_ENABLED==="true"?await db.prepare("SELECT m.email FROM accounts m JOIN mail_member_addresses r ON r.member_id=m.member_id AND r.address=m.email COLLATE NOCASE AND r.state='reserved' WHERE m.id=? AND m.role='member' AND m.status='active' AND m.password_hash='linked-secondary-disabled-v1'").bind(link.member_id).first():null;
  const qualifications=live&&managementEnabled(env)?(await db.prepare("SELECT account_id FROM management_active_staff WHERE account_id IN (?,?)").bind(link.admin_id,link.member_id).all()).results:[];
  const staff=live&&staffPortalEnabled(env)?(await db.prepare("SELECT account_id FROM organization_active_staff WHERE account_id IN (?,?)").bind(link.admin_id,link.member_id).all()).results:[];
  const operational=(label,href,rows)=>{const q=rows[0];if(!q)return "";return '<li><strong>'+label+'</strong>：'+(q.account_id===session.id?'<a href="'+href+'">開く</a>':'上のモード切替後に利用できます（'+(q.account_id===link.admin_id?"管理者":"所属ライバー")+'モード）')+'</li>';};
  const form=live?'<form method="post" action="/account/switch">'+hInput("revision",link.revision)+hInput("target",session.role==="admin"?"member":"admin")+(session.role==="member"?'<label>統合ログインのパスワード<input type="password" name="current" maxlength="1024" autocomplete="current-password" required></label>':"")+'<button>'+(session.role==="admin"?"MEMBER PORTALへ切替":"ADMIN CENTERへ切替")+'</button></form>':'<p>統合アクセス停止中です。運営に復旧を依頼してください。</p>';
- return page("accountIntegration","",200,back+'<h2>統合アカウント</h2><p>ログイン：'+esc(link.login_email)+'</p><p>現在のモード：'+(session.role==="admin"?"管理者":"所属ライバー")+'</p>'+form+'<h3>利用可能なポータル</h3><ul>'+(live?'<li>ADMIN CENTER・MEMBER PORTAL</li>':"")+operational("STAFF PORTAL","/staff",staff)+operational("MANAGER CENTER","/manager",qualifications)+'</ul>',session.role);
+ return page("accountIntegration","",200,back+'<h2>統合アカウント</h2><p>ログイン：'+esc(link.login_email)+'</p>'+(officialAlias?'<p>公式ログインID：'+esc(officialAlias.email)+'（統合パスワードを使用）</p>':"")+'<p>統合アカウントの復旧は運営へお問い合わせください。</p><p>現在のモード：'+(session.role==="admin"?"管理者":"所属ライバー")+'</p>'+form+'<h3>利用可能なポータル</h3><ul>'+(live?'<li>ADMIN CENTER・MEMBER PORTAL</li>':"")+operational("STAFF PORTAL","/staff",staff)+operational("MANAGER CENTER","/manager",qualifications)+'</ul>',session.role);
  }
  const pending=await db.prepare("SELECT q.id,q.revision,a.email AS admin_email,m.email AS member_email FROM account_link_pending q JOIN accounts a ON a.id=q.admin_id JOIN accounts m ON m.id=q.member_id WHERE q.admin_id=?").bind(session.id).first();
  if(!pending)return page("accountIntegration","",200,back+'<h2>アカウント統合</h2><p>事前承認はありません。統合を希望する場合はシステム管理者にご相談ください。運営用アカウントでログインして手続きしてください。</p>',session.role);
@@ -6594,8 +6595,9 @@ async function adminMailManagementPage(env,session,message="",status=200){
   const labels={"invalid-member-id":"ID要確認",retired:"退所済み",conflict:"競合あり","linked-review":"統合アカウント・個別確認","inactive-review":"未有効化・停止中","reservation-required":"アドレス確保待ち","official-active":"公式ID・転送設定あり","official-setup":"公式ID・転送設定待ち","legacy-review":"旧ID・移行待ち"};
   const canMigrate=productionReady(env)&&publicationReady(env)&&env.POPPOO_MAIL_LOGIN_ENABLED==="true"&&env.POPPOO_MAIL_LEGACY_LOGIN_ENABLED==="true"&&env.POPPOO_MAIL_MIGRATION_WRITE_ENABLED==="true";
   const eligible=plan.filter(r=>r.state==="legacy-review");
+  const canLinkedMigrate=canMigrate&&accountLinkAuthEnabled(env)&&env.POPPOO_MAIL_LINKED_LOGIN_ENABLED==="true";
   const confirmation='<label>管理者の現在のパスワード<input type="password" name="current" autocomplete="current-password" maxlength="1024" required></label><label><input type="checkbox" name="confirm" value="yes" required>対象と新しい公式IDを確認し、本人への案内を準備しました。</label>';
-  migrationCards='<h2>既存アカウント移行診断</h2><p>旧ログインIDやパスワード情報は表示しません。移行後は既存セッションが無効になります。旧IDは30日間利用可能です。</p>'+plan.map(r=>'<article><strong>'+esc(r.memberId)+'</strong><p>'+esc(r.officialAddress||"未確保")+' / '+esc(labels[r.state]||"要確認")+'</p>'+(canMigrate&&r.state==="legacy-review"?'<form method="post" action="/admin/mail/migrate">'+hInput("member_id",r.memberId)+hInput("official",r.officialAddress)+confirmation+'<button>このアカウントを移行</button></form>':"")+'</article>').join("")+(canMigrate&&eligible.length?'<h3>一括移行（最大20件）</h3><form method="post" action="/admin/mail/migrate">'+hInput("operation","batch")+eligible.slice(0,20).map(r=>'<label><input type="checkbox" name="members" value="'+esc(r.memberId)+'">'+esc(r.memberId)+' / '+esc(r.officialAddress)+'</label>').join("")+confirmation+'<button>選択したアカウントを移行</button></form>':"");
+  migrationCards='<h2>既存アカウント移行診断</h2><p>旧ログインIDやパスワード情報は表示しません。移行後は既存セッションが無効になります。通常メンバーの旧IDは30日間利用可能です。統合アカウントの旧ライバーIDは復活せず、運営用IDは維持されます。</p>'+plan.map(r=>'<article><strong>'+esc(r.memberId)+'</strong><p>'+esc(r.officialAddress||"未確保")+' / '+esc(labels[r.state]||"要確認")+'</p>'+(canMigrate&&r.state==="legacy-review"?'<form method="post" action="/admin/mail/migrate">'+hInput("member_id",r.memberId)+hInput("official",r.officialAddress)+confirmation+'<button>このアカウントを移行</button></form>':canLinkedMigrate&&r.state==="linked-review"&&r.officialAddress?'<form method="post" action="/admin/mail/migrate">'+hInput("operation","linked")+hInput("member_id",r.memberId)+hInput("official",r.officialAddress)+confirmation+'<button>統合アカウントを個別移行</button></form>':"")+'</article>').join("")+(canMigrate&&eligible.length?'<h3>一括移行（最大20件）</h3><form method="post" action="/admin/mail/migrate">'+hInput("operation","batch")+eligible.slice(0,20).map(r=>'<label><input type="checkbox" name="members" value="'+esc(r.memberId)+'">'+esc(r.memberId)+' / '+esc(r.officialAddress)+'</label>').join("")+confirmation+'<button>選択したアカウントを移行</button></form>':"");
  }
  const common=inspectCommonMail(rules);
  const commonLabels={"unverified":"未照合","unconfigured":"未設定","forward-configured":"転送ルールあり（受信未検証）","disabled":"停止中","duplicate":"重複","review":"要確認"};
@@ -6966,14 +6968,15 @@ async function handleRequest(request,env){
   if(form.get("confirm")!=="yes"||!await limit(db,"mail-migration:"+session.id,5))return json({error:"Invalid or limited request"},400);
   const current=form.get("current"),actor=await db.prepare("SELECT password_hash FROM accounts WHERE id=? AND role='admin' AND status='active'").bind(session.id).first();
   if(!actor||typeof current!=="string"||!await verifyPassword(current,actor.password_hash,env))return json({error:"Forbidden"},403);
-  const batch=form.get("operation")==="batch",ids=batch?form.getAll("members"):[form.get("member_id")];
+  const batch=form.get("operation")==="batch",linked=form.get("operation")==="linked",ids=batch?form.getAll("members"):[form.get("member_id")];
+  if(linked&&(!accountLinkAuthEnabled(env)||env.POPPOO_MAIL_LINKED_LOGIN_ENABLED!=="true"))return json({error:"Forbidden"},403);
   if(!ids.length||ids.length>20||new Set(ids).size!==ids.length||ids.some(id=>typeof id!=="string"||! /^[A-Za-z0-9_-]{1,64}$/.test(id)))return json({error:"Invalid members"},400);
-  const {migrateExistingMemberLogin,planExistingMailMigration}=await import("./mail-migration.mjs"),plan=await planExistingMailMigration(db);
-  if(ids.some(id=>!plan.some(r=>r.memberId===id&&r.state==="legacy-review"&&(batch||r.officialAddress===form.get("official")))))return adminMailManagementPage(env,session,"移行候補が変わりました。画面を再確認してください。",409);
+  const {migrateExistingMemberLogin,migrateLinkedMemberLogin,planExistingMailMigration}=await import("./mail-migration.mjs"),plan=await planExistingMailMigration(db);
+  if(ids.some(id=>!plan.some(r=>r.memberId===id&&r.state===(linked?"linked-review":"legacy-review")&&(batch||r.officialAddress===form.get("official")))))return adminMailManagementPage(env,session,"移行候補が変わりました。画面を再確認してください。",409);
   const {data}=await githubDataset(env,"talents");
   let success=0,failed=0;
   for(const id of ids){
-   try{await migrateExistingMemberLogin(env,session,id,data);success++;}catch{failed++;}
+   try{await (linked?migrateLinkedMemberLogin:migrateExistingMemberLogin)(env,session,id,data);success++;}catch{failed++;}
   }
   return adminMailManagementPage(env,session,"移行結果：成功 "+success+" 件 / 未完了 "+failed+" 件。",failed?409:200);
  }
