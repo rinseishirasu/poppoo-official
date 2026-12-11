@@ -191,6 +191,25 @@ jobs:
           assert.equal(url.href, base + 'share-member-example.html');
           assert.equal(new URL('.', base).href, base);
           JS
+      - name: Check combined public and portal cutover
+        run: |
+          mkdir -p "$RUNNER_TEMP/poppoo-domain-portal"
+          git archive HEAD | tar -x -C "$RUNNER_TEMP/poppoo-domain-portal"
+          cd "$RUNNER_TEMP/poppoo-domain-portal"
+          python3 scripts/generate-seo.py
+          python3 scripts/prepare-custom-domain.py . --portal
+          node --check assets/js/site.js
+          node --check assets/js/admin.js
+          python3 scripts/stamp-public-assets.py .
+          python3 - <<'PY'
+          from pathlib import Path
+          files = [*Path('.').glob('*.html'), *Path('assets/js').rglob('*.js')]
+          old = 'https://poppoo-member-portal.rinsei-shirasu.workers.dev'
+          assert all(old not in p.read_text(encoding='utf-8') for p in files)
+          assert 'https://portal.poppoo.jp/' in Path('assets/js/site.js').read_text()
+          assert 'https://portal.poppoo.jp/admin/cms-media' in Path('assets/js/admin.js').read_text()
+          assert 'https://poppoo-admin-auth.rinsei-shirasu.workers.dev' in Path('admin.html').read_text()
+          PY
       - run: git diff --exit-code
 
   mobile-media:
