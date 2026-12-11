@@ -4892,11 +4892,16 @@ async function finishEvent(db,row){
 
 
 const CMS_EVENT_ORIGIN="https://rinseishirasu.github.io";
-const cmsEventsEnabled=env=>productionReady(env)&&env.PORTAL_CMS_EVENTS_ENABLED==="true";
+// Explicit single-origin cutover; never broaden the CMS authorization boundary.
+export function cmsEventOrigin(env){
+ const value=env.PORTAL_CMS_PUBLIC_ORIGIN;
+ return value===undefined||value===""||value===CMS_EVENT_ORIGIN?CMS_EVENT_ORIGIN:value==="https://poppoo.jp"?value:null;
+}
+const cmsEventsEnabled=env=>productionReady(env)&&env.PORTAL_CMS_EVENTS_ENABLED==="true"&&cmsEventOrigin(env)!==null;
 const cmsChallenge=v=>typeof v==="string"&&/^[a-f0-9]{64}$/.test(v);
 const CMS_EVENT_ACTIONS=Object.freeze({"master-create":"/admin/events/master-create","master-link":"/admin/events/master-link","master-edit":"/admin/events/master-edit","master-merge":"/admin/events/master-merge","master-image-save":"/admin/events/master-image-save","bulk-add":"/admin/events/bulk-add","add":"/admin/events/add","edit":"/admin/events/edit","publish":"/admin/events/publish","return":"/admin/events/return","remove":"/admin/events/remove"});
-function cmsEventCors(response){
- const h=new Headers(response.headers);h.set("Access-Control-Allow-Origin",CMS_EVENT_ORIGIN);h.set("Access-Control-Allow-Methods","GET, POST, OPTIONS");h.set("Access-Control-Allow-Headers","Authorization, Content-Type");h.set("Vary","Origin");h.set("Cache-Control","no-store");return new Response(response.body,{status:response.status,headers:h});
+function cmsEventCors(response,origin){
+ const h=new Headers(response.headers);h.set("Access-Control-Allow-Origin",origin);h.set("Access-Control-Allow-Methods","GET, POST, OPTIONS");h.set("Access-Control-Allow-Headers","Authorization, Content-Type");h.set("Vary","Origin");h.set("Cache-Control","no-store");return new Response(response.body,{status:response.status,headers:h});
 }
 async function cmsConnectPage(request,env,url){
  const challenge=url.searchParams.get("challenge");
@@ -4915,7 +4920,7 @@ async function grantCmsEventSession(env,session,request,f){
  if(!oneAffected(inserted))return json({error:"Session expired"},403);
  try{await audit(db,session.id,"event.cms.connect",session.id);}catch{}
  const nonce=randomToken(),payload=JSON.stringify({type:"POPPOO_EVENT_AUTH",challenge,token,expires}).replace(/</g,"\\u003c");
- return new Response('<!doctype html><html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>イベント管理への接続</title><p>接続を許可しました。公式HP Adminへ戻ってください。</p><script nonce="'+nonce+'">if(window.opener){window.opener.postMessage('+payload+',"'+CMS_EVENT_ORIGIN+'");window.close();}</script></html>',{headers:{"Content-Type":"text/html; charset=utf-8","Cache-Control":"no-store","Referrer-Policy":"no-referrer","Content-Security-Policy":"default-src 'none'; script-src 'nonce-"+nonce+"'; frame-ancestors 'none'; base-uri 'none'","X-Content-Type-Options":"nosniff","X-Robots-Tag":"noindex,nofollow"}});
+ return new Response('<!doctype html><html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>イベント管理への接続</title><p>接続を許可しました。公式HP Adminへ戻ってください。</p><script nonce="'+nonce+'">if(window.opener){window.opener.postMessage('+payload+',"'+cmsEventOrigin(env)+'");window.close();}</script></html>',{headers:{"Content-Type":"text/html; charset=utf-8","Cache-Control":"no-store","Referrer-Policy":"no-referrer","Content-Security-Policy":"default-src 'none'; script-src 'nonce-"+nonce+"'; frame-ancestors 'none'; base-uri 'none'","X-Content-Type-Options":"nosniff","X-Robots-Tag":"noindex,nofollow"}});
 }
 async function cmsEventSession(db,request){
  const token=(request.headers.get("Authorization")||"").match(/^Bearer ([a-f0-9]{64})$/)?.[1];
@@ -4932,8 +4937,9 @@ async function cmsEventList(env,url){
  return json({masters,members,participants:rows.map(r=>{const p=JSON.parse(r.payload);return {id:r.id,account_id:r.account_id,member_id:r.member_id,memberName:registry.get(r.member_id)||r.member_id,master_id:r.master_id,revision:r.revision,state:r.state,was_public:r.was_public,remove_requested:r.remove_requested,note:r.note,title:p.title,kind:p.kind,organizer:p.organizer,start:p.start,end:p.end,url:p.url,style:p.style,goal:p.goal,message:p.message,result:p.result,externalPermission:p.externalPermission===true,hasImage:!!p.imageMime};}),publicationEnabled:publicationReady(env)});
 }
 async function cmsEventAPI(request,env,url){
- if(request.headers.get("Origin")!==CMS_EVENT_ORIGIN)return json({error:"Origin rejected"},403);
- const wrap=cmsEventCors;
+ const origin=cmsEventOrigin(env);
+ if(!origin||request.headers.get("Origin")!==origin)return json({error:"Origin rejected"},403);
+ const wrap=response=>cmsEventCors(response,origin);
  if(request.method==="OPTIONS")return wrap(new Response(null,{status:204}));
  try{
  if(!cmsEventsEnabled(env))return wrap(json({error:"CMS event management disabled"},503));
