@@ -247,6 +247,13 @@ globalThis.fetch=async url=>{
   ok(name+" UI section",html.includes(section));
   const memberLayout=name==="MEMBER PORTAL";
   ok(name+" MX navigation scope",html.includes('class="mx-bottom-nav"')===memberLayout);
+  ok(name+" OX navigation scope",html.includes('class="ox-bottom-nav"')===!memberLayout);
+  if(!memberLayout){
+   const context=name==="ADMIN CENTER"?"admin":name==="STAFF PORTAL"?"staff":"manager";
+   ok(name+" OX shell context",html.includes('data-ox-context="'+context+'"')&&html.includes("viewport-fit=cover"));
+   ok(name+" OX five tab navigation",(html.match(/data-ox-tab="/g)||[]).length===5);
+   for(const id of context==="admin"?["admin-menu"]:context==="staff"?["ox-staff-work","ox-staff-contact","ox-staff-more"]:["manager-contacts","ox-manager-meetings","ox-manager-more"])ok(name+" OX reachable anchor "+id,html.includes('id="'+id+'"'));
+  }
   if(memberLayout){
    for(const [tab,href] of [["home","/"],["activity","/member/activity"],["contact","/member/contact"],["profile","/member/profile"],["other","/member/more"]]){
     ok("MX member tab "+tab,html.includes('data-mx-tab="'+tab+'" href="'+href+'"'));
@@ -360,6 +367,9 @@ for(const [mode,token] of [["admin",parent],["staff",managerToken]]){
  ok(mode+" calendar groups events and includes JST month overlap",body.split("WINTER_EVENT").length===2&&body.includes("2026-12-31 ～ 2027-01-01")&&!body.includes("HIDDEN_EVENT"));
 }
 const assignedCalendar=await calendarHtml("manager",managerToken);
+ok("OX manager calendar retains operational shell",assignedCalendar.includes('data-ox-context="manager"')&&assignedCalendar.includes('class="ox-bottom-nav"')&&!assignedCalendar.includes('class="mx-bottom-nav"'));
+const managerContactOx=await (await view(contact+query,managerToken,calendarEnv)).text(),memberContactOx=await (await view(contact+query,memberToken,calendarEnv)).text();
+ok("OX contact context follows authorized participant",managerContactOx.includes('data-ox-context="manager"')&&managerContactOx.includes('class="ox-bottom-nav"')&&memberContactOx.includes('class="mx-bottom-nav"')&&!memberContactOx.includes('class="ox-bottom-nav"'));
 ok("manager calendar restricted to assigned public IDs",assignedCalendar.includes("JOINT_SHOW")&&!assignedCalendar.includes("C_ONLY")&&!assignedCalendar.includes("LEGACY_SHOW"));
 const myCalendar=await calendarHtml("member",memberToken);
 ok("member calendar includes unambiguous legacy plans and JST month navigation",myCalendar.includes("LEGACY_SHOW")&&!myCalendar.includes("C_ONLY")&&myCalendar.includes("?month=2026-12")&&myCalendar.includes("?month=2027-02"));
