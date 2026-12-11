@@ -27,7 +27,7 @@ test("only system admin can save eligible member assignment drafts; stale revisi
   await saveCommonAssignment(db,actor,"info","one",0);
   await assert.rejects(saveCommonAssignment(db,actor,"info","two",0),/conflict/);
   await saveCommonAssignment(db,actor,"info","two",1);
-  assert.deepEqual((await commonAssignmentOverview(db)).assignments,[{local_part:"info",member_id:"two",revision:2}]);
+  assert.deepEqual((await commonAssignmentOverview(db)).assignments.map(row=>({...row})),[{local_part:"info",member_id:"two",revision:2}]);
   sql.exec("UPDATE administrator_authority SET level='operator'");
   await assert.rejects(saveCommonAssignment(db,actor,"info","one",2),/conflict/);
   assert.equal(sql.prepare("SELECT count(*) n FROM audit_log").get().n,2);
