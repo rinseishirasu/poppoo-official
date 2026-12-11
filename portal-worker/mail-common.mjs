@@ -46,3 +46,21 @@ export async function saveCommonAssignment(db,actor,local,memberId,revision,at=M
  if(Number(result[0]?.meta?.changes??0)!==1)throw Error("common-assignment-conflict");
  return true;
 }
+
+// Consent is bound to the authenticated account, assignment and verified route
+// revision. It never authorizes a provider write by itself.
+const consentJoin=" JOIN accounts a ON a.member_id=m.member_id AND a.role='member' AND a.status='active' JOIN mail_member_addresses r ON r.member_id=m.member_id AND r.state='reserved' AND a.email=r.address COLLATE NOCASE JOIN mail_member_routes t ON t.member_id=m.member_id AND t.state='active' JOIN mail_forwarding_requests q ON q.member_id=m.member_id AND q.state='active' AND q.revision=t.revision AND q.destination=t.destination AND q.proof_verified_at IS NOT NULL AND q.provider_destination_id IS NOT NULL ";
+export async function memberCommonConsentOverview(db,actor){
+ if(actor?.role!=="member"||typeof actor.id!=="string"||typeof actor.member_id!=="string")throw Error("common-consent-invalid");
+ const rows=await db.prepare("SELECT m.local_part,m.revision,t.revision AS route_revision,CASE WHEN c.account_id=a.id AND c.member_id=m.member_id AND c.route_revision=t.revision THEN c.decision ELSE 'pending' END AS decision FROM mail_common_assignments m"+consentJoin+" LEFT JOIN mail_common_consents c ON c.local_part=m.local_part AND c.assignment_revision=m.revision WHERE a.id=? AND m.member_id=? ORDER BY m.local_part").bind(actor.id,actor.member_id).all();
+ return (rows.results||[]).filter(r=>commonMailCatalog.some(x=>x.local===r.local_part)).map(r=>({...r}));
+}
+export async function saveCommonConsent(db,actor,local,revision,routeRevision,decision,at=Math.floor(Date.now()/1000)){
+ if(actor?.role!=="member"||typeof actor.id!=="string"||typeof actor.member_id!=="string"||!commonMailCatalog.some(x=>x.local===local)||!Number.isSafeInteger(revision)||revision<1||!Number.isSafeInteger(routeRevision)||routeRevision<1||!["accepted","withdrawn"].includes(decision))throw Error("common-consent-invalid");
+ const result=await db.batch([
+  db.prepare("INSERT INTO mail_common_consents(local_part,assignment_revision,member_id,account_id,route_revision,decision,decided_at) SELECT m.local_part,m.revision,m.member_id,a.id,t.revision,?,? FROM mail_common_assignments m"+consentJoin+" WHERE m.local_part=? AND m.revision=? AND t.revision=? AND a.id=? AND m.member_id=? ON CONFLICT(local_part,assignment_revision) DO UPDATE SET member_id=excluded.member_id,account_id=excluded.account_id,route_revision=excluded.route_revision,decision=excluded.decision,decided_at=excluded.decided_at WHERE mail_common_consents.account_id=excluded.account_id AND mail_common_consents.member_id=excluded.member_id AND (mail_common_consents.route_revision<>excluded.route_revision OR mail_common_consents.decision<>excluded.decision)").bind(decision,at,local,revision,routeRevision,actor.id,actor.member_id),
+  db.prepare("INSERT INTO audit_log(id,actor_id,action,target_id) SELECT ?,?,?,? WHERE changes()=1").bind(crypto.randomUUID(),actor.id,"mail.common.consent."+decision,local)
+ ]);
+ if(Number(result[0]?.meta?.changes??0)!==1)throw Error("common-consent-conflict");
+ return true;
+}
