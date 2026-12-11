@@ -63,7 +63,7 @@ export function emailRoutingClient(env, transport=fetch) {
   const base="https://api.cloudflare.com/client/v4";
   const addresses="/accounts/"+account+"/email/routing/addresses";
   const rules="/zones/"+zone+"/email/routing/rules";
-  async function request(method,path,body){
+  async function request(method,path,body,withMeta=false){
     let response, data;
     try{
       response=await transport(base+path,{method,redirect:"error",
@@ -73,9 +73,31 @@ export function emailRoutingClient(env, transport=fetch) {
     }catch{throw new Error("routing-transport-failed");}
     if (!response.ok || data?.success!==true || !data.result || typeof data.result!=="object")
       throw new Error("routing-provider-rejected");
-    return data.result;
+    return withMeta?data:data.result;
+  }
+  async function list(path,query=""){
+    const out=[];
+    for(let page=1;page<=20;page++){
+      const data=await request("GET",path+"?per_page=50&page="+page+query,undefined,true);
+      if(!Array.isArray(data.result)||data.result.length>50)throw Error("routing-list-invalid");
+      out.push(...data.result);
+      const info=data.result_info;
+      if(info&&Number.isInteger(info.total_pages)){
+        if(info.page!==page||info.total_pages<0||info.total_pages>20)throw Error("routing-list-invalid");
+        if(page>=info.total_pages)return out;
+      }else if(data.result.length<50)return out;
+    }
+    throw Error("routing-list-incomplete");
   }
   return Object.freeze({
+    async findDestination(email){
+      const target=forwardingAddress(email);
+      const found=[...await list(addresses,"&verified=true"),...await list(addresses,"&verified=false")].filter(row=>row?.email===target);
+      const byId=new Map(found.map(row=>[row.id,row]));
+      if(byId.size>1||found.some(row=>!validProviderId(row.id)))throw Error("destination-conflict");
+      return byId.size===1?[...byId.values()][0]:null;
+    },
+    listRules:()=>list(rules),
     registerDestination:email=>request("POST",addresses,{email:forwardingAddress(email)}),
     getDestination:id=>{
       if(!validProviderId(id))throw new Error("destination-id-invalid");
