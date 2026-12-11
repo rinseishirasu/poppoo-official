@@ -355,6 +355,19 @@ globalThis.fetch=async url=>{
  ok("UI retention link disabled",!adminHtml.includes('href="/admin/retention"'));
  const opsHtml=await (await view("/admin",opsToken,calendarEnv)).text();
  ok("UI operations administrator cannot see system governance links",!opsHtml.includes('href="/admin/retention"')&&!opsHtml.includes('href="/admin/administrators"')&&!opsHtml.includes('href="/admin/system-monitor"'));
+ for(const [key,href] of [["review","/admin/reviews"],["people","/admin/accounts"],["work","/admin/tasks"],["more","/admin/audit"]]){
+  const path="/admin/hub/"+key,res=await view(path,parent,calendarEnv),html=await res.text();
+  ok("OX admin hub "+key,res.status===200&&html.includes('href="'+href+'"')&&html.includes('data-ox-context="admin"')&&html.includes('href="'+path+'"'));
+  ok("OX admin hub "+key+" member denied",(await view(path,memberToken,calendarEnv)).status===403);
+  ok("OX admin hub "+key+" anonymous denied",(await view(path,"invalid",calendarEnv)).status===303);
+ }
+ const opsMore=await (await view("/admin/hub/more",opsToken,calendarEnv)).text();
+ ok("OX operations hub no system-only links",!opsMore.includes('href="/admin/administrators"')&&!opsMore.includes('href="/admin/system-monitor"')&&!opsMore.includes('href="/admin/retention"'));
+ const opsReview=await (await view("/admin/hub/review",opsToken,calendarEnv)).text();
+ ok("OX admin hub optional feature hidden",!opsReview.includes('href="/admin/approval-center"'));
+ const adminPrefKey=html=>html.match(/data-mx-quick-key="([a-f0-9]{64})"/)?.[1];
+ ok("OX admin quick preferences isolated",!!adminPrefKey(adminHtml)&&!!adminPrefKey(opsHtml)&&adminPrefKey(adminHtml)!==adminPrefKey(opsHtml)&&adminHtml.includes('data-mx-quick-save')&&adminHtml.includes('data-mx-quick-reset'));
+ ok("OX admin notice direct anchor",adminHtml.includes('href="/admin/operations#ox-notice-new"')&&(await (await view("/admin/operations",parent,calendarEnv)).text()).includes('id="ox-notice-new"'));
  const memberHtml=await (await view("/",memberToken,calendarEnv)).text();
  ok("UI ordinary member cannot see staff or manager dashboard links",!memberHtml.includes('href="/staff"')&&!memberHtml.includes('href="/manager"'));
  console.log("RC4 UI REGRESSION PASS "+count);
