@@ -158,12 +158,12 @@ async function equalSecret(a,b){
 }
 const PORTAL_NAV={
  member:[["home","/","HOME","ダッシュボード"],["mxActivity","/member/activity","ACTIVITY HUB","配信活動の入口"],["mxContact","/member/contact","CONTACT HUB","連絡の入口"],["mxProfile","/member/profile","MY PAGE","マイページの入口"],["mxOther","/member/more","MORE","その他の機能"],["profile","/profile","PROFILE","プロフィール"],["avatars","/avatars","AVATAR","画像管理"],["schedule","/schedule","SCHEDULE","配信予定"],["events","/events","EVENTS","参加イベント"],["activity","/activity","ACTIVITY","活動・記念日"],["notices","/notices","NOTICES","お知らせ"],["messages","/messages","MESSAGES","個別メッセージ"],["applications","/applications","REQUESTS","各種申請"],["account","/account","ACCOUNT","アカウント設定"]],
- admin:[["admin","/admin","DASHBOARD","運営ダッシュボード"],["adminAccounts","/admin/accounts","ACCOUNTS","アカウント管理"],["reviews","/admin/reviews","REVIEWS","プロフィール・画像審査"],["operations","/admin/operations","OPERATIONS","運営連絡・申請管理"],["adminEvents","/admin/events","EVENTS","参加イベント管理"],["notificationLog","/admin/notifications","DISCORD","通知履歴"],["adminMessages","/admin/messages","MESSAGES","個別メッセージ"],["activityReport","/admin/activity-report","REPORT","活動状況集計"],["tasks","/admin/tasks","TASKS","運営タスク"],["dossier","/admin/dossier","MEMBERS","メンバーカルテ"],["audit","/admin/audit","AUDIT","監査履歴"],["account","/account","ACCOUNT","アカウント設定"]]
+ admin:[["admin","/admin","DASHBOARD","運営ダッシュボード"],["oxAdminReview","/admin/hub/review","REVIEW HUB","審査・承認の入口"],["oxAdminPeople","/admin/hub/people","MEMBER HUB","メンバー管理の入口"],["oxAdminWork","/admin/hub/work","WORK HUB","運営業務の入口"],["oxAdminMore","/admin/hub/more","MORE","その他の管理機能"],["adminAccounts","/admin/accounts","ACCOUNTS","アカウント管理"],["reviews","/admin/reviews","REVIEWS","プロフィール・画像審査"],["operations","/admin/operations","OPERATIONS","運営連絡・申請管理"],["adminEvents","/admin/events","EVENTS","参加イベント管理"],["notificationLog","/admin/notifications","DISCORD","通知履歴"],["adminMessages","/admin/messages","MESSAGES","個別メッセージ"],["activityReport","/admin/activity-report","REPORT","活動状況集計"],["tasks","/admin/tasks","TASKS","運営タスク"],["dossier","/admin/dossier","MEMBERS","メンバーカルテ"],["audit","/admin/audit","AUDIT","監査履歴"],["account","/account","ACCOUNT","アカウント設定"]]
 };
 const PORTAL_TITLES={oxAdminReview:"審査・承認",oxAdminPeople:"メンバー管理",oxAdminWork:"運営業務",oxAdminMore:"その他の管理機能",mxPortals:"ポータル一覧",mxRequests:"申請状況",mxActivity:"配信活動",mxContact:"連絡",mxProfile:"マイページ",mxOther:"その他の機能",departmentWork:"部署の業務・営業管理",portalCalendar:"配信・参加イベントカレンダー",accountIntegration:"アカウント統合・モード切替",staffHome:"STAFF PORTAL",staffOrganization:"運営組織図",managementContact:"担当者との個別連絡・面談",managerCenter:"MANAGER CENTER",myManagers:"担当マネージャー",managementHistory:"担当変更履歴",events:"参加イベント",adminEvents:"参加イベント管理",accountDelete:"アカウント削除確認",administrators:"運営管理者管理",csrf:"操作画面の再読み込み",setup:"初期管理者登録",login:"ログイン",activate:"初回パスワード設定",home:"ダッシュボード",admin:"運営ダッシュボード",adminAccounts:"アカウント管理",profile:"プロフィール変更申請",avatars:"アバター画像管理",schedule:"配信スケジュール",activity:"活動記録・記念日",notices:"運営からのお知らせ",applications:"各種申請",operations:"運営連絡・申請管理",reviews:"プロフィール・画像審査",account:"アカウント設定",audit:"監査履歴",notificationLog:"Discord通知履歴",messages:"個別メッセージ",adminMessages:"個別メッセージ",activityReport:"活動状況集計",tasks:"運営タスク管理",dossier:"メンバーカルテ"};
 const PORTAL_NAV_GROUPS={
  member:[["ホーム",["home"]],["配信活動",["mxActivity","schedule","events","activity"]],["連絡",["mxContact","notices","messages"]],["マイページ",["mxProfile","profile","avatars"]],["その他",["mxOther","applications","account"]]],
- admin:[["ホーム",["admin"]],["メンバー・審査",["adminAccounts","reviews","adminEvents","dossier","activityReport"]],["運営業務",["operations","tasks","adminMessages","notificationLog"]],["システム・設定",["audit","account"]]]
+ admin:[["ホーム",["admin"]],["審査・承認",["oxAdminReview","reviews","adminEvents"]],["メンバー管理",["oxAdminPeople","adminAccounts","dossier","activityReport"]],["運営業務",["oxAdminWork","operations","tasks","adminMessages","notificationLog"]],["その他・設定",["oxAdminMore","audit","account"]]]
 };
 const STAFF_NAV=[["staffHome","/staff","DASHBOARD","運営ポータル"],["staffOrganization","/staff/organization","ORGANIZATION","運営組織図"],["account","/account","ACCOUNT","アカウント設定"]];
 const MANAGER_NAV=[["managerCenter","/manager","DASHBOARD","担当メンバー"],["account","/account","ACCOUNT","アカウント設定"]];
@@ -258,11 +258,12 @@ const OX_TABS={
 const OX_ICONS={home:"M3 10l9-7 9 7v11h-6v-7H9v7H3z",review:"M5 4h14v17H5z M9 3h6v3H9z M8 13l3 3 5-6",people:"M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8z M4 21v-2a8 8 0 0 1 16 0v2z",work:"M3 7h18v14H3z M8 7V3h8v4 M3 12h18",contact:"M3 4h18v13H9l-6 4z M7 9h10 M7 13h7",meeting:"M4 5h16v16H4z M4 10h16 M8 3v4 M16 3v4",more:"M4 6h16 M4 12h16 M4 18h16"};
 function oxBottomNav(context,mode){
  const tabs=OX_TABS[context];if(!tabs)return "";
- return '<nav class="ox-bottom-nav" aria-label="運営業務主要メニュー">'+tabs.map(([id,href,label,modes])=>'<a data-ox-tab="'+id+'" href="'+href+'"'+(modes.includes(mode)?' class="is-active" aria-current="'+((id==="home"&&["admin","staffHome","managerCenter"].includes(mode))?"page":"true")+'"':"")+'><svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="'+OX_ICONS[id]+'"/></svg><span>'+label+'</span></a>').join("")+'</nav>';
+ return '<nav class="ox-bottom-nav" aria-label="運営業務主要メニュー">'+tabs.map(([id,href,label,modes])=>'<a data-ox-tab="'+id+'" href="'+href+'"'+(modes.includes(mode)?' class="is-active" aria-current="'+((id==="home"&&["admin","staffHome","managerCenter"].includes(mode)||["oxAdminReview","oxAdminPeople","oxAdminWork","oxAdminMore"].includes(mode))?"page":"true")+'"':"")+'><svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="'+OX_ICONS[id]+'"/></svg><span>'+label+'</span></a>').join("")+'</nav>';
 }
 function oxBreadcrumb(context,mode,title){
  const home=OX_TABS[context]?.[0];if(!home||home[3].includes(mode))return "";
- return '<nav class="ox-breadcrumb" aria-label="パンくずリスト"><a href="'+home[1]+'">ホーム</a><span aria-hidden="true">›</span><span aria-current="page">'+esc(title)+'</span></nav>';
+ const parent=OX_TABS[context].find(t=>t[0]!=="home"&&t[3].includes(mode)),hub=parent&&context==="admin"&&!mode.startsWith("oxAdmin")?'<a href="'+parent[1]+'">'+esc(parent[2])+'</a><span aria-hidden="true">›</span>':"";
+ return '<nav class="ox-breadcrumb" aria-label="パンくずリスト"><a href="'+home[1]+'">ホーム</a><span aria-hidden="true">›</span>'+hub+'<span aria-current="page">'+esc(title)+'</span></nav>';
 }
 const OX_STYLE=`
 .ox-quick .mx-quick-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}.ox-quick [hidden]{display:none!important}.ox-quick .mx-choice-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}.ox-quick .mx-choice-grid label{display:flex;align-items:center;gap:8px;min-height:44px}.ox-quick .mx-choice-grid input{flex:none}.ox-quick details{margin-top:12px}.ox-quick a{min-height:64px}@media(max-width:600px){.ox-quick .mx-quick-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
@@ -1628,17 +1629,17 @@ async function businessNavigationPage(env,request,session,url,mode,approval){
  return page(mode==="admin"?"admin":mode==="staff"?"staffHome":mode==="manager"?"managerCenter":"home","",200,'<p><a href="'+home+'">ダッシュボードに戻る</a></p><div class="portal-hero"><small>'+(approval?"APPROVAL CENTER":"ACTION CENTER")+'</small><h2>'+(approval?"統合承認センター":"対応が必要な項目")+'</h2><p>'+esc(today)+' JST / 現在の閲覧権限内の集計</p></div><p>集計と案内のみを行います。審査・承認・対応は既存の画面で実施します。取得不可は0件ではありません。</p><p><a href="'+base+'?view=attention">対応あり・取得不可</a>　<a href="'+base+'?view=all">すべて</a></p>'+cards,session.role);
 }
 async function oxAdminCatalog(env,session){
- const db=env.DB;
+ const db=env.DB,system=await systemAdmin(db,session);
  const links=[["参加イベント管理","参加申請・マスター・結果の審査","/admin/events"],["プロフィール・画像審査","申請の確認・公開反映","/admin/reviews"],["運営連絡・申請管理","お知らせ・活動休止・コラボ申請","/admin/operations"],["個別メッセージ","運営共通の受信箱","/admin/messages"],["運営タスク管理","担当者・期限・進捗管理","/admin/tasks"],["メンバーカルテ","メンバーごとの情報・連絡履歴","/admin/dossier"],["活動状況集計","月別・メンバー別の活動状況","/admin/activity-report"],["アカウント管理","アカウント発行・再設定・停止","/admin/accounts"],["Discord通知履歴","通知確認・再送","/admin/notifications"],["監査履歴","操作履歴を確認","/admin/audit"]];
  if(businessNavigationEnabled(env))links.push(["APPROVAL CENTER","審査待ち・復旧対象をまとめて確認","/admin/approval-center"],["ACTION CENTER","優先対応と期限を確認","/admin/action-center"]);
- if(officialProjectsEnabled(env)&&await systemAdmin(db,session))links.push(["公式企画管理","募集・参加申請・公開承認","/admin/projects"]);
+ if(officialProjectsEnabled(env)&&system)links.push(["公式企画管理","募集・参加申請・公開承認","/admin/projects"]);
  if(mediaIntakeEnabled(env))links.push(["MEDIA CENTER","画像申請・公開ジョブ・容量管理","/admin/media-center"]);
- if(await systemAdmin(db,session)){if(mediaIntakeEnabled(env))links.push(["旧画像移行管理","既存画像棚卸し・段階的KV移行","/admin/media-migration"]);if(inactiveGovernanceEnabled(env))links.push(["退所・利用停止データ管理","活動状態・ログイン状態・履歴保持状況","/admin/inactive-governance"]);if(retentionEnabled(env))links.push(["データ保持方針管理","保存期間・見直し方針・変更履歴","/admin/retention"]);links.push(["運営管理者管理","管理者の招待・権限・停止","/admin/administrators"]);links.push(["データ整合性診断","割当・組織・公開処理の確認","/admin/diagnostics"]);links.push(["SYSTEM MONITOR","システム状態・機能設定の確認","/admin/system-monitor"]);links.push(["RECOVERY CENTER","公開処理の保留状況・復旧手順","/admin/recovery-center"]);if(recurringOperationsEnabled(env))links.push(["定期業務管理","テンプレート・運営タスク生成","/admin/recurring"]);if(incidentCenterEnabled(env))links.push(["INCIDENT CENTER","障害対応・再発防止の記録","/admin/incidents"]);if(lifecycleEnabled(env))links.push(["ONBOARDING / LIFECYCLE","加入・活動手続きの確認","/admin/lifecycle","/admin/management"]);}
+ if(system){if(mediaIntakeEnabled(env))links.push(["旧画像移行管理","既存画像棚卸し・段階的KV移行","/admin/media-migration"]);if(inactiveGovernanceEnabled(env))links.push(["退所・利用停止データ管理","活動状態・ログイン状態・履歴保持状況","/admin/inactive-governance"]);if(retentionEnabled(env))links.push(["データ保持方針管理","保存期間・見直し方針・変更履歴","/admin/retention"]);links.push(["運営管理者管理","管理者の招待・権限・停止","/admin/administrators"]);links.push(["データ整合性診断","割当・組織・公開処理の確認","/admin/diagnostics"]);links.push(["SYSTEM MONITOR","システム状態・機能設定の確認","/admin/system-monitor"]);links.push(["RECOVERY CENTER","公開処理の保留状況・復旧手順","/admin/recovery-center"]);if(recurringOperationsEnabled(env))links.push(["定期業務管理","テンプレート・運営タスク生成","/admin/recurring"]);if(incidentCenterEnabled(env))links.push(["INCIDENT CENTER","障害対応・再発防止の記録","/admin/incidents"]);if(lifecycleEnabled(env))links.push(["ONBOARDING / LIFECYCLE","加入・活動手続きの確認","/admin/lifecycle"]);}
  if(managementEnabled(env)&&productionReady(env)&&await managementAssignmentActor(db,session))links.push(["担当マネージャー管理","任命・担当割当・未割当確認","/admin/management"]);
  if(managementEnabled(env)&&productionReady(env)&&await db.prepare("SELECT account_id FROM management_active_staff WHERE account_id=?").bind(session.id).first())links.push(["MANAGER CENTER","担当メンバーを確認","/manager"]);
- if(organizationEnabled(env)&&productionReady(env)&&await systemAdmin(db,session))links.push(["ORGANIZATION CENTER","部署・役職・運営メンバー管理","/admin/organization"]);
+ if(organizationEnabled(env)&&productionReady(env)&&system)links.push(["ORGANIZATION CENTER","部署・役職・運営メンバー管理","/admin/organization"]);
  if(staffPortalEnabled(env)&&productionReady(env)&&await staffIdentity(db,session))links.push(["STAFF PORTAL","運営専用ポータル","/staff"]);
- if(accountLinkEnabled(env)&&productionReady(env)&&await systemAdmin(db,session))links.push(["アカウント統合","統合対象の事前承認","/admin/account-links"]);
+ if(accountLinkEnabled(env)&&productionReady(env)&&system)links.push(["アカウント統合","統合対象の事前承認","/admin/account-links"]);
  if(accountLinkAuthEnabled(env)&&productionReady(env))links.push(["POPPŌ ACCOUNT","本人確認・ポータル切替","/account/integration"]);
  if(calendarEnabled(env))links.push(["配信・参加イベントカレンダー","全メンバーの公開予定","/admin/calendar"]);
  if(mediaIntakeEnabled(env))links.push(["CMS画像管理","公式サイト用画像の承認・公開","/admin/cms-media"]);
@@ -1647,8 +1648,8 @@ async function oxAdminCatalog(env,session){
  if(collabBoardEnabled(env))links.push(["コラボ募集管理","募集・参加状況","/admin/collab-board"]);
  if(memberVoiceEnabled(env))links.push(["改善提案管理","メンバーからの意見・提案","/admin/member-voice"]);
  if(achievementBadgesEnabled(env))links.push(["記念バッジ管理","活動実績・記念バッジ","/admin/achievements"]);
- if(await systemAdmin(db,session)&&staffNoticesEnabled(env))links.push(["運営連絡管理","部署・役職別の運営連絡","/admin/staff-notices"]);
- if(await systemAdmin(db,session)&&await scheduledNewsSchema(db)&&productionReady(env))links.push(["NEWS公開予約","NEWSの公開予約・状態確認","/admin/news-reservations"]);
+ if(system&&staffNoticesEnabled(env))links.push(["運営連絡管理","部署・役職別の運営連絡","/admin/staff-notices"]);
+ if(system&&await scheduledNewsSchema(db)&&productionReady(env))links.push(["NEWS公開予約","NEWSの公開予約・状態確認","/admin/news-reservations"]);
  links.push(["お知らせ作成","メンバー向けお知らせを作成","/admin/operations#ox-notice-new"],["ポータル一覧","権限のあるポータルを確認","/portals"],["アカウント設定","本人の設定","/account"]);
  const shortcutGroups=[
  ["審査・承認業務",["/admin/approval-center","/admin/reviews","/admin/media-center","/admin/events","/admin/operations","/admin/projects","/admin/achievements","/admin/member-voice"]],
@@ -1656,7 +1657,7 @@ async function oxAdminCatalog(env,session){
  ["運営業務・コミュニケーション",["/admin/action-center","/admin/tasks","/admin/recurring","/admin/messages","/admin/notifications","/admin/operations#ox-notice-new","/admin/member-support/requests","/admin/member-support/resources","/admin/surveys","/admin/collab-board","/admin/staff-notices"]],
  ["公式サイト・CMS",["/admin/cms-media","/admin/news-reservations","/admin/media-center","/admin/projects"]],
  ["組織・担当者管理",["/admin/management","/admin/organization","/admin/administrators","/admin/account-links"]],
- ["データ・システム管理",["/admin/inactive-governance","/admin/retention","/admin/audit","/admin/diagnostics","/admin/system-monitor","/admin/recovery-center","/admin/incidents"]],
+ ["データ・システム管理",["/admin/media-migration","/admin/inactive-governance","/admin/retention","/admin/audit","/admin/diagnostics","/admin/system-monitor","/admin/recovery-center","/admin/incidents"]],
  ["ポータル切替",["/staff","/manager","/account/integration","/portals","/account"]]
  ];
 
