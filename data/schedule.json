@@ -142,5 +142,41 @@
     "talent": "白栖 凜生",
     "published": true,
     "scheduleSource": "member"
+  },
+  {
+    "date": "2026-12-13",
+    "time": "10:00",
+    "title": "【朝活】本日多分これだけ【～11:30】",
+    "platform": "REALITY",
+    "url": "",
+    "id": "5bd7eeb8-e86f-4641-8575-803e5baa159d",
+    "memberId": "rinsei_shirasu",
+    "talent": "白栖 凜生",
+    "published": true,
+    "scheduleSource": "member"
+  },
+  {
+    "date": "2026-12-14",
+    "time": "08:00",
+    "title": "【朝活】あさだよぉ！！！！【～8:25】",
+    "platform": "REALITY",
+    "url": "",
+    "id": "d35d4a2c-6e32-49ae-862e-10d25b565a9c",
+    "memberId": "rinsei_shirasu",
+    "talent": "白栖 凜生",
+    "published": true,
+    "scheduleSource": "member"
+  },
+  {
+    "date": "2026-12-15",
+    "time": "08:00",
+    "title": "【朝活】かようび！【～8:25】",
+    "platform": "REALITY",
+    "url": "",
+    "id": "c3a544c7-bcd5-43e4-9b7a-57710384dd24",
+    "memberId": "rinsei_shirasu",
+    "talent": "白栖 凜生",
+    "published": true,
+    "scheduleSource": "member"
   }
 ]
