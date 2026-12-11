@@ -3,12 +3,12 @@ import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
 import {DatabaseSync} from "node:sqlite";
 import {classifyAdditive} from "../../scripts/db-release-plan.mjs";
-import {commonAssignmentOverview,saveCommonAssignment} from "../mail-common.mjs";
+import {commonAssignmentOverview,saveCommonAssignment,memberCommonConsentOverview,saveCommonConsent} from "../mail-common.mjs";
 import {planExistingMailMigration} from "../mail-migration.mjs";
 const migration=name=>readFileSync(new URL("../migrations/"+name,import.meta.url),"utf8");
 function fixture(){
  const sql=new DatabaseSync(":memory:");
- for(const name of ["0001_initial.sql","0097_mail_member_registry.sql","0099_mail_common_assignments.sql"])sql.exec(migration(name));
+ for(const name of ["0001_initial.sql","0097_mail_member_registry.sql","0099_mail_common_assignments.sql","0100_mail_common_consent.sql"])sql.exec(migration(name));
  sql.exec("CREATE TABLE administrator_authority(account_id TEXT PRIMARY KEY,level TEXT NOT NULL); INSERT INTO accounts(id,email,role,status,password_hash) VALUES('admin','admin@example.net','admin','active','fixture'); INSERT INTO administrator_authority VALUES('admin','system');");
  const stmt=(q,p=[])=>({bind:(...args)=>stmt(q,args),all:async()=>({results:sql.prepare(q).all(...p)}),run:async()=>({meta:{changes:Number(sql.prepare(q).run(...p).changes)}})});
  const db={prepare:q=>stmt(q),async batch(ops){sql.exec("BEGIN");try{const out=[];for(const op of ops)out.push(await op.run());sql.exec("COMMIT");return out;}catch(e){sql.exec("ROLLBACK");throw e;}}};
@@ -42,5 +42,34 @@ test("migration inventory separates legacy, linked, inactive, conflicting and of
   assert.deepEqual(state,{clash:"conflict",legacy:"legacy-review",linked:"linked-review",one:"official-setup",stopped:"inactive-review"});
   assert.ok(!JSON.stringify(result).includes("example.net"));assert.ok(!JSON.stringify(result).includes("disabled-v1"));
   assert.equal(sql.prepare("SELECT email FROM accounts WHERE id='legacy'").get().email,"private@example.net");
+ }finally{sql.close();}
+});
+
+test("consent migration additive and consent bound to assigned active account and verified route revision",async()=>{
+ assert.equal(classifyAdditive(migration("0100_mail_common_consent.sql")).length,2);
+ const {sql,db,add}=fixture();try{
+  add("one","one@poppoo.jp");add("two","two@poppoo.jp");
+  const admin={id:"admin",role:"admin"},one={id:"one",role:"member",member_id:"one"},two={id:"two",role:"member",member_id:"two"};
+  await saveCommonAssignment(db,admin,"info","one",0);
+  await assert.rejects(saveCommonConsent(db,one,"info",1,1,"accepted"),/conflict/);
+  sql.exec("INSERT INTO mail_member_routes VALUES('one','rule-1','private@example.net',1,'active',100); INSERT INTO mail_forwarding_requests(member_id,destination,provider_destination_id,proof_verified_at,state,revision,updated_at) VALUES('one','private@example.net','provider-1',100,'active',1,100)");
+  assert.deepEqual(await memberCommonConsentOverview(db,one),[{local_part:"info",revision:1,route_revision:1,decision:"pending"}]);
+  assert.deepEqual(await memberCommonConsentOverview(db,two),[]);
+  await assert.rejects(saveCommonConsent(db,two,"info",1,1,"accepted"),/conflict/);
+  await assert.rejects(saveCommonConsent(db,{...one,id:"two"},"info",1,1,"accepted"),/conflict/);
+  await assert.rejects(saveCommonConsent(db,admin,"info",1,1,"accepted"),/invalid/);
+  await saveCommonConsent(db,one,"info",1,1,"accepted");
+  assert.equal((await memberCommonConsentOverview(db,one))[0].decision,"accepted");
+  await assert.rejects(saveCommonConsent(db,one,"info",1,1,"accepted"),/conflict/);
+  await saveCommonConsent(db,one,"info",1,1,"withdrawn");
+  assert.equal((await memberCommonConsentOverview(db,one))[0].decision,"withdrawn");
+  sql.exec("UPDATE mail_member_routes SET revision=2; UPDATE mail_forwarding_requests SET revision=2");
+  assert.equal((await memberCommonConsentOverview(db,one))[0].decision,"pending");
+  await assert.rejects(saveCommonConsent(db,one,"info",1,1,"accepted"),/conflict/);
+  await saveCommonConsent(db,one,"info",1,2,"accepted");
+  await saveCommonAssignment(db,admin,"info","two",1);
+  assert.deepEqual(await memberCommonConsentOverview(db,one),[]);
+  await assert.rejects(saveCommonConsent(db,one,"info",1,2,"accepted"),/conflict/);
+  assert.equal(sql.prepare("SELECT count(*) n FROM audit_log WHERE action LIKE 'mail.common.consent.%'").get().n,3);
  }finally{sql.close();}
 });
