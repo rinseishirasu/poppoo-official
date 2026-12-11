@@ -7062,7 +7062,15 @@ async function handleRequest(request,env){
  }
  if(!pepperReady(env)||!kdfConfigValid(env))return json({error:"Authentication configuration unavailable"},503);
  if(!await limit(db,"email:"+email,AUTH_EMAIL_LIMIT))return page("login","試行回数の上限です。15分後にお試しください。",429);
- let account=await db.prepare("SELECT id,status,password_hash,role,email FROM accounts WHERE email=?").bind(email).first(),legacyLogin=false;
+ let account=await db.prepare("SELECT id,status,password_hash,role,email FROM accounts WHERE email=?").bind(email).first(),legacyLogin=false,linkedOfficialLogin=false;
+ if(account?.role==="member"&&account.password_hash==="linked-secondary-disabled-v1"&&productionReady(env)&&memberModeEnabled(env)&&accountLinkAuthEnabled(env)&&env.POPPOO_MAIL_LOGIN_ENABLED==="true"&&env.POPPOO_MAIL_LINKED_LOGIN_ENABLED==="true"){
+  const {findLinkedOfficialLogin}=await import("./mail-linked-login.mjs");
+  const linked=await findLinkedOfficialLogin(db,email);
+  if(linked){
+   account=linked;linkedOfficialLogin=true;
+   if(!await limit(db,"email:"+account.email,AUTH_EMAIL_LIMIT))return page("login","試行回数の上限です。15分後にお試しください。",429);
+  }
+ }
  if(!account&&productionReady(env)&&env.POPPOO_MAIL_LOGIN_ENABLED==="true"&&env.POPPOO_MAIL_LEGACY_LOGIN_ENABLED==="true"){
   const {findLegacyLoginAccount}=await import("./mail-migration.mjs");
   account=await findLegacyLoginAccount(db,email);
@@ -7083,7 +7091,12 @@ async function handleRequest(request,env){
   const {findLegacyLoginAccount}=await import("./mail-migration.mjs"),fresh=await findLegacyLoginAccount(db,email);
   if(!fresh||fresh.id!==account.id||fresh.password_hash!==account.password_hash||fresh.email!==account.email)return page("login","メールアドレスまたはパスワードを確認してください。",401);
  }
- const session=await createSession(db,account.id,account.password_hash,account.email||email);
+ let session;
+ if(linkedOfficialLogin){
+  const {claimLinkedOfficialSession}=await import("./mail-linked-login.mjs"),token=randomToken();
+  if(!await claimLinkedOfficialSession(db,email,account,await digest(token)))return page("login","メールアドレスまたはパスワードを確認してください。",401);
+  session={token};
+ }else session=await createSession(db,account.id,account.password_hash,account.email||email);
  try{await audit(db,account.id,"login",account.id);}catch{}
  const cms=url.searchParams.get("cms");
  return redirect(account.role==="admin"&&cmsEventsEnabled(env)&&cmsChallenge(cms)?"/admin/events/connect?challenge="+cms:"/",sessionCookie(session.token,account.role));
