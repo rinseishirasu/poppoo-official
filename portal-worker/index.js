@@ -1823,6 +1823,7 @@ async function changeMemberEmail(env,session,form){
  if(session?.role!=="admin"||!productionReady(env))return json({error:"Forbidden"},403);
  const id=form.get("id"),previous=normalizeEmail(form.get("expected_email")),email=normalizeEmail(form.get("new_email")),confirmation=normalizeEmail(form.get("confirm_email")),current=form.get("current");
  if(!safeId(id)||!validEmail(previous)||!validEmail(email)||email!==confirmation||/[\x00-\x1f\x7f]/.test(email)||form.get("confirm")!=="yes"||typeof current!=="string"||encoder.encode(current).length>1024)return json({error:"Invalid email change fields"},400);
+ if(env.POPPOO_MAIL_LOGIN_ENABLED==="true"&&(previous.endsWith("@poppoo.jp")||email.endsWith("@poppoo.jp")))return json({error:"Official mail address requires managed migration"},409);
  if(previous===email)return json({error:"Email unchanged"},409);
  if(!await limit(db,"member-email:"+session.id,5))return json({error:"Too many attempts"},429);
  const actor=await db.prepare("SELECT password_hash FROM accounts WHERE id=? AND role='admin' AND status='active'").bind(session.id).first();
@@ -1835,7 +1836,7 @@ async function changeMemberEmail(env,session,form){
   db.prepare("DELETE FROM activation_tokens WHERE account_id=? AND "+auditGuard).bind(id,operation,session.id,id)
  ]);
  if(!oneAffected(results[0]))return json({error:"Email already registered, member unavailable, or account changed; reopen account list"},409);
- return adminPage(db,"メールアドレスを変更しました。本人へ新しいログイン情報を案内してください。初回設定待ちの場合は招待コードを再発行してください。",200,memberModeEnabled(env));
+ return adminPage(db,"メールアドレスを変更しました。本人へ新しいログイン情報を案内してください。初回設定待ちの場合は招待コードを再発行してください。",200,memberModeEnabled(env),"",false,env.POPPOO_MAIL_LOGIN_ENABLED==="true");
 }
 
 // A deletion is one D1 statement. The migration's trigger verifies the live
@@ -1951,13 +1952,15 @@ async function deleteStoppedAccount(env,session,form,request){
  return redirect(role==="admin"?"/admin/administrators":"/admin/accounts");
 }
 
-async function adminPage(db,message="",status=200,testEnabled=false,issued="",canDelete=false){
+async function adminPage(db,message="",status=200,testEnabled=false,issued="",canDelete=false,mailLogin=false){
  const rows=(await db.prepare("SELECT a.id,a.email,a.member_id,a.role,a.status,CASE WHEN d.account_id IS NULL THEN 0 ELSE 1 END AS archived FROM accounts a LEFT JOIN account_deletions d ON d.account_id=a.id ORDER BY a.role,a.email").all()).results;
  let members=[],warning="";try{members=await publishedMembers();}catch{warning="<p>公開メンバー情報を取得できません。アカウント発行は停止中です。</p>";}
- const eligible=members.filter(m=>!rows.some(a=>a.member_id===m.id));
+ let eligible=members.filter(m=>!rows.some(a=>a.member_id===m.id));
+ if(mailLogin){const {memberMailAddress}=await import("./mail-routing.mjs");eligible=eligible.flatMap(m=>{try{return [{...m,loginAddress:memberMailAddress(m.id)}]}catch{return []}});}
+
  const labels={active:"有効",invited:"初回設定待ち",suspended:"利用停止"};
- const list=rows.filter(a=>!a.archived).map(a=>'<article><strong>'+esc(members.find(m=>m.id===a.member_id)?.name||a.member_id||"運営管理者")+'</strong><p>'+esc(a.email)+'<br>'+esc(a.role==="admin"?"管理者":labels[a.status]||a.status)+'</p>'+memberEmailEditor(a,testEnabled)+accountDeleteLink(a,canDelete&&testEnabled&&a.role==="member")+(testEnabled&&a.role==="member"&&a.status==="invited"?'<form method="post" action="/admin/invite"><input type="hidden" name="id" value="'+esc(a.id)+'"><button>招待コードを発行・再発行</button></form>':"")+(testEnabled&&a.role==="member"&&a.status!=="invited"?'<form method="post" action="/admin/reset-account"><input type="hidden" name="id" value="'+esc(a.id)+'"><label><input type="checkbox" name="confirm" value="yes" required>本人確認済み・旧パスワードと全セッションを無効にする</label><button>'+(a.status==="suspended"?"利用再開・再招待":"パスワード再設定・再招待")+'</button></form>':"")+(a.role==="member"&&a.status!=="suspended"?'<form method="post" action="/admin/suspend"><input type="hidden" name="id" value="'+esc(a.id)+'"><label><span>利用停止を実行する場合のみ押してください</span><button>利用停止・セッション失効</button></label></form>':"")+'</article>').join("");
- const form=!testEnabled?"<p>アカウント発行は現在停止しています。</p>":eligible.length?'<form method="post" action="/admin/accounts"><label>公開メンバー<select name="member_id" required><option value="">選択してください</option>'+eligible.map(m=>'<option value="'+esc(m.id)+'">'+esc(m.name)+'</option>').join("")+'</select></label><label>メールアドレス<input name="email" type="email" required maxlength="254"></label><button>アカウントを仮発行</button></form>':"<p>発行可能な公開メンバーはいません。</p>";
+ const list=rows.filter(a=>!a.archived).map(a=>'<article><strong>'+esc(members.find(m=>m.id===a.member_id)?.name||a.member_id||"運営管理者")+'</strong><p>'+esc(a.email)+'<br>'+esc(a.role==="admin"?"管理者":labels[a.status]||a.status)+'</p>'+memberEmailEditor(a,testEnabled&&!(mailLogin&&a.email.toLowerCase().endsWith("@poppoo.jp")))+accountDeleteLink(a,canDelete&&testEnabled&&a.role==="member")+(testEnabled&&a.role==="member"&&a.status==="invited"?'<form method="post" action="/admin/invite"><input type="hidden" name="id" value="'+esc(a.id)+'"><button>招待コードを発行・再発行</button></form>':"")+(testEnabled&&a.role==="member"&&a.status!=="invited"?'<form method="post" action="/admin/reset-account"><input type="hidden" name="id" value="'+esc(a.id)+'"><label><input type="checkbox" name="confirm" value="yes" required>本人確認済み・旧パスワードと全セッションを無効にする</label><button>'+(a.status==="suspended"?"利用再開・再招待":"パスワード再設定・再招待")+'</button></form>':"")+(a.role==="member"&&a.status!=="suspended"?'<form method="post" action="/admin/suspend"><input type="hidden" name="id" value="'+esc(a.id)+'"><label><span>利用停止を実行する場合のみ押してください</span><button>利用停止・セッション失効</button></label></form>':"")+'</article>').join("");
+ const form=!testEnabled?"<p>アカウント発行は現在停止しています。</p>":eligible.length?'<form method="post" action="/admin/accounts"><label>公開メンバー<select name="member_id" required><option value="">選択してください</option>'+eligible.map(m=>'<option value="'+esc(m.id)+'">'+esc(m.name+(mailLogin?" / "+m.loginAddress:""))+'</option>').join("")+'</select></label>'+(mailLogin?'<p>ログイン用メールアドレスはMEMBER IDから自動設定します。転送先は本人が初回ログイン後に設定します。</p>':'<label>メールアドレス<input name="email" type="email" required maxlength="254"></label>')+'<button>アカウントを仮発行</button></form>':"<p>発行可能な公開メンバーはいません。</p>";
  return page("adminAccounts",message,status,adminBack+"<p>運営専用。"+(testEnabled?"招待機能が利用できます。":"招待機能は停止中です。")+"</p>"+(issued?'<article><h2>招待コード（24時間有効）</h2><label>一度だけ表示します<input readonly value="'+esc(issued)+'"></label><p><a href="/activate">初回設定ページ</a></p></article>':"")+"<h2>アカウント仮発行</h2>"+warning+form+"<h2>登録済みアカウント</h2>"+list+(canDelete?'<h2>削除済み（履歴保持）</h2>'+(rows.filter(a=>a.archived).map(a=>'<p>'+esc(a.role==="admin"?"運営管理者":members.find(m=>m.id===a.member_id)?.name||a.member_id)+' / '+esc(a.id)+'</p>').join("")||"<p>該当なし</p>"):""));
 }
 function activationPage(message="",status=200){return page("activate",message,status,'<p>運営から受け取った招待コードまたは復旧コードを入力してください。</p><form method="post" action="/activate"><label>招待コード・復旧コード<input name="token" required maxlength="64" autocomplete="off" spellcheck="false"></label><label>新しいパスワード（20文字以上）<input name="password" type="password" required minlength="20" maxlength="1024" autocomplete="new-password"></label><label>パスワード確認<input name="confirm" type="password" required minlength="20" maxlength="1024" autocomplete="new-password"></label><button>初回設定を完了</button></form><p><a href="/">ログインに戻る</a></p>');}
@@ -4093,7 +4096,7 @@ async function resetMemberAccount(env,session,form){
  db.prepare("DELETE FROM activation_tokens WHERE account_id=? AND token_hash<>? AND EXISTS(SELECT 1 FROM activation_tokens WHERE token_hash=? AND account_id=?)").bind(id,hash,hash,id)
  ]);
  if(!oneAffected(result[0])||!oneAffected(result[1]))return json({error:"Reset unavailable; refresh account list"},409);
- return adminPage(db,"再設定用コードを発行しました。本人にのみ安全に渡してください。",200,true,token);
+ return adminPage(db,"再設定用コードを発行しました。本人にのみ安全に渡してください。",200,true,token,false,env.POPPOO_MAIL_LOGIN_ENABLED==="true");
 }
 async function portalHealth(env){
  const db=env.DB;
@@ -6623,7 +6626,7 @@ async function handleRequest(request,env){
  if(request.method==="GET"&&path==="/admin/management")return managementAdminPage(env,await readSession(db,cookie(request)));
  if(request.method==="GET"&&path==="/admin/administrators"){const session=await readSession(db,cookie(request));return administratorsPage(env,session);}
  if(request.method==="GET"&&path.startsWith("/admin/hub/")){const key=path.slice("/admin/hub/".length);if(!Object.hasOwn(OX_ADMIN_HUBS,key))return json({error:"Not found"},404);const session=await readSession(db,cookie(request));if(!session)return redirect("/");if(session.role!=="admin")return json({error:"Forbidden"},403);return await oxAdminHub(env,session,key);}
- if(request.method==="GET"&&(path==="/admin"||path==="/admin/accounts")){const session=await readSession(db,cookie(request));if(!session)return redirect("/");if(session.role!=="admin")return json({error:"Forbidden"},403);return path==="/admin"?await adminOverview(env,session):await adminPage(db,"",200,memberModeEnabled(env),"",productionReady(env)&&await systemAdmin(db,session)); }
+ if(request.method==="GET"&&(path==="/admin"||path==="/admin/accounts")){const session=await readSession(db,cookie(request));if(!session)return redirect("/");if(session.role!=="admin")return json({error:"Forbidden"},403);return path==="/admin"?await adminOverview(env,session):await adminPage(db,"",200,memberModeEnabled(env),"",productionReady(env)&&await systemAdmin(db,session),env.POPPOO_MAIL_LOGIN_ENABLED==="true"); }
  if(request.method!=="POST"||!["/lifecycle/detail","/admin/lifecycle/detail","/setup","/login","/logout","/admin/accounts","/admin/suspend","/admin/invite","/admin/account-delete","/admin/administrators","/admin/account-links","/admin/account-links/recovery","/staff/work","/staff/work/note","/staff/meetings","/staff/requests","/staff/resources","/staff/notices","/admin/staff-notices","/projects","/admin/projects","/admin/projects/recovery","/admin/news-reservations","/member-support/reflections","/account/link","/account/switch","/admin/organization","/admin/management","/management/contact","/management/meeting-outcome","/management/followups","/management/goals","/activate","/profile/save","/profile/withdraw","/avatars/upload","/avatars/withdraw","/schedule/save","/schedule/delete","/schedule/collab","/activity/save","/activity/delete","/activity/publish","/notices/read","/notices/target-read","/collab-board/create","/collab-board/edit","/collab-board/join","/collab-board/withdraw","/collab-board/review","/collab-board/state","/admin/collab-board/state","/surveys/answer","/admin/surveys/create","/admin/surveys/state","/admin/surveys/edit","/admin/surveys/delete","/applications/submit","/applications/withdraw","/admin/notice-create","/admin/notice-toggle","/admin/notice-metadata","/admin/notice-target-save","/admin/notice-delete","/admin/application-review","/admin/collab-publish","/admin/collab-reconcile","/admin/review","/admin/review-bulk","/admin/reconcile","/account/password","/account/discord/save","/account/discord/delete","/account/discord/test","/communication-center/read","/member-support/goals/save","/member-support/goals/state","/member-support/goals/event","/member-support/requests/create","/member-support/requests/reply","/member-support/requests/state","/admin/member-support/requests/reply","/admin/member-support/requests/state","/admin/member-support/requests/route","/admin/member-support/delegate","/staff/support-desk","/staff/partners","/member-voice","/admin/member-voice","/achievements","/admin/achievements","/admin/achievements/image-save","/admin/incidents","/admin/retention","/admin/config-history","/management/handover","/admin/recurring","/admin/organization/hierarchy","/member-support/plan","/admin/member-support/resources/save","/admin/member-support/resources/state","/admin/member-support/resources/image-save","/admin/cms-media/upload","/admin/cms-media/publish","/admin/cms-media/reconcile","/admin/cms-media/recover","/admin/cms-media/cleanup","/admin/media-migration/stage","/admin/media-migration/finalize","/admin/media-migration/stage-event","/admin/media-migration/finalize-event","/admin/media-migration/stage-profile","/admin/media-migration/finalize-profile","/admin/media-migration/recovery","/admin/member-support/assign","/admin/reset-account","/admin/member-email","/admin/notification-retry","/messages/send","/messages/read","/admin/messages/send","/admin/messages/read","/messages/read-all","/admin/messages/read-all","/admin/tasks/save","/events/save","/events/withdraw","/admin/events/master-create","/admin/events/master-link","/admin/events/master-edit","/admin/events/master-merge","/admin/events/master-reconcile","/admin/events/master-recover","/admin/events/media-cleanup","/admin/events/master-image-save","/admin/events/connect","/admin/events/bulk-add","/admin/events/add","/admin/events/edit","/admin/events/publish","/admin/events/return","/admin/events/remove","/admin/events/reconcile"].includes(path))return json({error:"Not found"},404);
  const origin=request.headers.get("Origin");
  if(origin!==url.origin||["cross-site","same-site"].includes(request.headers.get("Sec-Fetch-Site")))return json({error:"Cross-origin request rejected"},403);
@@ -6791,12 +6794,21 @@ async function handleRequest(request,env){
  if(["/admin/notice-create","/admin/notice-toggle","/admin/notice-metadata","/admin/notice-target-save","/admin/notice-delete","/admin/application-review"].includes(path))return await mutateOperations(db,session,form,path,communicationEnabled(env));
  if(path==="/admin/accounts"){
  if(!memberModeEnabled(env)||!pepperReady(env)||!kdfConfigValid(env))return json({error:"Account issuance disabled"},403);
- const memberId=form.get("member_id")||"";if(!validEmail(email)||! /^[A-Za-z0-9_-]{1,100}$/.test(memberId))return await adminPage(db,"入力内容を確認してください。",400,memberModeEnabled(env));
+ const memberId=form.get("member_id")||"",mailLogin=env.POPPOO_MAIL_LOGIN_ENABLED==="true";
+ const issuancePage=(message,status)=>adminPage(db,message,status,memberModeEnabled(env),"",false,mailLogin);
+ if((!mailLogin&&!validEmail(email))||! /^[A-Za-z0-9_-]{1,100}$/.test(memberId))return await issuancePage("入力内容を確認してください。",400);
  // Issuance uses the same public, read-only registry as the account selection page.
  step="account-registry";
- const members=await publishedMembers();if(members.filter(m=>m.id===memberId).length!==1)return await adminPage(db,"公開メンバーを選択してください。",400,memberModeEnabled(env));
+ const members=await publishedMembers();if(members.filter(m=>m.id===memberId).length!==1)return await issuancePage("公開メンバーを選択してください。",400);
+ let loginEmail=email;
+ if(mailLogin){
+  if(env.POPPOO_MAIL_RESERVATION_ENABLED!=="true"||!publicationReady(env))return json({error:"Official mail registration unavailable"},503);
+  step="account-mail-reservation";
+  try{const {data}=await githubDataset(env,"talents");const {reserveLoginAddress}=await import("./mail-registry.mjs");loginEmail=await reserveLoginAddress(db,memberId,data);}
+  catch{return await issuancePage("公式メールアドレスを確保できません。登録情報・重複・メール管理設定を確認してください。",409);}
+ }
  step="account-insert";
- const id=crypto.randomUUID();const result=await db.prepare("INSERT INTO accounts(id,email,member_id,role,status) SELECT ?,?,?,\'member\',\'invited\' WHERE EXISTS(SELECT 1 FROM accounts WHERE id=? AND role=\'admin\' AND status=\'active\') ON CONFLICT DO NOTHING RETURNING 1 AS affected").bind(id,email,memberId,session.id).all();if(!oneAffected(result))return await adminPage(db,"メールアドレスまたはメンバーは登録済みです。",409,memberModeEnabled(env));
+ const id=crypto.randomUUID();const result=await db.prepare("INSERT INTO accounts(id,email,member_id,role,status) SELECT ?,?,?,\'member\',\'invited\' WHERE EXISTS(SELECT 1 FROM accounts WHERE id=? AND role=\'admin\' AND status=\'active\') ON CONFLICT DO NOTHING RETURNING 1 AS affected").bind(id,loginEmail,memberId,session.id).all();if(!oneAffected(result))return await issuancePage("メールアドレスまたはメンバーは登録済みです。",409);
  return redirect("/admin/accounts");
  }
  const id=form.get("id")||"";if(!safeId(id))return json({error:"Invalid account"},400);
@@ -6808,7 +6820,7 @@ async function handleRequest(request,env){
   const result=await db.batch([db.prepare("DELETE FROM activation_tokens WHERE account_id IN (SELECT id FROM accounts WHERE id=? AND role='member' AND status='invited')").bind(id),db.prepare("INSERT INTO activation_tokens(token_hash,account_id,expires_at) SELECT ?,id,? FROM accounts WHERE id=? AND role='member' AND status='invited' RETURNING 1 AS affected").bind(tokenHash,now()+86400,id)]);
   if(!oneAffected(result[1]))return json({error:"Account not eligible"},409);
   step="invite-display";
-  return await adminPage(db,"招待コードを発行しました。",200,true,token);
+  return await adminPage(db,"招待コードを発行しました。",200,true,token,false,env.POPPOO_MAIL_LOGIN_ENABLED==="true");
  }
  if(path!=="/admin/suspend")return json({error:"Not found"},404);
  const stopped=await db.batch([
@@ -6894,7 +6906,7 @@ export default {
  },
  async scheduled(controller,env,ctx){if(dbReleaseGateActive(env))return;
   env=resolveFeatureEnvironment(env);if(!env){console.error("Invalid feature configuration; scheduled processing skipped");return;}
-  const work=()=>Promise.all([syncRegisteredMemberMail(env).catch(()=>{console.error("Mail reservation sync failed");}),deliverNotifications(env).catch(()=>{}),deliverMemberCommunication(env).catch(()=>{}),deliverSharedCommunication(env).catch(()=>{}),runScheduledProjectPublications(env).catch(()=>{console.error("Scheduled project publication failed");}).then(()=>runScheduledNewsPublications(env)).catch(()=>{console.error("Scheduled NEWS publication failed");}),mediaIntakeEnabled(env)?import("./media-maintenance.mjs").then(m=>m.runMediaMaintenance(env.DB,env.MEDIA_KV)).catch(()=>{console.error("Media maintenance failed");}):Promise.resolve()]);
+  const work=()=>Promise.all([env.POPPOO_MAIL_RESERVATION_ENABLED==="true"?syncRegisteredMemberMail(env).catch(()=>{console.error("Mail reservation sync failed");}):Promise.resolve(),deliverNotifications(env).catch(()=>{}),deliverMemberCommunication(env).catch(()=>{}),deliverSharedCommunication(env).catch(()=>{}),runScheduledProjectPublications(env).catch(()=>{console.error("Scheduled project publication failed");}).then(()=>runScheduledNewsPublications(env)).catch(()=>{console.error("Scheduled NEWS publication failed");}),mediaIntakeEnabled(env)?import("./media-maintenance.mjs").then(m=>m.runMediaMaintenance(env.DB,env.MEDIA_KV)).catch(()=>{console.error("Media maintenance failed");}):Promise.resolve()]);
   if(!dbReleaseTrackingConfigured(env)){ctx.waitUntil(work());return;}
   // The invocation token remains live until all scheduled promises settle.
   try{await dbReleaseTrack(env,"cron",async defer=>{defer(work());});}
