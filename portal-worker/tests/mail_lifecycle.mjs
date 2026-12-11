@@ -10,9 +10,9 @@ function fixture(){
  sql.exec("INSERT INTO accounts(id,email,member_id,role,status,password_hash) VALUES('one','one@poppoo.jp','one','member','active','fixture'); INSERT INTO mail_member_addresses VALUES('one@poppoo.jp','one','reserved',100,NULL);");
  sql.prepare("INSERT INTO mail_member_routes VALUES('one',?,?,1,'active',100)").run(id,destination);
  const stmt=(q,p=[])=>({bind:(...args)=>stmt(q,args),all:async()=>({results:sql.prepare(q).all(...p)}),run:async()=>({meta:{changes:Number(sql.prepare(q).run(...p).changes)}})});
- let rule={id,name:"POPPŌ member "+address,enabled:true,matchers:[{type:"literal",field:"to",value:address}],actions:[{type:"forward",value:[destination]}]},writes=0,ambiguous=false;
- const client={listRules:async()=>[rule],getRule:async()=>rule,stopMemberRule:async()=>{writes++;rule={...rule,actions:[{type:"drop"}]};if(ambiguous)throw Error("timeout");return rule;}};
- return {sql,env:{DB:{prepare:q=>stmt(q),async batch(ops){sql.exec("BEGIN");try{const result=[];for(const op of ops)result.push(await op.run());sql.exec("COMMIT");return result;}catch(e){sql.exec("ROLLBACK");throw e;}}},POPPOO_MAIL_LIFECYCLE_ENABLED:"true"},client,writes:()=>writes,ambiguous:()=>{ambiguous=true;}};
+ let catchAllEnabled=false,rule={id,name:"POPPŌ member "+address,enabled:true,matchers:[{type:"literal",field:"to",value:address}],actions:[{type:"forward",value:[destination]}]},writes=0,ambiguous=false;
+ const client={listRules:async()=>rule?[rule]:[],getCatchAll:async()=>({enabled:catchAllEnabled}),getRule:async()=>rule,stopMemberRule:async()=>{writes++;rule={...rule,actions:[{type:"drop"}]};if(ambiguous)throw Error("timeout");return rule;}};
+ return {sql,env:{DB:{prepare:q=>stmt(q),async batch(ops){sql.exec("BEGIN");try{const result=[];for(const op of ops)result.push(await op.run());sql.exec("COMMIT");return result;}catch(e){sql.exec("ROLLBACK");throw e;}}},POPPOO_MAIL_LIFECYCLE_ENABLED:"true"},client,writes:()=>writes,ambiguous:()=>{ambiguous=true;},clearRule:()=>{rule=null;},setCatchAll:value=>{catchAllEnabled=value;}};
 }
 test("inspection does not expose destination; activity break preserves receipt",async()=>{
  const f=fixture();try{
@@ -60,5 +60,25 @@ test("confirmed stop recovery is read-only and invalidates earlier proof",async(
   assert.equal(f.sql.prepare("SELECT state FROM mail_member_routes").get().state,"stopped");
   const q=f.sql.prepare("SELECT state,proof_verified_at FROM mail_forwarding_requests").get();
   assert.equal(q.state,"stopped");assert.equal(q.proof_verified_at,null);
+ }finally{f.sql.close();}
+});
+
+test("retirement before activation requires verified disabled catch-all and no provider rule",async()=>{
+ const f=fixture();try{
+  f.sql.exec("DELETE FROM mail_member_routes; INSERT INTO mail_forwarding_requests(member_id,destination,state,revision,updated_at,proof_verified_at) VALUES('one','private@example.net','proof_verified',1,100,100)");
+  assert.ok((await syncMailLifecycle(f.env,[{id:"one",isRetired:true}],f.client)).review>0);
+  assert.equal(f.sql.prepare("SELECT state FROM mail_member_addresses").get().state,"reserved");
+  f.clearRule();f.setCatchAll(true);
+  assert.ok((await syncMailLifecycle(f.env,[{id:"one",isRetired:true}],f.client)).review>0);
+  assert.equal(f.sql.prepare("SELECT state FROM mail_member_addresses").get().state,"reserved");
+  f.setCatchAll(false);
+  f.sql.exec("UPDATE mail_forwarding_requests SET state='activating'");
+  assert.ok((await syncMailLifecycle(f.env,[{id:"one",isRetired:true}],f.client)).review>0);
+  assert.equal(f.sql.prepare("SELECT state FROM mail_member_addresses").get().state,"reserved");
+  f.sql.exec("UPDATE mail_forwarding_requests SET state='proof_verified'");
+  assert.deepEqual(await syncMailLifecycle(f.env,[{id:"one",isRetired:true}],f.client),{stopped:0,review:0});
+  assert.equal(f.sql.prepare("SELECT state FROM mail_member_addresses").get().state,"retired");
+  assert.equal(f.sql.prepare("SELECT count(*) n FROM mail_forwarding_requests").get().n,0);
+  assert.equal(f.writes(),0);
  }finally{f.sql.close();}
 });
