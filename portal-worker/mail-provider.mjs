@@ -27,6 +27,7 @@ export async function checkMemberProviderDestination(env,session,client=emailRou
 
 const matchesAddress=(rule,address)=>Array.isArray(rule?.matchers)&&rule.matchers.some(m=>m?.type==="literal"&&m.field==="to"&&typeof m.value==="string"&&m.value.toLowerCase()===address);
 const exactRule=(rule,address,destination)=>rule?.enabled===true&&rule.name==="POPPŌ member "+address&&(!rule.source||rule.source==="api")&&rule.matchers?.length===1&&matchesAddress(rule,address)&&rule.actions?.length===1&&rule.actions[0]?.type==="forward"&&rule.actions[0].value?.length===1&&rule.actions[0].value[0]===destination&&/^[a-f0-9]{32}$/i.test(rule.id||"");
+const exactDrop=(rule,address)=>rule?.enabled===true&&rule.name==="POPPŌ member "+address&&(!rule.source||rule.source==="api")&&rule.matchers?.length===1&&matchesAddress(rule,address)&&rule.actions?.length===1&&rule.actions[0]?.type==="drop"&&(!rule.actions[0].value||rule.actions[0].value.length===0)&&/^[a-f0-9]{32}$/i.test(rule.id||"");
 const verifiedDestination=(row,state)=>row?.id===state.provider_destination_id&&row.email===state.pending_destination&&typeof row.verified==="string"&&Number.isFinite(Date.parse(row.verified));
 
 export async function activateMemberRoute(env,session,client=emailRoutingClient(env)){
@@ -42,9 +43,9 @@ export async function activateMemberRoute(env,session,client=emailRoutingClient(
   if(!Array.isArray(inventory))throw Error("mail-rule-inventory-invalid");
   const matching=inventory.filter(r=>matchesAddress(r,state.address));
   if(state.route_id){
-   if(matching.length!==1||matching[0].id!==state.route_id||state.route_state!=="active")throw Error("mail-rule-conflict");
+   if(matching.length!==1||matching[0].id!==state.route_id||!["active","stopped"].includes(state.route_state))throw Error("mail-rule-conflict");
    const current=await client.getRule(state.route_id);
-   if(current.id!==state.route_id||!exactRule(current,state.address,state.active_destination))throw Error("mail-rule-drift");
+   if(current.id!==state.route_id||!(state.route_state==="stopped"?exactDrop(current,state.address):exactRule(current,state.address,state.active_destination)))throw Error("mail-rule-drift");
   }else if(matching.length)throw Error("mail-rule-conflict");
   const fresh=await memberMailSetupState(env.DB,session);
   if(!fresh||fresh.request_state!=="activating"||fresh.reservation_state!=="reserved"||fresh.email!==state.email||fresh.request_revision!==state.request_revision||fresh.pending_destination!==state.pending_destination||fresh.provider_destination_id!==state.provider_destination_id)throw Error("mail-activation-stale");
@@ -62,4 +63,20 @@ export async function activateMemberRoute(env,session,client=emailRoutingClient(
   await releaseMemberRouteClaim(env.DB,session,state,writeAttempted).catch(()=>{});
   throw Error(writeAttempted?"mail-activation-review":"mail-activation-rejected");
  }
+}
+
+// Recovery is read-only at the provider. Adopt only an exact, verified result
+// of an earlier write that definitively entered review; never replay writes.
+export async function reconcileMemberActivation(env,session,client=emailRoutingClient(env)){
+ if(env.POPPOO_MAIL_RECOVERY_ENABLED!=="true")throw Error("mail-recovery-disabled");
+ const state=await memberMailSetupState(env.DB,session);
+ if(!state||state.request_state!=="activation_review"||state.reservation_state!=="reserved"||state.address!==state.email.toLowerCase()||!state.provider_destination_id)throw Error("mail-recovery-unavailable");
+ const destination=await client.getDestination(state.provider_destination_id);
+ if(!verifiedDestination(destination,state))throw Error("mail-recovery-unverified");
+ const matches=(await client.listRules()).filter(r=>matchesAddress(r,state.address));
+ if(matches.length!==1||!exactRule(matches[0],state.address,state.pending_destination)||state.route_id&&matches[0].id!==state.route_id)throw Error("mail-recovery-conflict");
+ const rule=await client.getRule(matches[0].id);
+ if(rule.id!==matches[0].id||!exactRule(rule,state.address,state.pending_destination))throw Error("mail-recovery-drift");
+ await finishMemberRouteActivation(env.DB,session,state,rule.id);
+ return true;
 }
