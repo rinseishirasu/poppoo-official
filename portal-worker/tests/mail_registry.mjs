@@ -1,0 +1,61 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {readFileSync} from "node:fs";
+import {DatabaseSync} from "node:sqlite";
+import {classifyAdditive} from "../../scripts/db-release-plan.mjs";
+import {reserveMemberMail,reserveRegistryMail,beginForwardingRequest,retireMemberMail} from "../mail-registry.mjs";
+
+const sqlText=readFileSync(new URL("../migrations/0097_mail_member_registry.sql",import.meta.url),"utf8");
+function fixture(){
+ const sql=new DatabaseSync(":memory:");
+ sql.exec(readFileSync(new URL("../migrations/0001_initial.sql",import.meta.url),"utf8"));
+ sql.exec(sqlText);
+ const statement=(q,args=[])=>({
+  bind:(...p)=>statement(q,p),
+  first:async()=>sql.prepare(q).get(...args)??null,
+  run:async()=>({meta:{changes:Number(sql.prepare(q).run(...args).changes)}})
+ });
+ return {sql,db:{prepare:q=>statement(q)}};
+}
+test("migration accepted by additive release planner",()=>assert.equal(classifyAdditive(sqlText).length,5));
+test("reserve from committed registry, preserve case and existing IDs, reject ambiguous and retired records",async()=>{
+ const {sql,db}=fixture();
+ try{
+  const members=[{id:"ID_001",published:false},{id:"Ambiguous"},{id:"AMBIGUOUS"},{id:"admin"},{id:"gone",isRetired:true},{id:"occupied"},{id:"owned"}];
+  sql.prepare("INSERT INTO accounts(id,email,member_id,role) VALUES(?,?,?,'member')").run("a","occupied@poppoo.jp","other");
+  sql.prepare("INSERT INTO accounts(id,email,member_id,role) VALUES(?,?,?,'member')").run("b","owned@poppoo.jp","owned");
+  const r=await reserveRegistryMail(db,members,100);
+  assert.deepEqual(r.map(x=>x.state),["reserved","blocked","blocked","blocked","blocked","reserved"]);
+  assert.equal(r[0].address,"id_001@poppoo.jp");
+  assert.equal((await reserveMemberMail(db,"ID_001",members,200)).created_at,100);
+  await assert.rejects(reserveMemberMail(db,"Ambiguous",members),/conflict/);
+  await assert.rejects(reserveMemberMail(db,"gone",members),/not-eligible/);
+  await assert.rejects(reserveMemberMail(db,"unknown",members),/not-eligible/);
+  assert.equal(await retireMemberMail(db,"ID_001",300),true);
+  await assert.rejects(reserveMemberMail(db,"ID_001",members),/unavailable/);
+  await assert.rejects(reserveMemberMail(db,"id_001",[{id:"id_001"}]),/conflict/);
+  assert.equal(sql.prepare("SELECT count(*) n FROM mail_member_addresses").get().n,2);
+ }finally{sql.close();}
+});
+test("forwarding preparation revokes old proof but never alters current route or account",async()=>{
+ const {sql,db}=fixture();
+ try{
+  await reserveMemberMail(db,"one",[{id:"one"}],100);
+  await assert.rejects(beginForwardingRequest(db,"other","x@example.net"),/unavailable/);
+  await assert.rejects(beginForwardingRequest(db,"one","x@poppoo.jp"),/loop/);
+  const first=await beginForwardingRequest(db,"one","a@example.net",101);
+  assert.equal(first.revision,1);
+  assert.equal(first.destination,undefined);
+  sql.prepare("UPDATE mail_forwarding_requests SET proof_hash='test',proof_verified_at=101,provider_destination_id='fixture' WHERE member_id='one'").run();
+  sql.prepare("INSERT INTO mail_member_routes VALUES('one','rule','old@example.net',1,'active',100)").run();
+  const second=await beginForwardingRequest(db,"one","b@example.net",102);
+  assert.equal(second.revision,2);
+  const row=sql.prepare("SELECT * FROM mail_forwarding_requests").get();
+  assert.equal(row.proof_hash,null);
+  assert.equal(row.proof_verified_at,null);
+  assert.equal(row.provider_destination_id,null);
+  assert.equal(sql.prepare("SELECT destination FROM mail_member_routes").get().destination,"old@example.net");
+  assert.equal(await retireMemberMail(db,"one"),false);
+  assert.equal(sql.prepare("SELECT count(*) n FROM accounts").get().n,0);
+ }finally{sql.close();}
+});
