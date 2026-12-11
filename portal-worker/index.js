@@ -1769,9 +1769,9 @@ async function mutateAdministrators(env,session,form){
  if(action==="issue"){
   const name=getText(form,"display_name",80,true),email=String(form.get("email")||"").trim().toLowerCase();
   if(!name||/[\x00-\x1f\x7f]/.test(name)||!validEmail(email)||!adminLevelValid(level))return json({error:"Invalid administrator fields"},400);
-  const target=crypto.randomUUID(),token=randomToken(),hash=await digest(token);
+  const target=crypto.randomUUID(),token=randomToken(),hash=await digest(token),legacyGuard=await legacyReservationGuard(db);
   const results=await db.batch([
-   db.prepare("INSERT INTO accounts(id,email,role,status) SELECT ?,?,'admin','invited' WHERE "+actorGuard+" ON CONFLICT DO NOTHING RETURNING 1 AS affected").bind(target,email,...actorArgs),
+   db.prepare("INSERT INTO accounts(id,email,role,status) SELECT ?,?,'admin','invited' WHERE "+actorGuard+legacyGuard+" ON CONFLICT DO NOTHING RETURNING 1 AS affected").bind(target,email,...actorArgs,...(legacyGuard?[email]:[])),
    db.prepare("INSERT INTO administrator_authority(account_id,level,display_name) SELECT ?,?,? WHERE changes()=1 AND EXISTS(SELECT 1 FROM accounts WHERE id=? AND role='admin' AND status='invited') RETURNING 1 AS affected").bind(target,level,name,target),
    adminMutationAudit(db,operation,session.id,"administrator.issue",target),
    db.prepare("INSERT INTO activation_tokens(token_hash,account_id,expires_at) SELECT ?,?,? WHERE "+auditGuard+" RETURNING 1 AS affected").bind(hash,target,now()+86400,operation,session.id,target)
@@ -1817,6 +1817,12 @@ function memberEmailEditor(a,enabled){
  if(!enabled||a.role!=="member")return "";
  return '<details><summary>メールアドレス変更</summary><form method="post" action="/admin/member-email">'+hInput("id",a.id)+hInput("expected_email",a.email)+'<p>現在のアドレス：'+esc(a.email)+'</p><label>新しいメールアドレス<input name="new_email" type="email" maxlength="254" required autocomplete="off"></label><label>新しいメールアドレス（確認）<input name="confirm_email" type="email" maxlength="254" required autocomplete="off"></label><label>運営管理者の現在のパスワード<input name="current" type="password" maxlength="1024" autocomplete="current-password" required></label><p>現在のパスワード・プロフィールは維持します。ログイン中の端末と未使用の招待コードは無効になります。初回設定待ちの場合は招待コードを再発行してください。</p><label><input type="checkbox" name="confirm" value="yes" required>本人確認を行い、新しいメールアドレスを確認しました</label><button>メールアドレスを変更</button></form></details>';
 }
+// The ledger may not exist before the additive DB release. Once installed,
+ // enforce its reservations even when the legacy login flag is switched off.
+async function legacyReservationGuard(db){
+ const row=await db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='mail_login_migrations'").first();
+ return row?" AND NOT EXISTS(SELECT 1 FROM mail_login_migrations WHERE legacy_email=? COLLATE NOCASE)":"";
+}
 const normalizeEmail=value=>typeof value==="string"?value.trim().toLowerCase():"";
 async function changeMemberEmail(env,session,form){
  const db=env.DB;
@@ -1828,9 +1834,9 @@ async function changeMemberEmail(env,session,form){
  if(!await limit(db,"member-email:"+session.id,5))return json({error:"Too many attempts"},429);
  const actor=await db.prepare("SELECT password_hash FROM accounts WHERE id=? AND role='admin' AND status='active'").bind(session.id).first();
  if(!actor||!await verifyPassword(current,actor.password_hash,env))return json({error:"Current password incorrect"},403);
- const operation=crypto.randomUUID();
+ const operation=crypto.randomUUID(),legacyGuard=await legacyReservationGuard(db);
  const results=await db.batch([
-  db.prepare("UPDATE accounts SET email=?,updated_at=CURRENT_TIMESTAMP WHERE id=? AND role='member' AND email=? AND NOT EXISTS(SELECT 1 FROM accounts other WHERE other.email=? AND other.id<>accounts.id) AND EXISTS(SELECT 1 FROM accounts actor WHERE actor.id=? AND actor.role='admin' AND actor.status='active' AND actor.password_hash=?) RETURNING 1 AS affected").bind(email,id,previous,email,session.id,actor.password_hash),
+  db.prepare("UPDATE accounts SET email=?,updated_at=CURRENT_TIMESTAMP WHERE id=? AND role='member' AND email=? AND NOT EXISTS(SELECT 1 FROM accounts other WHERE other.email=? AND other.id<>accounts.id) AND EXISTS(SELECT 1 FROM accounts actor WHERE actor.id=? AND actor.role='admin' AND actor.status='active' AND actor.password_hash=?)"+legacyGuard+" RETURNING 1 AS affected").bind(email,id,previous,email,session.id,actor.password_hash,...(legacyGuard?[email]:[])),
   adminMutationAudit(db,operation,session.id,"member.email.change",id),
   db.prepare("DELETE FROM sessions WHERE account_id=? AND "+auditGuard).bind(id,operation,session.id,id),
   db.prepare("DELETE FROM activation_tokens WHERE account_id=? AND "+auditGuard).bind(id,operation,session.id,id)
@@ -7017,7 +7023,7 @@ async function handleRequest(request,env){
   catch{return await issuancePage("公式メールアドレスを確保できません。登録情報・重複・メール管理設定を確認してください。",409);}
  }
  step="account-insert";
- const id=crypto.randomUUID();const result=await db.prepare("INSERT INTO accounts(id,email,member_id,role,status) SELECT ?,?,?,\'member\',\'invited\' WHERE EXISTS(SELECT 1 FROM accounts WHERE id=? AND role=\'admin\' AND status=\'active\') ON CONFLICT DO NOTHING RETURNING 1 AS affected").bind(id,loginEmail,memberId,session.id).all();if(!oneAffected(result))return await issuancePage("メールアドレスまたはメンバーは登録済みです。",409);
+ const id=crypto.randomUUID(),legacyGuard=await legacyReservationGuard(db);const result=await db.prepare("INSERT INTO accounts(id,email,member_id,role,status) SELECT ?,?,?,\'member\',\'invited\' WHERE EXISTS(SELECT 1 FROM accounts WHERE id=? AND role=\'admin\' AND status=\'active\')"+legacyGuard+" ON CONFLICT DO NOTHING RETURNING 1 AS affected").bind(id,loginEmail,memberId,session.id,...(legacyGuard?[loginEmail]:[])).all();if(!oneAffected(result))return await issuancePage("メールアドレスまたはメンバーは登録済みです。",409);
  return redirect("/admin/accounts");
  }
  const id=form.get("id")||"";if(!safeId(id))return json({error:"Invalid account"},400);
@@ -7049,7 +7055,8 @@ async function handleRequest(request,env){
   step="password-hash";
  const hash=await hashPassword(password,env);
  step="administrator-insert";
-  const result=await db.prepare("INSERT INTO accounts(id,email,role,status,password_hash) SELECT ?,?,'admin','active',? WHERE NOT EXISTS(SELECT 1 FROM accounts WHERE role='admin') RETURNING 1 AS affected").bind(crypto.randomUUID(),email,hash).all();
+  const legacyGuard=await legacyReservationGuard(db);
+  const result=await db.prepare("INSERT INTO accounts(id,email,role,status,password_hash) SELECT ?,?,'admin','active',? WHERE NOT EXISTS(SELECT 1 FROM accounts WHERE role='admin')"+legacyGuard+" RETURNING 1 AS affected").bind(crypto.randomUUID(),email,hash,...(legacyGuard?[email]:[])).all();
   if(!oneAffected(result))return json({error:"Setup unavailable"},409);
   return redirect("/");
  }
