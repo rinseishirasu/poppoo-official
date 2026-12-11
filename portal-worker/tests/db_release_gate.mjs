@@ -6,7 +6,7 @@ const source=fs.readFileSync(new URL("../index.js",import.meta.url),"utf8");
 const entry=source.slice(source.indexOf("const dbReleaseGateActive=")).replace("export default {","const worker={").replace('import("./db-release-barrier.mjs")','Promise.resolve(barrierModule)');
 const build=()=>{const calls=[];const track=(name,value)=>{calls.push(name);return value;};
  // Inject spies into actual entrypoint source; no database/network connections.
- const pre='const resolveFeatureEnvironment=e=>track("resolve",e.invalid?null:e);const json=(v,status)=>new Response(JSON.stringify(v),{status});const PORTAL_REVISION="fixture";const portalHealth=async e=>{if(e.badHealth)throw Error("fixture");return track("health",{schemaReady:!e.schemaBad,dbReleaseGateVersion:1,dbReleaseGateActive:dbReleaseGateActive(e)});};const handleRequest=async(r,e)=>track("route",new Response("normal",{status:e.notify?303:200}));const preserveCsrf=(r,s)=>track("csrf",s);const notificationEnabled=e=>!!e.notify;const deliverNotifications=async e=>{track("notification");if(e.pending)await e.pending;};const deliverMemberCommunication=async()=>track("communication");const deliverSharedCommunication=async()=>track("shared");const runScheduledProjectPublications=async()=>track("projects");const runScheduledNewsPublications=async()=>track("news");const mediaIntakeEnabled=()=>false;';
+ const pre='const resolveFeatureEnvironment=e=>track("resolve",e.invalid?null:e);const json=(v,status)=>new Response(JSON.stringify(v),{status});const PORTAL_REVISION="fixture";const portalHealth=async e=>{if(e.badHealth)throw Error("fixture");return track("health",{schemaReady:!e.schemaBad,dbReleaseGateVersion:1,dbReleaseGateActive:dbReleaseGateActive(e)});};const handleRequest=async(r,e)=>track("route",new Response("normal",{status:e.notify?303:200}));const preserveCsrf=(r,s)=>track("csrf",s);const notificationEnabled=e=>!!e.notify;const deliverNotifications=async e=>{track("notification");if(e.pending)await e.pending;};const deliverMemberCommunication=async()=>track("communication");const deliverSharedCommunication=async()=>track("shared");const runScheduledProjectPublications=async()=>track("projects");const runScheduledNewsPublications=async()=>track("news");const mediaIntakeEnabled=()=>false;const syncRegisteredMemberMail=async()=>track("mail-reservation");';
  const actual=new Function("track","barrierModule",pre+entry+";return {worker,dbReleaseGateActive,dbReleaseHealthRequest,dbReleaseTrackingStatus};")(track,barrierModule);return {...actual,calls};
 };
 const strict={PORTAL_MAINTENANCE:"true",PORTAL_PRODUCTION_ENABLED:"false",PORTAL_PUBLICATION_ENABLED:"false",PORTAL_DISCORD_ENABLED:"false",PORTAL_TEST_MODE:"false",PORTAL_RECOVERY_ENABLED:"false"};
@@ -24,7 +24,7 @@ test("strict health bypasses router, CSRF and background jobs",async()=>{
  assert.ok(!x.calls.includes("route")&&!x.calls.includes("csrf"));
 });
 test("strict scheduled gate blocks all jobs even with invalid grouped flags",async()=>{
- const x=build();for(const env of [strict,{...strict,invalid:true},{...strict,PORTAL_DISCORD_ENABLED:"true"}])await x.worker.scheduled({},env,{waitUntil:()=>assert.fail("scheduled work")});assert.deepEqual(x.calls,[]);
+ const x=build();for(const env of [strict,{...strict,invalid:true},{...strict,PORTAL_DISCORD_ENABLED:"true"},{...strict,POPPOO_MAIL_RESERVATION_ENABLED:"true"}])await x.worker.scheduled({},env,{waitUntil:()=>assert.fail("scheduled work")});assert.deepEqual(x.calls,[]);
 });
 test("normal and ordinary maintenance paths retain existing routing",async()=>{
  const x=build();
@@ -32,7 +32,8 @@ test("normal and ordinary maintenance paths retain existing routing",async()=>{
   assert.equal(x.dbReleaseGateActive(env),false);assert.equal((await x.worker.fetch(request("/admin"),env)).status,200);
  }
  assert.deepEqual(x.calls,["resolve","route","csrf","resolve","route","csrf","resolve","route","csrf"]);
- const y=build(),pending=[];await y.worker.scheduled({}, {}, {waitUntil:p=>pending.push(p)});await Promise.all(pending);assert.equal(pending.length,1);assert.ok(y.calls.includes("news"));
+ const y=build(),pending=[];await y.worker.scheduled({}, {}, {waitUntil:p=>pending.push(p)});await Promise.all(pending);assert.equal(pending.length,1);assert.ok(y.calls.includes("news"));assert.ok(!y.calls.includes("mail-reservation"));
+ const z=build(),jobs=[];await z.worker.scheduled({}, {POPPOO_MAIL_RESERVATION_ENABLED:"true"}, {waitUntil:p=>jobs.push(p)});await Promise.all(jobs);assert.ok(z.calls.includes("mail-reservation"));
 });
 test("health marker and gate precede all ordinary request routing",()=>{
  assert.match(source,/dbReleaseGateVersion:1,dbReleaseGateActive:dbReleaseGateActive\(env\)/);
