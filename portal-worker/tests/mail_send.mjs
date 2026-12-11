@@ -5,6 +5,8 @@ import {DatabaseSync} from "node:sqlite";
 import {classifyAdditive} from "../../scripts/db-release-plan.mjs";
 import {reserveMemberMail,prepareMemberForwarding,acceptMemberMailProof} from "../mail-registry.mjs";
 import {claimMailSend,sendMemberMailProof,MAIL_SEND_LIMIT} from "../mail-send.mjs";
+import {checkMemberProviderDestination} from "../mail-provider.mjs";
+import {issueMemberMailProof,memberMailSetupState} from "../mail-registry.mjs";
 const migration=name=>readFileSync(new URL("../migrations/"+name,import.meta.url),"utf8");
 const fixture=()=>{
  const sql=new DatabaseSync(":memory:");
@@ -46,5 +48,27 @@ test("failed sends count, per-member and global rolling limits are enforced",asy
   for(let i=0;i<MAIL_SEND_LIMIT-5;i++)put.run("fixture-"+i,"other",400);
   assert.equal(await claimMailSend(db,session,90000),false);
   assert.equal(await claimMailSend(db,session,31*86400+401),true);
+ }finally{sql.close();}
+});
+
+test("provider registration follows member proof, reuses existing destination and never activates a route",async()=>{
+ const {sql,db,session}=fixture();
+ try{
+  await reserveMemberMail(db,"one",[{id:"one"}],100);
+  await prepareMemberForwarding(db,session,"private@example.net",101);
+  const calls=[],id="a".repeat(32),row={id,email:"private@example.net",verified:null};
+  const client={findDestination:async()=>{calls.push("find");return null;},registerDestination:async()=>{calls.push("register");return row;},getDestination:async value=>{calls.push("get");assert.equal(value,id);return {...row,verified:"2026-12-12T00:00:00Z"};}};
+  await assert.rejects(checkMemberProviderDestination({DB:db},session,client),/unavailable/);
+  assert.deepEqual(calls,[]);
+  const proof=await issueMemberMailProof(db,session,102);
+  assert.equal(await acceptMemberMailProof(db,session,proof.code,103),true);
+  assert.deepEqual(await checkMemberProviderDestination({DB:db},session,client),{verified:false});
+  assert.deepEqual(await checkMemberProviderDestination({DB:db},session,client),{verified:true});
+  assert.deepEqual(calls,["find","register","get"]);
+  assert.equal((await memberMailSetupState(db,session)).ready,false);
+  assert.equal(sql.prepare("SELECT count(*) n FROM mail_member_routes").get().n,0);
+  await prepareMemberForwarding(db,session,"changed@example.net",104);
+  await assert.rejects(checkMemberProviderDestination({DB:db},session,client),/unavailable/);
+  assert.equal((await memberMailSetupState(db,session)).provider_destination_id,null);
  }finally{sql.close();}
 });
