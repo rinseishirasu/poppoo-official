@@ -6571,7 +6571,7 @@ async function adminMailManagementPage(env,session,message="",status=200){
   if(!item)return "";
   const labels={unconfigured:"未設定",active:"転送有効",stopped:"停止済み",activating:"有効化処理中",stopping:"停止処理中",activation_review:"有効化結果要確認",stop_review:"停止結果要確認",activation_rejected:"有効化失敗"};
   const action=item.state==="active"?"stop":env.POPPOO_MAIL_RECOVERY_ENABLED==="true"&&["activation_review","stop_review"].includes(item.state)?"reconcile":item.consentReady&&["unconfigured","stopped"].includes(item.state)?"activate":null;
-  return '<p>本人同意：'+(item.consentReady?"有効":"未確認・無効")+' / 管理状態：'+esc(labels[item.state]||"要確認")+'</p>'+(action?'<form method="post" action="/admin/mail/common">'+hInput("local",r.local)+hInput("operation",action)+'<label><input type="checkbox" name="confirm" value="yes" required>対象窓口と操作内容を確認しました。</label><button>'+(action==="stop"?"転送を停止する":action==="reconcile"?"設定結果を照合する":"転送を有効にする")+'</button></form>':"");
+  return '<p>本人同意：'+(item.consentReady?"有効":"未確認・無効")+' / 管理状態：'+esc(labels[item.state]||"要確認")+'</p>'+(action?'<form method="post" action="/admin/mail/common">'+hInput("local",r.local)+hInput("operation",action)+'<label><input type="checkbox" name="confirm" value="yes" required>対象窓口と操作内容を確認しました。</label><button>'+(action==="stop"?"転送を停止する":action==="reconcile"?"設定結果を照合する":"転送を有効にする")+'</button></form>':"")+(["activation_review","stop_review"].includes(item.state)?'<form method="post" action="/admin/mail/common">'+hInput("local",r.local)+hInput("operation","stop")+'<label><input type="checkbox" name="confirm" value="yes" required>管理済みの転送ルールが一致する場合のみ停止します。</label><button>要確認の転送を停止する</button></form>':"");
  };
  const assignmentForm=r=>{
   if(!drafts)return "";
