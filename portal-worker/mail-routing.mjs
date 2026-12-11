@@ -98,6 +98,14 @@ export function emailRoutingClient(env, transport=fetch) {
       return byId.size===1?[...byId.values()][0]:null;
     },
     listRules:()=>list(rules),
+    getRule:id=>{
+      if(!validProviderId(id))throw Error("rule-id-invalid");
+      return request("GET",rules+"/"+id);
+    },
+    updateMemberRule:(id,memberId,destination,verifiedDestination,memberProof)=>{
+      if(!validProviderId(id))throw Error("rule-id-invalid");
+      return request("PUT",rules+"/"+id,forwardRulePayload(memberId,destination,verifiedDestination,memberProof));
+    },
     registerDestination:email=>request("POST",addresses,{email:forwardingAddress(email)}),
     getDestination:id=>{
       if(!validProviderId(id))throw new Error("destination-id-invalid");
