@@ -229,3 +229,27 @@ jobs:
       - run: npm install --no-save --package-lock=false playwright@1.56.1
       - run: npx playwright install --with-deps webkit
       - run: node scripts/check-media-compression-browser.mjs --webkit
+
+  domain-mail-db-plan:
+    if: github.ref_name == 'development/domain-mail-update'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Rehearse domain mail schema against current main baseline
+        run: |
+          set -euo pipefail
+          git fetch --no-tags origin main
+          main="$(git rev-parse FETCH_HEAD)"
+          base="$(git merge-base "$main" HEAD)"
+          # Main may advance through operational schedule publications.
+          # Reject any baseline DB changes until the branch is reconciled.
+          git diff --exit-code "$base" "$main" -- portal-worker/migrations portal-worker/install-v1.sql scripts/db-release-plan.mjs scripts/release-renewal.mjs
+          echo "Main: $main / DB baseline: $base / candidate: $(git rev-parse HEAD)"
+          node --experimental-sqlite scripts/db-release-plan.mjs "$base" "$(git rev-parse HEAD)"
+          git diff --exit-code
