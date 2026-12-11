@@ -373,6 +373,30 @@ globalThis.fetch=async url=>{
  ok("OX admin notice direct anchor",adminHtml.includes('href="/admin/operations#ox-notice-new"')&&(await (await view("/admin/operations",parent,calendarEnv)).text()).includes('id="ox-notice-new"'));
  const memberHtml=await (await view("/",memberToken,calendarEnv)).text();
  ok("UI ordinary member cannot see staff or manager dashboard links",!memberHtml.includes('href="/staff"')&&!memberHtml.includes('href="/manager"'));
+ // OX Phase 6: verify local fragment destinations, scoped feature visibility and mobile layout contract.
+ for(const [path,token,expected] of [["/",memberToken,"mx-bottom-nav"],["/admin",parent,"ox-bottom-nav"],["/staff",managerToken,"ox-bottom-nav"],["/manager",managerToken,"ox-bottom-nav"]]){
+  const response=await view(path,token,calendarEnv),html=await response.text();
+  ok("OX integration "+path+" private cache",response.headers.get("Cache-Control")==="no-store");
+  ok("OX integration "+path+" exclusive navigation",html.includes('class="'+expected+'"')&&!html.includes('class="'+(expected==="mx-bottom-nav"?"ox-bottom-nav":"mx-bottom-nav")+'"'));
+  const main=html.match(/<main\b[\s\S]*?<\/main>/)?.[0]||"";
+  // Check local explicit fragment targets for each dashboard.
+  for(const link of main.matchAll(/href="([^"]+)"/g)){
+   const href=link[1];if(!href.includes("#"))continue;
+   const [target,fragment]=href.split("#");if(target!==""&&target!==path)continue;
+   ok("OX integration "+path+" fragment "+fragment,html.includes('id="'+fragment+'"'));
+  }
+ }
+ const allManagerEnv={...calendarEnv,PORTAL_MANAGEMENT_MEETING_OUTCOMES_ENABLED:"true",PORTAL_MANAGEMENT_FOLLOWUPS_ENABLED:"true",PORTAL_HANDOVER_ENABLED:"true",PORTAL_MONTHLY_PLAN_ENABLED:"true"};
+ const managerAllResponse=await view("/manager",managerToken,allManagerEnv),managerAll=await managerAllResponse.text();
+ for(const anchor of ["manager-contacts","ox-manager-inbox","ox-manager-meetings","ox-manager-more","ox-manager-cases","ox-manager-goals","ox-manager-handover"]){
+  ok("OX manager feature target "+anchor,managerAll.includes('id="'+anchor+'"')&&managerAll.includes('href="/manager#'+anchor+'"'));
+ }
+ const disabledManager=await (await view("/manager",managerToken,{...allManagerEnv,PORTAL_MANAGEMENT_FOLLOWUPS_ENABLED:"false",PORTAL_HANDOVER_ENABLED:"false",PORTAL_MEMBER_SUPPORT_ENABLED:"false",PORTAL_MONTHLY_PLAN_ENABLED:"false"})).text();
+ for(const anchor of ["ox-manager-cases","ox-manager-goals","ox-manager-handover"])ok("OX manager disabled feature "+anchor,!disabledManager.includes('id="'+anchor+'"')&&!disabledManager.includes('href="/manager#'+anchor+'"'));
+ ok("OX manager navigation does not expose other roster",!managerAll.includes("member-c"));
+ ok("OX manager preference account isolation",managerAll.includes('data-mx-quick-key="'+hash("ox-manager-quick:"+b)+'"')&&!managerAll.includes('data-mx-quick-key="'+hash("ox-admin-quick:"+b)+'"'));
+ ok("OX manager contact route assigned",(await view(contact+query,managerToken,allManagerEnv)).status===200);
+ ok("OX manager contact route outsider",(await view(contact+query,outsiderToken,allManagerEnv)).status===404);
  console.log("RC4 UI REGRESSION PASS "+count);
 }
 const calendar=(mode,token,month="2027-01",settings=calendarEnv)=>view("/"+mode+"/calendar?month="+month,token,settings);
