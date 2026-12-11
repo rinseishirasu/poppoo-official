@@ -7,6 +7,7 @@ import {commonAssignmentOverview,saveCommonAssignment,memberCommonConsentOvervie
 import {activateCommonRoute,stopCommonRoute,stopWithdrawnCommonRoute,reconcileCommonRoute} from "../mail-common-provider.mjs";
 import {sendAccountRecoveryMail,redeemMailAccountRecovery} from "../mail-account-recovery.mjs";
 import {findLinkedOfficialLogin,claimLinkedOfficialSession} from "../mail-linked-login.mjs";
+import {beginForwardingRequest,claimMemberRouteActivation} from "../mail-registry.mjs";
 import {planExistingMailMigration,migrateLinkedMemberLogin,migrateExistingMemberLogin,findLegacyLoginAccount,claimLegacyLoginSession,isReservedLegacyLogin,LEGACY_LOGIN_GRACE_SECONDS} from "../mail-migration.mjs";
 const migration=name=>readFileSync(new URL("../migrations/"+name,import.meta.url),"utf8");
 function fixture(){
@@ -266,5 +267,23 @@ test("withdrawal between provider activation and database commit blocks active s
   assert.equal(sql.prepare("SELECT state FROM mail_common_routes").get().state,"stopped");
   assert.equal(writes,2);
   await saveCommonConsent(db,one,"info",1,1,"accepted");
+ }finally{sql.close();}
+});
+
+test("common mailbox operation blocks personal forwarding destination changes until stopped",async()=>{
+ const {sql,db,add}=fixture();try{
+  add("one","one@poppoo.jp");
+  const member={id:"one",role:"member",member_id:"one"};
+  await beginForwardingRequest(db,"one","old@example.net",100);
+  sql.exec("UPDATE mail_forwarding_requests SET state='proof_verified',proof_verified_at=100,provider_destination_id='aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' WHERE member_id='one'");
+  sql.exec("INSERT INTO mail_common_routes(local_part,assignment_revision,member_id,route_revision,destination,provider_rule_id,operation_id,state,updated_at) VALUES('info',1,'one',1,'old@example.net','bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb','op','activating',100)");
+  const request={provider_destination_id:"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",request_revision:1,pending_destination:"old@example.net"};
+  for(const state of ["activating","active","activation_review","stopping","stop_review"]){
+   sql.prepare("UPDATE mail_common_routes SET state=?").run(state);
+   await assert.rejects(beginForwardingRequest(db,"one","new@example.net",101),/mail-request-unavailable/);
+   assert.equal(await claimMemberRouteActivation(db,member,request,101),false);
+  }
+  sql.exec("UPDATE mail_common_routes SET state='stopped'");
+  assert.equal((await beginForwardingRequest(db,"one","new@example.net",102)).revision,2);
  }finally{sql.close();}
 });
