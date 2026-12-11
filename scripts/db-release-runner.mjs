@@ -15,6 +15,7 @@ const APPLY_CERTIFIED=false;
 export function validateDbInvocation(e,{candidate,mode,paused}){
  demand(e.GITHUB_ACTIONS==="true"&&e.GITHUB_EVENT_NAME==="workflow_dispatch"&&e.GITHUB_REPOSITORY===REPO&&e.GITHUB_REF==="refs/heads/main"&&e.GITHUB_ACTOR==="rinseishirasu"&&e.GITHUB_TRIGGERING_ACTOR===e.GITHUB_ACTOR&&e.GITHUB_RUN_ATTEMPT==="1","DB_RELEASE_TRUSTED_MAIN_ONLY");
  demand(SHA.test(e.GITHUB_SHA||"")&&SHA.test(candidate||"")&&candidate!==e.GITHUB_SHA&&["plan","apply"].includes(mode),"DB_RELEASE_USAGE");
+ demand(e.DB_RELEASE_DOMAIN_MAIL_PLAN!=="true"||mode==="plan","DB_DOMAIN_PLAN_READ_ONLY");
  if(mode==="apply"){demand(e.DB_RELEASE_ENABLED==="true"&&paused==="true","DB_RELEASE_DISABLED_OR_WRITERS_ACTIVE");demand(APPLY_CERTIFIED,"DB_RELEASE_APPLY_NOT_CERTIFIED");}
 }
 // Validate all final apply credentials before any network calls. Do not log values.
@@ -36,7 +37,7 @@ export async function verifyRemoteCandidate(gh,prepared){
  const ci=runs.workflow_runs?.find(r=>r.head_sha===plan.candidate&&r.head_branch===branch&&r.event==="push"&&r.status==="completed"&&r.conclusion==="success"&&Number.isSafeInteger(r.id)&&r.id>0);
  demand(ci,"DB_RELEASE_CI_NOT_GREEN");
  const jobs=(await gh("/actions/runs/"+ci.id+"/jobs",{label:"DB_CI_JOBS"})).jobs;
- demand(Array.isArray(jobs)&&["test","public-browser","cache-build","mobile-media"].every(n=>jobs.some(j=>j.name===n&&j.status==="completed"&&j.conclusion==="success")),"DB_RELEASE_CI_JOBS_NOT_GREEN");
+ demand(Array.isArray(jobs)&&["test","public-browser","cache-build","mobile-media",...(prepared.plan.targetVersion===103?["custom-domain","domain-mail-db-plan"]:[])].every(n=>jobs.some(j=>j.name===n&&j.status==="completed"&&j.conclusion==="success")),"DB_RELEASE_CI_JOBS_NOT_GREEN");
  await refs();return ci.run_number;
 }
 export function makePlanTransports({account,token,githubToken,database,base,candidate,branch}){
@@ -67,7 +68,8 @@ async function run(){
  if(mode==="apply")validateApplyCredentials(e);
  const base=e.GITHUB_SHA;
  demand(Number(process.versions.node.split(".")[0])>=22&&git("rev-parse","HEAD")===base&&!git("status","--porcelain","--untracked-files=no"),"DB_RELEASE_CHECKOUT");
- const prepared=prepareDbRelease(base,candidate),database=e.POPPOO_D1_DATABASE_ID,controlDatabase=e.POPPOO_RELEASE_CONTROL_DB_ID,account=e.CLOUDFLARE_ACCOUNT_ID;
+ const domainMailPlanOnly=mode==="plan"&&e.DB_RELEASE_DOMAIN_MAIL_PLAN==="true";
+ const prepared=prepareDbRelease(base,candidate,{domainMailPlanOnly}),database=e.POPPOO_D1_DATABASE_ID,controlDatabase=e.POPPOO_RELEASE_CONTROL_DB_ID,account=e.CLOUDFLARE_ACCOUNT_ID;
  demand(UUID.test(database||"")&&UUID.test(controlDatabase||"")&&database!==controlDatabase&&CFID.test(account||""),"DB_RELEASE_TARGET_REQUIRED");
  const readTransport=makePlanTransports({account,token:mode==="plan"?e.CLOUDFLARE_API_TOKEN:e.DB_WORKER_TOKEN,githubToken:mode==="plan"?e.GITHUB_TOKEN:e.RELEASE_GITHUB_TOKEN,database,base,candidate,branch:prepared.branch});
  const ci=await verifyRemoteCandidate(readTransport.gh,prepared),baseline=baselineFromGit(base);
