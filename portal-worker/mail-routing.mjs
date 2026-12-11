@@ -1,6 +1,7 @@
 // POPPOO mail primitives. No live calls until a caller supplies an enabled binding.
 export const MAIL_DOMAIN = "poppoo.jp";
 const reserved = new Set(("info contact recruit business press event support report privacy office president vice-president pr sales management member-support planning creative system accounting admin webmaster postmaster hostmaster abuse security billing alerts dmarc noreply notification root mail www portal manager staff api").split(" "));
+const commonAliases = new Set("info contact recruit business press event support report privacy office president vice-president pr sales management member-support planning creative system accounting admin webmaster postmaster hostmaster abuse security billing alerts dmarc".split(" "));
 const memberLocal = /^[a-z0-9_-]{1,64}$/;
 
 export function memberMailAddress(memberId) {
@@ -113,6 +114,19 @@ export function emailRoutingClient(env, transport=fetch) {
     updateMemberRule:(id,memberId,destination,verifiedDestination,memberProof)=>{
       if(!validProviderId(id))throw Error("rule-id-invalid");
       return request("PUT",rules+"/"+id,forwardRulePayload(memberId,destination,verifiedDestination,memberProof));
+    },
+    // Common aliases are reserved names, never arbitrary submitted addresses.
+    writeCommonRule:(id,local,destination,verifiedDestination,proof)=>{
+      if(typeof local!=="string"||!commonAliases.has(local))throw Error("common-alias-invalid");
+      if(id!==null&&!validProviderId(id))throw Error("rule-id-invalid");
+      const address=local+"@"+MAIL_DOMAIN,target=forwardingAddress(destination);
+      if(verifiedDestination?.email!==target||!validProviderId(verifiedDestination.id)||typeof verifiedDestination.verified!=="string"||!Number.isFinite(Date.parse(verifiedDestination.verified))||proof?.local!==local||proof?.destination!==target||proof?.verified!==true)throw Error("destination-unverified");
+      return request(id===null?"POST":"PUT",id===null?rules:rules+"/"+id,{name:"POPPŌ common "+address,enabled:true,matchers:[{type:"literal",field:"to",value:address}],actions:[{type:"forward",value:[target]}]});
+    },
+    stopCommonRule:(id,local)=>{
+      if(!validProviderId(id)||!commonAliases.has(local))throw Error("common-rule-invalid");
+      const address=local+"@"+MAIL_DOMAIN;
+      return request("PUT",rules+"/"+id,{name:"POPPŌ common "+address,enabled:true,matchers:[{type:"literal",field:"to",value:address}],actions:[{type:"drop"}]});
     },
     registerDestination:email=>request("POST",addresses,{email:forwardingAddress(email)}),
     getDestination:id=>{
