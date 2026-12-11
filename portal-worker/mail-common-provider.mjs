@@ -109,3 +109,35 @@ export async function stopWithdrawnCommonRoute(env,actor,local,revision,routeRev
  if(row.member_id!==actor.member_id||row.assignment_revision!==revision||row.route_revision!==routeRevision||row.state!=="active")throw Error("common-withdraw-stop-pending");
  return stopCommonRoute(env,actor,local,client);
 }
+
+// Read-back only: never repeat an uncertain external operation. Unknown rule
+// identity or in-flight operations require manual investigation.
+export async function reconcileCommonRoute(env,actor,local,client=emailRoutingClient(env)){
+ const address=guard(env,actor,local),db=env.DB;
+ if(env.POPPOO_MAIL_RECOVERY_ENABLED!=="true"||!await db.prepare("SELECT 1 AS ok WHERE "+adminGuard).bind(actor.id).first())throw Error("common-recovery-forbidden");
+ const row=await db.prepare(routeSql).bind(local).first();
+ if(!row||!["activation_review","stop_review"].includes(row.state)||!validId(row.provider_rule_id))throw Error("common-recovery-unavailable");
+ const rules=await client.listRules();
+ if(!Array.isArray(rules))throw Error("common-inventory-invalid");
+ const matches=rules.filter(r=>matching(r,address));
+ if(matches.length!==1||matches[0].id!==row.provider_rule_id)throw Error("common-recovery-conflict");
+ const current=await client.getRule(row.provider_rule_id);
+ let next;
+ if(exact(matches[0],address,null,row.provider_rule_id)&&exact(current,address,null,row.provider_rule_id))next="stopped";
+ else if(row.state==="activation_review"&&exact(matches[0],address,row.destination,row.provider_rule_id)&&exact(current,address,row.destination,row.provider_rule_id)){
+  const candidate=await db.prepare(candidateSql).bind(local).first();
+  if(!same(row,candidate)||(await client.getCatchAll())?.enabled!==false)throw Error("common-recovery-stop-required");
+  const dest=await client.getDestination(candidate.provider_destination_id);
+  if(dest?.id!==candidate.provider_destination_id||dest.email!==row.destination||typeof dest.verified!=="string"||!Number.isFinite(Date.parse(dest.verified)))throw Error("common-recovery-stop-required");
+  next="active";
+ }else throw Error("common-recovery-conflict");
+ // Re-check the authority and consent in the same conditional write.
+ const condition=next==="active"?" AND EXISTS(SELECT 1 FROM ("+candidateSql+") x WHERE x.assignment_revision=mail_common_routes.assignment_revision AND x.member_id=mail_common_routes.member_id AND x.route_revision=mail_common_routes.route_revision AND x.destination=mail_common_routes.destination)":"";
+ const args=[next,now(),local,row.operation_id,row.state,row.provider_rule_id,actor.id,...(next==="active"?[local]:[])];
+ const result=await db.batch([
+  db.prepare("UPDATE mail_common_routes SET state=?,updated_at=? WHERE local_part=? AND operation_id=? AND state=? AND provider_rule_id=? AND "+adminGuard+condition).bind(...args),
+  db.prepare("INSERT INTO audit_log(id,actor_id,action,target_id) SELECT ?,?,?,? WHERE changes()=1").bind(crypto.randomUUID(),actor.id,"mail.common.route.reconciled."+next,local)
+ ]);
+ if(!changed(result[0]))throw Error("common-recovery-conflict");
+ return true;
+}
