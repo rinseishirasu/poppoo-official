@@ -1,0 +1,49 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {readFileSync} from "node:fs";
+import {DatabaseSync} from "node:sqlite";
+import {inspectMailLifecycle,loadMailLifecycleRows,syncMailLifecycle,stopKnownMemberRoute} from "../mail-lifecycle.mjs";
+const id="b".repeat(32),address="one@poppoo.jp",destination="private@example.net";
+function fixture(){
+ const sql=new DatabaseSync(":memory:");
+ for(const name of ["0001_initial.sql","0097_mail_member_registry.sql"])sql.exec(readFileSync(new URL("../migrations/"+name,import.meta.url),"utf8"));
+ sql.exec("INSERT INTO accounts(id,email,member_id,role,status,password_hash) VALUES('one','one@poppoo.jp','one','member','active','fixture'); INSERT INTO mail_member_addresses VALUES('one@poppoo.jp','one','reserved',100,NULL);");
+ sql.prepare("INSERT INTO mail_member_routes VALUES('one',?,?,1,'active',100)").run(id,destination);
+ const stmt=(q,p=[])=>({bind:(...args)=>stmt(q,args),all:async()=>({results:sql.prepare(q).all(...p)}),run:async()=>({meta:{changes:Number(sql.prepare(q).run(...p).changes)}})});
+ let rule={id,name:"POPPŌ member "+address,enabled:true,matchers:[{type:"literal",field:"to",value:address}],actions:[{type:"forward",value:[destination]}]},writes=0,ambiguous=false;
+ const client={listRules:async()=>[rule],getRule:async()=>rule,stopMemberRule:async()=>{writes++;rule={...rule,actions:[{type:"drop"}]};if(ambiguous)throw Error("timeout");return rule;}};
+ return {sql,env:{DB:{prepare:q=>stmt(q)},POPPOO_MAIL_LIFECYCLE_ENABLED:"true"},client,writes:()=>writes,ambiguous:()=>{ambiguous=true;}};
+}
+test("inspection does not expose destination; activity break preserves receipt",async()=>{
+ const f=fixture();try{
+  const rows=await loadMailLifecycleRows(f.env.DB),rules=await f.client.listRules();
+  const report=inspectMailLifecycle(rows,[{id:"one",activityStatus:"休止"}],rules);
+  assert.equal(report[0].desired,"keep");assert.equal(report[0].issue,"none");assert.ok(!JSON.stringify(report).includes(destination));
+  assert.equal(inspectMailLifecycle(rows,[{id:"one"}],[])[0].issue,"drift");
+  assert.equal(inspectMailLifecycle(rows,[{id:"one"}],[...rules,...rules])[0].issue,"duplicate");
+  assert.deepEqual(await syncMailLifecycle(f.env,[{id:"one",activityStatus:"休止"}],f.client),{stopped:0,review:0});
+  assert.equal(f.writes(),0);
+ }finally{f.sql.close();}
+});
+test("suspension drops exact rule once; retirement retains address",async()=>{
+ const f=fixture();try{
+  f.sql.exec("UPDATE accounts SET status='suspended'");
+  assert.deepEqual(await syncMailLifecycle(f.env,[{id:"one"}],f.client),{stopped:1,review:0});
+  assert.equal(f.sql.prepare("SELECT state FROM mail_member_routes").get().state,"stopped");
+  assert.deepEqual(await syncMailLifecycle(f.env,[{id:"one",isRetired:true}],f.client),{stopped:0,review:0});
+  assert.equal(f.sql.prepare("SELECT state FROM mail_member_addresses").get().state,"retired");
+  assert.equal(f.writes(),1);
+ }finally{f.sql.close();}
+});
+test("in-flight activation blocks stop; uncertain stop requires review without repeated writes",async()=>{
+ const f=fixture();try{
+  f.sql.exec("UPDATE accounts SET status='suspended'; INSERT INTO mail_forwarding_requests(member_id,destination,state,revision,updated_at) VALUES('one','new@example.net','activating',2,100);");
+  assert.equal((await syncMailLifecycle(f.env,[{id:"one"}],f.client)).review,1);
+  assert.equal(f.writes(),0);
+  f.sql.exec("DELETE FROM mail_forwarding_requests");f.ambiguous();
+  assert.equal((await syncMailLifecycle(f.env,[{id:"one"}],f.client)).review,1);
+  assert.equal(f.sql.prepare("SELECT state FROM mail_member_routes").get().state,"stop_review");
+  assert.equal((await syncMailLifecycle(f.env,[{id:"one"}],f.client)).review,1);
+  assert.equal(f.writes(),1);
+ }finally{f.sql.close();}
+});
