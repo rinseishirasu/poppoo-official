@@ -7036,7 +7036,13 @@ async function handleRequest(request,env){
  }
  if(!pepperReady(env)||!kdfConfigValid(env))return json({error:"Authentication configuration unavailable"},503);
  if(!await limit(db,"email:"+email,AUTH_EMAIL_LIMIT))return page("login","試行回数の上限です。15分後にお試しください。",429);
- const account=await db.prepare("SELECT id,status,password_hash,role FROM accounts WHERE email=?").bind(email).first();
+ let account=await db.prepare("SELECT id,status,password_hash,role,email FROM accounts WHERE email=?").bind(email).first(),legacyLogin=false;
+ if(!account&&productionReady(env)&&env.POPPOO_MAIL_LOGIN_ENABLED==="true"&&env.POPPOO_MAIL_LEGACY_LOGIN_ENABLED==="true"){
+  const {findLegacyLoginAccount}=await import("./mail-migration.mjs");
+  account=await findLegacyLoginAccount(db,email);
+  legacyLogin=!!account;
+  if(account&&!await limit(db,"email:"+account.email,AUTH_EMAIL_LIMIT))return page("login","試行回数の上限です。15分後にお試しください。",429);
+ }
  const dummy=(pepperReady(env)?"pbkdf2-sha256-hmac-v1$":"pbkdf2-sha256$")+(pepperReady(env)?configuredIterations(env):ITERATIONS)+"$"+"0".repeat(64)+"$"+"0".repeat(64);
  step="password-verify";
  const valid=await verifyPassword(password,account?.password_hash==="linked-secondary-disabled-v1"?dummy:account?.password_hash||dummy,env);
@@ -7047,7 +7053,11 @@ async function handleRequest(request,env){
  }
  await revokeSession(db,cookie(request));
  step="session-create";
- const session=await createSession(db,account.id,account.password_hash,email);
+ if(legacyLogin){
+  const {findLegacyLoginAccount}=await import("./mail-migration.mjs"),fresh=await findLegacyLoginAccount(db,email);
+  if(!fresh||fresh.id!==account.id||fresh.password_hash!==account.password_hash||fresh.email!==account.email)return page("login","メールアドレスまたはパスワードを確認してください。",401);
+ }
+ const session=await createSession(db,account.id,account.password_hash,account.email||email);
  try{await audit(db,account.id,"login",account.id);}catch{}
  const cms=url.searchParams.get("cms");
  return redirect(account.role==="admin"&&cmsEventsEnabled(env)&&cmsChallenge(cms)?"/admin/events/connect?challenge="+cms:"/",sessionCookie(session.token,account.role));
