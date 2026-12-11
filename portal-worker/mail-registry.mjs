@@ -130,7 +130,7 @@ export async function saveMemberProviderDestination(db,session,revision,destinat
 // ambiguous write stays locked for reconciliation; never blindly retry it.
 export async function claimMemberRouteActivation(db,session,state,at=clock()){
  if(session?.role!=="member"||!state?.provider_destination_id)return false;
- const r=await db.prepare("UPDATE mail_forwarding_requests SET state='activating',updated_at=? WHERE member_id=? AND revision=? AND destination=? AND provider_destination_id=? AND state='proof_verified' AND proof_verified_at IS NOT NULL AND "+activeAccountGuard).bind(at,session.member_id,state.request_revision,state.pending_destination,state.provider_destination_id,session.id).run();
+ const r=await db.prepare("UPDATE mail_forwarding_requests SET state='activating',updated_at=? WHERE member_id=? AND revision=? AND destination=? AND provider_destination_id=? AND state='proof_verified' AND proof_verified_at IS NOT NULL AND NOT EXISTS(SELECT 1 FROM mail_member_routes t WHERE t.member_id=mail_forwarding_requests.member_id AND t.state<>'active') AND "+activeAccountGuard).bind(at,session.member_id,state.request_revision,state.pending_destination,state.provider_destination_id,session.id).run();
  return affected(r)===1;
 }
 export async function releaseMemberRouteClaim(db,session,state,uncertain,at=clock()){
