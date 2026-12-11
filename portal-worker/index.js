@@ -6480,11 +6480,28 @@ async function memberMailSetupPage(env,session,message="",status=200){
  const recovery=state.request_state==="activation_review"&&env.POPPOO_MAIL_RECOVERY_ENABLED==="true"?'<form method="post" action="/account/mail"><input type="hidden" name="action" value="reconcile-route"><button>設定結果を再確認</button></form>':"";
  const pending=state.pending_destination&&!["active","stopped"].includes(state.request_state)?'<p>設定中の転送先：'+esc(state.pending_destination)+'</p><p>本人認証・転送ルール設定の完了までは新しい転送先で受信できません。</p>':'';
  const active=state.ready?'<p>利用中の転送先：'+esc(state.active_destination)+'</p><p><a href="/">ポータルに戻る</a></p>':'';
- return page("mailSetup",message,status,info+active+pending+proofDone+verification+activation+review+recovery+(review?"":form)+logout);
+ let common="";
+ if(env.POPPOO_MAIL_COMMON_ENABLED==="true"&&env.POPPOO_MAIL_COMMON_CONSENT_ENABLED==="true"&&state.ready&&session?.role==="member"){
+  const {memberCommonConsentOverview,commonMailCatalog}=await import("./mail-common.mjs");
+  const items=await memberCommonConsentOverview(env.DB,session);
+  common='<section><h2>共通窓口の担当・転送同意</h2><p>担当窓口宛のメールには個人情報や機密情報が含まれる場合があります。確認済みの転送先への受信に同意するか選択してください。同意だけでは転送は開始されません。</p>'+items.map(r=>{
+   const item=commonMailCatalog.find(x=>x.local===r.local_part),accepted=r.decision==="accepted";
+   return '<article><h3>'+esc(item.label)+' / '+esc(item.address)+'</h3><p>'+esc(accepted?"同意済み":r.decision==="withdrawn"?"同意撤回済み":"同意待ち")+'</p><form method="post" action="/account/mail">'+hInput("action","common-consent")+hInput("local",r.local_part)+hInput("revision",String(r.revision))+hInput("route_revision",String(r.route_revision))+hInput("decision",accepted?"withdrawn":"accepted")+'<label><input type="checkbox" name="confirm" value="yes" required>内容を確認しました。</label><button>'+ (accepted?"同意を撤回する":"転送に同意する")+'</button></form></article>';
+  }).join("")+(items.length?"":"<p>現在、同意対象の窓口はありません。</p>")+'</section>';
+ }
+ return page("mailSetup",message,status,info+active+common+pending+proofDone+verification+activation+review+recovery+(review?"":form)+logout);
 }
 async function memberMailSetupSubmit(env,session,form){
  if(!mailSetupEnabled(env)||session?.role!=="member")return json({error:"Forbidden"},403);
  const action=form.get("action");
+ if(action==="common-consent"){
+  if(env.POPPOO_MAIL_COMMON_ENABLED!=="true"||env.POPPOO_MAIL_COMMON_CONSENT_ENABLED!=="true")return json({error:"Forbidden"},403);
+  const revision=form.get("revision"),routeRevision=form.get("route_revision");
+  if(form.get("confirm")!=="yes"||! /^[1-9][0-9]{0,8}$/.test(revision||"")||! /^[1-9][0-9]{0,8}$/.test(routeRevision||""))return json({error:"Invalid request"},400);
+  if(!await limit(env.DB,"mail-common-consent:"+session.id,10))return json({error:"Too many attempts"},429);
+  try{const {saveCommonConsent}=await import("./mail-common.mjs");await saveCommonConsent(env.DB,session,form.get("local"),Number(revision),Number(routeRevision),form.get("decision"));return redirect("/account/mail");}
+  catch{return memberMailSetupPage(env,session,"同意内容を保存できません。担当・転送先の状態を確認してください。",409);}
+ }
  if(action==="activate-route"||action==="reconcile-route"){
   if(action==="reconcile-route"&&env.POPPOO_MAIL_RECOVERY_ENABLED!=="true")return json({error:"Mail recovery disabled"},403);
   if(env.POPPOO_MAIL_ACTIVATION_ENABLED!=="true"||env.POPPOO_MAIL_ROUTING_ENABLED!=="true")return json({error:"Mail activation disabled"},403);
