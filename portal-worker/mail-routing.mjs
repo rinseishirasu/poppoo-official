@@ -98,6 +98,7 @@ export function emailRoutingClient(env, transport=fetch) {
       return byId.size===1?[...byId.values()][0]:null;
     },
     listRules:()=>list(rules),
+    getCatchAll:()=>request("GET",rules+"/catch_all"),
     getRule:id=>{
       if(!validProviderId(id))throw Error("rule-id-invalid");
       return request("GET",rules+"/"+id);
