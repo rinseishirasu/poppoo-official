@@ -6499,7 +6499,15 @@ async function memberMailSetupSubmit(env,session,form){
   const revision=form.get("revision"),routeRevision=form.get("route_revision");
   if(form.get("confirm")!=="yes"||! /^[1-9][0-9]{0,8}$/.test(revision||"")||! /^[1-9][0-9]{0,8}$/.test(routeRevision||""))return json({error:"Invalid request"},400);
   if(!await limit(env.DB,"mail-common-consent:"+session.id,10))return json({error:"Too many attempts"},429);
-  try{const {saveCommonConsent}=await import("./mail-common.mjs");await saveCommonConsent(env.DB,session,form.get("local"),Number(revision),Number(routeRevision),form.get("decision"));return redirect("/account/mail");}
+  try{
+   const {saveCommonConsent}=await import("./mail-common.mjs"),decision=form.get("decision"),local=form.get("local");
+   await saveCommonConsent(env.DB,session,local,Number(revision),Number(routeRevision),decision);
+   if(decision==="withdrawn"&&env.POPPOO_MAIL_COMMON_ROUTING_ENABLED==="true"){
+    try{const {stopWithdrawnCommonRoute}=await import("./mail-common-provider.mjs");await stopWithdrawnCommonRoute(env,session,local,Number(revision),Number(routeRevision));}
+    catch{return memberMailSetupPage(env,session,"同意撤回は記録済みですが、転送停止を確認できていません。運営へお問い合わせください。",409);}
+   }
+   return redirect("/account/mail");
+  }
   catch{return memberMailSetupPage(env,session,"同意内容を保存できません。担当・転送先の状態を確認してください。",409);}
  }
  if(action==="activate-route"||action==="reconcile-route"){
