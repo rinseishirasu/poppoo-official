@@ -20,11 +20,18 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
       - name: Prepare isolated Pages artifact
+        env:
+          POPPOO_PUBLIC_DOMAIN: ${{ vars.POPPOO_PUBLIC_DOMAIN }}
         run: |
           mkdir -p "$RUNNER_TEMP/poppoo-pages"
           git archive HEAD | tar -x -C "$RUNNER_TEMP/poppoo-pages"
           cd "$RUNNER_TEMP/poppoo-pages"
           python3 scripts/generate-seo.py
+          case "$POPPOO_PUBLIC_DOMAIN" in
+            '') ;;
+            poppoo.jp) python3 scripts/prepare-custom-domain.py . ;;
+            *) echo 'Unsupported public domain configuration' >&2; exit 1 ;;
+          esac
           python3 scripts/stamp-public-assets.py .
       - name: Setup Pages
         uses: actions/configure-pages@v5
