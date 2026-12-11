@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {createHash} from "node:crypto";
-import {assertCandidateScope,executeIntegratedRelease} from "../../scripts/db-release-controller.mjs";
+import {assertCandidateScope,assertDomainMailPlanScope,executeIntegratedRelease} from "../../scripts/db-release-controller.mjs";
 const base="a".repeat(40),candidate="b".repeat(40),database="aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",sql="CREATE TABLE fixture (id INTEGER PRIMARY KEY);",digest=createHash("sha256").update(sql).digest("hex"),name="0097_fixture.sql",schema="1".repeat(64),initial="0".repeat(64);
 const migration={version:97,name,path:"portal-worker/migrations/"+name,sql,digest},prepared={plan:{base,candidate,baselineVersion:96,targetVersion:97,baselineSchemaSha256:initial,targetSchemaSha256:schema,steps:[{version:97,name,sha256:digest,schemaSha256:schema}]},migrations:[migration]};
 test("candidate only changes approved worker and append-only SQL files",()=>{
@@ -21,3 +21,21 @@ function fixture(fault=""){
 test("plan is read only",async()=>{const x=fixture();const r=await executeIntegratedRelease({...x.args,mode:"plan"});assert.equal(r.status,"planned");assert.equal(x.writes,0);assert.deepEqual(x.calls,["state:normal:96","gate","idle"]);});
 test("one ordered release, exit only after pages and checks",async()=>{const x=fixture(),r=await executeIntegratedRelease(x.args);assert.equal(r.status,"applied");assert.equal(x.writes,1);assert.equal(x.maintenance,false);for(const [a,b] of [["write","upload"],["upload","publish"],["publish","pages"],["pages","exit"],["exit","final"]])assert.ok(x.calls.indexOf(a)<x.calls.indexOf(b));assert.equal(x.calls.at(-1),"DB_INTEGRATED_RELEASE_SUCCESS");});
 for(const f of ["write","upload","candidate","publish","pages","bad-pages","exit","final"])test("stop on "+f,async()=>{const x=fixture(f);await assert.rejects(executeIntegratedRelease(x.args));assert.equal(x.writes,1);assert.equal(x.calls.filter(s=>s==="write").length,1);assert.ok(!x.calls.includes("DB_INTEGRATED_RELEASE_SUCCESS"));if(!["exit","final"].includes(f)){assert.equal(x.maintenance,true);assert.ok(!x.calls.includes("exit"));}if(f==="final")assert.equal(x.maintenance,false);});
+
+test("domain-mail exception is exact pinned blobs for planning only",()=>{
+ const worker=[{path:"portal-worker/index.js",status:"M",mode:"100644"},{path:"portal-worker/migrations/0103_mail_login_migrations.sql",status:"A",mode:"100644"}];
+ const extras=[
+  [".github/workflows/integrated-check.yml","M","afa4931aa62df2c236cbdf5812ade72675ffa0e5"],
+  [".github/workflows/pages.yml","M","6a52ecfa66a332ba14f3b504763c71d445456662"],
+  ["docs/domain-mail-cutover.md","A","7dc123ac4bb95de51d522f0e0578c7ba4d294856"],
+  ["scripts/prepare-custom-domain.py","A","3a4db8c54fc6e7b8feaa44a3c5f7d8f590250166"]
+ ].map(([path,status,sha])=>({path,status,sha,mode:"100644"}));
+ assert.doesNotThrow(()=>assertDomainMailPlanScope([...worker,...extras]));
+ assert.throws(()=>assertCandidateScope([...worker,...extras]),/SCOPE_FORBIDDEN/);
+ assert.throws(()=>assertDomainMailPlanScope([...worker,...extras.slice(1)]),/SCOPE_MISSING/);
+ for(const field of ["sha","mode","status"]){
+  const changed=extras.map((f,i)=>i===0?{...f,[field]:"invalid"}:f);
+  assert.throws(()=>assertDomainMailPlanScope([...worker,...changed]),/BLOB_CHANGED/);
+ }
+ assert.throws(()=>assertDomainMailPlanScope([...worker,...extras,{path:"scripts/db-release-runner.mjs",status:"M",mode:"100644"}]),/SCOPE_FORBIDDEN/);
+});
