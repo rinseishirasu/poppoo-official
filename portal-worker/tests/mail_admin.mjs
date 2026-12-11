@@ -6,7 +6,8 @@ import {classifyAdditive} from "../../scripts/db-release-plan.mjs";
 import {commonAssignmentOverview,saveCommonAssignment,memberCommonConsentOverview,saveCommonConsent} from "../mail-common.mjs";
 import {activateCommonRoute,stopCommonRoute,stopWithdrawnCommonRoute,reconcileCommonRoute} from "../mail-common-provider.mjs";
 import {sendAccountRecoveryMail,redeemMailAccountRecovery} from "../mail-account-recovery.mjs";
-import {planExistingMailMigration,migrateExistingMemberLogin,findLegacyLoginAccount,isReservedLegacyLogin,LEGACY_LOGIN_GRACE_SECONDS} from "../mail-migration.mjs";
+import {findLinkedOfficialLogin,claimLinkedOfficialSession} from "../mail-linked-login.mjs";
+import {planExistingMailMigration,migrateLinkedMemberLogin,migrateExistingMemberLogin,findLegacyLoginAccount,isReservedLegacyLogin,LEGACY_LOGIN_GRACE_SECONDS} from "../mail-migration.mjs";
 const migration=name=>readFileSync(new URL("../migrations/"+name,import.meta.url),"utf8");
 function fixture(){
  const sql=new DatabaseSync(":memory:");
@@ -196,5 +197,35 @@ test("member login migration preserves identity and credentials and bounds legac
   sql.exec("UPDATE accounts SET status='suspended' WHERE id='one'");
   assert.equal(await findLegacyLoginAccount(db,"legacy@example.net",t),null);
   assert.equal(sql.prepare("SELECT count(*) n FROM mail_login_migrations").get().n,1);
+ }finally{sql.close();}
+});
+
+test("linked migration preserves canonical admin credentials and blocks stale official alias session claims",async()=>{
+ const {sql,db,add}=fixture();try{
+  sql.exec(migration("0103_mail_login_migrations.sql"));
+  sql.exec("CREATE TABLE account_links(id TEXT,admin_id TEXT,member_id TEXT,revision INTEGER,state TEXT); CREATE VIEW account_links_active AS SELECT * FROM account_links WHERE state='active'");
+  add("one","legacy@example.net","active","linked-secondary-disabled-v1");
+  sql.exec("INSERT INTO accounts(id,email,role,status,password_hash) VALUES('operator','operator@example.net','admin','active','operator-hash'); INSERT INTO account_links VALUES('link1','operator','one',1,'active'); INSERT INTO sessions(token_hash,account_id,expires_at) VALUES('s1','one',9999999999),('s2','operator',9999999999)");
+  const admin={id:"admin",role:"admin"},env={DB:db,POPPOO_MAIL_MIGRATION_ENABLED:"true",POPPOO_MAIL_MIGRATION_WRITE_ENABLED:"true",POPPOO_MAIL_LOGIN_ENABLED:"true",POPPOO_MAIL_LINKED_LOGIN_ENABLED:"true"};
+  const registry=[{id:"one",published:true}],t=1000000;
+  assert.equal(await findLinkedOfficialLogin(db,"one@poppoo.jp"),null);
+  await assert.rejects(migrateLinkedMemberLogin(env,{id:"one",role:"member"},"one",registry,t),/disabled/);
+  await migrateLinkedMemberLogin(env,admin,"one",registry,t);
+  assert.equal(sql.prepare("SELECT password_hash FROM accounts WHERE id='one'").get().password_hash,"linked-secondary-disabled-v1");
+  assert.equal(sql.prepare("SELECT email FROM accounts WHERE id='operator'").get().email,"operator@example.net");
+  assert.equal(sql.prepare("SELECT count(*) n FROM sessions").get().n,0);
+  assert.equal(await findLegacyLoginAccount(db,"legacy@example.net",t),null);
+  assert.equal(await isReservedLegacyLogin(db,"legacy@example.net"),true);
+  const alias=await findLinkedOfficialLogin(db,"ONE@poppoo.jp");
+  assert.equal(alias.id,"operator");assert.equal(alias.password_hash,"operator-hash");
+  assert.equal(await claimLinkedOfficialSession(db,"one@poppoo.jp",alias,"a".repeat(64),t),true);
+  assert.equal(sql.prepare("SELECT account_id FROM sessions WHERE token_hash=?").get("a".repeat(64)).account_id,"operator");
+  sql.exec("UPDATE account_links SET revision=2");
+  assert.equal(await claimLinkedOfficialSession(db,"one@poppoo.jp",alias,"b".repeat(64),t),false);
+  const fresh=await findLinkedOfficialLogin(db,"one@poppoo.jp");
+  sql.exec("UPDATE accounts SET password_hash='changed-hash' WHERE id='operator'");
+  assert.equal(await claimLinkedOfficialSession(db,"one@poppoo.jp",fresh,"c".repeat(64),t),false);
+  sql.exec("UPDATE account_links SET state='stopped'");
+  assert.equal(await findLinkedOfficialLogin(db,"one@poppoo.jp"),null);
  }finally{sql.close();}
 });
