@@ -74,10 +74,12 @@ export async function activateMemberRoute(env,session,client=emailRoutingClient(
 // Recovery is read-only at the provider. Adopt only an exact, verified result
 // of an earlier write that definitively entered review; never replay writes.
 export async function reconcileMemberActivation(env,session,client=emailRoutingClient(env)){
- if(session?.mailPilot===true)throw Error("mail-pilot-activation-disabled");
+ const pilot=session?.mailPilot===true;
+ if(pilot&&!pilotWriteEnabled(env,session))throw Error("mail-pilot-activation-disabled");
  if(env.POPPOO_MAIL_RECOVERY_ENABLED!=="true")throw Error("mail-recovery-disabled");
  const state=await memberMailSetupState(env.DB,session);
- if(!state||state.request_state!=="activation_review"||state.reservation_state!=="reserved"||state.address!==state.email.toLowerCase()||!state.provider_destination_id)throw Error("mail-recovery-unavailable");
+ if(!state||state.request_state!=="activation_review"||state.reservation_state!=="reserved"||(!pilot&&state.address!==state.email.toLowerCase())||pilot&&(state.route_id||state.route_state)||!state.provider_destination_id)throw Error("mail-recovery-unavailable");
+ if(pilot&&(await client.getCatchAll())?.enabled!==false)throw Error("mail-pilot-catch-all-unsafe");
  const destination=await client.getDestination(state.provider_destination_id);
  if(!verifiedDestination(destination,state))throw Error("mail-recovery-unverified");
  const matches=(await client.listRules()).filter(r=>matchesAddress(r,state.address));
