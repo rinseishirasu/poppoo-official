@@ -24,3 +24,25 @@ test("DR14-B independent fifth lock accepts only exact not-found evidence",async
  await assert.rejects(assertFifthLockUnused(async()=>({})),/ALREADY_CONSUMED/);
  for(const status of [403,429,500])await assert.rejects(assertFifthLockUnused(async()=>{throw Error("DB_FIFTH_UNUSED_LOCK_HTTP_"+status);}),new RegExp("HTTP_"+status));
 });
+
+import {dr12Evidence,verifyDr12Evidence} from "../../scripts/db-release-fifth.mjs";
+test("DR14-C verifies pinned DR12 evidence and fails closed on mismatches",async()=>{
+ const calls=[];
+ const read=(mutate=(x)=>x)=>async(p,o)=>{
+  assert.equal(o.method,"GET");calls.push(p);
+  const pin=dr12Evidence.runs.find(x=>p==="/actions/runs/"+x.id||p==="/actions/runs/"+x.id+"/jobs");
+  assert.ok(pin);
+  if(p.endsWith("/jobs")){
+   const jobs=pin.jobs.map(name=>({name,status:"completed",conclusion:"success"}));
+   return mutate({jobs,total_count:jobs.length});
+  }
+  return mutate({id:pin.id,run_number:pin.number,name:pin.name,head_sha:dr12Evidence.head,head_branch:dr12Evidence.branch,event:"push",run_attempt:1,status:"completed",conclusion:"success"});
+ };
+ assert.equal(await verifyDr12Evidence(read()),true);
+ assert.equal(calls.length,4);
+ for(const patch of [{run_attempt:2},{head_sha:candidate},{event:"workflow_dispatch"},{conclusion:"failure"},{status:"in_progress"},{run_number:42},{id:1}])
+  await assert.rejects(verifyDr12Evidence(read(x=>x.jobs?x:{...x,...patch})),/DB_FIFTH_DR12_RUN/);
+ for(const mutate of [x=>({...x,total_count:x.total_count+1}),x=>({...x,jobs:[] ,total_count:0}),x=>({...x,jobs:x.jobs.map(j=>({...j,conclusion:"skipped"}))})])
+  await assert.rejects(verifyDr12Evidence(read(x=>x.jobs?mutate(x):x)),/DB_FIFTH_DR12_JOB/);
+ await assert.rejects(verifyDr12Evidence(async()=>{throw Error("HTTP_403");}),/HTTP_403/);
+});
