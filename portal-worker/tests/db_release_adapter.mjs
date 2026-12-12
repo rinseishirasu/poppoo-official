@@ -143,6 +143,9 @@ function detachedFixture(fault=""){
    if(id===version)return structuredClone({...betaDetail,...(fault==="source-code"?{modules:[{...reviewedModules[0],content_base64:"YWJj"}]}:{})});
    const detail={id:newId,bindings:list(strict),modules:reviewedModules,...metadata};
    if(fault==="binding-drift")detail.bindings=detail.bindings.filter(b=>b.name!=="SECRET");
+   if(fault==="production-control-drift")detail.bindings=detail.bindings.map(b=>b.name==="PORTAL_PRODUCTION_ENABLED"?{...b,text:"true"}:b);
+   if(fault==="database-drift")detail.bindings=detail.bindings.map(b=>b.name==="DB"?{...b,id:"other"}:b);
+   if(fault==="sender-drift")detail.bindings=detail.bindings.map(b=>b.type==="send_email"?{...b,allowed_sender_addresses:["other@example.com"]}:b);
    if(fault==="metadata-drift")detail.compatibility_date="2026-02-01";
    if(fault==="code-drift")detail.modules=[{...reviewedModules[0],content_base64:"YWJj"}];
    if(fault==="predeploy-drift")ids.push("66666666-aaaa-aaaa-aaaa-aaaaaaaaaaaa");
@@ -177,7 +180,7 @@ test("DR03 detached create/readback/deploy transaction is explicit and one-shot"
 });
 test("DR03 unexpected code, config, version, deployment or health stops without retry",async()=>{
  for(const [fault,expected,calls] of [
-  ["source-code",/SOURCE_DRIFT/,[]],["create-error",/create failed/,["create"]],["old-id",/NEW_VERSION/,["create"]],["implicit-deploy",/UNEXPECTED_DEPLOYMENT/,["create"]],["binding-drift",/BINDING_DRIFT/,["create"]],["metadata-drift",/READBACK_DRIFT/,["create"]],["code-drift",/READBACK_DRIFT/,["create"]],["predeploy-drift",/PREDEPLOY_DRIFT/,["create"]],["deploy-error",/deploy failed/,["create","deploy"]],["unconfirmed",/DEPLOY_UNCONFIRMED/,["create","deploy"]],["bad-health",/PROPAGATION_TIMEOUT/,["create","deploy"]]
+  ["source-code",/SOURCE_DRIFT/,[]],["create-error",/create failed/,["create"]],["old-id",/NEW_VERSION/,["create"]],["implicit-deploy",/UNEXPECTED_DEPLOYMENT/,["create"]],["binding-drift",/BINDING_DRIFT/,["create"]],["production-control-drift",/BINDING_DRIFT/,["create"]],["database-drift",/BINDING_DRIFT/,["create"]],["sender-drift",/BINDING_DRIFT/,["create"]],["metadata-drift",/READBACK_DRIFT/,["create"]],["code-drift",/READBACK_DRIFT/,["create"]],["predeploy-drift",/PREDEPLOY_DRIFT/,["create"]],["deploy-error",/deploy failed/,["create","deploy"]],["unconfirmed",/DEPLOY_UNCONFIRMED/,["create","deploy"]],["bad-health",/PROPAGATION_TIMEOUT/,["create","deploy"]]
  ]){
   const f=detachedFixture(fault),run=makeDetachedMaintenanceTrial({...f.args,io:f.io});
   await assert.rejects(run(),expected,fault);assert.deepEqual(f.calls,calls,fault);

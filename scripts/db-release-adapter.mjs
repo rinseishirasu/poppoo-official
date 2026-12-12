@@ -163,8 +163,12 @@ function versionMetadata(v){
  out.compatibility_flags=[...(out.compatibility_flags??[])].sort();
  return out;
 }
+// The legacy release digest excludes five controls, whereas the DB gate
+// controls six. Compare non-control bindings explicitly, including sender
+// constraints; compare all six control values independently.
 function checkDetachedBindings(actual,baseline,controls){
- demand(Array.isArray(actual)&&actual.length===baseline.length&&new Set(actual.map(b=>b.name)).size===actual.length&&sameControls(controlSnapshot(actual),controls)&&frozenBindings(actual)===frozenBindings(baseline)&&bindingDigest(actual)===bindingDigest(baseline)&&actual.filter(b=>b.type==="send_email"||b.name==="POPPOO_MAIL_SENDER").length===1&&actual.some(isPortalSender),"DB_DETACHED_BINDING_DRIFT");
+ const noncontrols=list=>list.filter(b=>!Object.hasOwn(strictControls,b.name));
+ demand(Array.isArray(actual)&&actual.length===baseline.length&&new Set(actual.map(b=>b.name)).size===actual.length&&sameControls(controlSnapshot(actual),controls)&&frozenBindings(actual)===frozenBindings(baseline)&&bindingDigest(noncontrols(actual))===bindingDigest(noncontrols(baseline))&&actual.filter(b=>b.type==="send_email"||b.name==="POPPOO_MAIL_SENDER").length===1&&actual.some(isPortalSender),"DB_DETACHED_BINDING_DRIFT");
 }
 function deployedIdentity(live){
  const d=live?.deployment,a=d?.versions;
