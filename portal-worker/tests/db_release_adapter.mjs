@@ -5,7 +5,7 @@ import {encryptSettings} from "../../scripts/db-release-recovery.mjs";
 import {executeIntegratedRelease} from "../../scripts/db-release-controller.mjs";
 import {schemaSql,signature} from "../../scripts/release-renewal.mjs";
 import {strictControls} from "../../scripts/db-release-execute.mjs";
-import {assertRecoveryRequest,makeTransports,sameControls,confirmGateTransition,mailGeneralFailedAttempt,releaseAttemptRef,assertPriorMailAttempt,selectWorkerVersion,assertMailRollbackSettings,resolveMailRollbackBindings,reapplyWorkerVersionRead,workerErrorCodes,requestWorkerMutation,planPinnedMaintenanceBindings,prepareDetachedMaintenance,makeDetachedMaintenanceTrial,secondMailFailedAttempt,assertSecondMailAttempt,verifyDetachedReadOnly,detachedProbeWorkerRead,detachedProbeGithubRead,thirdMailAttemptRef,assertThirdMailAuthorization,makeDetachedMaintenanceWrite,readThirdMailAuthorization,makeAuthenticatedDetachedMaintenanceWrite,assertHistoricalMailAuthorization,createDbAdapter,prepareDetachedFollowup,makeDetachedFollowupTrial,makeDetachedFollowupWrite,makeThirdAttemptTransports,incidentWorkerRead,incidentGithubRead,inspectThirdAttemptReadOnly,thirdMailFailedAttempt} from "../../scripts/db-release-adapter.mjs";
+import {assertRecoveryRequest,makeTransports,sameControls,confirmGateTransition,mailGeneralFailedAttempt,releaseAttemptRef,assertPriorMailAttempt,selectWorkerVersion,assertMailRollbackSettings,resolveMailRollbackBindings,reapplyWorkerVersionRead,workerErrorCodes,requestWorkerMutation,planPinnedMaintenanceBindings,prepareDetachedMaintenance,makeDetachedMaintenanceTrial,secondMailFailedAttempt,assertSecondMailAttempt,verifyDetachedReadOnly,detachedProbeWorkerRead,detachedProbeGithubRead,thirdMailAttemptRef,assertThirdMailAuthorization,makeDetachedMaintenanceWrite,readThirdMailAuthorization,makeAuthenticatedDetachedMaintenanceWrite,assertHistoricalMailAuthorization,createDbAdapter,prepareDetachedFollowup,makeDetachedFollowupTrial,makeDetachedFollowupWrite,makeThirdAttemptTransports,incidentWorkerRead,incidentGithubRead,inspectThirdAttemptReadOnly,thirdMailFailedAttempt,readReleaseInventory,releaseInventoryRead} from "../../scripts/db-release-adapter.mjs";
 const candidate="b".repeat(40),runId="123",root="/repos/rinseishirasu/poppoo-release-recovery",url=root+"/contents/checkpoints/"+candidate+"/"+runId+".json";
 const env={version:1,algorithm:"AES-256-GCM",candidate,runId,nonce:"1".repeat(24),tag:"2".repeat(32),ciphertext:"YWJj"};
 const body={branch:"main",message:"Store encrypted D1 recovery checkpoint",content:Buffer.from(JSON.stringify(env)).toString("base64")};
@@ -260,7 +260,7 @@ test("DR05 exact HTTP create and deploy require current authorization twice; no 
    assert.equal(opt.redirect,"error");const path=url.split("client/v4/accounts/"+"a".repeat(32))[1];
    if(opt.method==="GET"){
     assert.equal(opt.body,undefined);
-    if(path.endsWith("/versions"))return response({items:(await f.io.readLive()).versionIds.map(id=>({id}))});
+    if(path.endsWith("/versions")||/\/versions\?page=\d+&per_page=10$/.test(path)){const page=Number(/page=(\d+)/.exec(path)?.[1]||1);return response({items:(await f.io.readLive()).versionIds.slice((page-1)*10,page*10).map(id=>({id}))});}
     if(path.endsWith("/deployments"))return response({deployments:[(await f.io.readLive()).deployment]});
     if(path.endsWith("/schedules"))return response({schedules:[{cron:"0 * * * *"}]});
     const id=path.split("/").pop().split("?")[0];assert.equal(path.endsWith("?include=modules"),true);
@@ -386,7 +386,7 @@ test("DR06 follow-up HTTP boundary permits only exact detached create and confir
    const path=url.split("/accounts/"+"a".repeat(32))[1];assert.ok(path);assert.equal(opt.redirect,"error");
    if(opt.method==="GET"){
     assert.equal(opt.body,undefined);
-    if(path.endsWith("/versions"))return reply({items:(await io.readLive()).versionIds.map(id=>({id}))});
+    if(path.endsWith("/versions")||/\/versions\?page=\d+&per_page=10$/.test(path)){const page=Number(/page=(\d+)/.exec(path)?.[1]||1);return reply({items:(await io.readLive()).versionIds.slice((page-1)*10,page*10).map(id=>({id}))});}
     if(path.endsWith("/deployments"))return reply({deployments:[(await io.readLive()).deployment]});
     const versionId=path.split("/").pop().split("?")[0];assert.ok(/^[a-f0-9-]+$/.test(versionId));assert.equal(path,"/workers/workers/poppoo-member-portal/versions/"+versionId+"?include=modules");
     return reply(await io.readVersion(path.split("/").pop().split("?")[0]));
@@ -426,7 +426,7 @@ test("DR06 third transport denies legacy writes, early migration, publication an
  assert.deepEqual(calls,["/repos/rinseishirasu/poppoo-official/git/refs"]);
 });
 
-function fullThirdFixture(fault=""){
+function fullThirdFixture(fault="",inventorySize=1){
  const f=thirdFixture(),{ctx}=f,database=ctx.database,controlDatabase="bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb",key="7".repeat(64),repositoryId=1234;
  const hash=x=>createHash("sha256").update(x).digest("hex"),sql="CREATE TABLE rehearsal_fixture (id INTEGER PRIMARY KEY);",digest=hash(sql),name="0104_fixture.sql";
  const targetRows=[{type:"table",name:"rehearsal_fixture",tbl_name:"rehearsal_fixture",sql:sql.slice(0,-1)}];
@@ -448,10 +448,13 @@ function fullThirdFixture(fault=""){
  }
  const versions=new Map([[initial,{...f.args.betaDetail,id:initial,bindings:baseline,modules:reviewedModules}]]);
  const uid=n=>String(n).padStart(8,"0")+"-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
+ for(let i=1;i<inventorySize;i++)versions.set(uid(1000+i),{id:uid(1000+i)});
+ // Preserve the rollback version as the newest version before the transition.
+ const first=versions.get(initial);versions.delete(initial);versions.set(initial,first);
  let active=initial,deployment=uid(100),main=plan.base,closed=false,migrated=false,created=0,deployed=0;
  const getWorker=p=>{
   if(p.endsWith("/settings"))return {bindings:strict};
-  if(p.endsWith("/versions"))return {items:[...versions.keys()].reverse().map(id=>({id}))};
+  if(p.endsWith("/versions")||/\/versions\?page=\d+&per_page=10$/.test(p)){const page=Number(/page=(\d+)/.exec(p)?.[1]||1);return {items:[...versions.keys()].reverse().slice((page-1)*10,page*10).map(id=>({id}))};}
   if(p.endsWith("/deployments"))return {deployments:[{id:deployment,versions:[{version_id:active,percentage:100}]}]};
   if(p.endsWith("/schedules"))return {schedules:[{cron:"0 * * * *"}]};
   const id=p.split("/").pop().split("?")[0],d=versions.get(id);assert.ok(d,p);
@@ -563,4 +566,26 @@ test("DR07 incident reads paginated inventories, correlates timestamp and reject
  await assert.rejects(inspectThirdAttemptReadOnly(fixture("drift")),/PAGE_DRIFT|LIVE_DRIFT/);
  for(const path of ["/workers/scripts/poppoo-member-portal/versions?page=1&per_page=10","/workers/workers/poppoo-member-portal/versions?page=50&per_page=10","/workers/scripts/poppoo-member-portal/deployments?page=2&per_page=10"])assert.equal(incidentWorkerRead(path),true);
  for(const path of ["/workers/scripts/poppoo-member-portal/versions?page=51&per_page=10","/workers/scripts/poppoo-member-portal/versions?page=0&per_page=10","/workers/scripts/poppoo-member-portal/versions?page=01&per_page=10","/workers/scripts/poppoo-member-portal/versions?page=1&per_page=10&extra=1"])assert.equal(incidentWorkerRead(path),false);
+});
+
+test("DR08 146-version complete release rehearsal keeps all old versions through three transitions",async()=>{
+ const f=fullThirdFixture("",146);
+ assert.equal((await f.execute()).status,"applied");
+ assert.deepEqual(f.calls,["lock","settings","create1","deploy1","close","bookmark","checkpoint","ddl","create2","deploy2","publish","create3","deploy3","open"]);
+});
+test("DR08 complete version list rejects duplicates, incomplete pages and changed head",async()=>{
+ const ids=Array.from({length:146},(_,i)=>String(i+1000).padStart(8,"0")+"-aaaa-aaaa-aaaa-aaaaaaaaaaaa");
+ const fixture=(fault="")=>{let headReads=0;return async path=>{
+  assert.equal(releaseInventoryRead(path),true);
+  const p=Number(/page=(\d+)/.exec(path)[1]);
+  let list=ids.slice((p-1)*10,p*10);
+  if(fault==="duplicate"&&p===2)list=[ids[0],...list.slice(1)];
+  if(fault==="head"&&p===1&&++headReads>1)list=list.slice(1);
+  if(fault==="full")list=Array.from({length:10},(_,i)=>String(p*10+i).padStart(8,"0")+"-aaaa-aaaa-aaaa-aaaaaaaaaaaa");
+  return {items:list.map(id=>({id}))};
+ };};
+ assert.deepEqual(await readReleaseInventory(fixture()),ids);
+ for(const [fault,code] of [["duplicate",/OVERLAP/],["head",/DRIFT/],["full",/INCOMPLETE/]])await assert.rejects(readReleaseInventory(fixture(fault)),code);
+ assert.equal(releaseInventoryRead("/workers/workers/poppoo-member-portal/versions?page=1&per_page=10"),false);
+ assert.equal(releaseInventoryRead("/workers/scripts/poppoo-member-portal/deployments?page=1&per_page=10"),false);
 });

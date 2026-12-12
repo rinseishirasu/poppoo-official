@@ -329,6 +329,41 @@ export function incidentWorkerRead(p){
   return !!m&&Number(m[1])<=incidentPageLimit;
  });
 }
+export function releaseInventoryRead(path){
+ return incidentWorkerRead(path)&&path.startsWith(WP+"/versions?");
+}
+export async function readReleaseInventory(get){
+ const ids=[],seen=new Set();
+ for(let page=1;page<=incidentPageLimit;page++){
+  const response=await get(WP+"/versions?page="+page+"&per_page="+incidentPageSize),items=response?.items;
+  demand(Array.isArray(items)&&items.length<=incidentPageSize,"DB_RELEASE_INVENTORY_SHAPE");
+  for(const item of items){
+   demand(UUID.test(item?.id||"")&&!seen.has(item.id),"DB_RELEASE_INVENTORY_OVERLAP");
+   seen.add(item.id);ids.push(item.id);
+  }
+  if(items.length<incidentPageSize){
+   const first=await get(WP+"/versions?page=1&per_page="+incidentPageSize);
+   demand(Array.isArray(first?.items)&&same(first.items.map(x=>x?.id),ids.slice(0,incidentPageSize)),"DB_RELEASE_INVENTORY_DRIFT");
+   return ids;
+  }
+ }
+ throw Error("DB_RELEASE_INVENTORY_INCOMPLETE");
+}
+async function detachedFullLive(get){
+ // Two complete traversals with the same ordered inventory and active
+ // deployment. Never continue on truncation or an unstable snapshot.
+ const snapshot=async()=>{
+  const d=await get(WP+"/deployments");
+  const versionIds=await readReleaseInventory(get);
+  demand(Array.isArray(d?.deployments)&&d.deployments.length>0,"DB_DETACHED_HTTP_LIVE");
+  const deployment=d.deployments[0];
+  deployedIdentity({deployment,versionIds});
+  return {deployment,versionIds};
+ };
+ const before=await snapshot(),after=await snapshot();
+ demand(same(deployedIdentity(before),deployedIdentity(after))&&same(before.versionIds,after.versionIds),"DB_RELEASE_INVENTORY_DRIFT");
+ return after;
+}
 export async function inspectThirdAttemptReadOnly({worker,gh,readHealth}){
  const p=thirdMailFailedAttempt;
  const [lock,run]=await Promise.all([gh(thirdFailedLockRead,{label:"DB_INCIDENT_LOCK"}),gh(thirdFailedRunRead,{label:"DB_INCIDENT_RUN"})]);
@@ -460,7 +495,7 @@ export function makeDetachedMaintenanceWrite({account,token,plan,runId,database,
  let createdId=null,stage=0;
  const requestExact=detachedHttpRequest(account,token,send);
  const get=path=>{
-  demand([WP+"/versions",WP+"/deployments",WP+"/schedules"].includes(path)||path===betaWP+"/versions/"+version+"?include=modules"||(createdId!==null&&path===betaWP+"/versions/"+createdId+"?include=modules"),"DB_DETACHED_HTTP_READ_SCOPE");
+  demand([WP+"/versions",WP+"/deployments",WP+"/schedules"].includes(path)||releaseInventoryRead(path)||path===betaWP+"/versions/"+version+"?include=modules"||(createdId!==null&&path===betaWP+"/versions/"+createdId+"?include=modules"),"DB_DETACHED_HTTP_READ_SCOPE");
   return requestExact(path,"GET",undefined,"DB_DETACHED_HTTP_READ");
  };
  const authorize=async()=>{
@@ -472,9 +507,7 @@ export function makeDetachedMaintenanceWrite({account,token,plan,runId,database,
  };
  let lastLive=null;
  const readLive=async()=>{
-  const [v,d]=await Promise.all([get(WP+"/versions"),get(WP+"/deployments")]);
-  demand(Array.isArray(v?.items)&&Array.isArray(d?.deployments)&&d.deployments.length>0,"DB_DETACHED_HTTP_LIVE");
-  const live={deployment:d.deployments[0],versionIds:v.items.map(x=>x.id)};
+  const live=await detachedFullLive(get);
   lastLive=deployedIdentity(live);return live;
  };
  const beforePost=async()=>{
@@ -506,11 +539,11 @@ export function makeDetachedFollowupWrite({account,token,send,authorize,readHeal
  const p=prepareDetachedFollowup(args),requestExact=detachedHttpRequest(account,token,send);
  let createdId=null,stage=0;
  const get=path=>{
-  demand([WP+"/versions",WP+"/deployments"].includes(path)||path===betaWP+"/versions/"+args.version+"?include=modules"||(createdId!==null&&path===betaWP+"/versions/"+createdId+"?include=modules"),"DB_DETACHED_FOLLOWUP_HTTP_READ_SCOPE");
+  demand([WP+"/versions",WP+"/deployments"].includes(path)||releaseInventoryRead(path)||path===betaWP+"/versions/"+args.version+"?include=modules"||(createdId!==null&&path===betaWP+"/versions/"+createdId+"?include=modules"),"DB_DETACHED_FOLLOWUP_HTTP_READ_SCOPE");
   return requestExact(path,"GET",undefined,"DB_DETACHED_HTTP_READ");
  };
  const io={authorize,readHealth,matchesBefore,matchesAfter,sleep,
-  readLive:async()=>{const [v,d]=await Promise.all([get(WP+"/versions"),get(WP+"/deployments")]);demand(Array.isArray(v?.items)&&Array.isArray(d?.deployments)&&d.deployments.length>0,"DB_DETACHED_HTTP_LIVE");return {deployment:d.deployments[0],versionIds:v.items.map(x=>x.id)};},
+  readLive:()=>detachedFullLive(get),
   readVersion:id=>get(betaWP+"/versions/"+id+"?include=modules"),
   createVersion:async(body,opt)=>{
    demand(stage===0&&same(opt,{deploy:false})&&equalCanonical(body,p.body),"DB_DETACHED_HTTP_CREATE_SCOPE");
