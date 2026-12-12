@@ -50,3 +50,23 @@ export async function verifyDr12Evidence(gh){
  }
  return true;
 }
+
+// DR14-E: read-only checks, not an apply authorization or lock acquisition.
+// Explicit endpoint allowlist; no GitHub mutation or arbitrary control SQL.
+export async function inspectFifthReadOnly({gh,controlContext}){
+ const {inspectFifthRetainedEight}=await import("./db-release-control.mjs");
+ demand(typeof gh==="function"&&typeof controlContext?.cf==="function","DB_FIFTH_PREFLIGHT_CONTEXT");
+ const allowed=new Set([fourthConsumedRef,fifthAttemptRef].map(ref=>"/git/ref/"+ref.slice(5)));
+ for(const pin of dr12Evidence.runs){allowed.add("/actions/runs/"+pin.id);allowed.add("/actions/runs/"+pin.id+"/jobs");}
+ const read=async(p,o)=>{
+  demand(allowed.has(p)&&o?.method==="GET"&&o.body===undefined,"DB_FIFTH_PREFLIGHT_GITHUB_READ_ONLY");
+  return gh(p,o);
+ };
+ await verifyDr12Evidence(read);
+ const old=await read("/git/ref/"+fourthConsumedRef.slice(5),{method:"GET",label:"DB_FIFTH_PRIOR_LOCK"});
+ demand(old?.ref===fourthConsumedRef&&old.object?.type==="commit"&&sha.test(old.object.sha||""),"DB_FIFTH_PRIOR_LOCK_UNCONFIRMED");
+ await assertFifthLockUnused(read);
+ const retained=await inspectFifthRetainedEight(controlContext);
+ await assertFifthLockUnused(read);
+ return Object.freeze({status:"read-only-verified",dr12Verified:true,priorLockPresent:true,fifthLockUnused:true,retained,applyAuthorized:false,liveWrites:0});
+}
