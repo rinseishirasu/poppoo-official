@@ -510,7 +510,7 @@ function fullThirdFixture(fault="",inventorySize=1,fourth=false,paced=false,reta
    if(p==="/git/refs"){calls.push("lock");assert.equal(o.method,"POST");assert.deepEqual(o.body,{ref:fifth?fifthAttemptRef:(fourth?fourthMailAttemptRef:thirdMailAttemptRef)(plan),sha:plan.candidate});const lock={ref:o.body.ref,object:{type:"commit",sha:plan.candidate}};refs.set("/git/ref/"+o.body.ref.slice(5),lock);return lock;}
    if(p==="/git/refs/heads/main"){calls.push("publish");assert.equal(deployed,2);assert.equal(closed,true);main=o.body.sha;return {object:{sha:main}};}
    if(refs.has(p))return refs.get(p);if(runs.has(p))return runs.get(p);
-   if(fifth&&p==="/git/ref/"+fifthAttemptRef.slice(5)&&o.label==="DB_FIFTH_UNUSED_LOCK")throw Error("DB_FIFTH_UNUSED_LOCK_HTTP_404");
+   if(fifth&&p==="/git/ref/"+fifthAttemptRef.slice(5)&&o.label==="DB_FIFTH_UNUSED_LOCK"){if(fault==="fifth-lock-used")return {ref:fifthAttemptRef};throw Error("DB_FIFTH_UNUSED_LOCK_HTTP_404");}
    if(p.includes("/workflows/426837622/runs?")){if(fault==="pages")throw Error("INJECTED_PAGES");return {workflow_runs:[{id:123,workflow_id:426837622,name:"Deploy static site to GitHub Pages",head_sha:plan.candidate,head_branch:"main",event:"push",status:"completed",conclusion:"success"}]};}
    if(p==="/actions/runs/123/jobs")return {jobs:[{name:"deploy",status:"completed",conclusion:"success",steps:[{name:"Deploy",status:"completed",conclusion:"success"}]}]};
   }
@@ -772,4 +772,24 @@ test("DR14-G4 fifth adapter fails before writes on missing fourth history or ret
   const f=fullThirdFixture(fault,146,false,true,true,true);
   try{const before=f.retainedRows();await assert.rejects(f.execute());assert.deepEqual(f.calls,[]);assert.deepEqual(f.retainedRows(),before);assert.equal(f.controlState().owner,null);}finally{f.dispose();}
  }
+});
+
+test("DR14-G5 fifth full rehearsal preserves eight across every injected mutation failure",async()=>{
+ const order=["lock","settings","create1","deploy1","close","bookmark","checkpoint","ddl","create2","deploy2","publish","create3","deploy3","open"];
+ for(const fault of ["settings","create1","readback1","deploy1","rate-close","checkpoint","ddl","create2","readback2","pending-drift2","deploy2","pages","create3","readback3","pending-drift3","deploy3","rate-create1","rate-create2","rate-create3"]){
+  const f=fullThirdFixture(fault,146,false,true,true,true);
+  try{
+   const before=f.retainedRows();assert.equal(before.length,8);
+   await assert.rejects(f.execute(),undefined,fault);
+   const last=fault==="pages"?"publish":fault==="rate-close"?"close":fault.replace(/^(readback|pending-drift|rate-create)([123])$/,"create$2");
+   assert.deepEqual(f.calls,order.slice(0,order.indexOf(last)+1),fault);
+   assert.deepEqual(f.retainedRows(),before,fault);
+   assert.ok(!f.logs.includes("DB_INTEGRATED_RELEASE_SUCCESS"),fault);
+   assert.ok(!f.calls.includes("open"),fault);
+  }finally{f.dispose();}
+ }
+});
+test("DR14-G5 previously consumed fifth lock stops before any mutation",async()=>{
+ const f=fullThirdFixture("fifth-lock-used",146,false,true,true,true);
+ try{const before=f.retainedRows();await assert.rejects(f.execute(),/DB_FIFTH_LOCK_ALREADY_CONSUMED/);assert.deepEqual(f.calls,[]);assert.deepEqual(f.retainedRows(),before);assert.equal(f.controlState().owner,null);}finally{f.dispose();}
 });
