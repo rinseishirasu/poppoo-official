@@ -517,6 +517,85 @@ export function makeTransports({account,workerToken,d1Token,githubToken,recovery
   recovery:(p,o)=>{if(read(o)&&((prepared.restart&&p===priorPath+"?ref=main")||(prepared.reapply&&p===mailGeneralSettingsPath+"?ref=main")))return request("https://api.github.com",recoveryToken,p,o);assertRecoveryRequest({path:p,method:o?.method,body:o?.body,candidate,runId});return request("https://api.github.com",recoveryToken,p,o);}
  };
 }
+// Third-attempt transport, exercised with injected HTTP in offline tests.
+// Deliberately separate from the legacy transport. The trusted runner still
+// rejects 0104 apply and does not construct this transport.
+export function makeThirdAttemptTransports({account,workerToken,d1Token,githubToken,recoveryToken,prepared,database,runId,ledger,key,repositoryId,reviewedModules,send,requestJson}){
+ const {plan,migrations,branch,modules}=prepared||{},ref=thirdMailAttemptRef(plan);
+ demand(prepared.reapply===true&&!prepared.restart&&branch==="development/db-release-0104"&&CFID.test(account||"")&&UUID.test(database||"")&&/^[1-9][0-9]{0,19}$/.test(runId||"")&&/^[a-f0-9]{64}$/i.test(key||"")&&Number.isSafeInteger(repositoryId)&&repositoryId>0&&typeof send==="function"&&typeof requestJson==="function","DB_THIRD_TRANSPORT_CONTEXT");
+ demand([workerToken,d1Token,githubToken,recoveryToken].every(t=>typeof t==="string"&&t.length>0)&&new Set([workerToken,d1Token,githubToken,recoveryToken]).size===4,"DB_RELEASE_SEPARATE_CREDENTIALS_REQUIRED");
+ const batches=approvedBatches(plan,migrations,ledger),dp="/d1/database/"+database;
+ demand(Array.isArray(modules)&&modules.every(m=>/^portal-worker\/(?:index\.js|[a-z0-9-]+\.mjs)$/.test(m.path)&&typeof m.content==="string"),"DB_THIRD_TRANSPORT_MODULES");
+ const oldProof=moduleProof(reviewedModules),newProof=moduleProof(modules.map(m=>({name:m.path.split("/").pop(),content_type:moduleType,content_base64:Buffer.from(m.content,"utf8").toString("base64")})));
+ const base=plan.base,candidate=plan.candidate;
+ let stage=0,next=0,lockAttempted=false,locked=false,publishAttempted=false,published=false,checkpointStored=false,settingsStored=false,failed=false,transitionBusy=false,active=null;
+ const cf=(token,p,o)=>requestJson("https://api.cloudflare.com/client/v4",token,"/accounts/"+account+p,o);
+ const git=(p,o)=>requestJson("https://api.github.com",githubToken,"/repos/"+REPO+p,o);
+ const rec=(p,o)=>requestJson("https://api.github.com",recoveryToken,p,o);
+ const read=o=>(o?.method||"GET")==="GET"&&o?.body===undefined;
+ const ready=()=>demand(!failed&&!transitionBusy,"DB_THIRD_TRANSPORT_STOPPED");
+ const once=async fn=>{try{return await fn();}catch(e){failed=true;throw e;}};
+ const knownVersion=p=>detachedProbeWorkerRead(p)||(active!==null&&p===betaWP+"/versions/"+active+"?include=modules");
+ const currentSettings=RECOVERY+"/contents/settings/"+candidate+"/"+runId+".json";
+ const currentCheckpoint=RECOVERY+"/contents/checkpoints/"+candidate+"/"+runId+".json";
+ const secondSettings=RECOVERY+"/contents/settings/"+secondMailFailedAttempt.candidate+"/"+secondMailFailedAttempt.runId+".json";
+ const transport={
+  worker:(p,o={})=>{
+   demand(read(o)&&(["/settings","/versions","/deployments","/schedules"].some(s=>p===WP+s)||reapplyWorkerVersionRead(p)||knownVersion(p)),"DB_THIRD_WORKER_READ_ONLY");
+   return cf(workerToken,p,o);
+  },
+  d1:(p,o={})=>{
+   if(o.method==="POST"&&p===dp+"/query"&&o.body?.batch){
+    ready();demand(locked&&stage===1&&checkpointStored&&next<batches.length,"DB_THIRD_BATCH_STAGE");
+    assertExactBatch({database,path:p,method:o.method,body:o.body,approved:batches[next]});
+    const batch=batches[next++];return once(async()=>{const r=await cf(d1Token,p,o);demand(Array.isArray(r)&&r.length===batch.body.batch.length&&r.every(x=>x?.success===true),"DB_THIRD_BATCH_UNCONFIRMED");return r;});
+   }
+   demand(p===dp||p===dp+"/query"||p===dp+"/time_travel/bookmark","DB_THIRD_D1_PATH");
+   if(p===dp+"/time_travel/bookmark")demand(locked&&stage===1&&!checkpointStored,"DB_THIRD_BOOKMARK_STAGE");
+   if(!(p===dp+"/query"&&o.method==="POST"&&same(Object.keys(o.body||{}),["sql"])&&[countsSql,busyExtra].includes(o.body.sql)))assertDbRead({path:p,method:o.method,body:o.body,id:database});
+   return cf(d1Token,p,o);
+  },
+  gh:(p,o={})=>{
+   if(read(o)){
+    demand(["/git/ref/heads/main","/git/ref/heads/"+branch,"/compare/"+base+"..."+candidate,"/actions/workflows/integrated-check.yml/runs?head_sha="+candidate+"&event=push","/actions/workflows/426837622/runs?head_sha="+candidate+"&branch=main&event=push","/git/ref/"+ref.slice(5)].includes(p)||reapplyGithubRead(p)||detachedProbeGithubRead(p)||/^\/actions\/runs\/[1-9][0-9]*\/jobs$/.test(p),"DB_THIRD_GITHUB_READ");
+    return git(p,o);
+   }
+   ready();
+   if(p==="/git/refs"&&o.method==="POST"){
+    demand(!lockAttempted&&stage===0&&same(o.body,{ref,sha:candidate}),"DB_THIRD_LOCK_SCOPE");lockAttempted=true;
+    return once(async()=>{const r=await git(p,o);demand(r?.ref===ref&&r.object?.type==="commit"&&r.object.sha===candidate,"DB_THIRD_LOCK_UNCONFIRMED");locked=true;return r;});
+   }
+   if(p==="/git/refs/heads/main"&&o.method==="PATCH"){
+    demand(locked&&stage===2&&!publishAttempted&&same(o.body,{sha:candidate,force:false}),"DB_THIRD_PUBLISH_STAGE");publishAttempted=true;
+    return once(async()=>{const r=await git(p,o);demand(r?.object?.sha===candidate,"DB_THIRD_PUBLISH_UNCONFIRMED");published=true;return r;});
+   }
+   throw Error("DB_THIRD_GITHUB_WRITE");
+  },
+  recovery:(p,o={})=>{
+   if(read(o)&&[mailGeneralSettingsPath+"?ref=main",secondSettings+"?ref=main"].includes(p))return rec(p,o);
+   assertRecoveryRequest({path:p,method:o.method,body:o.body,candidate,runId});
+   if(read(o))return rec(p,o);
+   ready();
+   const isSettings=p===currentSettings;
+   demand(locked&&(isSettings?stage===0&&!settingsStored:p===currentCheckpoint&&stage===1&&!checkpointStored),"DB_THIRD_RECOVERY_STAGE");
+   // Mark only after the create response is confirmed. The adapter additionally
+   // requires immutable-commit and main readbacks before any mutation.
+   return once(async()=>{const r=await rec(p,o);demand(r?.content?.path===p.slice((RECOVERY+"/contents/").length)&&SHA.test(r.content.sha||"")&&SHA.test(r.commit?.sha||""),"DB_THIRD_RECOVERY_UNCONFIRMED");if(isSettings)settingsStored=true;else checkpointStored=true;return r;});
+  },
+  enterDetached:async args=>{
+   ready();demand(locked&&stage===0&&settingsStored&&detachedProbeWorkerRead(betaWP+"/versions/"+args.version+"?include=modules")&&same(moduleProof(args.reviewedModules),oldProof),"DB_THIRD_ENTER_STAGE");
+   transitionBusy=true;
+   return once(async()=>{const run=makeAuthenticatedDetachedMaintenanceWrite({...args,account,token:workerToken,plan,runId,database,key,repositoryId,gh:transport.gh,recovery:transport.recovery,send});const r=await run();active=r.version;stage=1;transitionBusy=false;return r;});
+  },
+  followupDetached:async args=>{
+   ready();const exit=args.phase==="exit";
+   demand(locked&&active===args.version&&next===batches.length&&checkpointStored&&(exit?stage===2&&published:args.phase==="candidate"&&stage===1&&!publishAttempted)&&same(moduleProof(args.sourceModules),exit?newProof:oldProof)&&same(moduleProof(args.targetModules),newProof),"DB_THIRD_FOLLOWUP_STAGE");
+   transitionBusy=true;
+   return once(async()=>{const run=makeDetachedFollowupWrite({...args,account,token:workerToken,send});const r=await run();active=r.version;stage=exit?3:2;transitionBusy=false;return r;});
+  }
+ };
+ return transport;
+}
 // API-shaped adapter. Caller must verify trusted workflow, green exact SHA and scope
 // before construction. No direct invocation from a workflow in this phase.
 export async function createDbAdapter({restart=false,reapply=false,detachedApply=false,reviewedModules,plan,migrations,history,ledger,database,controlDatabase,branch,baseRevision,targetRevision,modules,runId,key,repositoryId,transport,readHealth,probeBlocked,writerBarrier,drainOptions,log}){

@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {createHash} from "node:crypto";
 import {encryptSettings} from "../../scripts/db-release-recovery.mjs";
-import {assertRecoveryRequest,makeTransports,sameControls,confirmGateTransition,mailGeneralFailedAttempt,releaseAttemptRef,assertPriorMailAttempt,selectWorkerVersion,assertMailRollbackSettings,resolveMailRollbackBindings,reapplyWorkerVersionRead,workerErrorCodes,requestWorkerMutation,planPinnedMaintenanceBindings,prepareDetachedMaintenance,makeDetachedMaintenanceTrial,secondMailFailedAttempt,assertSecondMailAttempt,verifyDetachedReadOnly,detachedProbeWorkerRead,detachedProbeGithubRead,thirdMailAttemptRef,assertThirdMailAuthorization,makeDetachedMaintenanceWrite,readThirdMailAuthorization,makeAuthenticatedDetachedMaintenanceWrite,assertHistoricalMailAuthorization,createDbAdapter,prepareDetachedFollowup,makeDetachedFollowupTrial,makeDetachedFollowupWrite} from "../../scripts/db-release-adapter.mjs";
+import {assertRecoveryRequest,makeTransports,sameControls,confirmGateTransition,mailGeneralFailedAttempt,releaseAttemptRef,assertPriorMailAttempt,selectWorkerVersion,assertMailRollbackSettings,resolveMailRollbackBindings,reapplyWorkerVersionRead,workerErrorCodes,requestWorkerMutation,planPinnedMaintenanceBindings,prepareDetachedMaintenance,makeDetachedMaintenanceTrial,secondMailFailedAttempt,assertSecondMailAttempt,verifyDetachedReadOnly,detachedProbeWorkerRead,detachedProbeGithubRead,thirdMailAttemptRef,assertThirdMailAuthorization,makeDetachedMaintenanceWrite,readThirdMailAuthorization,makeAuthenticatedDetachedMaintenanceWrite,assertHistoricalMailAuthorization,createDbAdapter,prepareDetachedFollowup,makeDetachedFollowupTrial,makeDetachedFollowupWrite,makeThirdAttemptTransports} from "../../scripts/db-release-adapter.mjs";
 const candidate="b".repeat(40),runId="123",root="/repos/rinseishirasu/poppoo-release-recovery",url=root+"/contents/checkpoints/"+candidate+"/"+runId+".json";
 const env={version:1,algorithm:"AES-256-GCM",candidate,runId,nonce:"1".repeat(24),tag:"2".repeat(32),ciphertext:"YWJj"};
 const body={branch:"main",message:"Store encrypted D1 recovery checkpoint",content:Buffer.from(JSON.stringify(env)).toString("base64")};
@@ -398,4 +398,27 @@ test("DR06 follow-up HTTP boundary permits only exact detached create and confir
   assert.equal(calls.length,fault==="create-http"?1:2);
   await assert.rejects(run(),/ALREADY_ATTEMPTED/);
  }
+});
+
+test("DR06 third transport denies legacy writes, early migration, publication and out-of-scope recovery access",async()=>{
+ const f=thirdFixture(),sql="CREATE TABLE rehearsal_fixture (id INTEGER PRIMARY KEY);",sha256=createHash("sha256").update(sql).digest("hex"),schema="c".repeat(64),name="0104_fixture.sql";
+ const plan={...f.ctx.plan,baselineSchemaSha256:schema,targetSchemaSha256:schema,steps:[{version:104,name,sha256,schemaSha256:schema}]};
+ const migration={version:104,name,path:"portal-worker/migrations/"+name,sql,digest:sha256};
+ const prepared={plan,branch:"development/db-release-0104",reapply:true,migrations:[migration],modules:[{path:"portal-worker/index.js",content:"export default {fetch(){}}"}]};
+ const calls=[],args={account:"a".repeat(32),workerToken:"worker",d1Token:"d1",githubToken:"git",recoveryToken:"recovery",prepared,database:f.ctx.database,runId:f.ctx.runId,ledger:"absent",key:"7".repeat(64),repositoryId:1,reviewedModules:f.args.reviewedModules,send:async()=>{assert.fail("unexpected worker request");},requestJson:async(origin,token,p,o)=>{calls.push(p);return {ref:thirdMailAttemptRef(plan),object:{type:"commit",sha:plan.candidate}};}};
+ const x=makeThirdAttemptTransports(args),p="/d1/database/"+f.ctx.database;
+ assert.throws(()=>x.worker("/workers/scripts/poppoo-member-portal/settings",{method:"PATCH",body:new FormData()}),/READ_ONLY/);
+ assert.throws(()=>x.worker("/workers/workers/poppoo-member-portal/versions/11111111-aaaa-aaaa-aaaa-aaaaaaaaaaaa?include=modules",{}),/READ_ONLY/);
+ assert.throws(()=>x.d1(p+"/query",{method:"POST",body:{batch:[{sql}]}}),/BATCH_STAGE/);
+ assert.throws(()=>x.d1(p+"/time_travel/bookmark",{}),/BOOKMARK_STAGE/);
+ assert.throws(()=>x.gh("/git/refs/heads/main",{method:"PATCH",body:{sha:plan.candidate,force:false}}),/PUBLISH_STAGE/);
+ assert.throws(()=>x.gh("/git/refs",{method:"POST",body:{ref:mailGeneralFailedAttempt.ref,sha:plan.candidate}}),/LOCK_SCOPE/);
+ assert.throws(()=>x.recovery(root+"/contents/settings/"+"f".repeat(40)+"/123.json?ref=main",{}),/FORBIDDEN/);
+ assert.equal(calls.length,0);
+ await x.gh("/git/refs",{method:"POST",body:{ref:thirdMailAttemptRef(plan),sha:plan.candidate}});
+ assert.throws(()=>x.gh("/git/refs",{method:"POST",body:{ref:thirdMailAttemptRef(plan),sha:plan.candidate}}),/LOCK_SCOPE/);
+ await assert.rejects(x.enterDetached(f.args),/ENTER_STAGE/);
+ await assert.rejects(x.followupDetached({phase:"candidate"}),/FOLLOWUP_STAGE/);
+ assert.throws(()=>x.d1(p+"/query",{method:"POST",body:{batch:[{sql}]}}),/BATCH_STAGE/);
+ assert.deepEqual(calls,["/repos/rinseishirasu/poppoo-official/git/refs"]);
 });
