@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {assertDomainMailDormant,validateDbInvocation,verifyRemoteCandidate,makePlanTransports,validateApplyCredentials} from "../../scripts/db-release-runner.mjs";
+import {assertMailGeneralDormant,assertDomainMailDormant,validateDbInvocation,verifyRemoteCandidate,makePlanTransports,validateApplyCredentials} from "../../scripts/db-release-runner.mjs";
 const base="a".repeat(40),candidate="b".repeat(40),branch="development/db-release-0097";
 const env={GITHUB_ACTIONS:"true",GITHUB_EVENT_NAME:"workflow_dispatch",GITHUB_REPOSITORY:"rinseishirasu/poppoo-official",GITHUB_REF:"refs/heads/main",GITHUB_ACTOR:"rinseishirasu",GITHUB_TRIGGERING_ACTOR:"rinseishirasu",GITHUB_RUN_ATTEMPT:"1",GITHUB_SHA:base,DB_RELEASE_ENABLED:"true"};
 test("trusted plan invocation, apply hard-disabled even with authorization",()=>{
@@ -53,4 +53,28 @@ test("initial domain mail source deployment refuses active domain or mail flags"
  for(const e of [{POPPOO_PUBLIC_DOMAIN:"poppoo.jp"},{POPPOO_PORTAL_DOMAIN:"portal.poppoo.jp"}])assert.throws(()=>assertDomainMailDormant(e,settings),/CUTOVER_NOT_DORMANT/);
  for(const b of [{name:"POPPOO_MAIL_ROUTING_ENABLED",type:"plain_text",text:"true"},{name:"POPPOO_MAIL_SEND_ENABLED",type:"secret_text"},{name:"POPPOO_MAIL_ACCOUNT_RECOVERY_ENABLED",type:"plain_text",text:"invalid"}])assert.throws(()=>assertDomainMailDormant({},{bindings:[b]}),/FLAGS_NOT_DORMANT/);
  assert.throws(()=>assertDomainMailDormant({},null),/BINDINGS_UNAVAILABLE/);
+});
+
+test("0104 profile is explicit, exclusive and retains production write guards",()=>{
+ const e={...env,DB_RELEASE_MAIL_GENERAL_0104:"true"},args={candidate,mode:"apply",paused:"true"};
+ assert.doesNotThrow(()=>validateDbInvocation(e,args));
+ assert.throws(()=>validateDbInvocation(e,{...args,paused:"false"}),/DISABLED_OR_WRITERS_ACTIVE/);
+ assert.throws(()=>validateDbInvocation({...e,DB_RELEASE_ENABLED:"false"},args),/DISABLED_OR_WRITERS_ACTIVE/);
+ assert.throws(()=>validateDbInvocation({...e,DB_RELEASE_DOMAIN_MAIL_APPLY:"true"},args),/PROFILE_CONFLICT/);
+ assert.throws(()=>validateDbInvocation({...e,GITHUB_REF:"refs/heads/dev"},args),/TRUSTED/);
+ assert.doesNotThrow(()=>validateDbInvocation(e,{candidate,mode:"plan",paused:"false"}));
+});
+test("0104 candidate requires the DB rehearsal job and all ordinary jobs",async()=>{
+ const x=remote();x.prepared.plan.targetVersion=104;
+ await assert.rejects(verifyRemoteCandidate(x.gh,x.prepared),/CI_JOBS_NOT_GREEN/);
+ const gh=async p=>{const result=await x.gh(p);if(p.endsWith("/jobs"))result.jobs.push({name:"domain-mail-db-plan",status:"completed",conclusion:"success"});return result;};
+ assert.equal(await verifyRemoteCandidate(gh,x.prepared),9);
+});
+test("0104 permits only existing pilot service flags; rejects new rollout flags",()=>{
+ const bindings=["RESERVATION","ROUTING","SEND","LIFECYCLE","PILOT","PILOT_ACTIVATION"].map(x=>({name:"POPPOO_MAIL_"+x+"_ENABLED",type:"plain_text",text:"true"}));
+ bindings.push({name:"POPPOO_MAIL_SENDER",type:"send_email"});
+ assert.doesNotThrow(()=>assertMailGeneralDormant({bindings}));
+ for(const n of ["GENERAL_SETUP","LINKED_SETUP","LOGIN","ACTIVATION","ACCOUNT_RECOVERY","COMMON_ROUTING","MIGRATION_WRITE"])assert.throws(()=>assertMailGeneralDormant({bindings:[...bindings,{name:"POPPOO_MAIL_"+n+"_ENABLED",type:"plain_text",text:"true"}]}),/NEW_FLAG_ACTIVE/);
+ assert.throws(()=>assertMailGeneralDormant({bindings:bindings.slice(1)}),/PILOT_FLAGS/);
+ assert.throws(()=>assertMailGeneralDormant({bindings:bindings.slice(0,-1)}),/SENDER_MISSING/);
 });
