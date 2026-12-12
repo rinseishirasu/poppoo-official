@@ -359,3 +359,32 @@ test("mail routing default fetch preserves global receiver and redacts classifie
   assert.ok(!JSON.stringify(failures).includes("private"));
  }finally{globalThis.fetch=original;}
 });
+
+
+test("mail API supports legacy Workers manual redirects and never follows redirects",async()=>{
+ const {emailRoutingClient,diagnoseMailRouting}=await import("../mail-routing.mjs");
+ const env={POPPOO_MAIL_ROUTING_ENABLED:"true",POPPOO_MAIL_CF_ACCOUNT_ID:"a".repeat(32),POPPOO_MAIL_CF_ZONE_ID:"b".repeat(32),POPPOO_MAIL_CF_TOKEN:"private-token"};
+ let calls=0;
+ const legacyFetch=async(url,options)=>{
+  if(options.redirect!=="manual")throw new TypeError("unsupported redirect mode");
+  assert.ok(url.startsWith("https://api.cloudflare.com/client/v4/"));
+  calls++;
+  return new Response(JSON.stringify({success:true,result:url.endsWith("/catch_all")?{enabled:false}:[]}));
+ };
+ assert.deepEqual(await emailRoutingClient(env,legacyFetch).listRules(),[]);
+ const d=await diagnoseMailRouting(env,legacyFetch);
+ assert.equal(d.rules,"ok");assert.equal(d.catchAll,"ok");assert.equal(d.destinations,"ok");assert.equal(calls,4);
+ for(const status of [301,302,303,307,308]){
+  let redirects=0;
+  const redirect=async(url,options)=>{
+   assert.equal(options.redirect,"manual");
+   assert.ok(url.startsWith("https://api.cloudflare.com/client/v4/"));
+   redirects++;
+   return new Response(null,{status,headers:{Location:"https://example.invalid/"}});
+  };
+  await assert.rejects(emailRoutingClient(env,redirect).listRules(),/routing-redirect-rejected/);
+  const failed=await diagnoseMailRouting(env,redirect);
+  assert.equal(failed.rules,"redirect-rejected");assert.equal(failed.catchAll,"redirect-rejected");assert.equal(failed.destinations,"redirect-rejected");assert.equal(redirects,4);
+  assert.ok(!JSON.stringify(failed).includes("example.invalid"));
+ }
+});
