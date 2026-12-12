@@ -16,7 +16,7 @@ const APPLY_CERTIFIED=false;
 // Run #19 consumed r3. Freeze every 0104 write path, irrespective of prior certification.
 const THIRD_ATTEMPT_SUSPENDED=true;
 // Separate one-shot fourth attempt. Never re-enable the consumed third route.
-const FOURTH_ATTEMPT_CERTIFIED=true; // Operator approved DR10 fourth attempt only.
+const FOURTH_ATTEMPT_CERTIFIED=false; // Run 25 consumed r4 and stopped in maintenance; incident recovery only.
 // Only the exact application delta that passed PLAN #18 can be applied.
 // Controller-only certification is a descendant of the reviewed main;
 // the candidate must merge that certification without altering any application blob.

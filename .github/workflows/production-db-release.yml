@@ -93,8 +93,8 @@ jobs:
       - name: Reject historical recovery probe outside detached read-only plan
         if: inputs.mail_general_recovery_probe && (inputs.mode != 'plan' || !inputs.mail_general_0104 || !inputs.mail_general_reapply || !inputs.mail_general_detached_probe || inputs.writers_paused)
         run: exit 1
-      - name: Reject 0104 apply except explicit certified fourth attempt
-        if: inputs.mode == 'apply' && inputs.mail_general_0104 && (!inputs.mail_general_fourth_apply || !inputs.mail_general_reapply || !inputs.writers_paused || inputs.mail_general_detached_probe || inputs.mail_general_recovery_probe)
+      - name: Suspend all 0104 apply after failed run 25
+        if: inputs.mode == 'apply' && inputs.mail_general_0104
         run: exit 1
       - name: Reject fourth attempt outside exact apply profile
         if: inputs.mail_general_fourth_apply && (inputs.mode != 'apply' || !inputs.mail_general_0104 || !inputs.mail_general_reapply || !inputs.writers_paused || inputs.mail_general_detached_probe || inputs.mail_general_recovery_probe || inputs.domain_mail_plan || inputs.domain_mail_apply)
