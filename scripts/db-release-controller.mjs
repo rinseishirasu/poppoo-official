@@ -61,7 +61,7 @@ export function assertFrozenDomainMailDelta(base,candidate){
 // Separate 0103 -> 0104 certification; old 0103 exception is unchanged.
 export const mailGeneralFrozenBase="80af2f8f53f5ee7c81880fc488d42be2f7418045";
 export const mailGeneralFrozenCandidate="80ff0c8187b8bc8992f57669726291d8540e1203";
-const mailGeneralCertificationPaths=new Set(["scripts/db-release-controller.mjs","scripts/db-release-runner.mjs",".github/workflows/production-db-release.yml","portal-worker/tests/db_release_controller.mjs","portal-worker/tests/db_release_runner.mjs",".github/workflows/mail-general-release-rehearsal.yml","scripts/mail-general-preflight.mjs","portal-worker/tests/mail_general_preflight.mjs",".github/workflows/mail-general-preflight.yml"]);
+const mailGeneralCertificationPaths=new Set(["scripts/db-release-controller.mjs","scripts/db-release-runner.mjs",".github/workflows/production-db-release.yml","portal-worker/tests/db_release_controller.mjs","portal-worker/tests/db_release_runner.mjs",".github/workflows/mail-general-release-rehearsal.yml","scripts/mail-general-preflight.mjs","portal-worker/tests/mail_general_preflight.mjs",".github/workflows/mail-general-preflight.yml","scripts/db-release-adapter.mjs","portal-worker/tests/db_release_adapter.mjs"]);
 export function assertFrozenMailGeneralDelta(base,candidate){
  demand(git("merge-base",mailGeneralFrozenBase,base)===mailGeneralFrozenBase,"DB_MAIL_GENERAL_BASE_ANCESTRY");
  const changed=git("diff","--name-only","--no-renames",mailGeneralFrozenBase,base).split("\n").filter(Boolean);

@@ -27,6 +27,11 @@ on:
         required: true
         type: boolean
         default: false
+      mail_general_reapply:
+        description: "One reviewed retry of failed 0104 run #12 after verified rollback; never rerun a job"
+        required: true
+        type: boolean
+        default: false
       writers_paused:
         description: "I have paused all other CMS/admin/GitHub/D1 writers"
         required: true
@@ -64,11 +69,15 @@ jobs:
       - name: Reject simultaneous 0103 and 0104 profiles
         if: inputs.mail_general_0104 && (inputs.domain_mail_apply || inputs.domain_mail_plan)
         run: exit 1
+      - name: Reject retry without exact 0104 profile
+        if: inputs.mail_general_reapply && !inputs.mail_general_0104
+        run: exit 1
       - name: Read-only plan
         if: inputs.mode == 'plan'
         env:
           APPROVED_COMMIT: ${{ inputs.approved_commit }}
           DB_RELEASE_MAIL_GENERAL_0104: ${{ inputs.mail_general_0104 }}
+          DB_RELEASE_MAIL_GENERAL_REAPPLY: ${{ inputs.mail_general_reapply }}
           DB_RELEASE_DOMAIN_MAIL_PLAN: ${{ inputs.domain_mail_plan }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -81,6 +90,7 @@ jobs:
         env:
           APPROVED_COMMIT: ${{ inputs.approved_commit }}
           DB_RELEASE_MAIL_GENERAL_0104: ${{ inputs.mail_general_0104 }}
+          DB_RELEASE_MAIL_GENERAL_REAPPLY: ${{ inputs.mail_general_reapply }}
           WRITERS_PAUSED: ${{ inputs.writers_paused }}
           DB_RELEASE_ENABLED: ${{ vars.POPPOO_DB_RELEASE_ENABLED }}
           DB_RELEASE_DOMAIN_MAIL_APPLY: ${{ inputs.domain_mail_apply }}

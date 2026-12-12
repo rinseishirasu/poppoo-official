@@ -10,12 +10,57 @@ import {persistCheckpoint,persistSettings,decryptSettings} from "./db-release-re
 const REPO="rinseishirasu/poppoo-official",RECOVERY="/repos/rinseishirasu/poppoo-release-recovery",WP="/workers/scripts/poppoo-member-portal";
 const priorRun="48916716378",priorCandidate="1f0f8268e4deb0f60960fe89c802728b4a76bb01",priorMain="82135f7ec2cfdc1f4c825f919cc7142a23a78dad";
 const priorPath=RECOVERY+"/contents/settings/"+priorCandidate+"/"+priorRun+".json";
+// Reviewed failure #12 stopped before writer closure, bookmark and DDL.
+// Keep original attempt tag; permit one distinct create-only tag.
+export const mailGeneralFailedAttempt=Object.freeze({
+ runId:"48959746006",base:"1b87c97e09c97b3624a9fc2a77d5804a68a21a94",
+ candidate:"05dfbc07e23ba0196c73287d3b70010aa737e526",
+ rollbackPrefix:"baeb88b9-",ref:"refs/tags/poppoo-db-release-attempt/0104"
+});
+const mailGeneralLockRead="/git/ref/tags/poppoo-db-release-attempt/0104";
+const mailGeneralRunRead="/actions/runs/"+mailGeneralFailedAttempt.runId;
+const mailGeneralSettingsPath=RECOVERY+"/contents/settings/"+mailGeneralFailedAttempt.candidate+"/"+mailGeneralFailedAttempt.runId+".json";
+export const reapplyGithubRead=p=>[mailGeneralLockRead,mailGeneralRunRead].includes(p);
+function assertReapplyScope(plan,restart){
+ demand(!restart&&plan?.baselineVersion===103&&plan.targetVersion===104,"DB_REAPPLY_SCOPE");
+}
+export function releaseAttemptRef(plan,restart,reapply=false){
+ if(!reapply)return attemptRef(plan,restart);
+ assertReapplyScope(plan,restart);
+ return mailGeneralFailedAttempt.ref+"-hf22-r2";
+}
+export function assertPriorMailAttempt(lock,run){
+ const p=mailGeneralFailedAttempt;
+ demand(lock?.ref===p.ref&&lock.object?.type==="commit"&&lock.object.sha===p.candidate,"DB_REAPPLY_OLD_LOCK");
+ demand(run?.id===Number(p.runId)&&run.run_number===12&&run.workflow_id===448232137&&run.head_sha===p.base&&run.head_branch==="main"&&run.event==="workflow_dispatch"&&run.run_attempt===1&&run.status==="completed"&&run.conclusion==="failure","DB_REAPPLY_OLD_RUN");
+}
+export function selectWorkerVersion(v,d,{rollback=false}={}){
+ const a=d?.deployments?.[0]?.versions,id=a?.[0]?.version_id;
+ demand(a?.length===1&&a[0].percentage===100&&UUID.test(id||"")&&Array.isArray(v?.items)&&(rollback?(id.startsWith(mailGeneralFailedAttempt.rollbackPrefix)&&v.items.some(x=>x.id===id)):id===v.items[0]?.id),"DB_ADAPTER_VERSION_UNCERTAIN");
+ return id;
+}
+export function assertMailRollbackSettings(saved,{database,version,bindingHash,cronHash,normal}){
+ const p=mailGeneralFailedAttempt;
+ demand(saved?.database===database&&saved.base===p.base&&saved.candidate===p.candidate&&saved.runId===p.runId&&saved.workerVersion===version&&version.startsWith(p.rollbackPrefix)&&saved.bindingDigest===bindingHash&&saved.cronDigest===cronHash&&sameControls(saved.controls,normal),"DB_REAPPLY_SETTINGS_CHANGED");
+}
 const priorNormal=Object.freeze({...strictControls,PORTAL_MAINTENANCE:"false",PORTAL_PRODUCTION_ENABLED:"true",PORTAL_PUBLICATION_ENABLED:"true",PORTAL_DISCORD_ENABLED:"true"});
 const SHA=/^[a-f0-9]{40}$/,UUID=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/,CFID=/^[a-f0-9]{32}$/;
 const demand=(v,c)=>{if(!v)throw Error(c)};
 const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
 export const sameControls=(a,b)=>!!a&&!!b&&Object.keys(a).length===6&&Object.keys(b).length===6&&Object.keys(strictControls).every(k=>Object.hasOwn(a,k)&&Object.hasOwn(b,k)&&a[k]===b[k]);
 const digest=s=>createHash("sha256").update(s).digest("hex");
+// After a successful settings PATCH, allow only the known previous healthy
+// state while propagation finishes. Never retry a mutation or accept drift.
+export async function confirmGateTransition({readHealth,matches,fromStrict,toStrict,attempts=13,sleep=ms=>new Promise(r=>setTimeout(r,ms))}){
+ demand(fromStrict!==toStrict&&Number.isInteger(attempts)&&attempts>0&&attempts<=13,"DB_GATE_TRANSITION_CONTEXT");
+ for(let i=0;i<attempts;i++){
+  const h=await readHealth();
+  if(matches(h,toStrict))return;
+  demand(matches(h,fromStrict),"DB_ADAPTER_GATE_HEALTH");
+  if(i+1<attempts)await sleep(5000);
+ }
+ throw Error("DB_ADAPTER_GATE_PROPAGATION_TIMEOUT");
+}
 const countsSql="SELECT role,status,COUNT(*) AS n FROM accounts GROUP BY role,status ORDER BY role,status";
 const tableSql="SELECT name FROM sqlite_master WHERE type='table' AND name='d1_migrations'",ledgerSql="SELECT name FROM d1_migrations ORDER BY name";
 const busyExtra="SELECT COUNT(*) AS n FROM private_media_objects WHERE state='reserved'";
@@ -60,20 +105,21 @@ export function makeTransports({account,workerToken,d1Token,githubToken,recovery
    return cf(d1Token,p,o);
   },
   gh:(p,o={})=>{
-   const ref=attemptRef(plan,prepared.restart);
-   if(read(o))demand(["/git/ref/heads/main","/git/ref/heads/"+branch,"/compare/"+base+"..."+candidate,"/actions/workflows/integrated-check.yml/runs?head_sha="+candidate+"&event=push","/actions/workflows/426837622/runs?head_sha="+candidate+"&branch=main&event=push"].includes(p)||/^\/actions\/runs\/[1-9][0-9]*\/jobs$/.test(p),"DB_TRANSPORT_GITHUB_READ");
+   const ref=releaseAttemptRef(plan,prepared.restart,prepared.reapply);
+   if(read(o))demand(["/git/ref/heads/main","/git/ref/heads/"+branch,"/compare/"+base+"..."+candidate,"/actions/workflows/integrated-check.yml/runs?head_sha="+candidate+"&event=push","/actions/workflows/426837622/runs?head_sha="+candidate+"&branch=main&event=push"].includes(p)||(prepared.reapply&&reapplyGithubRead(p))||/^\/actions\/runs\/[1-9][0-9]*\/jobs$/.test(p),"DB_TRANSPORT_GITHUB_READ");
    else if(p==="/git/refs"&&o.method==="POST"){demand(!locked&&same(o.body,{ref,sha:candidate}),"DB_TRANSPORT_LOCK");locked=true;}
    else if(p==="/git/refs/heads/main"&&o.method==="PATCH"){demand(locked&&!published&&workerStage===2&&same(o.body,{sha:candidate,force:false}),"DB_TRANSPORT_PUBLISH");published=true;}
    else throw Error("DB_TRANSPORT_GITHUB_WRITE");
    return request("https://api.github.com",githubToken,"/repos/"+REPO+p,o);
   },
-  recovery:(p,o)=>{if(prepared.restart&&read(o)&&p===priorPath+"?ref=main")return request("https://api.github.com",recoveryToken,p,o);assertRecoveryRequest({path:p,method:o?.method,body:o?.body,candidate,runId});return request("https://api.github.com",recoveryToken,p,o);}
+  recovery:(p,o)=>{if(read(o)&&((prepared.restart&&p===priorPath+"?ref=main")||(prepared.reapply&&p===mailGeneralSettingsPath+"?ref=main")))return request("https://api.github.com",recoveryToken,p,o);assertRecoveryRequest({path:p,method:o?.method,body:o?.body,candidate,runId});return request("https://api.github.com",recoveryToken,p,o);}
  };
 }
 // API-shaped adapter. Caller must verify trusted workflow, green exact SHA and scope
 // before construction. No direct invocation from a workflow in this phase.
-export async function createDbAdapter({restart=false,plan,migrations,history,ledger,database,controlDatabase,branch,baseRevision,targetRevision,modules,runId,key,repositoryId,transport,readHealth,probeBlocked,writerBarrier,drainOptions,log}){
+export async function createDbAdapter({restart=false,reapply=false,plan,migrations,history,ledger,database,controlDatabase,branch,baseRevision,targetRevision,modules,runId,key,repositoryId,transport,readHealth,probeBlocked,writerBarrier,drainOptions,log}){
  demand(UUID.test(database||"")&&/^development\/db-release-[0-9]{4}$/.test(branch||"")&&branch==="development/db-release-"+String(plan.targetVersion).padStart(4,"0")&&/^renewal-hotfix[1-9][0-9]{0,3}$/.test(baseRevision||""),"DB_ADAPTER_CONTEXT");
+ if(reapply){assertReapplyScope(plan,restart);demand(baseRevision==="renewal-hotfix21"&&targetRevision==="renewal-hotfix22","DB_REAPPLY_REVISION");}
  const batches=approvedBatches(plan,migrations,ledger),p="/d1/database/"+database;
  const all=[...history,...migrations];
  demand(history.length===plan.baselineVersion&&all.every((m,i)=>m.version===i+1),"DB_ADAPTER_HISTORY");
@@ -82,7 +128,8 @@ export async function createDbAdapter({restart=false,plan,migrations,history,led
  const d1Read=(path,o={})=>{if(!(path===p+"/query"&&o.method==="POST"&&same(Object.keys(o.body||{}),["sql"])&&[countsSql,busyExtra].includes(o.body.sql)))assertDbRead({path,method:o.method,body:o.body,id:database});return d1(path,o)};
  const rows=async sql=>{const r=await d1Read(p+"/query",{method:"POST",body:{sql},label:"DB_READ"});demand(Array.isArray(r)&&r.length===1&&r[0]?.success===true&&Array.isArray(r[0].results)&&r[0].meta?.served_by_primary===true,"DB_ADAPTER_READ_FAILED");return r[0].results;};
  const settings=()=>workerRead("/settings");
- const latest=async()=>{const [v,d]=await Promise.all([workerRead("/versions"),workerRead("/deployments")]);const a=d.deployments?.[0]?.versions;demand(a?.length===1&&a[0].percentage===100&&a[0].version_id===v.items?.[0]?.id&&UUID.test(a[0].version_id||""),"DB_ADAPTER_VERSION_UNCERTAIN");return a[0].version_id;};
+ let allowRecoveredVersion=reapply;
+ const latest=async()=>{const [v,d]=await Promise.all([workerRead("/versions"),workerRead("/deployments")]);return selectWorkerVersion(v,d,{rollback:allowRecoveredVersion});};
  const cron=async()=>{const s=(await workerRead("/schedules")).schedules;demand(Array.isArray(s)&&s.length>0&&s.every(x=>typeof x.cron==="string"),"DB_ADAPTER_CRON_INVALID");return JSON.stringify(s.map(x=>x.cron).sort());};
  const refs=async()=>{demand((await gh("/git/ref/heads/main",{label:"DB_MAIN"})).object?.sha===expectedMain&&(await gh("/git/ref/heads/"+branch,{label:"DB_CANDIDATE"})).object?.sha===plan.candidate,"DB_ADAPTER_REF_CHANGED");};
  const target=async()=>{const m=await d1Read(p,{label:"DB_TARGET"});demand(m?.uuid===database&&m.name==="poppoo-member-portal"&&m.version==="production","DB_ADAPTER_TARGET");};
@@ -97,9 +144,21 @@ export async function createDbAdapter({restart=false,plan,migrations,history,led
   demand(saved.database===database&&saved.candidate===priorCandidate&&saved.base===priorMain&&saved.runId===priorRun&&saved.workerVersion.startsWith("4914df14-")&&saved.bindingDigest===bindingHash&&saved.cronDigest===digest(oldCron)&&sameControls(saved.controls,normal),"DB_PRIOR_SETTINGS_CHANGED");
   log("DB_PRIOR_SETTINGS_CONFIRMED");
  }
+ const verifyReapply=async(requireSnapshot=false)=>{
+  if(!reapply)return;
+  assertPriorMailAttempt(await gh(mailGeneralLockRead,{label:"DB_REAPPLY_OLD_LOCK"}),await gh(mailGeneralRunRead,{label:"DB_REAPPLY_OLD_RUN"}));
+  if(requireSnapshot){
+   demand(key&&repositoryId&&runId!==mailGeneralFailedAttempt.runId,"DB_REAPPLY_NEW_RUN_REQUIRED");
+   const f=await recovery(mailGeneralSettingsPath+"?ref=main",{method:"GET",label:"DB_REAPPLY_SETTINGS"});
+   demand(f?.type==="file"&&f.encoding==="base64"&&f.path==="settings/"+mailGeneralFailedAttempt.candidate+"/"+mailGeneralFailedAttempt.runId+".json"&&typeof f.content==="string"&&f.content.length<16000,"DB_REAPPLY_SETTINGS_FILE");
+   assertMailRollbackSettings(decryptSettings(JSON.parse(Buffer.from(f.content,"base64").toString()),key),{database,version,bindingHash,cronHash:digest(oldCron),normal});
+  }
+ };
  const checkBinding=async expected=>{const s=await settings(),b=s.bindings;assertControlBinding(b,controlDatabase,database);demand(Array.isArray(b)&&b.length===bindings.length&&frozenBindings(b)===bindingHash&&sameControls(controlSnapshot(b),expected)&&b.filter(x=>x.name==="DB").length===1&&b.some(x=>x.name==="DB"&&x.type==="d1"&&x.id===database),"DB_ADAPTER_BINDING_CHANGED");return s;};
  const checkRemote=async expected=>{await refs();await target();await checkBinding(expected);demand(await latest()===version&&await cron()===oldCron,"DB_ADAPTER_WORKER_DRIFT");};
- const checkHealth=async strict=>{const h=await readHealth();demand(h?.dbReleaseGateVersion===1&&h.dbReleaseTrackingVersion===1&&h.dbReleaseTrackingReady===true&&h.dbReleaseGateActive===strict&&h.hotfixRevision===activeRevision&&h.schemaReady===true&&h.featureConfigurationValid===true&&(strict?(h.maintenanceEnabled===true&&h.productionEnabled===false&&h.publicationEnabled===false&&h.discordEnabled===false):normalHealth(h,normal)),"DB_ADAPTER_GATE_HEALTH");};
+ const matchesHealth=(h,strict)=>h?.dbReleaseGateVersion===1&&h.dbReleaseTrackingVersion===1&&h.dbReleaseTrackingReady===true&&h.dbReleaseGateActive===strict&&h.hotfixRevision===activeRevision&&h.schemaReady===true&&h.featureConfigurationValid===true&&(strict?(h.maintenanceEnabled===true&&h.productionEnabled===false&&h.publicationEnabled===false&&h.discordEnabled===false):normalHealth(h,normal));
+ const checkHealth=async strict=>demand(matchesHealth(await readHealth(),strict),"DB_ADAPTER_GATE_HEALTH");
+ const confirmGate=async strict=>confirmGateTransition({readHealth,matches:matchesHealth,fromStrict:!strict,toStrict:strict});
  const idle=async()=>{await ensureNotBusy(rows);demand((await rows(busyExtra))[0]?.n===0,"DB_ADAPTER_MEDIA_BUSY");};
  const counts=await rows(countsSql);
  const integrity=async()=>{demand((await rows("PRAGMA foreign_key_check")).length===0&&same(await rows(countsSql),counts)&&(await rows("SELECT stopped FROM media_legacy_write_policy WHERE singleton=1"))[0]?.stopped===1,"DB_ADAPTER_INTEGRITY");};
@@ -113,9 +172,9 @@ export async function createDbAdapter({restart=false,plan,migrations,history,led
  return {
   log,
   assertState:async x=>{demand(x.ledger===ledger&&x.version===plan.baselineVersion+next&&x.schema===(next?batches[next-1].schemaSha256:plan.baselineSchemaSha256),"DB_ADAPTER_STAGE_INVALID");await checkRemote(x.phase==="maintenance"?strictControls:initial);await checkSchema(x.schema);await checkLedger(x.version);await integrity();},
-  assertStrictGateDeployed:async()=>{await checkHealth(restart);demand(writerBarrier&&typeof writerBarrier.status==="function","DB_CONTROL_NOT_PROVISIONED");const s=await writerBarrier.status(),h=await readHealth();demand(s.owner===null&&h.dbReleaseTrackingClosed===false,"DB_CONTROL_ALREADY_CLOSED");},
+  assertStrictGateDeployed:async()=>{await checkHealth(restart);demand(writerBarrier&&typeof writerBarrier.status==="function","DB_CONTROL_NOT_PROVISIONED");const s=await writerBarrier.status(),h=await readHealth();demand(s.owner===null&&h.dbReleaseTrackingClosed===false,"DB_CONTROL_ALREADY_CLOSED");await verifyReapply(Boolean(key));},
   assertIdle:idle,
-  acquireLock:async x=>{demand(!locked&&x.base===plan.base&&x.candidate===plan.candidate&&x.target===plan.targetVersion,"DB_ADAPTER_LOCK_CONTEXT");if(restart)await writerBarrier.status();const ref=attemptRef(plan,restart),r=await gh("/git/refs",{method:"POST",body:{ref,sha:plan.candidate},label:"DB_ATTEMPT_LOCK"});demand(r.ref===ref&&r.object?.sha===plan.candidate,"DB_ADAPTER_LOCK_UNCONFIRMED");locked=true;},
+  acquireLock:async x=>{demand(!locked&&x.base===plan.base&&x.candidate===plan.candidate&&x.target===plan.targetVersion,"DB_ADAPTER_LOCK_CONTEXT");if(restart)await writerBarrier.status();if(reapply){await checkRemote(normal);await checkHealth(false);await verifyReapply(true);const s=await writerBarrier.status();demand(s.owner===null,"DB_REAPPLY_CONTROL_CLOSED");}const ref=releaseAttemptRef(plan,restart,reapply),r=await gh("/git/refs",{method:"POST",body:{ref,sha:plan.candidate},label:"DB_ATTEMPT_LOCK"});demand(r.ref===ref&&r.object?.sha===plan.candidate,"DB_ADAPTER_LOCK_UNCONFIRMED");locked=true;},
   enterMaintenance:async controls=>{
    demand(locked&&!entered&&sameControls(controls,strictControls)&&writerBarrier&&["close","verify","open"].every(k=>typeof writerBarrier[k]==="function"),"DB_ADAPTER_ENTER_FORBIDDEN");entered=true;
    if(restart){
@@ -131,7 +190,8 @@ export async function createDbAdapter({restart=false,plan,migrations,history,led
    const b=(await checkBinding(normal)).bindings,planned=bindingList(b,strictControls);validateReleaseBindings(b,planned);
    if(restart)await writerBarrier.status();
    await worker(WP+"/settings",{method:"PATCH",body:multipart("settings",{bindings:planned}),label:"DB_STRICT_MAINTENANCE"});
-   version=await latest();await checkBinding(strictControls);await checkHealth(true);maintenance=true;
+   allowRecoveredVersion=false;const previous=version;version=await latest();demand(version!==previous,"DB_ADAPTER_MAINTENANCE_VERSION_UNCHANGED");await checkBinding(strictControls);
+   await confirmGate(true);await checkRemote(strictControls);await checkHealth(true);maintenance=true;
   },
   assertMaintenance,
   drainWriters:async()=>{await assertMaintenance();demand(!writerProof,"DB_ADAPTER_WRITER_PROOF_ALREADY_SET");writerProof=await writerBarrier.close(runId);demand(writerProof?.owner===runId&&Number.isSafeInteger(writerProof.epoch)&&writerProof.epoch>0,"DB_ADAPTER_WRITER_LOCK_INVALID");if(restart)await writerBarrier.verify(writerProof);else await waitForDrain({barrier:writerBarrier,proof:writerProof,...drainOptions});await assertMaintenance();demand(await probeBlocked()===true,"DB_ADAPTER_GATE_PROBE");await assertDrained();await idle();log(restart?"DB_EXACT_EIGHT_RETAINED":"DB_WRITER_DRAIN_CONFIRMED");},
@@ -178,8 +238,8 @@ export async function createDbAdapter({restart=false,plan,migrations,history,led
    exitAttempted=true;
    await worker(WP+"/settings",{method:"PATCH",body:multipart("settings",{bindings:planned}),label:"DB_EXIT_MAINTENANCE"});
    if(restart)await poll(async()=>{const v=await latest();if(v===version)return false;await checkBinding(normal);version=v;return true;},"DB_EXIT_SETTINGS");
-   else {version=await latest();await checkBinding(normal);}
-   await poll(async()=>{await checkHealth(false);return true;},"DB_ADAPTER_NORMAL_HEALTH");maintenance=false;
+   else {const previous=version;version=await latest();demand(version!==previous,"DB_ADAPTER_EXIT_VERSION_UNCHANGED");await checkBinding(normal);}
+   await confirmGate(false);await checkRemote(normal);await checkHealth(false);maintenance=false;
   },
   assertFinalHealth:async()=>{
    demand(exitAttempted&&!maintenance&&pagesConfirmed,"DB_ADAPTER_FINAL_STATE");await checkRemote(normal);await checkHealth(false);

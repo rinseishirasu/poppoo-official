@@ -78,3 +78,11 @@ test("0104 permits only existing pilot service flags; rejects new rollout flags"
  assert.throws(()=>assertMailGeneralDormant({bindings:bindings.slice(1)}),/PILOT_FLAGS/);
  assert.throws(()=>assertMailGeneralDormant({bindings:bindings.slice(0,-1)}),/SENDER_MISSING/);
 });
+
+test("0104 reapply requires explicit frozen profile, never a rerun",()=>{
+ const args={candidate,mode:"apply",paused:"true"},retry={...env,DB_RELEASE_MAIL_GENERAL_REAPPLY:"true"};
+ assert.throws(()=>validateDbInvocation(retry,args),/REAPPLY_PROFILE_REQUIRED/);
+ assert.doesNotThrow(()=>validateDbInvocation({...retry,DB_RELEASE_MAIL_GENERAL_0104:"true"},args));
+ assert.throws(()=>validateDbInvocation({...retry,DB_RELEASE_MAIL_GENERAL_0104:"true",GITHUB_RUN_ATTEMPT:"2"},args),/TRUSTED/);
+ assert.throws(()=>validateDbInvocation({...retry,DB_RELEASE_MAIL_GENERAL_0104:"true"},{...args,paused:"false"}),/WRITERS_ACTIVE/);
+});
