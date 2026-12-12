@@ -307,10 +307,10 @@ export async function verifyDetachedReadOnly({worker,gh,readHealth,reviewedModul
  const h=await readHealth();
  demand(normalHealth(h,p.normal)&&h.hotfixRevision==="renewal-hotfix21"&&h.dbReleaseGateVersion===1&&h.dbReleaseGateActive===false&&h.dbReleaseTrackingReady===true&&h.dbReleaseTrackingClosed===false,"DB_DETACHED_HEALTH");
  if(history){
-  const {plan,runId,database,key,repositoryId,recovery}=history;
+  const {plan,runId,database,controlDatabase,key,repositoryId,recovery}=history;
   const cron=async()=>{const s=(await worker(WP+"/schedules",{label:"DB_FOURTH_HISTORY_CRON"})).schedules;demand(Array.isArray(s)&&s.length>0&&s.every(x=>typeof x.cron==="string"),"DB_FOURTH_HISTORY_CRON");return digest(JSON.stringify(s.map(x=>x.cron).sort()));};
   const cronHash=await cron(),bindingHash=frozenBindings(p.baseline);
-  demand(p.baseline.filter(b=>b.name==="DB"&&b.type==="d1"&&b.id===database).length===1,"DB_FOURTH_HISTORY_DB");
+  assertControlBinding(p.baseline,controlDatabase,database);
   const proof=await readThirdMailAuthorization({plan,runId,key,repositoryId,gh,recovery,historicalOnly:true,fourth:true});
   assertFourthHistoricalAuthorization({plan,runId,database,version,bindingHash,cronHash,normal:p.normal,proof});
   demand(await cron()===cronHash,"DB_FOURTH_HISTORY_CRON_DRIFT");
@@ -318,7 +318,8 @@ export async function verifyDetachedReadOnly({worker,gh,readHealth,reviewedModul
   const detail=await worker(WP+"/versions/"+version,{label:"DB_FOURTH_HISTORY_LEGACY"});
   const beta=await worker(betaWP+"/versions/"+version+"?include=modules",{label:"DB_FOURTH_HISTORY_BETA"});
   const q=prepareDetachedMaintenance({stored:after.bindings,legacyDetail:detail,betaDetail:beta,reviewedModules,version});
-  demand(frozenBindings(q.baseline)===bindingHash&&sameControls(q.normal,p.normal)&&normalHealth(await readHealth(),q.normal),"DB_FOURTH_HISTORY_DRIFT");
+  const afterHealth=await readHealth();
+  demand(frozenBindings(q.baseline)===bindingHash&&sameControls(q.normal,p.normal)&&equalCanonical(q.metadata,p.metadata)&&normalHealth(afterHealth,q.normal)&&afterHealth.hotfixRevision==="renewal-hotfix21"&&afterHealth.dbReleaseGateVersion===1&&afterHealth.dbReleaseGateActive===false&&afterHealth.dbReleaseTrackingReady===true&&afterHealth.dbReleaseTrackingClosed===false,"DB_FOURTH_HISTORY_DRIFT");
  }
  demand(same(await read(),before),"DB_DETACHED_LIVE_DRIFT");
  // No body, module text, binding name or identifier in the diagnostic output.

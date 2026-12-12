@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {assertMailGeneralDormant,assertDomainMailDormant,validateDbInvocation,verifyRemoteCandidate,makePlanTransports,validateApplyCredentials,selectApplyTransport,thirdAttemptCertificate,assertThirdAttemptGitScope,verifyThirdPlanEvidence,fourthAttemptCertificate,verifyFourthPlanEvidence,createCloudflareRequestGuard,makeFourthHistoryRecoveryRead,assertFourthIncidentReport} from "../../scripts/db-release-runner.mjs";
+import {assertMailGeneralDormant,assertDomainMailDormant,validateDbInvocation,verifyRemoteCandidate,makePlanTransports,validateApplyCredentials,selectApplyTransport,thirdAttemptCertificate,assertThirdAttemptGitScope,verifyThirdPlanEvidence,fourthAttemptCertificate,verifyFourthPlanEvidence,createCloudflareRequestGuard,makeFourthHistoryRecoveryRead,assertFourthIncidentReport,assertFourthAttemptGitScope,assertFourthLockUnused} from "../../scripts/db-release-runner.mjs";
 const base="a".repeat(40),candidate="b".repeat(40),branch="development/db-release-0097";
 const env={GITHUB_ACTIONS:"true",GITHUB_EVENT_NAME:"workflow_dispatch",GITHUB_REPOSITORY:"rinseishirasu/poppoo-official",GITHUB_REF:"refs/heads/main",GITHUB_ACTOR:"rinseishirasu",GITHUB_TRIGGERING_ACTOR:"rinseishirasu",GITHUB_RUN_ATTEMPT:"1",GITHUB_SHA:base,DB_RELEASE_ENABLED:"true"};
 test("trusted plan invocation, apply hard-disabled even with authorization",()=>{
@@ -207,4 +207,24 @@ test("DR10E history probe only permits exact historical reads, never writes",asy
  const ok={optimizedMatchesLegacy:true,inventoryComplete:true,uniqueCorrelatedVersion:true,correlatedVersionActive:false,correlatedVersionReferencedByDeployment:false,liveWrites:0};
  assert.doesNotThrow(()=>assertFourthIncidentReport(ok));
  for(const k of Object.keys(ok))assert.throws(()=>assertFourthIncidentReport({...ok,[k]:undefined}),/INCIDENT_NOT_CLEAR/);
+});
+
+test("DR10E exact frozen application delta and controller paths",()=>{
+ const c=fourthAttemptCertificate,paths=[".github/workflows/production-db-release.yml","portal-worker/tests/db_release_adapter.mjs","portal-worker/tests/db_release_runner.mjs","scripts/db-release-adapter.mjs","scripts/db-release-runner.mjs"];
+ const git=(cmd,...args)=>cmd==="merge-base"?args[0]:args[0]==="--name-only"?paths.join("\n"):"exact delta";
+ assert.equal(assertFourthAttemptGitScope(base,candidate,git),true);
+ assert.throws(()=>assertFourthAttemptGitScope(base,candidate,(cmd,...args)=>args[0]==="--name-only"?paths.concat("extra").join("\n"):git(cmd,...args)),/CERT_SCOPE/);
+ assert.throws(()=>assertFourthAttemptGitScope(base,candidate,(cmd,...args)=>args[0]==="--raw"&&args.at(-1)===candidate?"changed":git(cmd,...args)),/CERT_DELTA/);
+});
+test("DR10E unused fourth lock needs exact 404 and rejects any existing ref or uncertain response",async()=>{
+ const path="/git/ref/tags/poppoo-db-release-attempt/0104-hf22-r4";
+ const reader=async(p,o)=>{assert.equal(p,path);assert.equal(o.label,"DB_FOURTH_UNUSED_LOCK");throw Error(o.label+"_HTTP_404");};
+ assert.equal(await assertFourthLockUnused(reader),true);
+ await assert.rejects(assertFourthLockUnused(async()=>({ref:path})),/ALREADY_CONSUMED/);
+ await assert.rejects(assertFourthLockUnused(async()=>{throw Error("DB_FOURTH_UNUSED_LOCK_HTTP_403");}),/HTTP_403/);
+ const args={account:"a".repeat(32),token:"cf",githubToken:"gh",database:"aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",base,candidate,branch,reapply:true,detachedProbe:true,requestJson:async(origin,token,p,o)=>reader(p.slice("/repos/rinseishirasu/poppoo-official".length),o)};
+ assert.throws(()=>makePlanTransports(args).gh(path,{}),/GITHUB_PATH/);
+ assert.equal(await assertFourthLockUnused(makePlanTransports({...args,historyProbe:true}).gh),true);
+ const e={...env,DB_RELEASE_MAIL_GENERAL_0104:"true",DB_RELEASE_MAIL_GENERAL_REAPPLY:"true",DB_RELEASE_MAIL_GENERAL_DETACHED_PROBE:"true",DB_RELEASE_MAIL_GENERAL_RECOVERY_PROBE:"true"};
+ assert.throws(()=>validateDbInvocation(e,{candidate,mode:"plan",paused:"true"}),/RECOVERY_PROBE_READ_ONLY/);
 });

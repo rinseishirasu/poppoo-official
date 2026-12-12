@@ -86,7 +86,7 @@ jobs:
         if: inputs.mail_general_detached_probe && (inputs.mode != 'plan' || !inputs.mail_general_0104 || !inputs.mail_general_reapply)
         run: exit 1
       - name: Reject historical recovery probe outside detached read-only plan
-        if: inputs.mail_general_recovery_probe && (inputs.mode != 'plan' || !inputs.mail_general_0104 || !inputs.mail_general_reapply || !inputs.mail_general_detached_probe)
+        if: inputs.mail_general_recovery_probe && (inputs.mode != 'plan' || !inputs.mail_general_0104 || !inputs.mail_general_reapply || !inputs.mail_general_detached_probe || inputs.writers_paused)
         run: exit 1
       - name: Suspend all 0104 apply after failed run 19
         if: inputs.mode == 'apply' && inputs.mail_general_0104
