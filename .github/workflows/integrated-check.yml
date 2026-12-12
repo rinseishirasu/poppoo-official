@@ -1,7 +1,7 @@
 name: Integrated update isolated validation
 on:
   push:
-    branches: ['development/integrated-update', 'development/integrated-update-rc2', 'development/integrated-update-rc3', 'development/integrated-update-rc4', 'development/rc4-hotfix1', 'development/event-expiry-display', 'development/reality-membership-link', 'development/renewal-update', 'development/renewal-hotfix1', 'development/renewal-hotfix2', 'development/renewal-hotfix3', 'development/renewal-hotfix4', 'development/renewal-hotfix*', 'development/release-automation', 'development/release-automation-bootstrap', 'development/release-automation-v2', 'development/release-automation-v2-bootstrap', 'development/db-release-*', 'development/domain-mail-update']
+    branches: ['development/integrated-update', 'development/integrated-update-rc2', 'development/integrated-update-rc3', 'development/integrated-update-rc4', 'development/rc4-hotfix1', 'development/event-expiry-display', 'development/reality-membership-link', 'development/renewal-update', 'development/renewal-hotfix1', 'development/renewal-hotfix2', 'development/renewal-hotfix3', 'development/renewal-hotfix4', 'development/renewal-hotfix*', 'development/release-automation', 'development/release-automation-bootstrap', 'development/release-automation-v2', 'development/release-automation-v2-bootstrap', 'development/db-release-*', 'development/domain-mail-update', 'development/mail-pilot-activation-config']
   workflow_dispatch:
 permissions:
   contents: read
@@ -20,6 +20,8 @@ jobs:
       - run: node scripts/check-renewal-responsive.mjs
       - run: node scripts/check-renewal-cms.mjs
       - run: node portal-worker/tests/feature_flags.mjs
+      - run: node --experimental-sqlite --test portal-worker/tests/mail_pilot_config.mjs
+        if: ${{ hashFiles('portal-worker/tests/mail_pilot_config.mjs') != '' }}
       - run: node --test portal-worker/tests/mail_routing.mjs
       - run: node --experimental-sqlite --test portal-worker/tests/mail_registry.mjs
       - run: node --experimental-sqlite --test portal-worker/tests/mail_send.mjs
