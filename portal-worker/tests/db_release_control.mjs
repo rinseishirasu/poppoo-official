@@ -57,3 +57,57 @@ test("dashboard multiline initialization has same exact control tokens",()=>{
   assert.throws(()=>controlSignature(rows.map(r=>({...r,sql:r.sql+" -- comment"}))),/TOKEN/);
  }finally{a.close();b.close();}
 });
+
+import {readFileSync} from 'node:fs';
+import {attemptRef,digestItems,restartControl} from '../../scripts/db-release-restart.mjs';
+test('retry tag is unique and cannot be used on another baseline',()=>{
+ const p={baselineVersion:96,targetVersion:103};
+ assert.equal(attemptRef(p,true),'refs/tags/poppoo-db-release-attempt/0103-hf14-r2');
+ assert.equal(attemptRef(p,false),'refs/tags/poppoo-db-release-attempt/0103');
+ assert.throws(()=>attemptRef({...p,targetVersion:104},true));
+});
+for(const fault of ['none','plan','unknown','extra','lost','changed','race-close','race-open','owner','reused']){
+ test('retained rows: '+fault,async t=>{
+  const db=new DatabaseSync(':memory:');t.after(()=>db.close());
+  for(const sql of barrierSchema)db.exec(sql);
+  db.exec('UPDATE release_barrier SET epoch=1');
+  const items=Array.from({length:8},(_,i)=>[i===7?1:0,i===0?'cron':'http','synthetic-'+i]);
+  for(const row of items)db.prepare('INSERT INTO release_invocations(epoch,kind,id) VALUES (?,?,?)').run(...row);
+  const list=()=>db.prepare('SELECT epoch,kind,id FROM release_invocations ORDER BY epoch,kind,id').all().map(r=>Object.values(r));
+  const src=new URL('../../scripts/db-release-restart.mjs',import.meta.url);
+  // Test a synthetic, separately compiled pin. No runtime override in the trusted runner.
+  const js=readFileSync(src,'utf8').replace(/const fingerprint='[a-f0-9]{64}'/,"const fingerprint='"+digestItems(JSON.stringify(items))+"'").replaceAll(/from '(\.\/[^']+)'/g,(_,p)=>"from '"+new URL(p,src).href+"'");
+  const sim=await import('data:text/javascript;base64,'+Buffer.from(js).toString('base64'));
+  const change=()=>db.exec("UPDATE release_invocations SET id='swapped' WHERE id='synthetic-1'");
+  const context={control,database,runId,mode:fault==='plan'?'plan':'apply',cf:async(p,o)=>{
+   if(p===path)return {uuid:control,name:'poppoo-release-control',version:'production'};
+   assert.equal(p,path+'/query');
+   const {sql,params=[]}=o.body;
+   assert.match(sql,/^(SELECT |UPDATE release_barrier )/);
+   if((fault==='race-close'&&sql.startsWith('UPDATE release_barrier SET owner=?'))||(fault==='race-open'&&sql.startsWith('UPDATE release_barrier SET owner=NULL')))change();
+   return [{success:true,meta:{served_by_primary:true},results:db.prepare(sql).all(...params)}];
+  }};
+  await assert.rejects(restartControl(context).status(),/ROWS_CHANGED/);
+  const client=sim.restartControl(context);
+  assert.equal((await client.status()).retained,8);
+  if(fault==='plan'||fault==='race-close'||fault==='unknown'){
+   await assert.rejects(client.close(fault==='unknown'?'444':runId));
+   assert.equal(db.prepare(barrierSql.status).get().owner,null);return;
+  }
+  const proof=await client.close(runId);
+  assert.equal((await client.verify(proof)).retained,8);
+  if(fault==='extra')db.exec("INSERT INTO release_invocations VALUES('new',1,'http')");
+  if(fault==='lost')db.exec("DELETE FROM release_invocations WHERE id='synthetic-6'");
+  if(fault==='changed')change();
+  if(fault==='owner')db.exec("UPDATE release_barrier SET owner='555'");
+  if(!['none','reused'].includes(fault)){
+   await assert.rejects(client.open(proof));
+   assert.notEqual(db.prepare(barrierSql.status).get().owner,null);return;
+  }
+  await client.open(proof);
+  assert.deepEqual(list(),items);
+  assert.equal(db.prepare(barrierSql.status).get().owner,null);
+  await assert.rejects(client.open(proof));
+  if(fault==='reused')await assert.rejects(sim.restartControl(context).close(runId));
+ });
+}
