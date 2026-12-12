@@ -5,6 +5,7 @@ import {pathToFileURL} from "node:url";
 import {request,git,health} from "./release-renewal.mjs";
 import {prepareDbRelease,executeIntegratedRelease} from "./db-release-controller.mjs";
 import {baselineFromGit,inspectDatabase,assertDbRead} from "./db-release-inspect.mjs";
+import {restartControl} from "./db-release-restart.mjs";
 import {createControlClient} from "./db-release-control.mjs";
 import {createDbAdapter,makeTransports} from "./db-release-adapter.mjs";
 import {verifyRecoveryAccess} from "./db-release-recovery.mjs";
@@ -102,8 +103,10 @@ async function run(){
  }
  const controlToken=mode==="plan"?e.CLOUDFLARE_API_TOKEN:e.DB_CONTROL_TOKEN;
  demand(controlToken&&(mode==="plan"||![e.DB_WORKER_TOKEN,e.DB_D1_TOKEN,e.RELEASE_GITHUB_TOKEN,e.DB_RECOVERY_TOKEN].includes(controlToken)),"DB_CONTROL_TOKEN_REQUIRED");
- const writerBarrier=createControlClient({control:controlDatabase,database,mode,runId:e.GITHUB_RUN_ID,cf:(p,o)=>request("https://api.cloudflare.com/client/v4",controlToken,"/accounts/"+account+p,o)});
+ if(prepared.restart)demand(inspection.ledger==="absent","DB_RESTART_LEDGER");
+ const writerBarrier=(prepared.restart?restartControl:createControlClient)({control:controlDatabase,database,mode,runId:e.GITHUB_RUN_ID,cf:(p,o)=>request("https://api.cloudflare.com/client/v4",controlToken,"/accounts/"+account+p,o)});
  const io=await createDbAdapter({...prepared,ledger:inspection.ledger,database,controlDatabase,runId:e.GITHUB_RUN_ID,key:e.DB_RECOVERY_KEY,repositoryId:Number(e.DB_RECOVERY_REPOSITORY_ID),transport,readHealth:health,probeBlocked,writerBarrier,log});
+ if(prepared.restart){await writerBarrier.status();console.log("DB_RESTART_EXACT_EIGHT_CONFIRMED");}
  const result=await executeIntegratedRelease({mode,enabled:e.DB_RELEASE_ENABLED==="true",paused:paused==="true",prepared,ledger:inspection.ledger,database,io});
  console.log(mode==="plan"?"DB_RELEASE_PLAN_OK":"DB_RELEASE_APPLY_OK",JSON.stringify({commit:candidate,ci,baseline:baseline.version,target:prepared.plan.targetVersion,status:result.status}));
 }
