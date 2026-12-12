@@ -41,9 +41,9 @@ export function pilotVersionReader(read){return versionReader({read,release:{pre
 export async function executePilotConfiguration({mode,baseline,latest,readSettings,readCron,readMain,readHealth,verifyIntegrity,ensureIdle,upload,markAttempt,confirm=confirmUpload}){
  require(["plan","apply"].includes(mode),"PILOT_MODE_INVALID");
  const {bindings,version,cron,main}=baseline;
- require(main===PIN,"PILOT_MAIN_MISMATCH");
+ require(main===PIN||main===baseline.reviewedWorkflowMain&&/^[a-f0-9]{40}$/.test(main),"PILOT_MAIN_MISMATCH");
  const policy=pilotBindingPlan(bindings);
- const check=async()=>{require(await readMain()===PIN&&await latest()===version,"PILOT_CONCURRENT_CHANGE");assertPilotSettings(bindings,await readSettings());require(await readCron()===cron,"PILOT_CRON_CHANGED");assertPilotHealth(await readHealth(),bindings);await verifyIntegrity();await ensureIdle();};
+ const check=async()=>{require(await readMain()===main&&await latest()===version,"PILOT_CONCURRENT_CHANGE");assertPilotSettings(bindings,await readSettings());require(await readCron()===cron,"PILOT_CRON_CHANGED");assertPilotHealth(await readHealth(),bindings);await verifyIntegrity();await ensureIdle();};
  await check();
  if(mode==="plan")return {status:"planned"};
  // Durable external attempt marker must be acquired before the only upload.
@@ -51,7 +51,7 @@ export async function executePilotConfiguration({mode,baseline,latest,readSettin
  await check();
  await upload(policy.planned);
  const deployed=await confirm(latest,version);
- require(deployed!==version&&await latest()===deployed&&await readMain()===PIN,"PILOT_DEPLOYMENT_UNCONFIRMED");
+ require(deployed!==version&&await latest()===deployed&&await readMain()===main,"PILOT_DEPLOYMENT_UNCONFIRMED");
  assertPilotSettings(policy.expected,await readSettings());
  require(await readCron()===cron,"PILOT_CRON_CHANGED");
  await verifyIntegrity();
