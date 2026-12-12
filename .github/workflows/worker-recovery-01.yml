@@ -1,0 +1,108 @@
+name: POPPOO Worker recovery 01
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        type: choice
+        options: [plan, apply]
+        default: plan
+        required: true
+      expected_version:
+        description: "Exact active version from successful plan (apply only)"
+        type: string
+        required: false
+      writers_paused:
+        description: "Other CMS/admin/GitHub/Cloudflare writers paused"
+        type: boolean
+        default: false
+        required: true
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: poppoo-production-release
+  cancel-in-progress: false
+jobs:
+  recover:
+    if: github.ref == 'refs/heads/main' && github.actor == 'rinseishirasu' && github.triggering_actor == github.actor && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: ${{ inputs.mode == 'apply' && 'production-release' || 'production-release-plan' }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: "22"
+      - run: node --experimental-sqlite --test portal-worker/tests/release_automation.mjs
+      - name: Recover pinned HOTFIX 19 code only
+        env:
+          MODE: ${{ inputs.mode }}
+          EXPECTED_VERSION: ${{ inputs.expected_version }}
+          WRITERS_PAUSED: ${{ inputs.writers_paused }}
+          RELEASE_ENABLED: ${{ vars.POPPOO_RELEASE_ENABLED }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          RELEASE_GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          node --experimental-sqlite --input-type=module <<'NODE'
+          import {request,health,poll,bindingList,validateReleaseBindings,normalHealth,ensureNotBusy,source,git} from "./scripts/release-renewal.mjs";
+          import {assertRequestPolicy,assertSettingsSame,controlSnapshot,revision,gatePresent,trackingPresent,gateHealthMatches,trackingHealthMatches,verifyCodeOnlySchema,versionReader,confirmUpload} from "./scripts/release-automation.mjs";
+          import {baselineFromGit} from "./scripts/db-release-inspect.mjs";
+          const pin="f5d68679d09c3f641781a2eef1579dec712b5270",repo="rinseishirasu/poppoo-official",worker="poppoo-member-portal",wp="/workers/scripts/"+worker;
+          const e=process.env,mode=e.MODE,uuid=/^[a-f0-9-]{36}$/;
+          const demand=(ok,code)=>{if(!ok)throw Error(code)};
+          try{
+            demand(e.GITHUB_ACTIONS==="true"&&e.GITHUB_EVENT_NAME==="workflow_dispatch"&&e.GITHUB_REPOSITORY===repo&&e.GITHUB_REF==="refs/heads/main"&&e.GITHUB_ACTOR==="rinseishirasu"&&e.GITHUB_TRIGGERING_ACTOR===e.GITHUB_ACTOR&&e.GITHUB_RUN_ATTEMPT==="1","RECOVERY_ACTOR");
+            demand(["plan","apply"].includes(mode),"RECOVERY_MODE");
+            demand(mode!=="apply"||(e.WRITERS_PAUSED==="true"&&e.RELEASE_ENABLED==="true"&&uuid.test(e.EXPECTED_VERSION||"")),"RECOVERY_APPLY_CONFIRMATION");
+            demand(/^[a-f0-9]{32}$/.test(e.CLOUDFLARE_ACCOUNT_ID||"")&&e.CLOUDFLARE_API_TOKEN&&e.RELEASE_GITHUB_TOKEN,"RECOVERY_CREDENTIALS");
+            demand(git("rev-parse","HEAD")===e.GITHUB_SHA&&git("merge-base",pin,e.GITHUB_SHA)===pin&&!git("diff","--name-only",pin,e.GITHUB_SHA,"portal-worker","scripts")&&revision(source(pin,"portal-worker/index.js"))===19,"RECOVERY_PIN_DRIFT");
+            const cf=(path,o={})=>{assertRequestPolicy({mode,service:"cf",path,method:o.method,body:o.body,sha:pin,target:"renewal-hotfix19"});return request("https://api.cloudflare.com/client/v4",e.CLOUDFLARE_API_TOKEN,"/accounts/"+e.CLOUDFLARE_ACCOUNT_ID+path,o)};
+            const main=async()=>(await request("https://api.github.com",e.RELEASE_GITHUB_TOKEN,"/repos/"+repo+"/git/ref/heads/main",{label:"RECOVERY_MAIN"})).object.sha;
+            demand(await main()===e.GITHUB_SHA,"RECOVERY_MAIN_CHANGED");
+            const settings=()=>cf(wp+"/settings",{label:"RECOVERY_SETTINGS"});
+            const latest=versionReader({release:{previous:"renewal-hotfix18",target:"renewal-hotfix19"},read:()=>Promise.all([cf(wp+"/versions",{label:"RECOVERY_VERSIONS"}),cf(wp+"/deployments",{label:"RECOVERY_DEPLOYMENTS"})])});
+            const version=await latest(),old=await settings(),b=old.bindings;
+            demand(version.startsWith("5e6cebd5-")&&(mode!=="apply"||version===e.EXPECTED_VERSION),"RECOVERY_UNREVIEWED_VERSION");
+            const normal=controlSnapshot(b),index=source(pin,"portal-worker/index.js");
+            const healthy=h=>normalHealth(h,normal)&&gateHealthMatches(h,gatePresent(index))&&trackingHealthMatches(h,b,trackingPresent(index));
+            const before=await health();
+            demand(healthy(before)&&before.hotfixRevision==="renewal-hotfix18","RECOVERY_BASE_HEALTH");
+            demand(normal.PORTAL_MAINTENANCE==="false"&&normal.PORTAL_PRODUCTION_ENABLED==="true"&&normal.PORTAL_PUBLICATION_ENABLED==="true"&&normal.PORTAL_TEST_MODE==="false"&&normal.PORTAL_RECOVERY_ENABLED==="false","RECOVERY_CONTROLS");
+            const has=(name,text)=>b.some(x=>x.name===name&&x.type==="plain_text"&&x.text===text);
+            demand(has("POPPOO_MAIL_PILOT_ENABLED","true")&&has("POPPOO_MAIL_PILOT_MEMBER_ID","rinsei_shirasu")&&has("POPPOO_MAIL_RESERVATION_ENABLED","true")&&has("POPPOO_MAIL_SEND_ENABLED","true"),"RECOVERY_PILOT_SETTINGS");
+            demand(!has("POPPOO_MAIL_SETUP_ENABLED","true")&&!has("POPPOO_MAIL_LOGIN_ENABLED","true")&&!has("POPPOO_MAIL_ACTIVATION_ENABLED","true"),"RECOVERY_MAIL_GATES");
+            demand(["PASSWORD_PEPPER","GITHUB_PUBLISH_TOKEN","POPPOO_MAIL_CF_TOKEN"].every(n=>b.some(x=>x.name===n&&x.type==="secret_text"))&&b.some(x=>x.name==="POPPOO_MAIL_SENDER"&&x.type==="send_email"),"RECOVERY_BINDINGS");
+            const db=b.find(x=>x.name==="DB"&&x.type==="d1"),kv=b.find(x=>x.name==="MEDIA_KV"&&x.type==="kv_namespace");
+            demand(uuid.test(db?.id||"")&&/^[a-f0-9]{32}$/.test(kv?.namespace_id||""),"RECOVERY_STORAGE");
+            demand((await cf("/d1/database/"+db.id,{label:"RECOVERY_D1"})).name===worker&&(await cf("/storage/kv/namespaces/"+kv.namespace_id,{label:"RECOVERY_KV"})).id===kv.namespace_id,"RECOVERY_STORAGE_TARGET");
+            const rows=async sql=>{const r=await cf("/d1/database/"+db.id+"/query",{method:"POST",body:{sql},label:"RECOVERY_D1_READ"});demand(Array.isArray(r)&&r.length&&r.every(x=>x.success===true),"RECOVERY_READ_FAILED");return r[0].results};
+            const baseline=baselineFromGit(pin),ledger=await verifyCodeOnlySchema({baseline,rows});
+            const cron=async()=>{const r=(await cf(wp+"/schedules",{label:"RECOVERY_CRON"})).schedules;demand(Array.isArray(r)&&r.length>0&&r.every(x=>typeof x.cron==="string"),"RECOVERY_CRON_INVALID");return JSON.stringify(r.map(x=>x.cron).sort())};
+            const oldCron=await cron();
+            const planned=bindingList(b);validateReleaseBindings(b,planned);
+            const modules=git("ls-tree","-r","--name-only",pin,"portal-worker").split("\n").filter(p=>/^portal-worker\/(?:index\.js|[a-z0-9-]+\.mjs)$/.test(p));
+            demand(modules.length===35&&modules.includes("portal-worker/index.js")&&/^\d{4}-\d{2}-\d{2}$/.test(old.compatibility_date||""),"RECOVERY_MODULES");
+            const meta={main_module:"index.js",bindings:planned,compatibility_date:old.compatibility_date,compatibility_flags:old.compatibility_flags||[]};
+            for(const k of ["usage_model","limits","placement","observability","logpush","tail_consumers","cache_options"])if(old[k]!==undefined&&old[k]!==null)meta[k]=old[k];
+            const form=new FormData();form.append("metadata",new Blob([JSON.stringify(meta)],{type:"application/json"}),"metadata.json");
+            for(const p of modules){const n=p.split("/").pop();form.append(n,new Blob([source(pin,p)],{type:"application/javascript+module"}),n);}
+            const precheck=async()=>{demand(await main()===e.GITHUB_SHA&&await latest()===version&&await cron()===oldCron,"RECOVERY_STATE_CHANGED");assertSettingsSame(b,(await settings()).bindings);await ensureNotBusy(rows);demand((await health()).hotfixRevision==="renewal-hotfix18","RECOVERY_BASE_CHANGED")};
+            await precheck();
+            console.log("RECOVERY_PLAN_OK",JSON.stringify({activeVersion:version,source:pin,from:"renewal-hotfix18",to:"renewal-hotfix19",modules:modules.length,schema:baseline.version,ledger}));
+            if(mode==="apply"){
+              console.log("RECOVERY_UPLOAD_START");
+              await cf(wp,{method:"PUT",body:form,label:"RECOVERY_UPLOAD"});
+              const deployed=await confirmUpload(latest,version);
+              await poll(async()=>{const h=await health();return healthy(h)&&h.hotfixRevision==="renewal-hotfix19"},"RECOVERY_HEALTH_FAILED");
+              assertSettingsSame(b,(await settings()).bindings);
+              await verifyCodeOnlySchema({baseline,rows,expectedLedger:ledger});
+              demand(await latest()===deployed&&await cron()===oldCron&&await main()===e.GITHUB_SHA,"RECOVERY_FINAL_DRIFT");
+              console.log("RECOVERY_SUCCESS",JSON.stringify({activeVersion:deployed,revision:"renewal-hotfix19",bindingsPreserved:true}));
+            }
+          }catch(err){console.error("RECOVERY_STOP:",/^[A-Z0-9_ :()./-]+$/.test(err.message)?err.message:"UNEXPECTED_REVIEW_REQUIRED");process.exitCode=1;}
+          NODE
