@@ -87,6 +87,175 @@ export function resolveMailRollbackBindings(stored,detail,version){
  demand(bindings.length===active.length&&frozenBindings(bindings)===frozenBindings(active)&&bindingDigest(bindings)===bindingDigest(active)&&sameControls(controlSnapshot(bindings),normal),"DB_REAPPLY_NONCONTROL_DRIFT");
  return {bindings,storedControls:current};
 }
+// DR01: bounded diagnostics, numeric top-level Cloudflare codes only.
+// Never surface messages, pointers, URLs, headers, binding names or raw bodies.
+export async function workerErrorCodes(response){
+ const max=65536;
+ let reader;
+ try{
+  if(!response.body||Number(response.headers.get("content-length")||0)>max)return [];
+  reader=response.body.getReader();
+  const chunks=[];let size=0;
+  for(;;){
+   const {done,value}=await reader.read();
+   if(done)break;
+   size+=value.byteLength;
+   if(size>max){void reader.cancel().catch(()=>{});return [];}
+   chunks.push(Buffer.from(value));
+  }
+  const payload=JSON.parse(Buffer.concat(chunks).toString("utf8"));
+  if(!Array.isArray(payload?.errors))return [];
+  return [...new Set(payload.errors.slice(0,32).map(e=>e?.code).filter(n=>Number.isSafeInteger(n)&&n>=1000&&n<=999999999))].sort((a,b)=>a-b).slice(0,8);
+ }catch{return [];}finally{try{reader?.releaseLock();}catch{}}
+}
+export async function requestWorkerMutation(account,token,path,{method,body,label},send=fetch){
+ const allowed=path===WP+"/settings"&&method==="PATCH"&&["DB_STRICT_MAINTENANCE","DB_EXIT_MAINTENANCE"].includes(label)||path===WP&&method==="PUT"&&label==="DB_CANDIDATE_WORKER_UPLOAD";
+ demand(CFID.test(account||"")&&typeof token==="string"&&token.length>0&&allowed&&body instanceof FormData,"DB_WORKER_MUTATION_CONTEXT");
+ let response;try{response=await send("https://api.cloudflare.com/client/v4/accounts/"+account+path,{method,headers:{Authorization:"Bearer "+token,Accept:"application/json"},body,redirect:"error",signal:AbortSignal.timeout(120000)});}catch{throw Error(label+"_NETWORK_OR_TIMEOUT");}
+ if(!response.ok){
+  const codes=await workerErrorCodes(response);
+  throw Error(label+"_HTTP_"+response.status+(codes.length?"_CF_CODES_"+codes.join("_"):"_CF_CODE_UNAVAILABLE"));
+ }
+ let json;try{json=await response.json();}catch{throw Error(label+"_RESPONSE_INVALID");}
+ if(json?.success!==true){
+  const codes=Array.isArray(json?.errors)?[...new Set(json.errors.slice(0,32).map(e=>e?.code).filter(n=>Number.isSafeInteger(n)&&n>=1000&&n<=999999999))].sort((a,b)=>a-b).slice(0,8):[];
+  throw Error(label+"_UNSUCCESSFUL"+(codes.length?"_CF_CODES_"+codes.join("_"):"_CF_CODE_UNAVAILABLE"));
+ }
+ return json.result;
+}
+// DR02 offline-only planning primitive. The new Workers version API supports
+// explicit version_id on inherit bindings; the legacy settings PATCH does not.
+// Do not connect this to a network transport until the version creation,
+// module/metadata provenance, detached readback, and deploy stages are reviewed.
+export function planPinnedMaintenanceBindings(stored,detail,version){
+ const resolved=resolveMailRollbackBindings(stored,detail,version);
+ const planned=bindingList(resolved.bindings,strictControls).map(b=>b.type==="inherit"?{...b,version_id:version}:b);
+ validateReleaseBindings(resolved.bindings,planned);
+ demand(planned.length===resolved.bindings.length&&planned.every(b=>b.type==="inherit"?b.version_id===version:Object.hasOwn(strictControls,b.name)&&b.type==="plain_text"&&b.text===strictControls[b.name]),"DB_PINNED_BINDING_PLAN");
+ return planned;
+}
+// DR03 isolated transaction. No production transport is wired to these
+// callbacks. The beta API has top-level bindings/modules, unlike legacy detail.
+const moduleType="application/javascript+module";
+const metadataKeys=["main_module","compatibility_date","compatibility_flags","limits","placement","usage_model","cache_options"];
+const canonical=x=>Array.isArray(x)?x.map(canonical):x&&typeof x==="object"?Object.fromEntries(Object.keys(x).sort().map(k=>[k,canonical(x[k])])):x;
+const equalCanonical=(a,b)=>same(canonical(a),canonical(b));
+function moduleProof(modules){
+ demand(Array.isArray(modules)&&modules.length>0&&modules.length<=100,"DB_DETACHED_MODULES");
+ const rows=modules.map(m=>{
+  demand(m&&/^(?:index\.js|[a-z0-9-]+\.mjs)$/.test(m.name)&&m.content_type===moduleType&&typeof m.content_base64==="string"&&m.content_base64.length<=16000000,"DB_DETACHED_MODULE_SHAPE");
+  const bytes=Buffer.from(m.content_base64,"base64");
+  demand(bytes.length>0&&bytes.toString("base64")===m.content_base64,"DB_DETACHED_MODULE_ENCODING");
+  const sha=digest(bytes);
+  demand(m.content_sha256===undefined||m.content_sha256===sha,"DB_DETACHED_MODULE_DIGEST");
+  return [m.name,sha];
+ }).sort((a,b)=>a[0].localeCompare(b[0]));
+ demand(new Set(rows.map(r=>r[0])).size===rows.length&&rows.some(r=>r[0]==="index.js"),"DB_DETACHED_MODULE_INVENTORY");
+ return rows;
+}
+function versionMetadata(v){
+ demand(v?.main_module==="index.js"&&/^\d{4}-\d{2}-\d{2}$/.test(v.compatibility_date||"")&&Array.isArray(v.compatibility_flags??[])&&(v.compatibility_flags??[]).every(x=>typeof x==="string"),"DB_DETACHED_METADATA");
+ // No assets, DO migrations, containers or exports reconciliation in this
+ // profile. Unknown nonempty configuration must be reviewed, not copied.
+ const allowed=new Set([...metadataKeys,"id","bindings","env","modules","annotations","author_email","author_id","created_on","number","source","startup_time_ms","urls"]);
+ demand(Object.keys(v).every(k=>allowed.has(k)||v[k]==null||(Array.isArray(v[k])&&v[k].length===0)),"DB_DETACHED_UNREVIEWED_METADATA");
+ const out=Object.fromEntries(metadataKeys.filter(k=>v[k]!=null).map(k=>[k,structuredClone(v[k])]));
+ out.compatibility_flags=[...(out.compatibility_flags??[])].sort();
+ return out;
+}
+// The legacy release digest excludes five controls, whereas the DB gate
+// controls six. Compare non-control bindings explicitly, including sender
+// constraints; compare all six control values independently.
+function checkDetachedBindings(actual,baseline,controls){
+ const noncontrols=list=>list.filter(b=>!Object.hasOwn(strictControls,b.name));
+ demand(Array.isArray(actual)&&actual.length===baseline.length&&new Set(actual.map(b=>b.name)).size===actual.length&&sameControls(controlSnapshot(actual),controls)&&frozenBindings(actual)===frozenBindings(baseline)&&bindingDigest(noncontrols(actual))===bindingDigest(noncontrols(baseline))&&actual.filter(b=>b.type==="send_email"||b.name==="POPPOO_MAIL_SENDER").length===1&&actual.some(isPortalSender),"DB_DETACHED_BINDING_DRIFT");
+}
+function deployedIdentity(live){
+ const d=live?.deployment,a=d?.versions;
+ demand(UUID.test(d?.id||"")&&a?.length===1&&a[0].percentage===100&&UUID.test(a[0].version_id||"")&&Array.isArray(live.versionIds)&&live.versionIds.every(x=>UUID.test(x))&&new Set(live.versionIds).size===live.versionIds.length&&live.versionIds.includes(a[0].version_id),"DB_DETACHED_DEPLOYMENT_STATE");
+ return {deployment:d.id,version:a[0].version_id,versionIds:[...live.versionIds].sort()};
+}
+export function prepareDetachedMaintenance({stored,legacyDetail,betaDetail,reviewedModules,version}){
+ const resolved=resolveMailRollbackBindings(stored,legacyDetail,version);
+ demand(betaDetail?.id===version,"DB_DETACHED_SOURCE_VERSION");
+ const normal=controlSnapshot(resolved.bindings);
+ checkDetachedBindings(betaDetail.bindings,resolved.bindings,normal);
+ const proof=moduleProof(reviewedModules),actual=moduleProof(betaDetail.modules);
+ demand(same(proof,actual),"DB_DETACHED_SOURCE_CODE_DRIFT");
+ const metadata=versionMetadata(betaDetail),bindings=planPinnedMaintenanceBindings(stored,legacyDetail,version);
+ const body={...metadata,bindings,modules:reviewedModules.map(m=>({name:m.name,content_type:m.content_type,content_base64:m.content_base64}))};
+ return {body,proof,metadata,normal,baseline:structuredClone(resolved.bindings)};
+}
+// One-shot simulated version creation and deployment. All writes are explicit
+// callbacks, no default network implementation and no automatic rollback/retry.
+export function makeDetachedMaintenanceTrial({stored,legacyDetail,betaDetail,reviewedModules,version,io}){
+ const p=prepareDetachedMaintenance({stored,legacyDetail,betaDetail,reviewedModules,version});
+ demand(["readLive","readVersion","createVersion","deployVersion","readHealth","matchesHealth"].every(k=>typeof io?.[k]==="function"),"DB_DETACHED_IO");
+ let used=false;
+ return async()=>{
+  demand(!used,"DB_DETACHED_ALREADY_ATTEMPTED");used=true;
+  const before=deployedIdentity(await io.readLive());
+  demand(before.version===version&&io.matchesHealth(await io.readHealth(),false)===true,"DB_DETACHED_BASELINE");
+  const source=await io.readVersion(version);
+  demand(source?.id===version&&same(moduleProof(source.modules),p.proof)&&equalCanonical(versionMetadata(source),p.metadata),"DB_DETACHED_SOURCE_DRIFT");
+  checkDetachedBindings(source.bindings,p.baseline,p.normal);
+  demand(same(deployedIdentity(await io.readLive()),before),"DB_DETACHED_PRECREATE_DRIFT");
+  const created=await io.createVersion(structuredClone(p.body),{deploy:false});
+  const id=created?.id;
+  demand(UUID.test(id||"")&&!before.versionIds.includes(id),"DB_DETACHED_NEW_VERSION");
+  const expectedVersions=[...before.versionIds,id].sort();
+  const detached=deployedIdentity(await io.readLive());
+  demand(detached.deployment===before.deployment&&detached.version===version&&same(detached.versionIds,expectedVersions),"DB_DETACHED_UNEXPECTED_DEPLOYMENT");
+  const detail=await io.readVersion(id);
+  demand(detail?.id===id&&same(moduleProof(detail.modules),p.proof)&&equalCanonical(versionMetadata(detail),p.metadata),"DB_DETACHED_READBACK_DRIFT");
+  checkDetachedBindings(detail.bindings,p.baseline,strictControls);
+  demand(io.matchesHealth(await io.readHealth(),false)===true&&same(deployedIdentity(await io.readLive()),detached),"DB_DETACHED_PREDEPLOY_DRIFT");
+  const deployed=await io.deployVersion({strategy:"percentage",versions:[{version_id:id,percentage:100}]});
+  demand(UUID.test(deployed?.id||"")&&deployed.id!==before.deployment,"DB_DETACHED_DEPLOY_RESPONSE");
+  const after=deployedIdentity(await io.readLive());
+  demand(after.deployment===deployed.id&&after.version===id&&same(after.versionIds,expectedVersions),"DB_DETACHED_DEPLOY_UNCONFIRMED");
+  await confirmGateTransition({readHealth:io.readHealth,matches:io.matchesHealth,fromStrict:false,toStrict:true,sleep:io.sleep});
+  demand(same(deployedIdentity(await io.readLive()),after),"DB_DETACHED_FINAL_DRIFT");
+  return {version:id,deployment:after.deployment};
+ };
+}
+// DR04 read-only compatibility probe after the reviewed HTTP 400 stop.
+// The consumed second lock is evidence, never deleted or reused.
+export const secondMailFailedAttempt=Object.freeze({
+ runId:"48963185319",base:"2430f2fe91f4117aa6b81bf4f62be059b42d965d",
+ candidate:"7dda5624a6456fac87b4fc57eccd83469bdc6cec",ref:mailGeneralFailedAttempt.ref+"-hf22-r2"
+});
+const secondMailLockRead="/git/ref/tags/poppoo-db-release-attempt/0104-hf22-r2",secondMailRunRead="/actions/runs/"+secondMailFailedAttempt.runId;
+export const detachedProbeGithubRead=p=>[secondMailLockRead,secondMailRunRead].includes(p);
+const betaWP="/workers/workers/poppoo-member-portal";
+export function detachedProbeWorkerRead(p){
+ const prefix=betaWP+"/versions/",id=p.startsWith(prefix)?p.slice(prefix.length):"";
+ return UUID.test(id)&&id.startsWith(mailGeneralFailedAttempt.rollbackPrefix);
+}
+export function assertSecondMailAttempt(lock,run){
+ const p=secondMailFailedAttempt;
+ demand(lock?.ref===p.ref&&lock.object?.type==="commit"&&lock.object.sha===p.candidate,"DB_DETACHED_SECOND_LOCK");
+ demand(run?.id===Number(p.runId)&&run.run_number===15&&run.workflow_id===448232137&&run.head_sha===p.base&&run.head_branch==="main"&&run.event==="workflow_dispatch"&&run.run_attempt===1&&run.status==="completed"&&run.conclusion==="failure","DB_DETACHED_SECOND_RUN");
+}
+export async function verifyDetachedReadOnly({worker,gh,readHealth,reviewedModules}){
+ assertSecondMailAttempt(await gh(secondMailLockRead,{label:"DB_DETACHED_SECOND_LOCK"}),await gh(secondMailRunRead,{label:"DB_DETACHED_SECOND_RUN"}));
+ const read=async()=>{const [v,d]=await Promise.all([worker(WP+"/versions",{label:"DB_DETACHED_VERSIONS"}),worker(WP+"/deployments",{label:"DB_DETACHED_DEPLOYMENTS"})]);
+  const version=selectWorkerVersion(v,d,{rollback:true});
+  const deployment=d.deployments[0];
+  demand(UUID.test(deployment.id||"")&&v.items.every(x=>UUID.test(x.id||""))&&new Set(v.items.map(x=>x.id)).size===v.items.length,"DB_DETACHED_LIVE_IDENTITY");
+  return {version,deployment:deployment.id,versionIds:v.items.map(x=>x.id).sort()};
+ };
+ const before=await read(),version=before.version;
+ const stored=await worker(WP+"/settings",{label:"DB_DETACHED_SETTINGS"});
+ const legacyDetail=await worker(WP+"/versions/"+version,{label:"DB_DETACHED_LEGACY"});
+ const betaDetail=await worker(betaWP+"/versions/"+version,{label:"DB_DETACHED_BETA_READ"});
+ const p=prepareDetachedMaintenance({stored:stored.bindings,legacyDetail,betaDetail,reviewedModules,version});
+ const h=await readHealth();
+ demand(normalHealth(h,p.normal)&&h.hotfixRevision==="renewal-hotfix21"&&h.dbReleaseGateVersion===1&&h.dbReleaseGateActive===false&&h.dbReleaseTrackingReady===true&&h.dbReleaseTrackingClosed===false,"DB_DETACHED_HEALTH");
+ demand(same(await read(),before),"DB_DETACHED_LIVE_DRIFT");
+ // No body, module text, binding name or identifier in the diagnostic output.
+ return {modules:p.proof.length,bindings:p.baseline.length,liveWrites:0,secondAttemptConfirmed:true};
+}
 export function assertRecoveryRequest({path,method="GET",body,candidate,runId}){
  demand(SHA.test(candidate||"")&&/^[1-9][0-9]{0,19}$/.test(runId||""),"DB_RECOVERY_CONTEXT");
  const urls=["checkpoints","settings"].map(k=>RECOVERY+"/contents/"+k+"/"+candidate+"/"+runId+".json");
@@ -114,7 +283,7 @@ export function makeTransports({account,workerToken,d1Token,githubToken,recovery
   worker:(p,o={})=>{
    if(read(o)&&(["/settings","/versions","/deployments","/schedules"].some(s=>p===WP+s)||(prepared.reapply&&reapplyWorkerVersionRead(p))))return cf(workerToken,p,o);
    demand(locked&&o.body instanceof FormData&&((workerStage===0&&p===WP+"/settings"&&o.method==="PATCH")||(workerStage===1&&next===batches.length&&p===WP&&o.method==="PUT")||(workerStage===2&&published&&p===WP+"/settings"&&o.method==="PATCH")),"DB_TRANSPORT_WORKER_WRITE_FORBIDDEN");
-   workerStage++;return cf(workerToken,p,o);
+   workerStage++;return requestWorkerMutation(account,workerToken,p,o);
   },
   d1:(p,o={})=>{
    if(o.method==="POST"&&p===dp+"/query"&&o.body?.batch){

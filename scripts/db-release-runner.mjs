@@ -2,12 +2,12 @@
 import {openSync,closeSync,appendFileSync} from "node:fs";
 import {join} from "node:path";
 import {pathToFileURL} from "node:url";
-import {request,git,health} from "./release-renewal.mjs";
+import {request,git,health,source} from "./release-renewal.mjs";
 import {prepareDbRelease,executeIntegratedRelease} from "./db-release-controller.mjs";
 import {baselineFromGit,inspectDatabase,assertDbRead} from "./db-release-inspect.mjs";
 import {restartControl} from "./db-release-restart.mjs";
 import {createControlClient} from "./db-release-control.mjs";
-import {createDbAdapter,makeTransports,reapplyGithubRead,mailGeneralFailedAttempt,reapplyWorkerVersionRead} from "./db-release-adapter.mjs";
+import {createDbAdapter,makeTransports,reapplyGithubRead,mailGeneralFailedAttempt,reapplyWorkerVersionRead,detachedProbeWorkerRead,detachedProbeGithubRead,verifyDetachedReadOnly,secondMailFailedAttempt} from "./db-release-adapter.mjs";
 import {verifyRecoveryAccess} from "./db-release-recovery.mjs";
 const REPO="rinseishirasu/poppoo-official",WP="/workers/scripts/poppoo-member-portal",HEALTH_ORIGIN="https://poppoo-member-portal.rinsei-shirasu.workers.dev";
 const SHA=/^[a-f0-9]{40}$/,CFID=/^[a-f0-9]{32}$/,UUID=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
@@ -20,11 +20,13 @@ export function validateDbInvocation(e,{candidate,mode,paused}){
  demand(e.DB_RELEASE_DOMAIN_MAIL_APPLY!=="true"||mode==="apply","DB_DOMAIN_APPLY_PROFILE_ONLY");
  demand(e.DB_RELEASE_MAIL_GENERAL_0104!=="true"||(e.DB_RELEASE_DOMAIN_MAIL_PLAN!=="true"&&e.DB_RELEASE_DOMAIN_MAIL_APPLY!=="true"),"DB_DOMAIN_PROFILE_CONFLICT");
  demand(e.DB_RELEASE_MAIL_GENERAL_REAPPLY!=="true"||e.DB_RELEASE_MAIL_GENERAL_0104==="true","DB_REAPPLY_PROFILE_REQUIRED");
+ demand(e.DB_RELEASE_MAIL_GENERAL_DETACHED_PROBE!=="true"||(mode==="plan"&&e.DB_RELEASE_MAIL_GENERAL_0104==="true"&&e.DB_RELEASE_MAIL_GENERAL_REAPPLY==="true"),"DB_DETACHED_PROBE_READ_ONLY");
  if(mode==="apply"){
   demand(e.DB_RELEASE_ENABLED==="true"&&paused==="true","DB_RELEASE_DISABLED_OR_WRITERS_ACTIVE");
   // This exception only reaches the frozen-delta validator, not a generic
   // certification. All live inspections, locks and recovery gates still run.
   demand(APPLY_CERTIFIED||e.DB_RELEASE_DOMAIN_MAIL_APPLY==="true"||e.DB_RELEASE_MAIL_GENERAL_0104==="true","DB_RELEASE_APPLY_NOT_CERTIFIED");
+  demand(e.DB_RELEASE_MAIL_GENERAL_0104!=="true","DB_0104_APPLY_SUSPENDED_AFTER_RUN15");
  }
 }
 // First source/DB deployment must not activate domains or new mail services.
@@ -69,14 +71,15 @@ export async function verifyRemoteCandidate(gh,prepared){
  demand(Array.isArray(jobs)&&["test","public-browser","cache-build","mobile-media",...(prepared.plan.targetVersion===103?["custom-domain","domain-mail-db-plan"]:prepared.plan.targetVersion===104?["domain-mail-db-plan"]:[])].every(n=>jobs.some(j=>j.name===n&&j.status==="completed"&&j.conclusion==="success")),"DB_RELEASE_CI_JOBS_NOT_GREEN");
  await refs();return ci.run_number;
 }
-export function makePlanTransports({account,token,githubToken,database,base,candidate,branch,reapply=false}){
+export function makePlanTransports({account,token,githubToken,database,base,candidate,branch,reapply=false,detachedProbe=false}){
  demand(CFID.test(account||"")&&token&&githubToken&&UUID.test(database||"")&&SHA.test(base||"")&&SHA.test(candidate||"")&&/^development\/db-release-\d{4}$/.test(branch||""),"DB_PLAN_CREDENTIALS_REQUIRED");
+ demand(!detachedProbe||reapply,"DB_DETACHED_PROBE_SCOPE");
  const cf=(p,o)=>request("https://api.cloudflare.com/client/v4",token,"/accounts/"+account+p,o);
  const readOnly=o=>demand((o?.method||"GET")==="GET"&&o?.body===undefined,"DB_PLAN_WRITE_FORBIDDEN");
  return {
-  worker:(p,o)=>{readOnly(o);demand(["/settings","/versions","/deployments","/schedules"].some(s=>p===WP+s)||(reapply&&reapplyWorkerVersionRead(p)),"DB_PLAN_WORKER_PATH");return cf(p,o);},
+  worker:(p,o)=>{readOnly(o);demand(["/settings","/versions","/deployments","/schedules"].some(s=>p===WP+s)||(reapply&&reapplyWorkerVersionRead(p))||(detachedProbe&&detachedProbeWorkerRead(p)),"DB_PLAN_WORKER_PATH");return cf(p,o);},
   d1:(p,o)=>{const target="/d1/database/"+database,method=o?.method||"GET";const fixed=["SELECT role,status,COUNT(*) AS n FROM accounts GROUP BY role,status ORDER BY role,status","SELECT COUNT(*) AS n FROM private_media_objects WHERE state='reserved'"];if(!(method==="POST"&&p===target+"/query"&&o?.body&&Object.keys(o.body).length===1&&fixed.includes(o.body.sql)))assertDbRead({path:p,method,body:o?.body,id:database});demand(p!==WP+"/settings","DB_PLAN_D1_READ_ONLY");return cf(p,o);},
-  gh:(p,o)=>{readOnly(o);demand(["/git/ref/heads/main","/git/ref/heads/"+branch,"/compare/"+base+"..."+candidate,"/actions/workflows/integrated-check.yml/runs?head_sha="+candidate+"&event=push"].includes(p)||(reapply&&reapplyGithubRead(p))||/^\/actions\/runs\/[1-9][0-9]*\/jobs$/.test(p),"DB_PLAN_GITHUB_PATH");return request("https://api.github.com",githubToken,"/repos/"+REPO+p,o);},
+  gh:(p,o)=>{readOnly(o);demand(["/git/ref/heads/main","/git/ref/heads/"+branch,"/compare/"+base+"..."+candidate,"/actions/workflows/integrated-check.yml/runs?head_sha="+candidate+"&event=push"].includes(p)||(reapply&&reapplyGithubRead(p))||(detachedProbe&&detachedProbeGithubRead(p))||/^\/actions\/runs\/[1-9][0-9]*\/jobs$/.test(p),"DB_PLAN_GITHUB_PATH");return request("https://api.github.com",githubToken,"/repos/"+REPO+p,o);},
   recovery:()=>{throw Error("DB_PLAN_RECOVERY_WRITE_FORBIDDEN");}
  };
 }
@@ -102,10 +105,11 @@ async function run(){
  const mailGeneral0104=e.DB_RELEASE_MAIL_GENERAL_0104==="true";
  const prepared=prepareDbRelease(base,candidate,{domainMailPlanOnly,domainMailApplyProfile,mailGeneral0104}),database=e.POPPOO_D1_DATABASE_ID,controlDatabase=e.POPPOO_RELEASE_CONTROL_DB_ID,account=e.CLOUDFLARE_ACCOUNT_ID;
  demand(UUID.test(database||"")&&UUID.test(controlDatabase||"")&&database!==controlDatabase&&CFID.test(account||""),"DB_RELEASE_TARGET_REQUIRED");
- const reapply=e.DB_RELEASE_MAIL_GENERAL_REAPPLY==="true";
+ const reapply=e.DB_RELEASE_MAIL_GENERAL_REAPPLY==="true",detachedProbe=e.DB_RELEASE_MAIL_GENERAL_DETACHED_PROBE==="true";
+ if(detachedProbe)demand(git("merge-base",secondMailFailedAttempt.base,base)===secondMailFailedAttempt.base,"DB_DETACHED_BASE_ANCESTRY");
  if(reapply)demand(mailGeneral0104&&git("merge-base",mailGeneralFailedAttempt.base,base)===mailGeneralFailedAttempt.base,"DB_REAPPLY_BASE_ANCESTRY");
  prepared.reapply=reapply;
- const readTransport=makePlanTransports({account,reapply,token:mode==="plan"?e.CLOUDFLARE_API_TOKEN:e.DB_WORKER_TOKEN,githubToken:mode==="plan"?e.GITHUB_TOKEN:e.RELEASE_GITHUB_TOKEN,database,base,candidate,branch:prepared.branch});
+ const readTransport=makePlanTransports({account,reapply,detachedProbe,token:mode==="plan"?e.CLOUDFLARE_API_TOKEN:e.DB_WORKER_TOKEN,githubToken:mode==="plan"?e.GITHUB_TOKEN:e.RELEASE_GITHUB_TOKEN,database,base,candidate,branch:prepared.branch});
  const ci=await verifyRemoteCandidate(readTransport.gh,prepared),baseline=baselineFromGit(base);
  const inspection=await inspectDatabase({cf:(p,o)=>{if(p===WP+"/settings")return readTransport.worker(p,o);if(mode==="plan")return readTransport.d1(p,o);assertDbRead({path:p,method:o.method,body:o.body,id:database});return request("https://api.cloudflare.com/client/v4",e.DB_D1_TOKEN,"/accounts/"+account+p,o);},baseline,expectedDatabase:database,requireIdle:true,requirePrimary:true});
  demand(inspection.version===prepared.plan.baselineVersion,"DB_RELEASE_BASELINE_CHANGED");
@@ -127,6 +131,13 @@ async function run(){
  const io=await createDbAdapter({...prepared,ledger:inspection.ledger,database,controlDatabase,runId:e.GITHUB_RUN_ID,key:e.DB_RECOVERY_KEY,repositoryId:Number(e.DB_RECOVERY_REPOSITORY_ID),transport,readHealth:health,probeBlocked,writerBarrier,log});
  if(prepared.restart){await writerBarrier.status();console.log("DB_RESTART_EXACT_EIGHT_CONFIRMED");}
  const result=await executeIntegratedRelease({mode,enabled:e.DB_RELEASE_ENABLED==="true",paused:paused==="true",prepared,ledger:inspection.ledger,database,io});
+ if(detachedProbe){
+  const reviewedModules=git("ls-tree","-r","--name-only",base,"portal-worker").split("\n").filter(p=>/^portal-worker\/(?:index\.js|[a-z0-9-]+\.mjs)$/.test(p)).map(p=>({name:p.split("/").pop(),content_type:"application/javascript+module",content_base64:Buffer.from(source(base,p),"utf8").toString("base64")}));
+  demand(reviewedModules.length>=20&&reviewedModules.length<=100,"DB_DETACHED_BASE_MODULES");
+  const checked=await verifyDetachedReadOnly({worker:readTransport.worker,gh:readTransport.gh,readHealth:health,reviewedModules});
+  await io.assertState({phase:"normal",schema:prepared.plan.baselineSchemaSha256,ledger:inspection.ledger,version:prepared.plan.baselineVersion});await io.assertStrictGateDeployed();await io.assertIdle();
+  console.log("DB_DETACHED_READ_ONLY_OK",JSON.stringify(checked));
+ }
  console.log(mode==="plan"?"DB_RELEASE_PLAN_OK":"DB_RELEASE_APPLY_OK",JSON.stringify({commit:candidate,ci,baseline:baseline.version,target:prepared.plan.targetVersion,status:result.status}));
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href)run().catch(e=>{console.error("DB_RELEASE_STOP:",/^[A-Z0-9_ :()./-]+$/.test(e.message)?e.message:"UNEXPECTED_ERROR_REVIEW_WITHOUT_SECRETS");process.exitCode=1;});
