@@ -260,7 +260,7 @@ test("DR05 exact HTTP create and deploy require current authorization twice; no 
    assert.equal(opt.redirect,"error");const path=url.split("client/v4/accounts/"+"a".repeat(32))[1];
    if(opt.method==="GET"){
     assert.equal(opt.body,undefined);
-    if(path.endsWith("/versions")||/\/versions\?page=\d+&per_page=10$/.test(path)){const page=Number(/page=(\d+)/.exec(path)?.[1]||1);return response({items:(await f.io.readLive()).versionIds.slice((page-1)*10,page*10).map(id=>({id}))});}
+    if(path.endsWith("/versions")||/\/versions\?page=\d+&per_page=(10|100)$/.test(path)){const page=Number(/page=(\d+)/.exec(path)?.[1]||1),size=Number(/per_page=(\d+)/.exec(path)?.[1]||10);return response({items:(await f.io.readLive()).versionIds.slice((page-1)*size,page*size).map(id=>({id}))});}
     if(path.endsWith("/deployments"))return response({deployments:[(await f.io.readLive()).deployment]});
     if(path.endsWith("/schedules"))return response({schedules:[{cron:"0 * * * *"}]});
     const id=path.split("/").pop().split("?")[0];assert.equal(path.endsWith("?include=modules"),true);
@@ -386,7 +386,7 @@ test("DR06 follow-up HTTP boundary permits only exact detached create and confir
    const path=url.split("/accounts/"+"a".repeat(32))[1];assert.ok(path);assert.equal(opt.redirect,"error");
    if(opt.method==="GET"){
     assert.equal(opt.body,undefined);
-    if(path.endsWith("/versions")||/\/versions\?page=\d+&per_page=10$/.test(path)){const page=Number(/page=(\d+)/.exec(path)?.[1]||1);return reply({items:(await io.readLive()).versionIds.slice((page-1)*10,page*10).map(id=>({id}))});}
+    if(path.endsWith("/versions")||/\/versions\?page=\d+&per_page=(10|100)$/.test(path)){const page=Number(/page=(\d+)/.exec(path)?.[1]||1),size=Number(/per_page=(\d+)/.exec(path)?.[1]||10);return reply({items:(await io.readLive()).versionIds.slice((page-1)*size,page*size).map(id=>({id}))});}
     if(path.endsWith("/deployments"))return reply({deployments:[(await io.readLive()).deployment]});
     const versionId=path.split("/").pop().split("?")[0];assert.ok(/^[a-f0-9-]+$/.test(versionId));assert.equal(path,"/workers/workers/poppoo-member-portal/versions/"+versionId+"?include=modules");
     return reply(await io.readVersion(path.split("/").pop().split("?")[0]));
@@ -456,7 +456,7 @@ function fullThirdFixture(fault="",inventorySize=1){
  const getWorker=p=>{
   metrics.workerGet++;if(p.includes("/versions?page="))metrics.inventoryPages++;
   if(p.endsWith("/settings"))return {bindings:strict};
-  if(p.endsWith("/versions")||/\/versions\?page=\d+&per_page=10$/.test(p)){const page=Number(/page=(\d+)/.exec(p)?.[1]||1);return {items:[...versions.keys()].reverse().slice((page-1)*10,page*10).map(id=>({id}))};}
+  if(p.endsWith("/versions")||/\/versions\?page=\d+&per_page=(10|100)$/.test(p)){const page=Number(/page=(\d+)/.exec(p)?.[1]||1),size=Number(/per_page=(\d+)/.exec(p)?.[1]||10);return {items:[...versions.keys()].reverse().slice((page-1)*size,page*size).map(id=>({id}))};}
   if(p.endsWith("/deployments"))return {deployments:[{id:deployment,versions:[{version_id:active,percentage:100}]}]};
   if(p.endsWith("/schedules"))return {schedules:[{cron:"0 * * * *"}]};
   const id=p.split("/").pop().split("?")[0],d=versions.get(id);assert.ok(d,p);
@@ -551,10 +551,11 @@ test("DR07 incident reads paginated inventories, correlates timestamp and reject
   let defaults=0;
   const worker=async(path,o)=>{
    assert.equal(o.method,undefined);
-   const beta=path.includes("/workers/workers/"),d=path.includes("/deployments"),m=/\?page=(\d+)&per_page=10$/.exec(path),page=m?Number(m[1]):1;
+   const beta=path.includes("/workers/workers/"),d=path.includes("/deployments"),m=/\?page=(\d+)&per_page=(10|100)$/.exec(path),page=m?Number(m[1]):1,size=m?Number(m[2]):10;
    if(!m&&path.endsWith("/versions"))defaults++;
    if(d)return {deployments:page===1?[deploy]:[]};
-   let list=ids.slice((page-1)*10,page*10);
+   let list=ids.slice((page-1)*size,page*size);
+   if(fault==="clamped"&&size===100)list=list.slice(0,10);
    if(fault==="overlap"&&page===2)list=[ids[0],...list.slice(1)];
    if(fault==="drift"&&defaults>1&&!m)list=list.slice(1);
    const rows=list.map(id=>({id,...(beta?{created_on:id===created?p.windowStart:"2026-12-01T00:00:00Z"}:{metadata:{created_on:id===created?p.windowStart:"2026-12-01T00:00:00Z"}})}));
@@ -564,8 +565,9 @@ test("DR07 incident reads paginated inventories, correlates timestamp and reject
   return {worker,gh,readHealth:async()=>health};
  }
  const out=await inspectThirdAttemptReadOnly(fixture());
- assert.equal(out.legacyCount,14);assert.equal(out.legacyPages,2);assert.equal(out.activeInDefault,false);assert.equal(out.uniqueCorrelatedVersion,true);assert.equal(out.correlatedVersionReferencedByDeployment,false);assert.equal(out.liveWrites,0);
+ assert.equal(out.optimizedMatchesLegacy,true);assert.equal(out.optimizedCount,14);assert.equal(out.legacyCount,14);assert.equal(out.legacyPages,2);assert.equal(out.activeInDefault,false);assert.equal(out.uniqueCorrelatedVersion,true);assert.equal(out.correlatedVersionReferencedByDeployment,false);assert.equal(out.liveWrites,0);
  await assert.rejects(inspectThirdAttemptReadOnly(fixture("overlap")),/PAGE_OVERLAP/);
+ await assert.rejects(inspectThirdAttemptReadOnly(fixture("clamped")),/PAGE_SIZE_MISMATCH/);
  await assert.rejects(inspectThirdAttemptReadOnly(fixture("drift")),/PAGE_DRIFT|LIVE_DRIFT/);
  for(const path of ["/workers/scripts/poppoo-member-portal/versions?page=1&per_page=10","/workers/workers/poppoo-member-portal/versions?page=50&per_page=10","/workers/scripts/poppoo-member-portal/deployments?page=2&per_page=10"])assert.equal(incidentWorkerRead(path),true);
  for(const path of ["/workers/scripts/poppoo-member-portal/versions?page=51&per_page=10","/workers/scripts/poppoo-member-portal/versions?page=0&per_page=10","/workers/scripts/poppoo-member-portal/versions?page=01&per_page=10","/workers/scripts/poppoo-member-portal/versions?page=1&per_page=10&extra=1"])assert.equal(incidentWorkerRead(path),false);
@@ -581,15 +583,16 @@ test("DR08 complete version list rejects duplicates, incomplete pages and change
  const fixture=(fault="")=>{let headReads=0;return async path=>{
   assert.equal(releaseInventoryRead(path),true);
   const p=Number(/page=(\d+)/.exec(path)[1]);
-  let list=ids.slice((p-1)*10,p*10);
+  let list=ids.slice((p-1)*100,p*100);
   if(fault==="duplicate"&&p===2)list=[ids[0],...list.slice(1)];
   if(fault==="head"&&p===1&&++headReads>1)list=list.slice(1);
-  if(fault==="full")list=Array.from({length:10},(_,i)=>String(p*10+i).padStart(8,"0")+"-aaaa-aaaa-aaaa-aaaaaaaaaaaa");
+  if(fault==="full")list=Array.from({length:100},(_,i)=>String(p*100+i).padStart(8,"0")+"-aaaa-aaaa-aaaa-aaaaaaaaaaaa");
   return {items:list.map(id=>({id}))};
  };};
  assert.deepEqual(await readReleaseInventory(fixture()),ids);
  for(const [fault,code] of [["duplicate",/OVERLAP/],["head",/DRIFT/],["full",/INCOMPLETE/]])await assert.rejects(readReleaseInventory(fixture(fault)),code);
- assert.equal(releaseInventoryRead("/workers/workers/poppoo-member-portal/versions?page=1&per_page=10"),false);
+ assert.equal(releaseInventoryRead("/workers/workers/poppoo-member-portal/versions?page=1&per_page=100"),false);
+ assert.equal(releaseInventoryRead("/workers/scripts/poppoo-member-portal/versions?page=6&per_page=100"),false);
  assert.equal(releaseInventoryRead("/workers/scripts/poppoo-member-portal/deployments?page=1&per_page=10"),false);
 });
 
@@ -600,6 +603,7 @@ test("DR09 measure offline Cloudflare request volume at 146 and 149 versions",as
   const m=f.metrics;
   assert.equal(m.workerPost,6);
   assert.ok(m.inventoryPages>0&&m.workerGet>=m.inventoryPages&&m.d1Post>0);
+  assert.ok(m.workerGet+m.workerPost+m.d1Get+m.d1Post<=900,"DR09 fixture API budget exceeded");
   console.log("DB_DR09_OFFLINE_REQUEST_COUNTS "+JSON.stringify({initialVersions:n,...m,cloudflareApiInFixture:m.workerGet+m.workerPost+m.d1Get+m.d1Post,excludesRunnerPreflight:true,barrierIsMock:true,liveWrites:0}));
  }
 });
