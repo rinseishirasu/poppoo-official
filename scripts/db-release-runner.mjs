@@ -25,10 +25,15 @@ const thirdCertificationPaths=[".github/workflows/production-db-release.yml","po
 export function assertThirdAttemptGitScope(base,candidate,readGit=git){
  const c=thirdAttemptCertificate;
  demand(SHA.test(base||"")&&SHA.test(candidate||"")&&base!==c.base&&candidate!==c.candidate,"DB_0104_APPLY_SUSPENDED_AFTER_RUN15");
- demand(readGit("merge-base",c.base,base)===c.base&&readGit("merge-base",c.candidate,candidate)===c.candidate&&readGit("merge-base",base,candidate)===base,"DB_THIRD_CERT_ANCESTRY");
- const paths=readGit("diff","--name-only","--no-renames",c.base,base).split("\n").filter(Boolean).sort();
+ // Missing or unreadable Git objects must fail closed with a stable error.
+ const read=(...args)=>{
+  try{const result=readGit(...args);demand(typeof result==="string","DB_THIRD_CERT_GIT_READ");return result;}
+  catch{throw Error("DB_THIRD_CERT_GIT_READ");}
+ };
+ demand(read("merge-base",c.base,base)===c.base&&read("merge-base",c.candidate,candidate)===c.candidate&&read("merge-base",base,candidate)===base,"DB_THIRD_CERT_ANCESTRY");
+ const paths=read("diff","--name-only","--no-renames",c.base,base).split("\n").filter(Boolean).sort();
  demand(JSON.stringify(paths)===JSON.stringify(thirdCertificationPaths),"DB_THIRD_CERT_SCOPE");
- const raw=(x,y)=>readGit("diff","--raw","--no-abbrev","--no-renames",x,y);
+ const raw=(x,y)=>read("diff","--raw","--no-abbrev","--no-renames",x,y);
  demand(raw(base,candidate)===raw(c.base,c.candidate),"DB_THIRD_CERT_DELTA");
  return true;
 }
