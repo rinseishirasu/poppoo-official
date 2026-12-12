@@ -308,6 +308,22 @@ test("general destination replacement preserves prior attestation until verified
   assert.equal(writes,2);
   assert.equal(sql.prepare("SELECT destination FROM mail_member_routes").get().destination,target);
   assert.equal(sql.prepare("SELECT route_revision FROM mail_route_attestations").get().route_revision,2);
+  // Simulate a confirmed stop from the lifecycle worker, then require fresh proof.
+  sql.exec("UPDATE mail_member_routes SET state='stopped'; UPDATE mail_forwarding_requests SET state='stopped',proof_verified_at=NULL,provider_destination_id=NULL; DELETE FROM mail_route_attestations; UPDATE accounts SET status='suspended'");
+  rule={...rule,actions:[{type:"drop"}]};
+  await assert.rejects(prepareMemberForwarding(db,change,target,120),/unavailable/);
+  sql.exec("UPDATE accounts SET status='active'");
+  await prepareMemberForwarding(db,change,target,121);
+  assert.equal(await acceptMemberMailProof(db,change,proof.code,122),false);
+  await assert.rejects(activateMemberRoute(env,change,client),/unavailable/);
+  proof=await issueMemberMailProof(db,change,123);
+  assert.equal(await acceptMemberMailProof(db,change,proof.code,124),true);
+  assert.equal(await saveMemberProviderDestination(db,change,3,target,newId,125),true);
+  uncertain=false;
+  assert.equal(await activateMemberRoute(env,change,client),true);
+  assert.equal(writes,3);
+  assert.equal(sql.prepare("SELECT state FROM mail_member_routes").get().state,"active");
+  assert.equal(sql.prepare("SELECT route_revision FROM mail_route_attestations").get().route_revision,3);
   assert.equal(sql.prepare("SELECT email FROM accounts").get().email,"legacy@example.net");
  }finally{sql.close();}
 });
