@@ -291,7 +291,7 @@ export function assertSecondMailAttempt(lock,run){
  demand(lock?.ref===p.ref&&lock.object?.type==="commit"&&lock.object.sha===p.candidate,"DB_DETACHED_SECOND_LOCK");
  demand(run?.id===Number(p.runId)&&run.run_number===15&&run.workflow_id===448232137&&run.head_sha===p.base&&run.head_branch==="main"&&run.event==="workflow_dispatch"&&run.run_attempt===1&&run.status==="completed"&&run.conclusion==="failure","DB_DETACHED_SECOND_RUN");
 }
-export async function verifyDetachedReadOnly({worker,gh,readHealth,reviewedModules}){
+export async function verifyDetachedReadOnly({worker,gh,readHealth,reviewedModules,history}){
  assertSecondMailAttempt(await gh(secondMailLockRead,{label:"DB_DETACHED_SECOND_LOCK"}),await gh(secondMailRunRead,{label:"DB_DETACHED_SECOND_RUN"}));
  const read=async()=>{const [v,d]=await Promise.all([worker(WP+"/versions",{label:"DB_DETACHED_VERSIONS"}),worker(WP+"/deployments",{label:"DB_DETACHED_DEPLOYMENTS"})]);
   const version=selectWorkerVersion(v,d,{rollback:true});
@@ -306,9 +306,24 @@ export async function verifyDetachedReadOnly({worker,gh,readHealth,reviewedModul
  const p=prepareDetachedMaintenance({stored:stored.bindings,legacyDetail,betaDetail,reviewedModules,version});
  const h=await readHealth();
  demand(normalHealth(h,p.normal)&&h.hotfixRevision==="renewal-hotfix21"&&h.dbReleaseGateVersion===1&&h.dbReleaseGateActive===false&&h.dbReleaseTrackingReady===true&&h.dbReleaseTrackingClosed===false,"DB_DETACHED_HEALTH");
+ if(history){
+  const {plan,runId,database,controlDatabase,key,repositoryId,recovery}=history;
+  const cron=async()=>{const s=(await worker(WP+"/schedules",{label:"DB_FOURTH_HISTORY_CRON"})).schedules;demand(Array.isArray(s)&&s.length>0&&s.every(x=>typeof x.cron==="string"),"DB_FOURTH_HISTORY_CRON");return digest(JSON.stringify(s.map(x=>x.cron).sort()));};
+  const cronHash=await cron(),bindingHash=frozenBindings(p.baseline);
+  assertControlBinding(p.baseline,controlDatabase,database);
+  const proof=await readThirdMailAuthorization({plan,runId,key,repositoryId,gh,recovery,historicalOnly:true,fourth:true});
+  assertFourthHistoricalAuthorization({plan,runId,database,version,bindingHash,cronHash,normal:p.normal,proof});
+  demand(await cron()===cronHash,"DB_FOURTH_HISTORY_CRON_DRIFT");
+  const after=await worker(WP+"/settings",{label:"DB_FOURTH_HISTORY_SETTINGS"});
+  const detail=await worker(WP+"/versions/"+version,{label:"DB_FOURTH_HISTORY_LEGACY"});
+  const beta=await worker(betaWP+"/versions/"+version+"?include=modules",{label:"DB_FOURTH_HISTORY_BETA"});
+  const q=prepareDetachedMaintenance({stored:after.bindings,legacyDetail:detail,betaDetail:beta,reviewedModules,version});
+  const afterHealth=await readHealth();
+  demand(frozenBindings(q.baseline)===bindingHash&&sameControls(q.normal,p.normal)&&equalCanonical(q.metadata,p.metadata)&&normalHealth(afterHealth,q.normal)&&afterHealth.hotfixRevision==="renewal-hotfix21"&&afterHealth.dbReleaseGateVersion===1&&afterHealth.dbReleaseGateActive===false&&afterHealth.dbReleaseTrackingReady===true&&afterHealth.dbReleaseTrackingClosed===false,"DB_FOURTH_HISTORY_DRIFT");
+ }
  demand(same(await read(),before),"DB_DETACHED_LIVE_DRIFT");
  // No body, module text, binding name or identifier in the diagnostic output.
- return {modules:p.proof.length,bindings:p.baseline.length,liveWrites:0,secondAttemptConfirmed:true};
+ return {modules:p.proof.length,bindings:p.baseline.length,liveWrites:0,secondAttemptConfirmed:true,...(history?{historicalSettingsAuthenticated:3,thirdAttemptConfirmed:true}:{})};
 }
 // DR07: incident investigation only; no version creation, deployment or deletion.
 // Legacy and beta inventories are separate API shapes. Never assume a default
@@ -366,11 +381,15 @@ async function detachedFullLive(get){
  demand(same(deployedIdentity(before),deployedIdentity(after))&&same(before.versionIds,after.versionIds),"DB_RELEASE_INVENTORY_DRIFT");
  return after;
 }
+export function assertFailedThirdAttempt(lock,run){
+ const p=thirdMailFailedAttempt;
+ demand(lock?.ref===p.ref&&lock.object?.type==="commit"&&lock.object.sha===p.candidate,"DB_INCIDENT_THIRD_LOCK");
+ demand(run?.id===Number(p.runId)&&run.run_number===19&&run.workflow_id===448232137&&run.head_sha===p.base&&run.head_branch==="main"&&run.event==="workflow_dispatch"&&run.run_attempt===1&&run.status==="completed"&&run.conclusion==="failure","DB_INCIDENT_THIRD_RUN");
+}
 export async function inspectThirdAttemptReadOnly({worker,gh,readHealth}){
  const p=thirdMailFailedAttempt;
  const [lock,run]=await Promise.all([gh(thirdFailedLockRead,{label:"DB_INCIDENT_LOCK"}),gh(thirdFailedRunRead,{label:"DB_INCIDENT_RUN"})]);
- demand(lock?.ref===p.ref&&lock.object?.type==="commit"&&lock.object.sha===p.candidate,"DB_INCIDENT_THIRD_LOCK");
- demand(run?.id===Number(p.runId)&&run.run_number===19&&run.workflow_id===448232137&&run.head_sha===p.base&&run.head_branch==="main"&&run.event==="workflow_dispatch"&&run.run_attempt===1&&run.status==="completed"&&run.conclusion==="failure","DB_INCIDENT_THIRD_RUN");
+ assertFailedThirdAttempt(lock,run);
  const get=path=>worker(path,{label:"DB_INCIDENT_READ"});
  const readPage=(value,kind)=>kind==="beta"?value:kind==="deploy"?value?.deployments:value?.items;
  const collect=async(prefix,kind)=>{
@@ -426,6 +445,29 @@ export function assertHistoricalMailAuthorization({plan,runId,database,version,b
  demand(proof.firstSettings.version===2,"DB_DETACHED_RECOVERY_VERSION");
  return ref;
 }
+// DR10A: fourth attempt authorization is deliberately not wired to any write
+// transport or runner. All previous consumed locks and records are mandatory.
+export function fourthMailAttemptRef(plan){
+ thirdMailAttemptRef(plan);
+ demand(plan.base!==thirdMailFailedAttempt.base&&plan.candidate!==thirdMailFailedAttempt.candidate,"DB_FOURTH_NEW_SCOPE_REQUIRED");
+ return mailGeneralFailedAttempt.ref+"-hf22-r4";
+}
+export function assertFourthHistoricalAuthorization(ctx){
+ const ref=fourthMailAttemptRef(ctx.plan),{proof,runId,database,version,bindingHash,cronHash,normal}=ctx,p=thirdMailFailedAttempt;
+ assertHistoricalMailAuthorization(ctx);
+ demand(runId!==p.runId,"DB_FOURTH_NEW_RUN_REQUIRED");
+ assertFailedThirdAttempt(proof?.failedThirdLock,proof?.failedThirdRun);
+ const saved=proof?.failedThirdSettings;
+ demand(saved?.version===2&&saved.runId===p.runId&&saved.database===database&&saved.base===p.base&&saved.candidate===p.candidate&&saved.workerVersion===version&&saved.bindingDigest===bindingHash&&saved.cronDigest===cronHash&&sameControls(saved.controls,normal),"DB_FOURTH_THIRD_RECOVERY_DRIFT");
+ return ref;
+}
+export function assertFourthMailAuthorization(ctx){
+ const ref=assertFourthHistoricalAuthorization(ctx),{plan,runId,database,version,bindingHash,cronHash,normal,proof}=ctx;
+ demand(proof?.fourthLock?.ref===ref&&proof.fourthLock.object?.type==="commit"&&proof.fourthLock.object.sha===plan.candidate,"DB_FOURTH_LOCK");
+ const saved=proof.currentSettings;
+ demand(saved?.version===2&&saved.runId===runId&&saved.database===database&&saved.base===plan.base&&saved.candidate===plan.candidate&&saved.workerVersion===version&&saved.bindingDigest===bindingHash&&saved.cronDigest===cronHash&&sameControls(saved.controls,normal),"DB_FOURTH_CURRENT_RECOVERY_DRIFT");
+ return ref;
+}
 export function assertThirdMailAuthorization(ctx){
  const ref=assertHistoricalMailAuthorization(ctx),{plan,runId,database,version,bindingHash,cronHash,normal,proof}=ctx;
  demand(proof?.thirdLock?.ref===ref&&proof.thirdLock.object?.type==="commit"&&proof.thirdLock.object.sha===plan.candidate,"DB_DETACHED_THIRD_LOCK");
@@ -435,8 +477,9 @@ export function assertThirdMailAuthorization(ctx){
 }
 // Fixed read-only acquisition of the two historical and the current encrypted
 // records. Never accept caller-supplied decrypted snapshots in the live wrapper.
-export async function readThirdMailAuthorization({plan,runId,key,repositoryId,gh,recovery,historicalOnly=false}){
- const ref=thirdMailAttemptRef(plan);
+export async function readThirdMailAuthorization({plan,runId,key,repositoryId,gh,recovery,historicalOnly=false,fourth=false}){
+ const ref=fourth?fourthMailAttemptRef(plan):thirdMailAttemptRef(plan);
+ if(fourth)demand(runId!==thirdMailFailedAttempt.runId,"DB_FOURTH_NEW_RUN_REQUIRED");
  demand(/^[a-f0-9]{64}$/i.test(key||"")&&Number.isSafeInteger(repositoryId)&&repositoryId>0&&typeof gh==="function"&&typeof recovery==="function"&&/^[1-9][0-9]{0,19}$/.test(runId||"")&&![mailGeneralFailedAttempt.runId,secondMailFailedAttempt.runId].includes(runId),"DB_DETACHED_AUTH_READ_CONTEXT");
  const checkRepo=async()=>{
   const r=await recovery(RECOVERY,{method:"GET",label:"DB_DETACHED_RECOVERY_REPO"});
@@ -458,6 +501,18 @@ export async function readThirdMailAuthorization({plan,runId,key,repositoryId,gh
  assertPriorMailAttempt(firstLock,firstRun);
  const secondLock=await get(secondMailLockRead),secondRun=await get(secondMailRunRead);
  assertSecondMailAttempt(secondLock,secondRun);
+ if(fourth){
+  const failedThirdLock=await get(thirdFailedLockRead),failedThirdRun=await get(thirdFailedRunRead);
+  assertFailedThirdAttempt(failedThirdLock,failedThirdRun);
+  const firstSettings=await read(mailGeneralFailedAttempt),secondSettings=await read(secondMailFailedAttempt),failedThirdSettings=await read(thirdMailFailedAttempt);
+  const evidence={firstLock,firstRun,secondLock,secondRun,firstSettings,secondSettings,failedThirdLock,failedThirdRun,failedThirdSettings};
+  if(!historicalOnly){
+   const fourthLock=await get("/git/ref/"+ref.slice(5));
+   demand(fourthLock?.ref===ref&&fourthLock.object?.type==="commit"&&fourthLock.object.sha===plan.candidate,"DB_FOURTH_LOCK");
+   evidence.fourthLock=fourthLock;evidence.currentSettings=await read({...plan,runId});
+  }
+  await checkRepo();return evidence;
+ }
  if(historicalOnly){const firstSettings=await read(mailGeneralFailedAttempt),secondSettings=await read(secondMailFailedAttempt);await checkRepo();return {firstLock,firstRun,secondLock,secondRun,firstSettings,secondSettings};}
  const thirdLock=await get("/git/ref/"+ref.slice("refs/".length));
  demand(thirdLock?.ref===ref&&thirdLock.object?.type==="commit"&&thirdLock.object.sha===plan.candidate,"DB_DETACHED_THIRD_LOCK");
@@ -470,7 +525,7 @@ export async function readThirdMailAuthorization({plan,runId,key,repositoryId,gh
 // to the production workflow and cannot lift the runner's apply suspension.
 export function makeAuthenticatedDetachedMaintenanceWrite({key,repositoryId,gh,recovery,...args}){
  return makeDetachedMaintenanceWrite({...args,readAuthorization:async()=>{
-  const proof=await readThirdMailAuthorization({plan:args.plan,runId:args.runId,key,repositoryId,gh,recovery});
+  const proof=await readThirdMailAuthorization({plan:args.plan,runId:args.runId,key,repositoryId,gh,recovery,fourth:args.fourth===true});
   const main=await gh("/git/ref/heads/main",{method:"GET",label:"DB_DETACHED_AUTH_MAIN"}),candidate=await gh("/git/ref/heads/development/db-release-0104",{method:"GET",label:"DB_DETACHED_AUTH_CANDIDATE"});
   demand(main?.object?.sha===args.plan.base&&candidate?.object?.sha===args.plan.candidate,"DB_DETACHED_AUTH_REF_DRIFT");
   return proof;
@@ -490,9 +545,9 @@ function detachedHttpRequest(account,token,send){
  };
  return requestExact;
 }
-export function makeDetachedMaintenanceWrite({account,token,plan,runId,database,stored,legacyDetail,betaDetail,reviewedModules,version,readAuthorization,readHealth,matchesHealth,send,sleep}){
+export function makeDetachedMaintenanceWrite({account,token,plan,runId,database,stored,legacyDetail,betaDetail,reviewedModules,version,readAuthorization,readHealth,matchesHealth,send,sleep,fourth=false}){
  demand(CFID.test(account||"")&&typeof token==="string"&&token.length>0&&typeof send==="function"&&typeof readAuthorization==="function","DB_DETACHED_HTTP_CONTEXT");
- thirdMailAttemptRef(plan);
+ (fourth?fourthMailAttemptRef:thirdMailAttemptRef)(plan);
  const prepared=prepareDetachedMaintenance({stored,legacyDetail,betaDetail,reviewedModules,version});
  demand(prepared.baseline.some(b=>b.name==="DB"&&b.type==="d1"&&b.id===database),"DB_DETACHED_DATABASE_TARGET");
  let createdId=null,stage=0;
@@ -506,7 +561,7 @@ export function makeDetachedMaintenanceWrite({account,token,plan,runId,database,
   demand(Array.isArray(schedules)&&schedules.length>0&&schedules.every(x=>typeof x.cron==="string"),"DB_DETACHED_CRON");
   const cronHash=digest(JSON.stringify(schedules.map(x=>x.cron).sort()));
   const proof=await readAuthorization();
-  assertThirdMailAuthorization({plan,runId,database,version,bindingHash:frozenBindings(prepared.baseline),cronHash,normal:prepared.normal,proof});
+  (fourth?assertFourthMailAuthorization:assertThirdMailAuthorization)({plan,runId,database,version,bindingHash:frozenBindings(prepared.baseline),cronHash,normal:prepared.normal,proof});
  };
  let lastLive=null;
  const readLive=async()=>{
@@ -615,8 +670,8 @@ export function makeTransports({account,workerToken,d1Token,githubToken,recovery
 // Third-attempt transport, exercised with injected HTTP in offline tests.
 // Deliberately separate from the legacy transport. The trusted runner still
 // rejects 0104 apply and does not construct this transport.
-export function makeThirdAttemptTransports({account,workerToken,d1Token,githubToken,recoveryToken,prepared,database,runId,ledger,key,repositoryId,reviewedModules,send,requestJson}){
- const {plan,migrations,branch,modules}=prepared||{},ref=thirdMailAttemptRef(plan);
+export function makeThirdAttemptTransports({account,workerToken,d1Token,githubToken,recoveryToken,prepared,database,runId,ledger,key,repositoryId,reviewedModules,send,requestJson,fourth=false}){
+ const {plan,migrations,branch,modules}=prepared||{},ref=(fourth?fourthMailAttemptRef:thirdMailAttemptRef)(plan);
  demand(prepared.reapply===true&&!prepared.restart&&branch==="development/db-release-0104"&&CFID.test(account||"")&&UUID.test(database||"")&&/^[1-9][0-9]{0,19}$/.test(runId||"")&&/^[a-f0-9]{64}$/i.test(key||"")&&Number.isSafeInteger(repositoryId)&&repositoryId>0&&typeof send==="function"&&typeof requestJson==="function","DB_THIRD_TRANSPORT_CONTEXT");
  demand([workerToken,d1Token,githubToken,recoveryToken].every(t=>typeof t==="string"&&t.length>0)&&new Set([workerToken,d1Token,githubToken,recoveryToken]).size===4,"DB_RELEASE_SEPARATE_CREDENTIALS_REQUIRED");
  const batches=approvedBatches(plan,migrations,ledger),dp="/d1/database/"+database;
@@ -634,6 +689,7 @@ export function makeThirdAttemptTransports({account,workerToken,d1Token,githubTo
  const currentSettings=RECOVERY+"/contents/settings/"+candidate+"/"+runId+".json";
  const currentCheckpoint=RECOVERY+"/contents/checkpoints/"+candidate+"/"+runId+".json";
  const secondSettings=RECOVERY+"/contents/settings/"+secondMailFailedAttempt.candidate+"/"+secondMailFailedAttempt.runId+".json";
+ const failedThirdSettings=RECOVERY+"/contents/settings/"+thirdMailFailedAttempt.candidate+"/"+thirdMailFailedAttempt.runId+".json";
  const transport={
   worker:(p,o={})=>{
    demand(read(o)&&(["/settings","/versions","/deployments","/schedules"].some(s=>p===WP+s)||reapplyWorkerVersionRead(p)||knownVersion(p)),"DB_THIRD_WORKER_READ_ONLY");
@@ -652,7 +708,7 @@ export function makeThirdAttemptTransports({account,workerToken,d1Token,githubTo
   },
   gh:(p,o={})=>{
    if(read(o)){
-    demand(["/git/ref/heads/main","/git/ref/heads/"+branch,"/compare/"+base+"..."+candidate,"/actions/workflows/integrated-check.yml/runs?head_sha="+candidate+"&event=push","/actions/workflows/426837622/runs?head_sha="+candidate+"&branch=main&event=push","/git/ref/"+ref.slice(5)].includes(p)||reapplyGithubRead(p)||detachedProbeGithubRead(p)||/^\/actions\/runs\/[1-9][0-9]*\/jobs$/.test(p),"DB_THIRD_GITHUB_READ");
+    demand(["/git/ref/heads/main","/git/ref/heads/"+branch,"/compare/"+base+"..."+candidate,"/actions/workflows/integrated-check.yml/runs?head_sha="+candidate+"&event=push","/actions/workflows/426837622/runs?head_sha="+candidate+"&branch=main&event=push","/git/ref/"+ref.slice(5)].includes(p)||reapplyGithubRead(p)||detachedProbeGithubRead(p)||(fourth&&incidentGithubRead(p))||/^\/actions\/runs\/[1-9][0-9]*\/jobs$/.test(p),"DB_THIRD_GITHUB_READ");
     return git(p,o);
    }
    ready();
@@ -667,7 +723,7 @@ export function makeThirdAttemptTransports({account,workerToken,d1Token,githubTo
    throw Error("DB_THIRD_GITHUB_WRITE");
   },
   recovery:(p,o={})=>{
-   if(read(o)&&[mailGeneralSettingsPath+"?ref=main",secondSettings+"?ref=main"].includes(p))return rec(p,o);
+   if(read(o)&&([mailGeneralSettingsPath+"?ref=main",secondSettings+"?ref=main"].includes(p)||(fourth&&p===failedThirdSettings+"?ref=main")))return rec(p,o);
    assertRecoveryRequest({path:p,method:o.method,body:o.body,candidate,runId});
    if(read(o))return rec(p,o);
    ready();
@@ -680,7 +736,7 @@ export function makeThirdAttemptTransports({account,workerToken,d1Token,githubTo
   enterDetached:async args=>{
    ready();demand(locked&&stage===0&&settingsStored&&detachedProbeWorkerRead(betaWP+"/versions/"+args.version+"?include=modules")&&same(moduleProof(args.reviewedModules),oldProof),"DB_THIRD_ENTER_STAGE");
    transitionBusy=true;
-   return once(async()=>{const run=makeAuthenticatedDetachedMaintenanceWrite({...args,account,token:workerToken,plan,runId,database,key,repositoryId,gh:transport.gh,recovery:transport.recovery,send});const r=await run();active=r.version;stage=1;transitionBusy=false;return r;});
+   return once(async()=>{const run=makeAuthenticatedDetachedMaintenanceWrite({...args,account,token:workerToken,plan,runId,database,key,repositoryId,gh:transport.gh,recovery:transport.recovery,send,fourth});const r=await run();active=r.version;stage=1;transitionBusy=false;return r;});
   },
   followupDetached:async args=>{
    ready();const exit=args.phase==="exit";
@@ -693,7 +749,7 @@ export function makeThirdAttemptTransports({account,workerToken,d1Token,githubTo
 }
 // API-shaped adapter. Caller must verify trusted workflow, green exact SHA and scope
 // before construction. No direct invocation from a workflow in this phase.
-export async function createDbAdapter({restart=false,reapply=false,detachedApply=false,reviewedModules,plan,migrations,history,ledger,database,controlDatabase,branch,baseRevision,targetRevision,modules,runId,key,repositoryId,transport,readHealth,probeBlocked,writerBarrier,drainOptions,log}){
+export async function createDbAdapter({restart=false,reapply=false,detachedApply=false,fourth=false,reviewedModules,plan,migrations,history,ledger,database,controlDatabase,branch,baseRevision,targetRevision,modules,runId,key,repositoryId,transport,readHealth,probeBlocked,writerBarrier,drainOptions,log}){
  demand(UUID.test(database||"")&&/^development\/db-release-[0-9]{4}$/.test(branch||"")&&branch==="development/db-release-"+String(plan.targetVersion).padStart(4,"0")&&/^renewal-hotfix[1-9][0-9]{0,3}$/.test(baseRevision||""),"DB_ADAPTER_CONTEXT");
  if(reapply){assertReapplyScope(plan,restart);demand(baseRevision==="renewal-hotfix21"&&targetRevision==="renewal-hotfix22","DB_REAPPLY_REVISION");}
  const batches=approvedBatches(plan,migrations,ledger),p="/d1/database/"+database;
@@ -708,6 +764,7 @@ export async function createDbAdapter({restart=false,reapply=false,detachedApply
  const workerRead=(suffix)=>{demand(["/settings","/versions","/deployments","/schedules"].includes(suffix)||(reapply&&reapplyWorkerVersionRead(WP+suffix)),"DB_WORKER_READ_FORBIDDEN");return worker(WP+suffix,{label:"DB_WORKER_READ"});};
  const d1Read=(path,o={})=>{if(!(path===p+"/query"&&o.method==="POST"&&same(Object.keys(o.body||{}),["sql"])&&[countsSql,busyExtra].includes(o.body.sql)))assertDbRead({path,method:o.method,body:o.body,id:database});return d1(path,o)};
  const rows=async sql=>{const r=await d1Read(p+"/query",{method:"POST",body:{sql},label:"DB_READ"});demand(Array.isArray(r)&&r.length===1&&r[0]?.success===true&&Array.isArray(r[0].results)&&r[0].meta?.served_by_primary===true,"DB_ADAPTER_READ_FAILED");return r[0].results;};
+ demand(!fourth||(detachedApply&&reapply&&!restart),"DB_FOURTH_ADAPTER_SCOPE");
  let allowRecoveredVersion=reapply,rollbackStoredControls=null,rollbackVersion=null;
  // During a detached follow-up, the newest uploaded version is deliberately
  // not active yet. Permit precisely the one read-back-verified pending version
@@ -758,8 +815,8 @@ export async function createDbAdapter({restart=false,reapply=false,detachedApply
   if(!reapply)return;
   assertPriorMailAttempt(await gh(mailGeneralLockRead,{label:"DB_REAPPLY_OLD_LOCK"}),await gh(mailGeneralRunRead,{label:"DB_REAPPLY_OLD_RUN"}));
   if(detachedApply){
-   const proof=await readThirdMailAuthorization({plan,runId,key,repositoryId,gh,recovery,historicalOnly:true});
-   assertHistoricalMailAuthorization({plan,runId,database,version,bindingHash,cronHash:digest(oldCron),normal,proof});
+   const proof=await readThirdMailAuthorization({plan,runId,key,repositoryId,gh,recovery,historicalOnly:true,fourth});
+   (fourth?assertFourthHistoricalAuthorization:assertHistoricalMailAuthorization)({plan,runId,database,version,bindingHash,cronHash:digest(oldCron),normal,proof});
    return;
   }
   if(requireSnapshot){
@@ -798,8 +855,8 @@ export async function createDbAdapter({restart=false,reapply=false,detachedApply
    try{
    // Snapshot verification still refers to the original rollback version,
    // not the newly created maintenance or candidate version.
-   const proof=await readThirdMailAuthorization({plan,runId,key,repositoryId,gh,recovery});
-   assertThirdMailAuthorization({plan,runId,database,version:rollbackVersion,bindingHash,cronHash:digest(oldCron),normal,proof});
+   const proof=await readThirdMailAuthorization({plan,runId,key,repositoryId,gh,recovery,fourth});
+   (fourth?assertFourthMailAuthorization:assertThirdMailAuthorization)({plan,runId,database,version:rollbackVersion,bindingHash,cronHash:digest(oldCron),normal,proof});
    demand(locked&&maintenance&&uploadAttempted&&activeRevision===revision&&(exit?pagesConfirmed&&publishAttempted&&expectedMain===plan.candidate&&exitAttempted:!publishAttempted&&!exitAttempted&&expectedMain===plan.base),"DB_DETACHED_FOLLOWUP_STAGE");
    await checkRemote(strictControls);await checkHealth(true);await assertDrained();await completeDb();await idle();
    demand(await probeBlocked()===true,"DB_DETACHED_FOLLOWUP_GATE");
@@ -817,7 +874,7 @@ export async function createDbAdapter({restart=false,reapply=false,detachedApply
   assertState:async x=>{demand(x.ledger===ledger&&x.version===plan.baselineVersion+next&&x.schema===(next?batches[next-1].schemaSha256:plan.baselineSchemaSha256),"DB_ADAPTER_STAGE_INVALID");await checkRemote(x.phase==="maintenance"?strictControls:initial);await checkSchema(x.schema);await checkLedger(x.version);await integrity();},
   assertStrictGateDeployed:async()=>{await checkHealth(restart);demand(writerBarrier&&typeof writerBarrier.status==="function","DB_CONTROL_NOT_PROVISIONED");const s=await writerBarrier.status(),h=await readHealth();demand(s.owner===null&&h.dbReleaseTrackingClosed===false,"DB_CONTROL_ALREADY_CLOSED");await verifyReapply(Boolean(key));},
   assertIdle:idle,
-  acquireLock:async x=>{demand(!locked&&x.base===plan.base&&x.candidate===plan.candidate&&x.target===plan.targetVersion,"DB_ADAPTER_LOCK_CONTEXT");if(restart)await writerBarrier.status();if(reapply){await checkRemote(normal);await checkHealth(false);await verifyReapply(true);const s=await writerBarrier.status();demand(s.owner===null,"DB_REAPPLY_CONTROL_CLOSED");}const ref=detachedApply?thirdMailAttemptRef(plan):releaseAttemptRef(plan,restart,reapply),r=await gh("/git/refs",{method:"POST",body:{ref,sha:plan.candidate},label:"DB_ATTEMPT_LOCK"});demand(r.ref===ref&&r.object?.sha===plan.candidate,"DB_ADAPTER_LOCK_UNCONFIRMED");locked=true;},
+  acquireLock:async x=>{demand(!locked&&x.base===plan.base&&x.candidate===plan.candidate&&x.target===plan.targetVersion,"DB_ADAPTER_LOCK_CONTEXT");if(restart)await writerBarrier.status();if(reapply){await checkRemote(normal);await checkHealth(false);await verifyReapply(true);const s=await writerBarrier.status();demand(s.owner===null,"DB_REAPPLY_CONTROL_CLOSED");}const ref=detachedApply?(fourth?fourthMailAttemptRef:thirdMailAttemptRef)(plan):releaseAttemptRef(plan,restart,reapply),r=await gh("/git/refs",{method:"POST",body:{ref,sha:plan.candidate},label:"DB_ATTEMPT_LOCK"});demand(r.ref===ref&&r.object?.sha===plan.candidate,"DB_ADAPTER_LOCK_UNCONFIRMED");locked=true;},
   enterMaintenance:async controls=>{
    demand(locked&&!entered&&sameControls(controls,strictControls)&&writerBarrier&&["close","verify","open"].every(k=>typeof writerBarrier[k]==="function"),"DB_ADAPTER_ENTER_FORBIDDEN");entered=true;
    if(restart){
@@ -832,8 +889,8 @@ export async function createDbAdapter({restart=false,reapply=false,detachedApply
    await checkRemote(normal);await checkHealth(false);await idle();
    if(detachedApply){
     const raw=await workerRead("/settings"),legacyDetail=await workerRead("/versions/"+version),betaDetail=await worker(betaWP+"/versions/"+version+"?include=modules",{label:"DB_DETACHED_SOURCE"});
-    const proof=await readThirdMailAuthorization({plan,runId,key,repositoryId,gh,recovery});
-    assertThirdMailAuthorization({plan,runId,database,version,bindingHash,cronHash:digest(oldCron),normal,proof});
+    const proof=await readThirdMailAuthorization({plan,runId,key,repositoryId,gh,recovery,fourth});
+    (fourth?assertFourthMailAuthorization:assertThirdMailAuthorization)({plan,runId,database,version,bindingHash,cronHash:digest(oldCron),normal,proof});
     await checkRemote(normal);await checkHealth(false);await idle();
     const changed=await transport.enterDetached({stored:raw.bindings,legacyDetail,betaDetail,reviewedModules,version,readHealth,matchesHealth});
     demand(UUID.test(changed?.version||"")&&changed.version!==version&&UUID.test(changed?.deployment||""),"DB_DETACHED_ADAPTER_RESULT");
