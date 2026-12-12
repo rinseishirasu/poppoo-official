@@ -96,3 +96,25 @@ test("pilot legacy login stays active, suspension blocks until route is stopped"
   assert.equal(f.writes(),1);
  }finally{f.sql.close();}
 });
+
+
+test("confirmed general legacy route survives periodic lifecycle and closed setup; suspension still stops",async()=>{
+ const f=fixture();try{
+  f.sql.exec("UPDATE accounts SET email='legacy@example.net'");
+  f.sql.prepare("INSERT INTO mail_forwarding_requests(member_id,destination,provider_destination_id,proof_verified_at,state,revision,updated_at) VALUES('one',?,?,100,'active',1,100)").run(destination,"c".repeat(32));
+  const registry=[{id:"one",published:true}];
+  assert.deepEqual(await syncMailLifecycle(f.env,registry,f.client),{stopped:0,review:0});
+  assert.equal(f.writes(),0);
+  f.sql.exec("UPDATE accounts SET status='suspended'");
+  assert.deepEqual(await syncMailLifecycle(f.env,registry,f.client),{stopped:1,review:0});
+  assert.equal(f.writes(),1);
+  assert.equal(f.sql.prepare("SELECT state FROM mail_member_routes").get().state,"stopped");
+ }finally{f.sql.close();}
+});
+test("unconfirmed legacy route is not exempt from lifecycle stop",async()=>{
+ const f=fixture();try{
+  f.sql.exec("UPDATE accounts SET email='legacy@example.net'");
+  assert.deepEqual(await syncMailLifecycle(f.env,[{id:"one",published:true}],f.client),{stopped:1,review:0});
+  assert.equal(f.writes(),1);
+ }finally{f.sql.close();}
+});
