@@ -172,6 +172,12 @@ export function makeFourthHistoryRecoveryRead({token,requestJson=request}){
 export function assertFourthIncidentReport(x){
  demand(x?.optimizedMatchesLegacy===true&&x.inventoryComplete===true&&x.uniqueCorrelatedVersion===true&&x.correlatedVersionActive===false&&x.correlatedVersionReferencedByDeployment===false&&x.liveWrites===0,"DB_FOURTH_INCIDENT_NOT_CLEAR");
 }
+// PLAN keeps the adapter's write-capable recovery interface disabled. Only
+// verifyDetachedReadOnly receives credentials through its dedicated GET reader.
+export function adapterRecoveryCredentials(e,mode){
+ demand(mode==="plan"||mode==="apply","DB_ADAPTER_RECOVERY_MODE");
+ return mode==="apply"?{key:e.DB_RECOVERY_KEY,repositoryId:Number(e.DB_RECOVERY_REPOSITORY_ID)}:{};
+}
 export function selectPlanCredentials(e,historyProbe=false){
  const worker=historyProbe?e.DB_WORKER_TOKEN:e.CLOUDFLARE_API_TOKEN;
  const d1=historyProbe?e.DB_D1_TOKEN:worker,control=historyProbe?e.DB_CONTROL_TOKEN:worker;
@@ -279,7 +285,7 @@ async function run(){
  demand(controlToken&&(mode==="plan"||![e.DB_WORKER_TOKEN,e.DB_D1_TOKEN,e.RELEASE_GITHUB_TOKEN,e.DB_RECOVERY_TOKEN].includes(controlToken)),"DB_CONTROL_TOKEN_REQUIRED");
  if(prepared.restart)demand(inspection.ledger==="absent","DB_RESTART_LEDGER");
  const writerBarrier=(prepared.restart?restartControl:createControlClient)({control:controlDatabase,database,mode,runId:e.GITHUB_RUN_ID,cf:(p,o)=>requestJson("https://api.cloudflare.com/client/v4",controlToken,"/accounts/"+account+p,o)});
- const io=await createDbAdapter({...prepared,detachedApply,reviewedModules,ledger:inspection.ledger,database,controlDatabase,runId:e.GITHUB_RUN_ID,key:e.DB_RECOVERY_KEY,repositoryId:Number(e.DB_RECOVERY_REPOSITORY_ID),transport,readHealth:health,probeBlocked,writerBarrier,log});
+ const io=await createDbAdapter({...prepared,detachedApply,reviewedModules,ledger:inspection.ledger,database,controlDatabase,runId:e.GITHUB_RUN_ID,...adapterRecoveryCredentials(e,mode),transport,readHealth:health,probeBlocked,writerBarrier,log});
  if(prepared.restart){await writerBarrier.status();console.log("DB_RESTART_EXACT_EIGHT_CONFIRMED");}
  const result=await executeIntegratedRelease({mode,enabled:e.DB_RELEASE_ENABLED==="true",paused:paused==="true",prepared,ledger:inspection.ledger,database,io});
  if(detachedProbe){
