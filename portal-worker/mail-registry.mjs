@@ -93,18 +93,28 @@ export async function memberMailSetupState(db,session){
   if(session?.role!=="member"||typeof session.member_id!=="string")return null;
   const row=await db.prepare("SELECT a.email,r.address,r.state AS reservation_state,q.destination AS pending_destination,q.state AS request_state,q.revision AS request_revision,q.provider_destination_id AS provider_destination_id,t.destination AS active_destination,t.state AS route_state,t.provider_rule_id AS route_id,t.revision AS route_revision FROM accounts a LEFT JOIN mail_member_addresses r ON r.member_id=a.member_id LEFT JOIN mail_forwarding_requests q ON q.member_id=a.member_id LEFT JOIN mail_member_routes t ON t.member_id=a.member_id WHERE a.id=? AND a.member_id=? AND a.role='member' AND a.status='active'").bind(session.id,session.member_id).first();
   if(!row)return null;
-  if(session.mailPilot===true){if(row.reservation_state!=="reserved"||row.address!==memberMailAddress(session.member_id))return null;if(session.mailPilotActivation!==true&&(row.route_state||row.route_id||["active","activating","activation_review"].includes(row.request_state)))return null;}else if(!row.email.toLowerCase().endsWith("@poppoo.jp"))return null;
+  if(session.mailGeneral===true){
+    if(row.reservation_state!=="reserved"||row.address!==memberMailAddress(session.member_id))return null;
+    const eligible=await db.prepare("SELECT 1 AS ok FROM accounts a WHERE a.id=? AND a.member_id=? AND a.role='member' AND a.status='active' AND a.password_hash<>'linked-secondary-disabled-v1' AND NOT EXISTS(SELECT 1 FROM account_links l WHERE l.member_id=a.id) AND NOT EXISTS(SELECT 1 FROM accounts other WHERE other.member_id=a.member_id AND other.role='member' AND other.id<>a.id) AND COALESCE((SELECT h.state FROM member_lifecycle_history h WHERE h.member_id=a.id ORDER BY h.revision DESC LIMIT 1),'active')<>'left'").bind(session.id,session.member_id).first();
+    if(!eligible)return null;
+  }else if(session.mailPilot===true){if(row.reservation_state!=="reserved"||row.address!==memberMailAddress(session.member_id))return null;if(session.mailPilotActivation!==true&&(row.route_state||row.route_id||["active","activating","activation_review"].includes(row.request_state)))return null;}else if(!row.email.toLowerCase().endsWith("@poppoo.jp"))return null;
   return {...row,ready:row.reservation_state==="reserved"&&row.email.toLowerCase()===row.address&&row.route_state==="active"&&!!row.active_destination&&!["activating","activation_review"].includes(row.request_state)};
 }
 
 export async function prepareMemberForwarding(db,session,destination,at=clock()){
   const state=await memberMailSetupState(db,session);
-  if(!state||state.reservation_state!=="reserved"||(session.mailPilot!==true&&state.address!==state.email.toLowerCase()))throw Error("mail-setup-unavailable");
+  if(!state||state.reservation_state!=="reserved"||(session.mailPilot!==true&&session.mailGeneral!==true&&state.address!==state.email.toLowerCase()))throw Error("mail-setup-unavailable");
   if(["activating","activation_review"].includes(state.request_state))throw Error("mail-activation-in-progress");
   const target=forwardingAddress(destination);
   // Avoid resetting proof on repeated submission of the same address.
   if(state.pending_destination===target&&["pending","proof_verified"].includes(state.request_state))return {unchanged:true};
   if(state.ready&&state.active_destination===target)return {unchanged:true};
+  if(session.mailGeneral===true){
+    if(state.route_state||state.route_id)throw Error("mail-general-route-change-unavailable");
+    const result=await db.prepare("INSERT INTO mail_forwarding_requests(member_id,destination,state,revision,updated_at) SELECT ?,?,'pending',1,? WHERE EXISTS(SELECT 1 FROM accounts a JOIN mail_member_addresses r ON r.member_id=a.member_id WHERE a.id=? AND a.member_id=? AND a.role='member' AND a.status='active' AND r.state='reserved' AND r.address=? AND "+generalEligibilitySql+") AND NOT EXISTS(SELECT 1 FROM mail_member_routes WHERE member_id=?) ON CONFLICT(member_id) DO UPDATE SET destination=excluded.destination,provider_destination_id=NULL,proof_hash=NULL,proof_expires_at=NULL,proof_verified_at=NULL,state='pending',revision=mail_forwarding_requests.revision+1,updated_at=excluded.updated_at WHERE mail_forwarding_requests.state IN ('pending','proof_verified','stopped')").bind(session.member_id,target,at,session.id,session.member_id,state.address,session.member_id).run();
+    if(affected(result)!==1)throw Error("mail-general-request-unavailable");
+    return {state:"pending"};
+  }
   if(session.mailPilot===true){
     const result=await db.prepare("INSERT INTO mail_forwarding_requests(member_id,destination,state,revision,updated_at) SELECT ?,?,'pending',1,? WHERE EXISTS(SELECT 1 FROM accounts a JOIN mail_member_addresses r ON r.member_id=a.member_id WHERE a.id=? AND a.member_id=? AND a.role='member' AND a.status='active' AND r.state='reserved' AND r.address=?) AND NOT EXISTS(SELECT 1 FROM mail_member_routes WHERE member_id=?) ON CONFLICT(member_id) DO UPDATE SET destination=excluded.destination,provider_destination_id=NULL,proof_hash=NULL,proof_expires_at=NULL,proof_verified_at=NULL,state='pending',revision=mail_forwarding_requests.revision+1,updated_at=excluded.updated_at WHERE mail_forwarding_requests.state IN ('pending','proof_verified','stopped')").bind(session.member_id,target,at,session.id,session.member_id,state.address,session.member_id).run();
     if(affected(result)!==1)throw Error("mail-pilot-request-unavailable");
@@ -121,10 +131,12 @@ const activeAccountGuard="EXISTS(SELECT 1 FROM accounts a JOIN mail_member_addre
 const pilotActivationGuard=activeAccountGuard.replace("a.email=r.address COLLATE NOCASE","r.address=lower(a.member_id)||'@poppoo.jp' AND NOT EXISTS(SELECT 1 FROM accounts other WHERE other.member_id=a.member_id AND other.role='member' AND other.id<>a.id)");
 const pilotLifecycleGuard=async db=>await db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='member_lifecycle_history'").first()?" AND COALESCE((SELECT h.state FROM member_lifecycle_history h WHERE h.member_id=a.id ORDER BY h.revision DESC LIMIT 1),'active')<>'left'":"";
 const pilotClaimGuard=async db=>pilotActivationGuard.replace(/\)$/, (await pilotLifecycleGuard(db))+")");
-const proofAccountGuard=session=>session?.mailPilot===true?activeAccountGuard.replace("a.email=r.address COLLATE NOCASE","r.address=lower(a.member_id)||'@poppoo.jp' AND NOT EXISTS(SELECT 1 FROM mail_member_routes t WHERE t.member_id=a.member_id)"):activeAccountGuard;
+const generalEligibilitySql="a.password_hash<>'linked-secondary-disabled-v1' AND NOT EXISTS(SELECT 1 FROM account_links l WHERE l.member_id=a.id) AND NOT EXISTS(SELECT 1 FROM accounts other WHERE other.member_id=a.member_id AND other.role='member' AND other.id<>a.id) AND COALESCE((SELECT h.state FROM member_lifecycle_history h WHERE h.member_id=a.id ORDER BY h.revision DESC LIMIT 1),'active')<>'left'";
+const generalProofGuard=activeAccountGuard.replace("a.email=r.address COLLATE NOCASE","r.address=lower(a.member_id)||'@poppoo.jp' AND "+generalEligibilitySql+" AND NOT EXISTS(SELECT 1 FROM mail_member_routes t WHERE t.member_id=a.member_id)");
+const proofAccountGuard=session=>session?.mailGeneral===true?generalProofGuard:session?.mailPilot===true?activeAccountGuard.replace("a.email=r.address COLLATE NOCASE","r.address=lower(a.member_id)||'@poppoo.jp' AND NOT EXISTS(SELECT 1 FROM mail_member_routes t WHERE t.member_id=a.member_id)"):activeAccountGuard;
 export async function issueMemberMailProof(db,session,at=clock()){
   const state=await memberMailSetupState(db,session);
-  if(!state||state.reservation_state!=="reserved"||(session.mailPilot!==true&&state.address!==state.email.toLowerCase())||state.request_state!=="pending"||!state.pending_destination)throw Error("mail-proof-unavailable");
+  if(!state||state.reservation_state!=="reserved"||(session.mailPilot!==true&&session.mailGeneral!==true&&state.address!==state.email.toLowerCase())||state.request_state!=="pending"||!state.pending_destination)throw Error("mail-proof-unavailable");
   const code=Array.from(crypto.getRandomValues(new Uint8Array(32)),x=>x.toString(16).padStart(2,"0")).join("");
   const hash=await proofDigest(code);
   const updated=await db.prepare("UPDATE mail_forwarding_requests SET proof_hash=?,proof_expires_at=?,proof_verified_at=NULL,updated_at=? WHERE member_id=? AND revision=? AND destination=? AND state='pending' AND "+proofAccountGuard(session)).bind(hash,at+900,at,session.member_id,state.request_revision,state.pending_destination,session.id).run();
@@ -147,7 +159,7 @@ export async function saveMemberProviderDestination(db,session,revision,destinat
 // A durable, non-expiring claim serializes external writes. An interrupted or
 // ambiguous write stays locked for reconciliation; never blindly retry it.
 export async function claimMemberRouteActivation(db,session,state,at=clock()){
- if(session?.role!=="member"||session.mailPilot===true&&session.mailPilotActivation!==true||!state?.provider_destination_id)return false;
+ if(session?.role!=="member"||session.mailGeneral===true||session.mailPilot===true&&session.mailPilotActivation!==true||!state?.provider_destination_id)return false;
  const pilot=session.mailPilot===true;
  if(pilot&&(state.route_id||state.route_state||state.address!==memberMailAddress(session.member_id)))return false;
  const accountGuard=pilot?await pilotClaimGuard(db):activeAccountGuard;
@@ -160,7 +172,7 @@ export async function releaseMemberRouteClaim(db,session,state,uncertain,at=cloc
  return affected(r)===1;
 }
 export async function finishMemberRouteActivation(db,session,state,ruleId,at=clock()){
- if(session?.role!=="member"||session.mailPilot===true&&session.mailPilotActivation!==true||! /^[a-f0-9]{32}$/i.test(ruleId))throw Error("mail-rule-invalid");
+ if(session?.role!=="member"||session.mailGeneral===true||session.mailPilot===true&&session.mailPilotActivation!==true||! /^[a-f0-9]{32}$/i.test(ruleId))throw Error("mail-rule-invalid");
  const pilot=session.mailPilot===true;
  if(pilot&&(state.route_id||state.route_state||state.address!==memberMailAddress(session.member_id)))throw Error("mail-rule-invalid");
  let guard="EXISTS(SELECT 1 FROM mail_forwarding_requests q JOIN accounts a ON a.member_id=q.member_id JOIN mail_member_addresses r ON r.member_id=q.member_id WHERE q.member_id=? AND q.revision=? AND q.destination=? AND q.provider_destination_id=? AND q.state IN ('activating','activation_review') AND q.proof_verified_at IS NOT NULL AND a.id=? AND a.role='member' AND a.status='active' AND a.email=r.address COLLATE NOCASE AND r.state='reserved')";
