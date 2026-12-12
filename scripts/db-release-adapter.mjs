@@ -219,6 +219,43 @@ export function makeDetachedMaintenanceTrial({stored,legacyDetail,betaDetail,rev
   return {version:id,deployment:after.deployment};
  };
 }
+// DR04 read-only compatibility probe after the reviewed HTTP 400 stop.
+// The consumed second lock is evidence, never deleted or reused.
+export const secondMailFailedAttempt=Object.freeze({
+ runId:"48963185319",base:"2430f2fe91f4117aa6b81bf4f62be059b42d965d",
+ candidate:"7dda5624a6456fac87b4fc57eccd83469bdc6cec",ref:mailGeneralFailedAttempt.ref+"-hf22-r2"
+});
+const secondMailLockRead="/git/ref/tags/poppoo-db-release-attempt/0104-hf22-r2",secondMailRunRead="/actions/runs/"+secondMailFailedAttempt.runId;
+export const detachedProbeGithubRead=p=>[secondMailLockRead,secondMailRunRead].includes(p);
+const betaWP="/workers/workers/poppoo-member-portal";
+export function detachedProbeWorkerRead(p){
+ const prefix=betaWP+"/versions/",id=p.startsWith(prefix)?p.slice(prefix.length):"";
+ return UUID.test(id)&&id.startsWith(mailGeneralFailedAttempt.rollbackPrefix);
+}
+export function assertSecondMailAttempt(lock,run){
+ const p=secondMailFailedAttempt;
+ demand(lock?.ref===p.ref&&lock.object?.type==="commit"&&lock.object.sha===p.candidate,"DB_DETACHED_SECOND_LOCK");
+ demand(run?.id===Number(p.runId)&&run.run_number===15&&run.workflow_id===448232137&&run.head_sha===p.base&&run.head_branch==="main"&&run.event==="workflow_dispatch"&&run.run_attempt===1&&run.status==="completed"&&run.conclusion==="failure","DB_DETACHED_SECOND_RUN");
+}
+export async function verifyDetachedReadOnly({worker,gh,readHealth,reviewedModules}){
+ assertSecondMailAttempt(await gh(secondMailLockRead,{label:"DB_DETACHED_SECOND_LOCK"}),await gh(secondMailRunRead,{label:"DB_DETACHED_SECOND_RUN"}));
+ const read=async()=>{const [v,d]=await Promise.all([worker(WP+"/versions",{label:"DB_DETACHED_VERSIONS"}),worker(WP+"/deployments",{label:"DB_DETACHED_DEPLOYMENTS"})]);
+  const version=selectWorkerVersion(v,d,{rollback:true});
+  const deployment=d.deployments[0];
+  demand(UUID.test(deployment.id||"")&&v.items.every(x=>UUID.test(x.id||""))&&new Set(v.items.map(x=>x.id)).size===v.items.length,"DB_DETACHED_LIVE_IDENTITY");
+  return {version,deployment:deployment.id,versionIds:v.items.map(x=>x.id).sort()};
+ };
+ const before=await read(),version=before.version;
+ const stored=await worker(WP+"/settings",{label:"DB_DETACHED_SETTINGS"});
+ const legacyDetail=await worker(WP+"/versions/"+version,{label:"DB_DETACHED_LEGACY"});
+ const betaDetail=await worker(betaWP+"/versions/"+version,{label:"DB_DETACHED_BETA_READ"});
+ const p=prepareDetachedMaintenance({stored:stored.bindings,legacyDetail,betaDetail,reviewedModules,version});
+ const h=await readHealth();
+ demand(normalHealth(h,p.normal)&&h.hotfixRevision==="renewal-hotfix21"&&h.dbReleaseGateVersion===1&&h.dbReleaseGateActive===false&&h.dbReleaseTrackingReady===true&&h.dbReleaseTrackingClosed===false,"DB_DETACHED_HEALTH");
+ demand(same(await read(),before),"DB_DETACHED_LIVE_DRIFT");
+ // No body, module text, binding name or identifier in the diagnostic output.
+ return {modules:p.proof.length,bindings:p.baseline.length,liveWrites:0,secondAttemptConfirmed:true};
+}
 export function assertRecoveryRequest({path,method="GET",body,candidate,runId}){
  demand(SHA.test(candidate||"")&&/^[1-9][0-9]{0,19}$/.test(runId||""),"DB_RECOVERY_CONTEXT");
  const urls=["checkpoints","settings"].map(k=>RECOVERY+"/contents/"+k+"/"+candidate+"/"+runId+".json");

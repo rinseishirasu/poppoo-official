@@ -57,7 +57,7 @@ test("initial domain mail source deployment refuses active domain or mail flags"
 
 test("0104 profile is explicit, exclusive and retains production write guards",()=>{
  const e={...env,DB_RELEASE_MAIL_GENERAL_0104:"true"},args={candidate,mode:"apply",paused:"true"};
- assert.doesNotThrow(()=>validateDbInvocation(e,args));
+ assert.throws(()=>validateDbInvocation(e,args),/APPLY_SUSPENDED/);
  assert.throws(()=>validateDbInvocation(e,{...args,paused:"false"}),/DISABLED_OR_WRITERS_ACTIVE/);
  assert.throws(()=>validateDbInvocation({...e,DB_RELEASE_ENABLED:"false"},args),/DISABLED_OR_WRITERS_ACTIVE/);
  assert.throws(()=>validateDbInvocation({...e,DB_RELEASE_DOMAIN_MAIL_APPLY:"true"},args),/PROFILE_CONFLICT/);
@@ -82,7 +82,7 @@ test("0104 permits only existing pilot service flags; rejects new rollout flags"
 test("0104 reapply requires explicit frozen profile, never a rerun",()=>{
  const args={candidate,mode:"apply",paused:"true"},retry={...env,DB_RELEASE_MAIL_GENERAL_REAPPLY:"true"};
  assert.throws(()=>validateDbInvocation(retry,args),/REAPPLY_PROFILE_REQUIRED/);
- assert.doesNotThrow(()=>validateDbInvocation({...retry,DB_RELEASE_MAIL_GENERAL_0104:"true"},args));
+ assert.throws(()=>validateDbInvocation({...retry,DB_RELEASE_MAIL_GENERAL_0104:"true"},args),/APPLY_SUSPENDED/);
  assert.throws(()=>validateDbInvocation({...retry,DB_RELEASE_MAIL_GENERAL_0104:"true",GITHUB_RUN_ATTEMPT:"2"},args),/TRUSTED/);
  assert.throws(()=>validateDbInvocation({...retry,DB_RELEASE_MAIL_GENERAL_0104:"true"},{...args,paused:"false"}),/WRITERS_ACTIVE/);
 });
@@ -94,4 +94,20 @@ test("rollback detail route remains read-only and unavailable to ordinary plans"
  const x=makePlanTransports({...args,reapply:true});
  assert.throws(()=>x.worker(path,{method:"PATCH",body:{}}),/WRITE_FORBIDDEN/);
  assert.throws(()=>x.worker(path+"?extra=1",{}),/WORKER_PATH/);
+});
+
+test("DR04 probe is plan-only and exact path scoped",()=>{
+ const p={candidate,mode:"plan",paused:"false"},e={...env,DB_RELEASE_MAIL_GENERAL_0104:"true",DB_RELEASE_MAIL_GENERAL_REAPPLY:"true",DB_RELEASE_MAIL_GENERAL_DETACHED_PROBE:"true"};
+ assert.doesNotThrow(()=>validateDbInvocation(e,p));
+ assert.throws(()=>validateDbInvocation(e,{...p,mode:"apply",paused:"true"}),/PROBE_READ_ONLY/);
+ assert.throws(()=>validateDbInvocation({...e,DB_RELEASE_MAIL_GENERAL_REAPPLY:"false"},p),/PROBE_READ_ONLY/);
+ const args={account:"a".repeat(32),token:"fixture",githubToken:"fixture",database:"aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",base,candidate,branch};
+ const path="/workers/workers/poppoo-member-portal/versions/baeb88b9-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
+ assert.throws(()=>makePlanTransports({...args,reapply:true}).worker(path,{}),/WORKER_PATH/);
+ assert.throws(()=>makePlanTransports({...args,detachedProbe:true}),/PROBE_SCOPE/);
+ const x=makePlanTransports({...args,reapply:true,detachedProbe:true});
+ for(const method of ["POST","PATCH","PUT","DELETE"])assert.throws(()=>x.worker(path,{method}),/WRITE_FORBIDDEN/);
+ for(const p of [path+"/content",path+"?extra=1",path.replace("baeb88b9","11111111"),path.replace("poppoo-member-portal","other"),"/workers/workers/poppoo-member-portal/versions"])assert.throws(()=>x.worker(p,{}),/WORKER_PATH/);
+ assert.throws(()=>x.gh("/git/refs",{method:"POST",body:{}}),/WRITE_FORBIDDEN/);
+ assert.throws(()=>x.recovery(),/FORBIDDEN/);
 });

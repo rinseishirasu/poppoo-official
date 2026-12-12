@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {createHash} from "node:crypto";
-import {assertRecoveryRequest,makeTransports,sameControls,confirmGateTransition,mailGeneralFailedAttempt,releaseAttemptRef,assertPriorMailAttempt,selectWorkerVersion,assertMailRollbackSettings,resolveMailRollbackBindings,reapplyWorkerVersionRead,workerErrorCodes,requestWorkerMutation,planPinnedMaintenanceBindings,prepareDetachedMaintenance,makeDetachedMaintenanceTrial} from "../../scripts/db-release-adapter.mjs";
+import {assertRecoveryRequest,makeTransports,sameControls,confirmGateTransition,mailGeneralFailedAttempt,releaseAttemptRef,assertPriorMailAttempt,selectWorkerVersion,assertMailRollbackSettings,resolveMailRollbackBindings,reapplyWorkerVersionRead,workerErrorCodes,requestWorkerMutation,planPinnedMaintenanceBindings,prepareDetachedMaintenance,makeDetachedMaintenanceTrial,secondMailFailedAttempt,assertSecondMailAttempt,verifyDetachedReadOnly,detachedProbeWorkerRead,detachedProbeGithubRead} from "../../scripts/db-release-adapter.mjs";
 const candidate="b".repeat(40),runId="123",root="/repos/rinseishirasu/poppoo-release-recovery",url=root+"/contents/checkpoints/"+candidate+"/"+runId+".json";
 const env={version:1,algorithm:"AES-256-GCM",candidate,runId,nonce:"1".repeat(24),tag:"2".repeat(32),ciphertext:"YWJj"};
 const body={branch:"main",message:"Store encrypted D1 recovery checkpoint",content:Buffer.from(JSON.stringify(env)).toString("base64")};
@@ -193,4 +193,26 @@ test("DR03 beta snapshot rejects unreviewed settings, duplicate modules, and unv
  assert.throws(()=>prepareDetachedMaintenance({...args,reviewedModules:[...args.reviewedModules,...args.reviewedModules]}),/MODULE_INVENTORY/);
  assert.throws(()=>prepareDetachedMaintenance({...args,betaDetail:{...args.betaDetail,modules:[{...args.reviewedModules[0],content_base64:"YWJj"}]}}),/SOURCE_CODE_DRIFT/);
  assert.throws(()=>prepareDetachedMaintenance({...args,betaDetail:{...args.betaDetail,bindings:args.betaDetail.bindings.filter(b=>b.name!=="SECRET")}}),/BINDING_DRIFT/);
+});
+
+test("DR04 second failed attempt has immutable lock and exact run identity",()=>{
+ const p=secondMailFailedAttempt,lock={ref:p.ref,object:{type:"commit",sha:p.candidate}},run={id:Number(p.runId),run_number:15,workflow_id:448232137,head_sha:p.base,head_branch:"main",event:"workflow_dispatch",run_attempt:1,status:"completed",conclusion:"failure"};
+ assert.doesNotThrow(()=>assertSecondMailAttempt(lock,run));
+ for(const patch of [{run_attempt:2},{conclusion:"success"},{head_sha:"a".repeat(40)},{status:"in_progress"}])assert.throws(()=>assertSecondMailAttempt(lock,{...run,...patch}),/SECOND_RUN/);
+ assert.throws(()=>assertSecondMailAttempt({...lock,object:{type:"commit",sha:"a".repeat(40)}},run),/SECOND_LOCK/);
+ assert.equal(detachedProbeGithubRead("/actions/runs/"+p.runId),true);
+ assert.equal(detachedProbeGithubRead("/actions/runs/1"),false);
+});
+test("DR04 compatibility probe only reads and returns counts, fails on live drift",async()=>{
+ const {args}=detachedFixture(),p=secondMailFailedAttempt,version=args.version,id="33333333-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
+ const calls=[];
+ const gh=async path=>{calls.push(path);if(path.includes("/git/ref/"))return {ref:p.ref,object:{type:"commit",sha:p.candidate}};return {id:Number(p.runId),run_number:15,workflow_id:448232137,head_sha:p.base,head_branch:"main",event:"workflow_dispatch",run_attempt:1,status:"completed",conclusion:"failure"};};
+ const health=async()=>({ok:true,revision:"renewal-update-rc1",hotfixRevision:"renewal-hotfix21",schemaReady:true,featureConfigurationValid:true,productionEnabled:true,publicationEnabled:true,maintenanceEnabled:false,scheduledPublicationEnabled:true,auditDiffSchemaReady:true,passwordKdfConfigValid:true,discordEnabled:true,dbReleaseGateVersion:1,dbReleaseGateActive:false,dbReleaseTrackingReady:true,dbReleaseTrackingClosed:false});
+ for(const drift of [false,true]){
+  let reads=0;
+  const worker=async(path,o)=>{assert.equal(o.method,undefined);calls.push(path);if(path.endsWith("/versions"))return {items:[{id:version}]};if(path.endsWith("/deployments"))return {deployments:[{id:drift&&++reads>1?"44444444-aaaa-aaaa-aaaa-aaaaaaaaaaaa":id,versions:[{version_id:version,percentage:100}]}]};if(path.endsWith("/settings"))return {bindings:args.stored};if(detachedProbeWorkerRead(path))return args.betaDetail;if(path.endsWith("/"+version))return args.legacyDetail;assert.fail("unexpected read");};
+  const promise=verifyDetachedReadOnly({worker,gh,readHealth:health,reviewedModules:args.reviewedModules});
+  if(drift)await assert.rejects(promise,/LIVE_DRIFT/);else assert.deepEqual(await promise,{modules:1,bindings:args.stored.length,liveWrites:0,secondAttemptConfirmed:true});
+ }
+ assert.equal(calls.some(x=>x.includes("/deployments")),true);
 });
