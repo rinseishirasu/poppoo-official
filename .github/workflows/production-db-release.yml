@@ -47,6 +47,16 @@ on:
         required: true
         type: boolean
         default: false
+      mail_general_fifth_probe:
+        description: "PLAN only: verify DR12 evidence, consumed r4, unused r5 and exact retained eight; no writes"
+        required: true
+        type: boolean
+        default: false
+      mail_general_fifth_apply:
+        description: "Reserved fifth apply profile; currently hard-disabled"
+        required: true
+        type: boolean
+        default: false
       writers_paused:
         description: "I have paused all other CMS/admin/GitHub/D1 writers"
         required: true
@@ -99,6 +109,12 @@ jobs:
       - name: Reject fourth attempt outside exact apply profile
         if: inputs.mail_general_fourth_apply && (inputs.mode != 'apply' || !inputs.mail_general_0104 || !inputs.mail_general_reapply || !inputs.writers_paused || inputs.mail_general_detached_probe || inputs.mail_general_recovery_probe || inputs.domain_mail_plan || inputs.domain_mail_apply)
         run: exit 1
+      - name: Reject fifth apply while frozen
+        if: inputs.mail_general_fifth_apply
+        run: exit 1
+      - name: Reject fifth probe outside exclusive read-only profile
+        if: inputs.mail_general_fifth_probe && (inputs.mode != 'plan' || !inputs.mail_general_0104 || !inputs.mail_general_reapply || inputs.writers_paused || inputs.mail_general_fourth_apply || inputs.mail_general_fifth_apply || inputs.mail_general_detached_probe || inputs.mail_general_recovery_probe || inputs.domain_mail_plan || inputs.domain_mail_apply)
+        run: exit 1
       - name: Read-only plan
         if: inputs.mode == 'plan'
         env:
@@ -108,6 +124,8 @@ jobs:
           DB_RELEASE_MAIL_GENERAL_DETACHED_PROBE: ${{ inputs.mail_general_detached_probe }}
           DB_RELEASE_DOMAIN_MAIL_PLAN: ${{ inputs.domain_mail_plan }}
           DB_RELEASE_MAIL_GENERAL_FOURTH_APPLY: ${{ inputs.mail_general_fourth_apply }}
+          DB_RELEASE_MAIL_GENERAL_FIFTH_PROBE: ${{ inputs.mail_general_fifth_probe }}
+          DB_RELEASE_MAIL_GENERAL_FIFTH_APPLY: ${{ inputs.mail_general_fifth_apply }}
           DB_RELEASE_MAIL_GENERAL_RECOVERY_PROBE: ${{ inputs.mail_general_recovery_probe }}
           DB_RECOVERY_TOKEN: ${{ inputs.mail_general_recovery_probe && secrets.DB_RECOVERY_TOKEN || '' }}
           DB_RECOVERY_KEY: ${{ inputs.mail_general_recovery_probe && secrets.DB_RECOVERY_KEY || '' }}
@@ -130,6 +148,8 @@ jobs:
           DB_RELEASE_MAIL_GENERAL_DETACHED_PROBE: ${{ inputs.mail_general_detached_probe }}
           DB_RELEASE_MAIL_GENERAL_RECOVERY_PROBE: ${{ inputs.mail_general_recovery_probe }}
           DB_RELEASE_MAIL_GENERAL_FOURTH_APPLY: ${{ inputs.mail_general_fourth_apply }}
+          DB_RELEASE_MAIL_GENERAL_FIFTH_PROBE: ${{ inputs.mail_general_fifth_probe }}
+          DB_RELEASE_MAIL_GENERAL_FIFTH_APPLY: ${{ inputs.mail_general_fifth_apply }}
           WRITERS_PAUSED: ${{ inputs.writers_paused }}
           DB_RELEASE_ENABLED: ${{ vars.POPPOO_DB_RELEASE_ENABLED }}
           DB_RELEASE_DOMAIN_MAIL_APPLY: ${{ inputs.domain_mail_apply }}
