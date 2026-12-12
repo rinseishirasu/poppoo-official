@@ -257,9 +257,7 @@ test("DR05 third lock never reuses previous attempts and all recovery records mu
 test("DR05 exact HTTP create and deploy require current authorization twice; no unsafe retries",async()=>{
  for(const fault of ["","auth-create","auth-deploy","create-http","deploy-http","binding-drift"]){
   const f=thirdFixture(),calls=[];let auth=0;
-  const controlDb=paced?new DatabaseSync(":memory:"):null;
- if(controlDb)for(const sql of barrierSchema)controlDb.exec(sql);
- const response=result=>new Response(JSON.stringify({success:true,result}));
+  const response=result=>new Response(JSON.stringify({success:true,result}));
   const rejected=()=>new Response(JSON.stringify({success:false,errors:[{code:10057,message:"PRIVATE_VALUE"}]}),{status:400});
   const send=async(url,opt)=>{
    assert.equal(url.startsWith("https://api.cloudflare.com/client/v4/accounts/"+"a".repeat(32)+"/"),true);
@@ -470,6 +468,8 @@ function fullThirdFixture(fault="",inventorySize=1,fourth=false,paced=false){
   const id=p.split("/").pop().split("?")[0],d=versions.get(id);assert.ok(d,p);
   return p.includes("?include=modules")?structuredClone(d):{id,resources:{bindings:d.bindings}};
  };
+ const controlDb=paced?new DatabaseSync(":memory:"):null;
+ if(controlDb)for(const sql of barrierSchema)controlDb.exec(sql);
  const response=result=>new Response(JSON.stringify({success:true,result}));
  const send=async(url,opt)=>{
   const p=url.split("/accounts/"+"a".repeat(32))[1];assert.ok(p);
