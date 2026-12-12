@@ -41,7 +41,7 @@ test("disabled by default; API paths, payloads and sanitized errors",async()=>{
   assert.deepEqual(JSON.parse(calls[0].opts.body),{email:target});
   assert.equal(calls[1].opts.method,"GET");
   assert.equal(calls[2].url,"https://api.cloudflare.com/client/v4/zones/"+"b".repeat(32)+"/email/routing/rules");
-  assert.equal(calls[2].opts.redirect,"error");
+  assert.equal(calls[2].opts.redirect,"manual");
   assert.deepEqual(JSON.parse(calls[2].opts.body).actions,[{type:"forward",value:[target]}]);
   const fail=emailRoutingClient(env,async()=>new Response(JSON.stringify({success:false,errors:[{message:"fixture_secret"}]}),{status:403}));
   await assert.rejects(fail.registerDestination(target),/^Error: routing-provider-rejected$/);
