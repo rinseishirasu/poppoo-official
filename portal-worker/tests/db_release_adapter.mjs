@@ -426,7 +426,7 @@ test("DR06 third transport denies legacy writes, early migration, publication an
  assert.deepEqual(calls,["/repos/rinseishirasu/poppoo-official/git/refs"]);
 });
 
-function fullThirdFixture(fault="",inventorySize=1){
+function fullThirdFixture(fault="",inventorySize=1,fourth=false){
  const f=thirdFixture(),{ctx}=f,database=ctx.database,controlDatabase="bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb",key="7".repeat(64),repositoryId=1234;
  const hash=x=>createHash("sha256").update(x).digest("hex"),sql="CREATE TABLE rehearsal_fixture (id INTEGER PRIMARY KEY);",digest=hash(sql),name="0104_fixture.sql";
  const targetRows=[{type:"table",name:"rehearsal_fixture",tbl_name:"rehearsal_fixture",sql:sql.slice(0,-1)}];
@@ -440,11 +440,13 @@ function fullThirdFixture(fault="",inventorySize=1){
  const baseline=[...f.args.legacyDetail.resources.bindings,{name:"RELEASE_CONTROL_DB",type:"d1",id:controlDatabase}],strict=baseline.map(b=>Object.hasOwn(strictControls,b.name)?{...b,text:strictControls[b.name]}:b);
  const bindingHash=hash(JSON.stringify(baseline.filter(b=>!Object.hasOwn(strictControls,b.name)).map(b=>[b.name,b.type,b.type==="d1"?b.id:b.type==="kv_namespace"?b.namespace_id:b.type==="plain_text"?b.text:null]).sort((a,b)=>a[0].localeCompare(b[0]))));
  const files=new Map(),refs=new Map(),runs=new Map(),calls=[],logs=[],initial=ctx.version;
- for(const [p,lock,run] of [[mailGeneralFailedAttempt,ctx.proof.firstLock,ctx.proof.firstRun],[secondMailFailedAttempt,ctx.proof.secondLock,ctx.proof.secondRun]]){
+ const historical=[[mailGeneralFailedAttempt,ctx.proof.firstLock,ctx.proof.firstRun],[secondMailFailedAttempt,ctx.proof.secondLock,ctx.proof.secondRun]];
+ if(fourth){const p=thirdMailFailedAttempt;historical.push([p,{ref:p.ref,object:{type:"commit",sha:p.candidate}},{id:Number(p.runId),run_number:19,workflow_id:448232137,head_sha:p.base,head_branch:"main",event:"workflow_dispatch",run_attempt:1,status:"completed",conclusion:"failure"}]);}
+ for(const [p,lock,run] of historical){
   refs.set("/git/ref/"+p.ref.slice(5),lock);runs.set("/actions/runs/"+p.runId,run);
   const path="settings/"+p.candidate+"/"+p.runId+".json";
   const record={...ctx.proof.firstSettings,base:p.base,candidate:p.candidate,runId:p.runId,bindingDigest:bindingHash,checkedAt:"2026-12-12T11:00:00.000Z"};
-  files.set(root+"/contents/"+path,{path,type:"file",sha:"a".repeat(40),encoding:"base64",content:Buffer.from(JSON.stringify(encryptSettings(record,p.runId,key))).toString("base64")});
+  if(!(fault==="missing-third-history"&&p===thirdMailFailedAttempt))files.set(root+"/contents/"+path,{path,type:"file",sha:"a".repeat(40),encoding:"base64",content:Buffer.from(JSON.stringify(encryptSettings(record,p.runId,key))).toString("base64")});
  }
  const versions=new Map([[initial,{...f.args.betaDetail,id:initial,bindings:baseline,modules:reviewedModules}]]);
  const uid=n=>String(n).padStart(8,"0")+"-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
@@ -487,7 +489,7 @@ function fullThirdFixture(fault="",inventorySize=1){
    metrics.github++;p=p.slice("/repos/rinseishirasu/poppoo-official".length);
    if(p==="/git/ref/heads/main")return {object:{sha:main}};
    if(p==="/git/ref/heads/"+prepared.branch)return {object:{sha:plan.candidate}};
-   if(p==="/git/refs"){calls.push("lock");assert.equal(o.method,"POST");assert.deepEqual(o.body,{ref:thirdMailAttemptRef(plan),sha:plan.candidate});const lock={ref:o.body.ref,object:{type:"commit",sha:plan.candidate}};refs.set("/git/ref/"+o.body.ref.slice(5),lock);return lock;}
+   if(p==="/git/refs"){calls.push("lock");assert.equal(o.method,"POST");assert.deepEqual(o.body,{ref:(fourth?fourthMailAttemptRef:thirdMailAttemptRef)(plan),sha:plan.candidate});const lock={ref:o.body.ref,object:{type:"commit",sha:plan.candidate}};refs.set("/git/ref/"+o.body.ref.slice(5),lock);return lock;}
    if(p==="/git/refs/heads/main"){calls.push("publish");assert.equal(deployed,2);assert.equal(closed,true);main=o.body.sha;return {object:{sha:main}};}
    if(refs.has(p))return refs.get(p);if(runs.has(p))return runs.get(p);
    if(p.includes("/workflows/426837622/runs?")){if(fault==="pages")throw Error("INJECTED_PAGES");return {workflow_runs:[{id:123,workflow_id:426837622,name:"Deploy static site to GitHub Pages",head_sha:plan.candidate,head_branch:"main",event:"push",status:"completed",conclusion:"success"}]};}
@@ -522,8 +524,8 @@ function fullThirdFixture(fault="",inventorySize=1){
  };
  const barrier={status:async()=>{metrics.barrier++;return {owner:closed?ctx.runId:null,epoch:1,active:0};},close:async owner=>{metrics.barrier++;calls.push("close");assert.equal(deployed,1);assert.equal(owner,ctx.runId);closed=true;return {owner,epoch:1};},verify:async proof=>{metrics.barrier++;assert.equal(closed,true);assert.equal(proof.owner,ctx.runId);return {...proof,closed:true,active:0};},open:async()=>{metrics.barrier++;calls.push("open");assert.equal(deployed,3);closed=false;}};
  const readHealth=async()=>{metrics.health++;const b=versions.get(active).bindings,maintenance=b.find(x=>x.name==="PORTAL_MAINTENANCE").text==="true";return {ok:true,revision:"renewal-update-rc1",hotfixRevision:deployed>=2?"renewal-hotfix22":"renewal-hotfix21",schemaReady:true,featureConfigurationValid:true,productionEnabled:!maintenance,publicationEnabled:!maintenance,maintenanceEnabled:maintenance,scheduledPublicationEnabled:true,auditDiffSchemaReady:true,passwordKdfConfigValid:true,discordEnabled:!maintenance,dbReleaseGateVersion:1,dbReleaseGateActive:maintenance,dbReleaseTrackingVersion:1,dbReleaseTrackingReady:true,dbReleaseTrackingClosed:closed};};
- const transport=makeThirdAttemptTransports({account:"a".repeat(32),workerToken:"worker",d1Token:"d1",githubToken:"git",recoveryToken:"recovery",prepared,database,runId:ctx.runId,ledger:"absent",key,repositoryId,reviewedModules,send,requestJson});
- const execute=async()=>{const io=await createDbAdapter({...prepared,detachedApply:true,reviewedModules,ledger:"absent",database,controlDatabase,runId:ctx.runId,key,repositoryId,transport,readHealth,probeBlocked:async()=>{assert.equal((await readHealth()).maintenanceEnabled,true);return true;},writerBarrier:barrier,log:n=>logs.push(n)});return executeIntegratedRelease({mode:"apply",enabled:true,paused:true,prepared,ledger:"absent",database,io});};
+ const transport=makeThirdAttemptTransports({account:"a".repeat(32),workerToken:"worker",d1Token:"d1",githubToken:"git",recoveryToken:"recovery",prepared,database,runId:ctx.runId,ledger:"absent",key,repositoryId,reviewedModules,send,requestJson,fourth});
+ const execute=async()=>{const io=await createDbAdapter({...prepared,detachedApply:true,fourth,reviewedModules,ledger:"absent",database,controlDatabase,runId:ctx.runId,key,repositoryId,transport,readHealth,probeBlocked:async()=>{assert.equal((await readHealth()).maintenanceEnabled,true);return true;},writerBarrier:barrier,log:n=>logs.push(n)});return executeIntegratedRelease({mode:"apply",enabled:true,paused:true,prepared,ledger:"absent",database,io});};
  return {execute,calls,logs,readHealth,metrics};
 }
 test("DR06 complete third-attempt controller, adapter and HTTP rehearsal runs in exact order",async()=>{
@@ -639,4 +641,13 @@ test("DR10A fourth attempt requires third consumed lock and authenticated third 
  assert.equal(historical.fourthLock,undefined);
  assert.equal(assertFourthMailAuthorization({...ctx,proof:await readThirdMailAuthorization(args)}),fourthLock.ref);
  await assert.rejects(readThirdMailAuthorization({...args,recovery:async(path,o)=>path.includes(p.runId)?{type:"file"}:recovery(path,o)}),/RECOVERY_FILE/);
+});
+
+test("DR10B fourth full detached route uses r4 and authenticates all three historical records before lock",async()=>{
+ const f=fullThirdFixture("",146,true);
+ assert.equal((await f.execute()).status,"applied");
+ assert.deepEqual(f.calls,["lock","settings","create1","deploy1","close","bookmark","checkpoint","ddl","create2","deploy2","publish","create3","deploy3","open"]);
+ const missing=fullThirdFixture("missing-third-history",146,true);
+ await assert.rejects(missing.execute());
+ assert.deepEqual(missing.calls,[]);
 });
