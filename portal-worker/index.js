@@ -6526,7 +6526,15 @@ async function mailScopedSession(env,session){
   if(!generalMailSetupEnabled(env))return null;
   const {data}=await githubDataset(env,"talents");
   const actor=await generalMailEligibility(env,session,data);
-  return actor?{...session,mailGeneral:true,mailGeneralActivation:generalMailActivationEnabled(env)}:null;
+  if(!actor)return null;
+  const scoped={...session,mailGeneral:true,mailGeneralActivation:generalMailActivationEnabled(env)};
+  if(env.POPPOO_MAIL_GENERAL_ROUTE_CHANGE_ENABLED==="true"&&scoped.mailGeneralActivation){
+   const {memberMailSetupState}=await import("./mail-registry.mjs");
+   const {mailRouteAttestationsAvailable,hasCurrentMailRouteAttestation}=await import("./mail-route-attestations.mjs");
+   const state=await memberMailSetupState(env.DB,scoped);
+   if(state?.route_id&&await mailRouteAttestationsAvailable(env.DB)&&(state.route_state==="stopped"||state.route_state==="active"&&await hasCurrentMailRouteAttestation(env.DB,session.member_id)))scoped.mailGeneralRouteChange=true;
+  }
+  return scoped;
  }catch{return null;}
 }
 // Read-only administrator diagnostic uses the configured target, not request parameters.
@@ -6558,15 +6566,16 @@ async function memberMailSetupPage(env,session,message="",status=200){
  const logout='<form method="post" action="/logout"><button>ログアウト</button></form>';
  const info='<h2>POPPŌ MAIL 初回設定</h2><p>公式メールアドレス：<strong>'+esc(state.address||state.email)+'</strong></p>'+(session.mailGeneral===true?'<p>ログインIDは変更されません。本人確認とCloudflare転送先認証が完了した後、有効化が許可されている場合は受信を開始できます。</p><p><a href="/account">アカウント設定に戻る</a></p>':session.mailPilot===true?'<p>先行試験：ログインIDは変更されません。本人確認とCloudflare転送先認証が完了した後、許可された場合に限り受信を有効化できます。</p><p><a href="/account">アカウント設定に戻る</a></p>':"")+'<p>受信専用のメールです。普段使用しているメールアドレスへ転送します。転送先は公式HPに公開しません。</p>';
  if(state.reservation_state!=="reserved"||(session.mailPilot!==true&&session.mailGeneral!==true&&state.address!==state.email.toLowerCase()))return page("mailSetup","メールアドレスの登録状態を運営に確認してください。",409,info+logout);
+ const routeNotice=session.mailGeneralRouteChange===true?(state.route_state==="stopped"?'<p>受信は停止中です。新たに本人確認と転送先認証を完了すると再開できます。</p>':'<p>転送先変更中も、切り替えが完了するまでは現在の転送先を維持します。</p>'):"";
  const form='<form method="post" action="/account/mail"><label>転送先メールアドレス<input name="destination" type="email" maxlength="90" autocomplete="email" required></label><label><input name="confirm" type="checkbox" value="yes" required>受信専用であること、本人認証が必要なことを確認しました。</label><button>転送先を登録</button></form>';
  const verification=state.request_state==="pending"&&env.POPPOO_MAIL_SEND_ENABLED==="true"&&typeof env.POPPOO_MAIL_SENDER?.send==="function"?'<form method="post" action="/account/mail"><input type="hidden" name="action" value="send-proof"><button>本人確認メールを送信・再送信</button></form><form method="post" action="/account/mail"><input type="hidden" name="action" value="verify-proof"><label>メールに記載された認証コード<input name="code" required minlength="64" maxlength="64" autocomplete="off" spellcheck="false"></label><button>本人確認</button></form>':"";
  const proofDone=state.request_state==="proof_verified"?'<p>本人確認が完了しました。Cloudflareの転送先認証と受信設定が必要です。</p>'+(env.POPPOO_MAIL_ROUTING_ENABLED==="true"?'<form method="post" action="/account/mail"><input type="hidden" name="action" value="provider-check"><button>転送先認証を登録・確認</button></form>':""):"";
  const canActivate=session.mailGeneral===true?session.mailGeneralActivation===true:session.mailPilot===true?session.mailPilotActivation===true:env.POPPOO_MAIL_ACTIVATION_ENABLED==="true";
- const activation=canActivate&&state.request_state==="proof_verified"&&state.provider_destination_id&&((session.mailPilot!==true&&session.mailGeneral!==true)||(!state.route_id&&!state.route_state))?'<form method="post" action="/account/mail"><input type="hidden" name="action" value="activate-route"><button>メール受信を有効化</button></form>':"";
+ const activation=canActivate&&state.request_state==="proof_verified"&&state.provider_destination_id&&((session.mailPilot!==true&&session.mailGeneral!==true)||session.mailGeneralRouteChange===true||(!state.route_id&&!state.route_state))?'<form method="post" action="/account/mail"><input type="hidden" name="action" value="activate-route"><button>メール受信を有効化</button></form>':"";
  const review=["activating","activation_review"].includes(state.request_state)?'<p>受信設定を処理中、または運営による確認が必要です。設定を繰り返さず運営へお問い合わせください。</p>':"";
  const recovery=canActivate&&state.request_state==="activation_review"&&env.POPPOO_MAIL_RECOVERY_ENABLED==="true"?'<form method="post" action="/account/mail"><input type="hidden" name="action" value="reconcile-route"><button>設定結果を再確認</button></form>':"";
  const pending=state.pending_destination&&!["active","stopped"].includes(state.request_state)?'<p>設定中の転送先：'+esc(state.pending_destination)+'</p><p>本人認証・転送ルール設定の完了までは新しい転送先で受信できません。</p>':'';
- const active=(state.ready||(session.mailPilot===true||session.mailGeneral===true)&&state.route_state==="active"&&state.request_state==="active"&&state.active_destination)?'<p>利用中の転送先：'+esc(state.active_destination)+'</p><p><a href="/">ポータルに戻る</a></p>':'';
+ const active=(state.ready||(session.mailPilot===true||session.mailGeneral===true)&&state.route_state==="active"&&(state.request_state==="active"||session.mailGeneralRouteChange===true&&!["activating","activation_review"].includes(state.request_state))&&state.active_destination)?'<p>利用中の転送先：'+esc(state.active_destination)+'</p><p><a href="/">ポータルに戻る</a></p>':'';
  let common="";
  if(env.POPPOO_MAIL_COMMON_ENABLED==="true"&&env.POPPOO_MAIL_COMMON_CONSENT_ENABLED==="true"&&state.ready&&session?.role==="member"){
   const {memberCommonConsentOverview,commonMailCatalog}=await import("./mail-common.mjs");
@@ -6576,7 +6585,7 @@ async function memberMailSetupPage(env,session,message="",status=200){
    return '<article><h3>'+esc(item.label)+' / '+esc(item.address)+'</h3><p>'+esc(accepted?"同意済み":r.decision==="withdrawn"?"同意撤回済み":"同意待ち")+'</p><form method="post" action="/account/mail">'+hInput("action","common-consent")+hInput("local",r.local_part)+hInput("revision",String(r.revision))+hInput("route_revision",String(r.route_revision))+hInput("decision",accepted?"withdrawn":"accepted")+'<label><input type="checkbox" name="confirm" value="yes" required>内容を確認しました。</label><button>'+ (accepted?"同意を撤回する":"転送に同意する")+'</button></form></article>';
   }).join("")+(items.length?"":"<p>現在、同意対象の窓口はありません。</p>")+'</section>';
  }
- return page("mailSetup",message,status,info+active+common+pending+proofDone+verification+activation+review+recovery+(review||(session.mailPilot===true||session.mailGeneral===true)&&state.route_state?"":form)+logout);
+ return page("mailSetup",message,status,info+active+routeNotice+common+pending+proofDone+verification+activation+review+recovery+(review||(session.mailPilot===true||session.mailGeneral===true&&session.mailGeneralRouteChange!==true)&&state.route_state?"":form)+logout);
 }
 async function memberMailSetupSubmit(env,session,form){
  if(!mailSetupEnabled(env)){session=await mailScopedSession(env,session);if(!session)return json({error:"Forbidden"},403);}
@@ -6585,7 +6594,7 @@ async function memberMailSetupSubmit(env,session,form){
  if(session.mailGeneral===true){
   if(![null,"","send-proof","verify-proof","provider-check",...(session.mailGeneralActivation===true?["activate-route","reconcile-route"]:[])].includes(action))return json({error:"General mail action unavailable"},403);
   const {memberMailSetupState}=await import("./mail-registry.mjs"),state=await memberMailSetupState(env.DB,session);
-  if(!state||state.route_state||state.route_id)return json({error:"General route changes unavailable"},409);
+  if(!state||(state.route_state||state.route_id)&&session.mailGeneralRouteChange!==true)return json({error:"General route changes unavailable"},409);
  }
  if(session.mailPilot===true){
   const allowed=[null,"","send-proof","verify-proof","provider-check",...(session.mailPilotActivation===true?["activate-route","reconcile-route"]:[])];
