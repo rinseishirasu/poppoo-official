@@ -33,6 +33,21 @@ const exactRule=(rule,address,destination)=>rule?.enabled===true&&rule.name==="P
 const exactDrop=(rule,address)=>rule?.enabled===true&&rule.name==="POPPŌ member "+address&&(!rule.source||rule.source==="api")&&rule.matchers?.length===1&&matchesAddress(rule,address)&&rule.actions?.length===1&&rule.actions[0]?.type==="drop"&&(!rule.actions[0].value||rule.actions[0].value.length===0)&&/^[a-f0-9]{32}$/i.test(rule.id||"");
 const verifiedDestination=(row,state)=>row?.id===state.provider_destination_id&&row.email===state.pending_destination&&typeof row.verified==="string"&&Number.isFinite(Date.parse(row.verified));
 
+// Read-only verification for recovery; never repair a drifted provider rule.
+export async function verifyCurrentMemberDelivery(env,state,client){
+ try{
+  client=client||emailRoutingClient(env);
+  if((await client.getCatchAll())?.enabled!==false)return false;
+  const rules=await client.listRules();
+  if(!Array.isArray(rules))return false;
+  const matches=rules.filter(r=>matchesAddress(r,state.address));
+  if(matches.length!==1||matches[0].id!==state.provider_rule_id||!exactRule(matches[0],state.address,state.destination))return false;
+  const rule=await client.getRule(state.provider_rule_id);
+  if(rule?.id!==state.provider_rule_id||!exactRule(rule,state.address,state.destination))return false;
+  return verifiedDestination(await client.getDestination(state.provider_destination_id),{provider_destination_id:state.provider_destination_id,pending_destination:state.destination});
+ }catch{return false;}
+}
+
 // Pilot write authorization is distinct from the proof-only HTTP session.
 // The HTTP entrypoint must not issue it until lifecycle guards are installed.
 const pilotWriteEnabled=(env,session)=>session?.mailPilot===true&&session.mailPilotActivation===true&&session.role==="member"&&env.POPPOO_MAIL_PILOT_ENABLED==="true"&&env.POPPOO_MAIL_PILOT_MEMBER_ID===session.member_id&&env.POPPOO_MAIL_PILOT_ACTIVATION_ENABLED==="true"&&env.POPPOO_MAIL_LIFECYCLE_ENABLED==="true"&&env.POPPOO_MAIL_RESERVATION_ENABLED==="true"&&env.POPPOO_MAIL_ROUTING_ENABLED==="true"&&env.POPPOO_MAIL_SETUP_ENABLED!=="true"&&env.POPPOO_MAIL_LOGIN_ENABLED!=="true";
