@@ -20,7 +20,7 @@ export async function claimMailSend(db,session,at=now()){
 export async function sendMemberMailProof(env,session,at=now()){
  if(!verificationSendingReady(env))throw Error("mail-send-disabled");
  const state=await memberMailSetupState(env.DB,session);
- if(!state||state.request_state!=="pending"||state.reservation_state!=="reserved"||state.address!==state.email.toLowerCase())throw Error("mail-proof-unavailable");
+ if(!state||state.request_state!=="pending"||state.reservation_state!=="reserved"||(session.mailPilot!==true&&state.address!==state.email.toLowerCase()))throw Error("mail-proof-unavailable");
  if(!await claimMailSend(env.DB,session,at))throw Error("mail-send-limit");
  const proof=await issueMemberMailProof(env.DB,session,at);
  try{
