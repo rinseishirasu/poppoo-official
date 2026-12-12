@@ -308,3 +308,6 @@ test("DR14-G3 fifth probe is exclusive, trusted and read only",()=>{
  assert.throws(()=>validateDbInvocation(e,{...args,mode:"apply",paused:"true"}),/DB_FIFTH_PROBE_PROFILE/);
  assert.throws(()=>validateDbInvocation(e,{...args,paused:"true"}),/DB_FIFTH_PROBE_PROFILE/);
 });
+
+// Keep fifth tests in the existing trusted CI entrypoint; preserve frozen workflow blob.
+import "./db_release_fifth.mjs";
