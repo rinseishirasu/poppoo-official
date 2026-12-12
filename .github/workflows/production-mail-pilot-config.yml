@@ -25,7 +25,7 @@ jobs:
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          ref: 9e3bd353e0e9e012d4094c23b22dc1e488aafaa6
+          ref: 672a064e9425dae8b6751764105f9f107b11f023
           fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
@@ -34,7 +34,7 @@ jobs:
       - run: node --experimental-sqlite --test portal-worker/tests/mail_pilot_config.mjs
       - name: Validate and configure pilot
         env:
-          PILOT_RUNNER_SHA: 9e3bd353e0e9e012d4094c23b22dc1e488aafaa6
+          PILOT_RUNNER_SHA: 672a064e9425dae8b6751764105f9f107b11f023
           PILOT_MODE: ${{ inputs.mode }}
           WRITERS_PAUSED: ${{ inputs.writers_paused }}
           RELEASE_ENABLED: ${{ vars.POPPOO_RELEASE_ENABLED }}
