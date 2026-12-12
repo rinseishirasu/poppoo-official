@@ -30,3 +30,9 @@ GR01 complete; GR02–GR10 pending. No production modifications in this branch.
 - mail-registry.mjs normal setup requires account email equal to reserved official address; pilot permits exact configured legacy-ID member to establish first route. General rollout must not migrate login IDs merely to permit setup.
 - GR03 design: authorize eligible legacy-ID members using authenticated account, authoritative registry, exact reservation, lifecycle status, proof, provider verification and atomic claims. Preserve existing pilot active route. Review linked account role isolation separately; never grant admin authority via member mail setup.
 - GR02 live inventory remains pending. Collect aggregate counts only and reconcile public registry, D1 and provider inventory without destination addresses or credentials. No flags or production data changed.
+
+## Confirmed login transition policy (2026-12-12)
+- Normal member accounts: preserve old login during forwarding enrollment, migrate only after verified receipt and readiness checks, retain old login for 30 days from each account migration, then reject it permanently. Preserve account identity/password and reserve old identifiers against reuse.
+- Personal email remains a forwarding destination, not a permanent login alias. New accounts use MEMBER ID based official addresses after issuance/login gates are approved.
+- Linked accounts: preserve canonical operator credential; retire old secondary member login, with separate linked-role verification. No change to operator login policy implied.
+- User confirmed this transition policy. Calendar rollout date remains unset; no migration or production flag change is authorized by this documentation commit alone.
