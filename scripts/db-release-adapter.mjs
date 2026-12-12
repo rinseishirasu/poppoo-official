@@ -87,6 +87,53 @@ export function resolveMailRollbackBindings(stored,detail,version){
  demand(bindings.length===active.length&&frozenBindings(bindings)===frozenBindings(active)&&bindingDigest(bindings)===bindingDigest(active)&&sameControls(controlSnapshot(bindings),normal),"DB_REAPPLY_NONCONTROL_DRIFT");
  return {bindings,storedControls:current};
 }
+// DR01: bounded diagnostics, numeric top-level Cloudflare codes only.
+// Never surface messages, pointers, URLs, headers, binding names or raw bodies.
+export async function workerErrorCodes(response){
+ const max=65536;
+ let reader;
+ try{
+  if(!response.body||Number(response.headers.get("content-length")||0)>max)return [];
+  reader=response.body.getReader();
+  const chunks=[];let size=0;
+  for(;;){
+   const {done,value}=await reader.read();
+   if(done)break;
+   size+=value.byteLength;
+   if(size>max){void reader.cancel().catch(()=>{});return [];}
+   chunks.push(Buffer.from(value));
+  }
+  const payload=JSON.parse(Buffer.concat(chunks).toString("utf8"));
+  if(!Array.isArray(payload?.errors))return [];
+  return [...new Set(payload.errors.slice(0,32).map(e=>e?.code).filter(n=>Number.isSafeInteger(n)&&n>=1000&&n<=999999999))].sort((a,b)=>a-b).slice(0,8);
+ }catch{return [];}finally{try{reader?.releaseLock();}catch{}}
+}
+export async function requestWorkerMutation(account,token,path,{method,body,label},send=fetch){
+ const allowed=path===WP+"/settings"&&method==="PATCH"&&["DB_STRICT_MAINTENANCE","DB_EXIT_MAINTENANCE"].includes(label)||path===WP&&method==="PUT"&&label==="DB_CANDIDATE_WORKER_UPLOAD";
+ demand(CFID.test(account||"")&&typeof token==="string"&&token.length>0&&allowed&&body instanceof FormData,"DB_WORKER_MUTATION_CONTEXT");
+ let response;try{response=await send("https://api.cloudflare.com/client/v4/accounts/"+account+path,{method,headers:{Authorization:"Bearer "+token,Accept:"application/json"},body,redirect:"error",signal:AbortSignal.timeout(120000)});}catch{throw Error(label+"_NETWORK_OR_TIMEOUT");}
+ if(!response.ok){
+  const codes=await workerErrorCodes(response);
+  throw Error(label+"_HTTP_"+response.status+(codes.length?"_CF_CODES_"+codes.join("_"):"_CF_CODE_UNAVAILABLE"));
+ }
+ let json;try{json=await response.json();}catch{throw Error(label+"_RESPONSE_INVALID");}
+ if(json?.success!==true){
+  const codes=Array.isArray(json?.errors)?[...new Set(json.errors.slice(0,32).map(e=>e?.code).filter(n=>Number.isSafeInteger(n)&&n>=1000&&n<=999999999))].sort((a,b)=>a-b).slice(0,8):[];
+  throw Error(label+"_UNSUCCESSFUL"+(codes.length?"_CF_CODES_"+codes.join("_"):"_CF_CODE_UNAVAILABLE"));
+ }
+ return json.result;
+}
+// DR02 offline-only planning primitive. The new Workers version API supports
+// explicit version_id on inherit bindings; the legacy settings PATCH does not.
+// Do not connect this to a network transport until the version creation,
+// module/metadata provenance, detached readback, and deploy stages are reviewed.
+export function planPinnedMaintenanceBindings(stored,detail,version){
+ const resolved=resolveMailRollbackBindings(stored,detail,version);
+ const planned=bindingList(resolved.bindings,strictControls).map(b=>b.type==="inherit"?{...b,version_id:version}:b);
+ validateReleaseBindings(resolved.bindings,planned);
+ demand(planned.length===resolved.bindings.length&&planned.every(b=>b.type==="inherit"?b.version_id===version:Object.hasOwn(strictControls,b.name)&&b.type==="plain_text"&&b.text===strictControls[b.name]),"DB_PINNED_BINDING_PLAN");
+ return planned;
+}
 export function assertRecoveryRequest({path,method="GET",body,candidate,runId}){
  demand(SHA.test(candidate||"")&&/^[1-9][0-9]{0,19}$/.test(runId||""),"DB_RECOVERY_CONTEXT");
  const urls=["checkpoints","settings"].map(k=>RECOVERY+"/contents/"+k+"/"+candidate+"/"+runId+".json");
@@ -114,7 +161,7 @@ export function makeTransports({account,workerToken,d1Token,githubToken,recovery
   worker:(p,o={})=>{
    if(read(o)&&(["/settings","/versions","/deployments","/schedules"].some(s=>p===WP+s)||(prepared.reapply&&reapplyWorkerVersionRead(p))))return cf(workerToken,p,o);
    demand(locked&&o.body instanceof FormData&&((workerStage===0&&p===WP+"/settings"&&o.method==="PATCH")||(workerStage===1&&next===batches.length&&p===WP&&o.method==="PUT")||(workerStage===2&&published&&p===WP+"/settings"&&o.method==="PATCH")),"DB_TRANSPORT_WORKER_WRITE_FORBIDDEN");
-   workerStage++;return cf(workerToken,p,o);
+   workerStage++;return requestWorkerMutation(account,workerToken,p,o);
   },
   d1:(p,o={})=>{
    if(o.method==="POST"&&p===dp+"/query"&&o.body?.batch){

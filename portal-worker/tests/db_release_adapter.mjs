@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {createHash} from "node:crypto";
-import {assertRecoveryRequest,makeTransports,sameControls,confirmGateTransition,mailGeneralFailedAttempt,releaseAttemptRef,assertPriorMailAttempt,selectWorkerVersion,assertMailRollbackSettings,resolveMailRollbackBindings,reapplyWorkerVersionRead} from "../../scripts/db-release-adapter.mjs";
+import {assertRecoveryRequest,makeTransports,sameControls,confirmGateTransition,mailGeneralFailedAttempt,releaseAttemptRef,assertPriorMailAttempt,selectWorkerVersion,assertMailRollbackSettings,resolveMailRollbackBindings,reapplyWorkerVersionRead,workerErrorCodes,requestWorkerMutation,planPinnedMaintenanceBindings} from "../../scripts/db-release-adapter.mjs";
 const candidate="b".repeat(40),runId="123",root="/repos/rinseishirasu/poppoo-release-recovery",url=root+"/contents/checkpoints/"+candidate+"/"+runId+".json";
 const env={version:1,algorithm:"AES-256-GCM",candidate,runId,nonce:"1".repeat(24),tag:"2".repeat(32),ciphertext:"YWJj"};
 const body={branch:"main",message:"Store encrypted D1 recovery checkpoint",content:Buffer.from(JSON.stringify(env)).toString("base64")};
@@ -92,4 +92,32 @@ test("0104 rollback reconciles only exact strict or normal controls against actu
  const path="/workers/scripts/poppoo-member-portal/versions/"+id;
  assert.equal(reapplyWorkerVersionRead(path),true);
  for(const p of [path+"/settings",path+"?x=1",path.replace(id,"11111111-aaaa-aaaa-aaaa-aaaaaaaaaaaa"),path.replace("poppoo-member-portal","other")])assert.equal(reapplyWorkerVersionRead(p),false);
+});
+
+test("DR01 extracts only bounded numeric provider codes and never error text",async()=>{
+ const fixture={errors:[{code:10057,message:"PRIVATE_TOKEN",source:{pointer:"SECRET_NAME"}},{code:10021},{code:10057},{code:"10099"},{code:1},{code:1000.5},{code:1000000000}],result:{token:"SECRET_VALUE"}};
+ assert.deepEqual(await workerErrorCodes(new Response(JSON.stringify(fixture),{status:400})),[10021,10057]);
+ for(const body of ["<html>PRIVATE_TOKEN</html>",JSON.stringify({errors:"PRIVATE_TOKEN"}),JSON.stringify({errors:[{code:"PRIVATE_TOKEN"}]}),"x".repeat(65537)])assert.deepEqual(await workerErrorCodes(new Response(body,{status:400})),[]);
+ const opts={method:"PATCH",label:"DB_STRICT_MAINTENANCE",body:new FormData()},account="a".repeat(32),path="/workers/scripts/poppoo-member-portal/settings";
+ let calls=0;
+ await assert.rejects(requestWorkerMutation(account,"PRIVATE_TOKEN",path,opts,async()=>{calls++;return new Response(JSON.stringify(fixture),{status:400});}),e=>e.message==="DB_STRICT_MAINTENANCE_HTTP_400_CF_CODES_10021_10057");
+ assert.equal(calls,1);
+ await assert.rejects(requestWorkerMutation(account,"PRIVATE_TOKEN",path,opts,async()=>new Response(JSON.stringify({success:false,errors:[{code:10057,message:"PRIVATE_TOKEN"}]}))),e=>e.message==="DB_STRICT_MAINTENANCE_UNSUCCESSFUL_CF_CODES_10057");
+ await assert.rejects(requestWorkerMutation(account,"PRIVATE_TOKEN",path,opts,async()=>{throw Error("PRIVATE_TOKEN");}),e=>e.message==="DB_STRICT_MAINTENANCE_NETWORK_OR_TIMEOUT");
+ await assert.rejects(requestWorkerMutation(account,"PRIVATE_TOKEN",path,{...opts,label:"PRIVATE_TOKEN"},async()=>assert.fail("unexpected network")),/MUTATION_CONTEXT/);
+ await assert.rejects(requestWorkerMutation(account,"PRIVATE_TOKEN",path.replace("poppoo-member-portal","other"),opts,async()=>assert.fail("unexpected network")),/MUTATION_CONTEXT/);
+ assert.deepEqual(await requestWorkerMutation(account,"PRIVATE_TOKEN",path,opts,async()=>new Response(JSON.stringify({success:true,result:{id:"fixture"}}))),{id:"fixture"});
+});
+test("DR02 detached version binding plan pins all inherited bindings and changes only reviewed controls",()=>{
+ const id=mailGeneralFailedAttempt.rollbackPrefix+"aaaa-aaaa-aaaa-aaaaaaaaaaaa";
+ const normal={PORTAL_MAINTENANCE:"false",PORTAL_PRODUCTION_ENABLED:"true",PORTAL_PUBLICATION_ENABLED:"true",PORTAL_DISCORD_ENABLED:"true",PORTAL_TEST_MODE:"false",PORTAL_RECOVERY_ENABLED:"false"};
+ const strict={...normal,PORTAL_MAINTENANCE:"true",PORTAL_PRODUCTION_ENABLED:"false",PORTAL_PUBLICATION_ENABLED:"false",PORTAL_DISCORD_ENABLED:"false"};
+ const other=[{name:"DB",type:"d1",id:"db"},{name:"KV",type:"kv_namespace",namespace_id:"kv"},{name:"SECRET",type:"secret_text"},{name:"FLAG",type:"plain_text",text:"true"},{name:"POPPOO_MAIL_SENDER",type:"send_email",allowed_sender_addresses:["noreply@poppoo.jp"]}];
+ const list=c=>[...Object.entries(c).map(([name,text])=>({name,type:"plain_text",text})),...other];
+ const stored=list(strict),detail={id,resources:{bindings:list(normal)}},planned=planPinnedMaintenanceBindings(stored,detail,id);
+ assert.deepEqual(planned.filter(b=>b.type==="inherit"),other.map(b=>({name:b.name,type:"inherit",version_id:id})));
+ assert.deepEqual(Object.fromEntries(planned.filter(b=>b.type==="plain_text").map(b=>[b.name,b.text])),strict);
+ assert.equal(planned.length,stored.length);
+ assert.throws(()=>planPinnedMaintenanceBindings(stored,detail,"latest"),/VERSION_BINDINGS/);
+ assert.throws(()=>planPinnedMaintenanceBindings(stored,{...detail,resources:{bindings:list(normal).filter(b=>b.name!=="SECRET")}},id),/NONCONTROL_DRIFT/);
 });
