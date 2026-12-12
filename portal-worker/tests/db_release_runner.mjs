@@ -271,7 +271,7 @@ test("DR10F requires exact application delta across both certified ancestors",()
 
 test("DR10F explicit fourth-only authorization requires pinned scope, first dispatch and paused writers",()=>{
  const e={...env,DB_RELEASE_MAIL_GENERAL_0104:"true",DB_RELEASE_MAIL_GENERAL_REAPPLY:"true",DB_RELEASE_MAIL_GENERAL_FOURTH_APPLY:"true"},args={candidate,mode:"apply",paused:"true",fourthCertified:true};
- assert.doesNotThrow(()=>validateDbInvocation(e,args));
+ assert.throws(()=>validateDbInvocation(e,args),/APPLY_SUSPENDED/); // Run 25 consumed r4.
  assert.throws(()=>validateDbInvocation(e,{...args,fourthCertified:false,thirdCertified:true}),/APPLY_SUSPENDED/);
  for(const k of ["DB_RELEASE_MAIL_GENERAL_0104","DB_RELEASE_MAIL_GENERAL_REAPPLY","DB_RELEASE_MAIL_GENERAL_FOURTH_APPLY","DB_RELEASE_ENABLED"])assert.throws(()=>validateDbInvocation({...e,[k]:"false"},args));
  for(const k of ["DB_RELEASE_MAIL_GENERAL_DETACHED_PROBE","DB_RELEASE_MAIL_GENERAL_RECOVERY_PROBE","DB_RELEASE_DOMAIN_MAIL_PLAN","DB_RELEASE_DOMAIN_MAIL_APPLY"])assert.throws(()=>validateDbInvocation({...e,[k]:"true"},args),/FOURTH_APPLY_PROFILE_ONLY/);
@@ -279,5 +279,5 @@ test("DR10F explicit fourth-only authorization requires pinned scope, first disp
  assert.throws(()=>validateDbInvocation(e,{...args,paused:"false"}),/WRITERS_ACTIVE/);
  assert.throws(()=>validateDbInvocation({...e,GITHUB_RUN_ATTEMPT:"2"},args),/TRUSTED/);
  const c=fourthAuditCertificate;
- assert.throws(()=>selectApplyTransport({prepared:{plan:{base:c.base,candidate:c.candidate,targetVersion:104},reapply:true},e:{...e,GITHUB_SHA:c.base}}),/FOURTH_AUDIT_SCOPE/);
+ assert.throws(()=>selectApplyTransport({prepared:{plan:{base:c.base,candidate:c.candidate,targetVersion:104},reapply:true},e:{...e,GITHUB_SHA:c.base}}),/APPLY_SUSPENDED/);
 });
