@@ -2,14 +2,14 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
 import {DatabaseSync} from "node:sqlite";
-import {inspectMailLifecycle,loadMailLifecycleRows,syncMailLifecycle,stopKnownMemberRoute,reconcileStoppedRoute} from "../mail-lifecycle.mjs";
+import {inspectMailLifecycle,loadMailLifecycleRows,syncMailLifecycle,stopKnownMemberRoute,reconcileStoppedRoute,mailTransitionGuard} from "../mail-lifecycle.mjs";
 const id="b".repeat(32),address="one@poppoo.jp",destination="private@example.net";
 function fixture(){
  const sql=new DatabaseSync(":memory:");
  for(const name of ["0001_initial.sql","0097_mail_member_registry.sql"])sql.exec(readFileSync(new URL("../migrations/"+name,import.meta.url),"utf8"));
  sql.exec("INSERT INTO accounts(id,email,member_id,role,status,password_hash) VALUES('one','one@poppoo.jp','one','member','active','fixture'); INSERT INTO mail_member_addresses VALUES('one@poppoo.jp','one','reserved',100,NULL);");
  sql.prepare("INSERT INTO mail_member_routes VALUES('one',?,?,1,'active',100)").run(id,destination);
- const stmt=(q,p=[])=>({bind:(...args)=>stmt(q,args),all:async()=>({results:sql.prepare(q).all(...p)}),run:async()=>({meta:{changes:Number(sql.prepare(q).run(...p).changes)}})});
+ const stmt=(q,p=[])=>({bind:(...args)=>stmt(q,args),first:async()=>sql.prepare(q).get(...p)??null,all:async()=>({results:sql.prepare(q).all(...p)}),run:async()=>({meta:{changes:Number(sql.prepare(q).run(...p).changes)}})});
  let catchAllEnabled=false,rule={id,name:"POPPŌ member "+address,enabled:true,matchers:[{type:"literal",field:"to",value:address}],actions:[{type:"forward",value:[destination]}]},writes=0,ambiguous=false;
  const client={listRules:async()=>rule?[rule]:[],getCatchAll:async()=>({enabled:catchAllEnabled}),getRule:async()=>rule,stopMemberRule:async()=>{writes++;rule={...rule,actions:[{type:"drop"}]};if(ambiguous)throw Error("timeout");return rule;}};
  return {sql,env:{DB:{prepare:q=>stmt(q),async batch(ops){sql.exec("BEGIN");try{const result=[];for(const op of ops)result.push(await op.run());sql.exec("COMMIT");return result;}catch(e){sql.exec("ROLLBACK");throw e;}}},POPPOO_MAIL_LIFECYCLE_ENABLED:"true"},client,writes:()=>writes,ambiguous:()=>{ambiguous=true;},clearRule:()=>{rule=null;},setCatchAll:value=>{catchAllEnabled=value;}};
@@ -80,5 +80,19 @@ test("retirement before activation requires verified disabled catch-all and no p
   assert.equal(f.sql.prepare("SELECT state FROM mail_member_addresses").get().state,"retired");
   assert.equal(f.sql.prepare("SELECT count(*) n FROM mail_forwarding_requests").get().n,0);
   assert.equal(f.writes(),0);
+ }finally{f.sql.close();}
+});
+
+test("pilot legacy login stays active, suspension blocks until route is stopped",async()=>{
+ const f=fixture();try{
+  f.env.POPPOO_MAIL_PILOT_MEMBER_ID="one";
+  f.sql.exec("UPDATE accounts SET email='legacy@example.net'");
+  assert.deepEqual(await syncMailLifecycle(f.env,[{id:"one",published:true}],f.client),{stopped:0,review:0});
+  const guard=await mailTransitionGuard(f.env.DB,"accounts.member_id");
+  assert.equal(Number(f.sql.prepare("UPDATE accounts SET status='suspended' WHERE id='one'"+guard).run().changes),0);
+  const row=(await loadMailLifecycleRows(f.env.DB))[0];
+  await stopKnownMemberRoute(f.env,row,"before-transition",f.client);
+  assert.equal(Number(f.sql.prepare("UPDATE accounts SET status='suspended' WHERE id='one'"+guard).run().changes),1);
+  assert.equal(f.writes(),1);
  }finally{f.sql.close();}
 });
