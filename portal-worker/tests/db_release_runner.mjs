@@ -115,7 +115,7 @@ test("DR04 probe is plan-only and exact path scoped",()=>{
 test("third-attempt production factory stays suspended regardless of runtime flags",()=>{
  const prepared={plan:{base,candidate,baselineVersion:103,targetVersion:104},branch:"development/db-release-0104",reapply:true};
  const e={...env,DB_RELEASE_MAIL_GENERAL_0104:"true",DB_RELEASE_MAIL_GENERAL_REAPPLY:"true",THIRD_ATTEMPT_CERTIFIED:"true",DB_RELEASE_ENABLED:"true"};
- assert.throws(()=>selectApplyTransport({prepared,e}),/DB_THIRD_CERT_(?:GIT_READ|ANCESTRY)/);
+ assert.throws(()=>selectApplyTransport({prepared,e}),/DB_0104_APPLY_SUSPENDED_AFTER_RUN19/);
  for(const patch of [{reapply:false},{restart:true}])assert.throws(()=>selectApplyTransport({prepared:{...prepared,...patch},e}),/DB_0104_APPLY_SUSPENDED/);
  assert.throws(()=>validateDbInvocation(e,{candidate,mode:"apply",paused:"true"}),/DB_0104_APPLY_SUSPENDED/);
  assert.throws(()=>selectApplyTransport({prepared,e:{...e,DB_RELEASE_MAIL_GENERAL_0104:"false"}}),/DB_0104_APPLY_SUSPENDED/);
@@ -135,7 +135,7 @@ test("third attempt certification pins the reviewed delta, scope and ancestry",(
  for(const fault of ["ancestry","scope","delta"])assert.throws(()=>assertThirdAttemptGitScope(b,n,read(fault)),/DB_THIRD_CERT_/);
  assert.throws(()=>assertThirdAttemptGitScope(c.base,c.candidate,read("")),/APPLY_SUSPENDED/);
  const e={...env,GITHUB_SHA:b,DB_RELEASE_MAIL_GENERAL_0104:"true",DB_RELEASE_MAIL_GENERAL_REAPPLY:"true"};
- assert.doesNotThrow(()=>validateDbInvocation(e,{candidate:n,mode:"apply",paused:"true",thirdCertified:true}));
+ assert.throws(()=>validateDbInvocation(e,{candidate:n,mode:"apply",paused:"true",thirdCertified:true}),/DB_0104_APPLY_SUSPENDED_AFTER_RUN19/);
  assert.throws(()=>validateDbInvocation(e,{candidate:n,mode:"apply",paused:"false",thirdCertified:true}),/WRITERS_ACTIVE/);
  assert.throws(()=>validateDbInvocation({...e,GITHUB_RUN_ATTEMPT:"2"},{candidate:n,mode:"apply",paused:"true",thirdCertified:true}),/TRUSTED/);
 });

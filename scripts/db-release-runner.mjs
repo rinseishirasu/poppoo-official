@@ -13,6 +13,8 @@ const REPO="rinseishirasu/poppoo-official",WP="/workers/scripts/poppoo-member-po
 const SHA=/^[a-f0-9]{40}$/,CFID=/^[a-f0-9]{32}$/,UUID=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
 const demand=(v,c)=>{if(!v)throw Error(c)};
 const APPLY_CERTIFIED=false;
+// Run #19 consumed r3. Freeze every 0104 write path, irrespective of prior certification.
+const THIRD_ATTEMPT_SUSPENDED=true;
 // Only the exact application delta that passed PLAN #18 can be applied.
 // Controller-only certification is a descendant of the reviewed main;
 // the candidate must merge that certification without altering any application blob.
@@ -59,7 +61,7 @@ export function validateDbInvocation(e,{candidate,mode,paused,thirdCertified=fal
   // This exception only reaches the frozen-delta validator, not a generic
   // certification. All live inspections, locks and recovery gates still run.
   demand(APPLY_CERTIFIED||e.DB_RELEASE_DOMAIN_MAIL_APPLY==="true"||e.DB_RELEASE_MAIL_GENERAL_0104==="true","DB_RELEASE_APPLY_NOT_CERTIFIED");
-  demand(e.DB_RELEASE_MAIL_GENERAL_0104!=="true"||(thirdCertified===true&&e.DB_RELEASE_MAIL_GENERAL_REAPPLY==="true"),"DB_0104_APPLY_SUSPENDED_AFTER_RUN15");
+  demand(e.DB_RELEASE_MAIL_GENERAL_0104!=="true"||(!THIRD_ATTEMPT_SUSPENDED&&thirdCertified===true&&e.DB_RELEASE_MAIL_GENERAL_REAPPLY==="true"),"DB_0104_APPLY_SUSPENDED_AFTER_RUN19");
  }
 }
 // First source/DB deployment must not activate domains or new mail services.
@@ -121,6 +123,7 @@ export function makePlanTransports({account,token,githubToken,database,base,cand
 export function selectApplyTransport({prepared,account,database,ledger,e,reviewedModules}){
  const args={account,workerToken:e.DB_WORKER_TOKEN,d1Token:e.DB_D1_TOKEN,githubToken:e.RELEASE_GITHUB_TOKEN,recoveryToken:e.DB_RECOVERY_TOKEN,prepared,database,ledger,runId:e.GITHUB_RUN_ID};
  if(prepared.plan.targetVersion===104){
+  demand(!THIRD_ATTEMPT_SUSPENDED,"DB_0104_APPLY_SUSPENDED_AFTER_RUN19");
   demand(prepared.reapply===true&&!prepared.restart&&e.DB_RELEASE_MAIL_GENERAL_0104==="true"&&e.DB_RELEASE_MAIL_GENERAL_REAPPLY==="true"&&e.DB_RELEASE_MAIL_GENERAL_DETACHED_PROBE!=="true","DB_0104_APPLY_SUSPENDED_AFTER_RUN15");
   assertThirdAttemptGitScope(prepared.plan.base,prepared.plan.candidate);
   demand(e.GITHUB_SHA===prepared.plan.base,"DB_THIRD_CERT_CHECKOUT");
@@ -148,7 +151,7 @@ async function run(){
  const e=process.env,[candidate,mode,paused]=process.argv.slice(2);
  demand(process.argv.length===5,"DB_RELEASE_USAGE");
  const thirdRequested=mode==="apply"&&e.DB_RELEASE_MAIL_GENERAL_0104==="true"&&e.DB_RELEASE_MAIL_GENERAL_REAPPLY==="true";
- const thirdCertified=thirdRequested?assertThirdAttemptGitScope(e.GITHUB_SHA,candidate):false;
+ const thirdCertified=thirdRequested&&!THIRD_ATTEMPT_SUSPENDED?assertThirdAttemptGitScope(e.GITHUB_SHA,candidate):false;
  validateDbInvocation(e,{candidate,mode,paused,thirdCertified});
  if(mode==="apply")validateApplyCredentials(e);
  const base=e.GITHUB_SHA;
