@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {assertMailGeneralDormant,assertDomainMailDormant,validateDbInvocation,verifyRemoteCandidate,makePlanTransports,validateApplyCredentials,selectApplyTransport,thirdAttemptCertificate,assertThirdAttemptGitScope,verifyThirdPlanEvidence,fourthAttemptCertificate,verifyFourthPlanEvidence,createCloudflareRequestGuard,makeFourthHistoryRecoveryRead,assertFourthIncidentReport,assertFourthAttemptGitScope,assertFourthLockUnused,selectPlanCredentials} from "../../scripts/db-release-runner.mjs";
+import {assertMailGeneralDormant,assertDomainMailDormant,validateDbInvocation,verifyRemoteCandidate,makePlanTransports,validateApplyCredentials,selectApplyTransport,thirdAttemptCertificate,assertThirdAttemptGitScope,verifyThirdPlanEvidence,fourthAttemptCertificate,verifyFourthPlanEvidence,createCloudflareRequestGuard,makeFourthHistoryRecoveryRead,assertFourthIncidentReport,assertFourthAttemptGitScope,assertFourthLockUnused,selectPlanCredentials,adapterRecoveryCredentials} from "../../scripts/db-release-runner.mjs";
 const base="a".repeat(40),candidate="b".repeat(40),branch="development/db-release-0097";
 const env={GITHUB_ACTIONS:"true",GITHUB_EVENT_NAME:"workflow_dispatch",GITHUB_REPOSITORY:"rinseishirasu/poppoo-official",GITHUB_REF:"refs/heads/main",GITHUB_ACTOR:"rinseishirasu",GITHUB_TRIGGERING_ACTOR:"rinseishirasu",GITHUB_RUN_ATTEMPT:"1",GITHUB_SHA:base,DB_RELEASE_ENABLED:"true"};
 test("trusted plan invocation, apply hard-disabled even with authorization",()=>{
@@ -241,4 +241,13 @@ test("DR10E protected recovery PLAN uses dedicated credentials without generic t
  assert.throws(()=>x.worker("/workers/scripts/poppoo-member-portal/settings",{method:"PATCH",body:{}}),/WRITE_FORBIDDEN/);
  assert.throws(()=>x.d1("/d1/database/"+database+"/query",{method:"POST",body:{sql:"DROP TABLE accounts"}}));
  assert.equal(calls.length,2);
+});
+
+test("DR10E protected PLAN never hands recovery credentials to generic adapter after run 23",()=>{
+ const e={DB_RECOVERY_KEY:"7".repeat(64),DB_RECOVERY_REPOSITORY_ID:"1234"};
+ assert.deepEqual(adapterRecoveryCredentials(e,"plan"),{});
+ assert.deepEqual(adapterRecoveryCredentials(e,"apply"),{key:e.DB_RECOVERY_KEY,repositoryId:1234});
+ assert.throws(()=>adapterRecoveryCredentials(e,"unknown"),/RECOVERY_MODE/);
+ const transport=makePlanTransports({account:"a".repeat(32),token:"w",d1Token:"d",githubToken:"g",database:"aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",base,candidate,branch,reapply:true,detachedProbe:true,historyProbe:true});
+ for(const method of ["GET","POST","PUT","PATCH","DELETE"])assert.throws(()=>transport.recovery("/anything",{method}),/PLAN_RECOVERY_WRITE_FORBIDDEN/);
 });
