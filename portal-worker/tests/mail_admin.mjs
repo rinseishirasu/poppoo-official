@@ -310,7 +310,7 @@ test("mail diagnostics use only GET and redact credentials and provider data",as
  const calls=[];
  const result=await diagnoseMailRouting(env,async(url,options)=>{
   calls.push(options.method);
-  assert.equal(options.redirect,"error");
+  assert.equal(options.redirect,"manual");
   if(url.endsWith("/catch_all"))return new Response(JSON.stringify({success:true,result:{enabled:false}}));
   if(url.includes("/addresses"))return new Response("denied",{status:403});
   return new Response(JSON.stringify({success:true,result:[{email:"private@example.net"}]}));
