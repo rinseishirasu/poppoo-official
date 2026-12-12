@@ -6572,6 +6572,12 @@ async function adminMailManagementPage(env,session,message="",status=200){
  const {loadMailLifecycleRows,inspectMailLifecycle}=await import("./mail-lifecycle.mjs");
  const rows=await loadMailLifecycleRows(env.DB);
  let report=null,rules=null,catchAllStatus="未照合";
+ const {diagnoseMailRouting}=await import("./mail-routing.mjs");
+ const diag=await diagnoseMailRouting(env);
+ const diagLabels={"not-tested":"未実施","ok":"成功","permission-denied":"認証・権限エラー","http-error":"HTTPエラー","invalid-response":"応答形式不一致","provider-rejected":"API拒否","transport-failed":"通信失敗"};
+ const diagText=k=>esc(diagLabels[k]||"不明");
+ const diagHtml='<h2>MAIL API DIAGNOSTICS</h2><p>設定：'+Object.entries(diag.config).map(([k,v])=>esc(k)+': '+(v?"正常":"未設定・形式不正")).join(" / ")+'</p><p>ルールAPI：'+diagText(diag.rules)+' / Catch-all API：'+diagText(diag.catchAll)+' / 転送先API：'+diagText(diag.destinations)+'</p><p>Catch-all診断：'+(diag.catchAllEnabled===null?"未照合":diag.catchAllEnabled?"有効・要確認":"無効（推奨）")+'</p>';
+
  const {inspectCommonMail,commonAssignmentOverview}=await import("./mail-common.mjs");
  const drafts=env.POPPOO_MAIL_COMMON_ENABLED==="true"?await commonAssignmentOverview(env.DB):null;
  const commonRoutingEnabled=env.POPPOO_MAIL_COMMON_ENABLED==="true"&&env.POPPOO_MAIL_COMMON_CONSENT_ENABLED==="true"&&env.POPPOO_MAIL_COMMON_ROUTING_ENABLED==="true";
@@ -6615,7 +6621,7 @@ async function adminMailManagementPage(env,session,message="",status=200){
  const items=report||rows.map(r=>({memberId:r.member_id,address:r.address,reservation:r.reservation_state,account:r.account_status||"unissued",route:r.route_state||"unconfigured",request:r.request_state||"none",issue:"unverified"}));
  const labels={none:"正常（照合時点）",unverified:"未照合",duplicate:"重複",untracked:"未管理ルール",drift:"設定不一致","operation-review":"操作結果の確認が必要","registry-review":"登録情報の確認が必要","stop-required":"転送停止が必要"};
  const card=items.map(r=>'<article><h3>'+esc(r.memberId)+'</h3><p>'+esc(r.address)+'</p><p>確保：'+esc(r.reservation)+' / アカウント：'+esc(r.account)+' / 転送：'+esc(r.route)+' / 申請：'+esc(r.request)+'</p><p>診断：'+esc(labels[r.issue]||"要確認")+'</p>'+(r.route==="stop_review"&&env.POPPOO_MAIL_RECOVERY_ENABLED==="true"?'<form method="post" action="/admin/mail/reconcile">'+hInput("member_id",r.memberId)+'<label><input type="checkbox" name="confirm" value="yes" required>停止済み設定の照合結果をDBに反映する</label><button>停止結果を照合</button></form>':"")+'</article>').join("");
- return page("admin",message,status,adminBack+'<div class="portal-hero"><small>MAIL MANAGEMENT</small><h2>公式メール管理</h2><p>メール設定診断・停止結果の照合です。外部ルールの再発行は行いません。個人の転送先や認証コードは表示しません。</p></div><p>登録件数：'+items.length+' / 外部照合：'+(report?"取得成功":"未実施・取得不可")+'</p><p>Catch-all：'+esc(catchAllStatus)+'</p><h2>メンバーメール</h2>'+card+'<h2>共通窓口メール（29件）</h2><p>初期整備候補は12件。担当者案の保存は転送設定の有効化ではありません。</p>'+commonCards+migrationCards+'<p><a href="/admin/mail">再確認</a></p>');
+ return page("admin",message,status,adminBack+'<div class="portal-hero"><small>MAIL MANAGEMENT</small><h2>公式メール管理</h2><p>メール設定診断・停止結果の照合です。外部ルールの再発行は行いません。個人の転送先や認証コードは表示しません。</p></div><p>登録件数：'+items.length+' / 外部照合：'+(report?"取得成功":"未実施・取得不可")+'</p><p>Catch-all：'+esc(catchAllStatus)+'</p><h2>メンバーメール</h2>'+card+'<h2>共通窓口メール（29件）</h2><p>初期整備候補は12件。担当者案の保存は転送設定の有効化ではありません。</p>'+commonCards+migrationCards+diagHtml+'<p><a href="/admin/mail">再確認</a></p>');
 }
 async function handleRequest(request,env){
  const url=new URL(request.url),path=url.pathname,db=env.DB;
