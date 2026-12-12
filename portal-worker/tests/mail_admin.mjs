@@ -138,6 +138,8 @@ test("email recovery uses verified recipient, expires, rejects replay, and revok
  assert.equal(classifyAdditive(migration("0102_mail_account_recovery.sql")).length,2);
  const {sql,db,add}=fixture();try{
   sql.exec(migration("0102_mail_account_recovery.sql"));
+  sql.exec(migration("0104_mail_route_attestations.sql"));
+  sql.exec("CREATE TABLE member_lifecycle_history(member_id TEXT,state TEXT,revision INTEGER)");
   sql.exec("CREATE TABLE account_links(member_id TEXT); CREATE TABLE mail_send_attempts(id TEXT PRIMARY KEY,account_id TEXT,attempted_at INTEGER)");
   add("one","one@poppoo.jp");add("linked","linked@poppoo.jp");
   sql.exec("INSERT INTO account_links VALUES('linked'); INSERT INTO mail_member_routes VALUES('one','r1','private@example.net',1,'active',100),('linked','r2','linked@example.net',1,'active',100); INSERT INTO mail_forwarding_requests(member_id,destination,provider_destination_id,proof_verified_at,state,revision,updated_at) VALUES('one','private@example.net','p1',100,'active',1,100),('linked','linked@example.net','p2',100,'active',1,100); INSERT INTO sessions(token_hash,account_id,expires_at) VALUES('session1','one',9999999999)");
@@ -149,6 +151,10 @@ test("email recovery uses verified recipient, expires, rejects replay, and revok
   const t=Math.floor(Date.now()/1000),password="a sufficiently long new password",hashPassword=async()=>"new-fixture-hash";
   assert.equal(await sendAccountRecoveryMail(env,"missing@poppoo.jp",t),false);
   assert.equal(await sendAccountRecoveryMail(env,"linked@poppoo.jp",t),false);
+  assert.equal(await sendAccountRecoveryMail(env,"one@poppoo.jp",t-1000),false);
+  sql.exec("INSERT INTO mail_route_attestations VALUES('one','r1',1,'p1',100,100); INSERT INTO member_lifecycle_history VALUES('one','left',1)");
+  assert.equal(await sendAccountRecoveryMail(env,"one@poppoo.jp",t-1000),false);
+  sql.exec("DELETE FROM member_lifecycle_history");
   assert.equal(await sendAccountRecoveryMail(env,"one@poppoo.jp",t-1000),true);
   let code=messages[0].text.match(/[a-f0-9]{64}/)[0];
   assert.equal(await redeemMailAccountRecovery(env,code,password,hashPassword,t),false);
@@ -158,6 +164,8 @@ test("email recovery uses verified recipient, expires, rejects replay, and revok
   assert.ok(!JSON.stringify(sql.prepare("SELECT * FROM mail_account_recovery").all()).includes(code));
   sql.exec("UPDATE mail_member_routes SET revision=2 WHERE member_id='one'; UPDATE mail_forwarding_requests SET revision=2 WHERE member_id='one'");
   assert.equal(await redeemMailAccountRecovery(env,code,password,hashPassword,t),false);
+  assert.equal(await sendAccountRecoveryMail(env,"one@poppoo.jp",t),false);
+  sql.exec("UPDATE mail_route_attestations SET route_revision=2 WHERE member_id='one'");
   assert.equal(await sendAccountRecoveryMail(env,"one@poppoo.jp",t),true);
   code=messages[2].text.match(/[a-f0-9]{64}/)[0];
   assert.equal(await sendAccountRecoveryMail(env,"one@poppoo.jp",t),false);
