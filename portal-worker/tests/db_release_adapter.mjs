@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {createHash} from "node:crypto";
-import {assertRecoveryRequest,makeTransports,sameControls,confirmGateTransition,mailGeneralFailedAttempt,releaseAttemptRef,assertPriorMailAttempt,selectWorkerVersion,assertMailRollbackSettings,resolveMailRollbackBindings,reapplyWorkerVersionRead,workerErrorCodes,requestWorkerMutation,planPinnedMaintenanceBindings,prepareDetachedMaintenance,makeDetachedMaintenanceTrial,secondMailFailedAttempt,assertSecondMailAttempt,verifyDetachedReadOnly,detachedProbeWorkerRead,detachedProbeGithubRead} from "../../scripts/db-release-adapter.mjs";
+import {assertRecoveryRequest,makeTransports,sameControls,confirmGateTransition,mailGeneralFailedAttempt,releaseAttemptRef,assertPriorMailAttempt,selectWorkerVersion,assertMailRollbackSettings,resolveMailRollbackBindings,reapplyWorkerVersionRead,workerErrorCodes,requestWorkerMutation,planPinnedMaintenanceBindings,prepareDetachedMaintenance,makeDetachedMaintenanceTrial,secondMailFailedAttempt,assertSecondMailAttempt,verifyDetachedReadOnly,detachedProbeWorkerRead,detachedProbeGithubRead,thirdMailAttemptRef,assertThirdMailAuthorization,makeDetachedMaintenanceWrite} from "../../scripts/db-release-adapter.mjs";
 const candidate="b".repeat(40),runId="123",root="/repos/rinseishirasu/poppoo-release-recovery",url=root+"/contents/checkpoints/"+candidate+"/"+runId+".json";
 const env={version:1,algorithm:"AES-256-GCM",candidate,runId,nonce:"1".repeat(24),tag:"2".repeat(32),ciphertext:"YWJj"};
 const body={branch:"main",message:"Store encrypted D1 recovery checkpoint",content:Buffer.from(JSON.stringify(env)).toString("base64")};
@@ -221,4 +221,65 @@ test("DR04 source-inclusive version GET allows only the documented exact query",
  const path="/workers/workers/poppoo-member-portal/versions/baeb88b9-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
  assert.equal(detachedProbeWorkerRead(path+"?include=modules"),true);
  for(const p of [path,path+"?include=modules,sourcemaps",path+"?include=modules&extra=1",path+"?include=modules?include=modules",path+"?include=other",path+"?include=modules#fragment",path.replace("baeb88b9","11111111")+"?include=modules"])assert.equal(detachedProbeWorkerRead(p),false);
+});
+
+function thirdFixture(){
+ const f=detachedFixture(),database="aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
+ for(const list of [f.args.stored,f.args.legacyDetail.resources.bindings,f.args.betaDetail.bindings])list.find(b=>b.name==="DB").id=database;
+ const plan={base:"c".repeat(40),candidate:"d".repeat(40),baselineVersion:103,targetVersion:104},runId="48999999999",normal=Object.fromEntries(f.args.betaDetail.bindings.filter(b=>["PORTAL_MAINTENANCE","PORTAL_PRODUCTION_ENABLED","PORTAL_PUBLICATION_ENABLED","PORTAL_DISCORD_ENABLED","PORTAL_TEST_MODE","PORTAL_RECOVERY_ENABLED"].includes(b.name)).map(b=>[b.name,b.text]));
+ const bindingHash=createHash("sha256").update(JSON.stringify([["DB","d1",database],["KV","kv_namespace","kv"],["POPPOO_MAIL_SENDER","send_email",null],["SECRET","secret_text",null]])).digest("hex");
+ const cronHash=createHash("sha256").update(JSON.stringify(["0 * * * *"])).digest("hex");
+ const first=mailGeneralFailedAttempt,second=secondMailFailedAttempt;
+ const lock=p=>({ref:p.ref,object:{type:"commit",sha:p.candidate}}),run=(p,n)=>({id:Number(p.runId),run_number:n,workflow_id:448232137,head_sha:p.base,head_branch:"main",event:"workflow_dispatch",run_attempt:1,status:"completed",conclusion:"failure"});
+ const settings=p=>({version:2,runId:p.runId,database,base:p.base,candidate:p.candidate,workerVersion:f.args.version,bindingDigest:bindingHash,cronDigest:cronHash,controls:normal});
+ const proof={firstLock:lock(first),firstRun:run(first,12),secondLock:lock(second),secondRun:run(second,15),thirdLock:lock({...plan,ref:thirdMailAttemptRef(plan)}),firstSettings:settings(first),secondSettings:settings(second),currentSettings:settings({...plan,runId})};
+ return {...f,ctx:{plan,runId,database,version:f.args.version,bindingHash,cronHash,normal,proof}};
+}
+test("DR05 third lock never reuses previous attempts and all recovery records must match",()=>{
+ const {ctx}=thirdFixture();
+ assert.equal(thirdMailAttemptRef(ctx.plan),"refs/tags/poppoo-db-release-attempt/0104-hf22-r3");
+ assert.equal(assertThirdMailAuthorization(ctx),thirdMailAttemptRef(ctx.plan));
+ assert.throws(()=>thirdMailAttemptRef({...ctx.plan,targetVersion:105}),/SCOPE/);
+ for(const key of ["firstSettings","secondSettings","currentSettings"]){
+  for(const field of ["database","base","candidate","runId","workerVersion","bindingDigest","cronDigest"])assert.throws(()=>assertThirdMailAuthorization({...ctx,proof:{...ctx.proof,[key]:{...ctx.proof[key],[field]:"wrong"}}}));
+ }
+ for(const key of ["firstLock","secondLock","thirdLock"])assert.throws(()=>assertThirdMailAuthorization({...ctx,proof:{...ctx.proof,[key]:{...ctx.proof[key],ref:"wrong"}}}));
+ assert.throws(()=>assertThirdMailAuthorization({...ctx,runId:secondMailFailedAttempt.runId}),/CONTEXT/);
+});
+test("DR05 exact HTTP create and deploy require current authorization twice; no unsafe retries",async()=>{
+ for(const fault of ["","auth-create","auth-deploy","create-http","deploy-http","binding-drift"]){
+  const f=thirdFixture(),calls=[];let auth=0;
+  const response=result=>new Response(JSON.stringify({success:true,result}));
+  const rejected=()=>new Response(JSON.stringify({success:false,errors:[{code:10057,message:"PRIVATE_VALUE"}]}),{status:400});
+  const send=async(url,opt)=>{
+   assert.equal(url.startsWith("https://api.cloudflare.com/client/v4/accounts/"+"a".repeat(32)+"/"),true);
+   assert.equal(opt.redirect,"error");const path=url.split("client/v4/accounts/"+"a".repeat(32))[1];
+   if(opt.method==="GET"){
+    assert.equal(opt.body,undefined);
+    if(path.endsWith("/versions"))return response({items:(await f.io.readLive()).versionIds.map(id=>({id}))});
+    if(path.endsWith("/deployments"))return response({deployments:[(await f.io.readLive()).deployment]});
+    if(path.endsWith("/schedules"))return response({schedules:[{cron:"0 * * * *"}]});
+    const id=path.split("/").pop().split("?")[0];assert.equal(path.endsWith("?include=modules"),true);
+    const detail=await f.io.readVersion(id);detail.bindings.find(b=>b.name==="DB").id=f.ctx.database;
+    if(fault==="binding-drift"&&id===f.newId)detail.bindings=detail.bindings.filter(b=>b.name!=="SECRET");
+    return response(detail);
+   }
+   assert.equal(opt.method,"POST");const body=JSON.parse(opt.body);
+   if(path.endsWith("/versions?deploy=false")){
+    calls.push("create");assert.equal(body.deploy,false);delete body.deploy;
+    if(fault==="create-http")return rejected();
+    return response(await f.io.createVersion(body,{deploy:false}));
+   }
+   assert.equal(path,"/workers/scripts/poppoo-member-portal/deployments");calls.push("deploy");
+   if(fault==="deploy-http")return rejected();
+   return response(await f.io.deployVersion(body));
+  };
+  const run=makeDetachedMaintenanceWrite({...f.args,account:"a".repeat(32),token:"fixture",plan:f.ctx.plan,runId:f.ctx.runId,database:f.ctx.database,send,readHealth:f.io.readHealth,matchesHealth:f.io.matchesHealth,sleep:async()=>{},readAuthorization:async()=>{auth++;return (fault==="auth-create"||fault==="auth-deploy"&&auth===2)?{...f.ctx.proof,thirdLock:null}:f.ctx.proof;}});
+  if(!fault){assert.deepEqual(await run(),{version:f.newId,deployment:f.newDeploy});assert.equal(auth,2);assert.deepEqual(calls,["create","deploy"]);}
+  else{
+   const expected={"auth-create":[/THIRD_LOCK/,[]],"auth-deploy":[/THIRD_LOCK/,["create"]],"create-http":[/CREATE_HTTP_400_CF_CODES_10057/,["create"]],"deploy-http":[/DEPLOY_HTTP_400_CF_CODES_10057/,["create","deploy"]],"binding-drift":[/BINDING_DRIFT/,["create"]]}[fault];
+   await assert.rejects(run(),expected[0],fault);assert.deepEqual(calls,expected[1],fault);
+  }
+  await assert.rejects(run(),/ALREADY_ATTEMPTED/);
+ }
 });

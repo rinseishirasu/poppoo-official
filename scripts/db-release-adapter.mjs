@@ -257,6 +257,77 @@ export async function verifyDetachedReadOnly({worker,gh,readHealth,reviewedModul
  // No body, module text, binding name or identifier in the diagnostic output.
  return {modules:p.proof.length,bindings:p.baseline.length,liveWrites:0,secondAttemptConfirmed:true};
 }
+// DR05: the next attempt uses a new create-only ref. Existing two attempts
+// and their authenticated recovery records must agree with current live state.
+// Not wired to the production workflow; 0104 apply remains suspended.
+export function thirdMailAttemptRef(plan){
+ assertReapplyScope(plan,false);
+ demand(SHA.test(plan.base||"")&&SHA.test(plan.candidate||"")&&plan.base!==plan.candidate,"DB_DETACHED_THIRD_CONTEXT");
+ return mailGeneralFailedAttempt.ref+"-hf22-r3";
+}
+export function assertThirdMailAuthorization({plan,runId,database,version,bindingHash,cronHash,normal,proof}){
+ const ref=thirdMailAttemptRef(plan);
+ demand(UUID.test(database||"")&&UUID.test(version||"")&&version.startsWith(mailGeneralFailedAttempt.rollbackPrefix)&&/^[a-f0-9]{64}$/.test(bindingHash||"")&&/^[a-f0-9]{64}$/.test(cronHash||"")&&/^[1-9][0-9]{0,19}$/.test(runId||"")&&![mailGeneralFailedAttempt.runId,secondMailFailedAttempt.runId].includes(runId)&&normalControls(normal),"DB_DETACHED_THIRD_CONTEXT");
+ assertPriorMailAttempt(proof?.firstLock,proof?.firstRun);
+ assertSecondMailAttempt(proof?.secondLock,proof?.secondRun);
+ demand(proof?.thirdLock?.ref===ref&&proof.thirdLock.object?.type==="commit"&&proof.thirdLock.object.sha===plan.candidate,"DB_DETACHED_THIRD_LOCK");
+ assertMailRollbackSettings(proof.firstSettings,{database,version,bindingHash,cronHash,normal});
+ const check=(saved,p)=>demand(saved?.version===2&&saved.runId===p.runId&&saved.database===database&&saved.base===p.base&&saved.candidate===p.candidate&&saved.workerVersion===version&&saved.bindingDigest===bindingHash&&saved.cronDigest===cronHash&&sameControls(saved.controls,normal),"DB_DETACHED_RECOVERY_DRIFT");
+ check(proof.secondSettings,secondMailFailedAttempt);
+ check(proof.currentSettings,{...plan,runId});
+ demand(proof.firstSettings.version===2,"DB_DETACHED_RECOVERY_VERSION");
+ return ref;
+}
+// Explicit JSON HTTP boundary for the new API. No automatic retries and no
+// response messages or payloads in logs. The only POST routes are the exact
+// version-create (deploy=false) and 100% deployment of the returned version.
+export function makeDetachedMaintenanceWrite({account,token,plan,runId,database,stored,legacyDetail,betaDetail,reviewedModules,version,readAuthorization,readHealth,matchesHealth,send,sleep}){
+ demand(CFID.test(account||"")&&typeof token==="string"&&token.length>0&&typeof send==="function"&&typeof readAuthorization==="function","DB_DETACHED_HTTP_CONTEXT");
+ thirdMailAttemptRef(plan);
+ const prepared=prepareDetachedMaintenance({stored,legacyDetail,betaDetail,reviewedModules,version});
+ demand(prepared.baseline.some(b=>b.name==="DB"&&b.type==="d1"&&b.id===database),"DB_DETACHED_DATABASE_TARGET");
+ let createdId=null,stage=0;
+ const endpoint="https://api.cloudflare.com/client/v4/accounts/"+account;
+ const requestExact=async(path,method,body,label)=>{
+  let res;try{res=await send(endpoint+path,{method,headers:{Authorization:"Bearer "+token,Accept:"application/json",...(body===undefined?{}:{"Content-Type":"application/json"})},...(body===undefined?{}:{body:JSON.stringify(body)}),redirect:"error",signal:AbortSignal.timeout(120000)});}catch{throw Error(label+"_NETWORK_OR_TIMEOUT");}
+  if(!res.ok){const codes=await workerErrorCodes(res);throw Error(label+"_HTTP_"+res.status+(codes.length?"_CF_CODES_"+codes.join("_"):"_CF_CODE_UNAVAILABLE"));}
+  let json;try{json=await res.json();}catch{throw Error(label+"_RESPONSE_INVALID");}
+  if(json?.success!==true){const codes=Array.isArray(json?.errors)?[...new Set(json.errors.slice(0,32).map(e=>e?.code).filter(n=>Number.isSafeInteger(n)&&n>=1000&&n<=999999999))].sort((a,b)=>a-b).slice(0,8):[];throw Error(label+"_UNSUCCESSFUL"+(codes.length?"_CF_CODES_"+codes.join("_"):"_CF_CODE_UNAVAILABLE"));}
+  return json.result;
+ };
+ const get=path=>{
+  demand([WP+"/versions",WP+"/deployments",WP+"/schedules"].includes(path)||path===betaWP+"/versions/"+version+"?include=modules"||(createdId!==null&&path===betaWP+"/versions/"+createdId+"?include=modules"),"DB_DETACHED_HTTP_READ_SCOPE");
+  return requestExact(path,"GET",undefined,"DB_DETACHED_HTTP_READ");
+ };
+ const authorize=async()=>{
+  const schedules=(await get(WP+"/schedules"))?.schedules;
+  demand(Array.isArray(schedules)&&schedules.length>0&&schedules.every(x=>typeof x.cron==="string"),"DB_DETACHED_CRON");
+  const cronHash=digest(JSON.stringify(schedules.map(x=>x.cron).sort()));
+  const proof=await readAuthorization();
+  assertThirdMailAuthorization({plan,runId,database,version,bindingHash:frozenBindings(prepared.baseline),cronHash,normal:prepared.normal,proof});
+ };
+ const readLive=async()=>{
+  const [v,d]=await Promise.all([get(WP+"/versions"),get(WP+"/deployments")]);
+  demand(Array.isArray(v?.items)&&Array.isArray(d?.deployments)&&d.deployments.length>0,"DB_DETACHED_HTTP_LIVE");
+  return {deployment:d.deployments[0],versionIds:v.items.map(x=>x.id)};
+ };
+ const io={
+  readLive,readVersion:id=>get(betaWP+"/versions/"+id+"?include=modules"),readHealth,matchesHealth,sleep,
+  createVersion:async(body,opt)=>{
+   demand(stage===0&&same(opt,{deploy:false})&&equalCanonical(body,prepared.body),"DB_DETACHED_HTTP_CREATE_SCOPE");
+   stage=1;await authorize();
+   const result=await requestExact(betaWP+"/versions?deploy=false","POST",{...body,deploy:false},"DB_DETACHED_CREATE");
+   demand(UUID.test(result?.id||"")&&result.id!==version,"DB_DETACHED_HTTP_CREATE_RESULT");
+   createdId=result.id;return result;
+  },
+  deployVersion:async body=>{
+   demand(stage===1&&createdId&&same(body,{strategy:"percentage",versions:[{version_id:createdId,percentage:100}]}),"DB_DETACHED_HTTP_DEPLOY_SCOPE");
+   stage=2;await authorize();
+   return requestExact(WP+"/deployments","POST",body,"DB_DETACHED_DEPLOY");
+  }
+ };
+ return makeDetachedMaintenanceTrial({stored,legacyDetail,betaDetail,reviewedModules,version,io});
+}
 export function assertRecoveryRequest({path,method="GET",body,candidate,runId}){
  demand(SHA.test(candidate||"")&&/^[1-9][0-9]{0,19}$/.test(runId||""),"DB_RECOVERY_CONTEXT");
  const urls=["checkpoints","settings"].map(k=>RECOVERY+"/contents/"+k+"/"+candidate+"/"+runId+".json");
