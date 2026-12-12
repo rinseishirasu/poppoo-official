@@ -80,8 +80,8 @@ jobs:
       - name: Reject detached probe outside 0104 read-only reapply profile
         if: inputs.mail_general_detached_probe && (inputs.mode != 'plan' || !inputs.mail_general_0104 || !inputs.mail_general_reapply)
         run: exit 1
-      - name: Require reviewed third-attempt profile for 0104 apply
-        if: inputs.mode == 'apply' && inputs.mail_general_0104 && (!inputs.mail_general_reapply || !inputs.writers_paused)
+      - name: Suspend all 0104 apply after failed run 19
+        if: inputs.mode == 'apply' && inputs.mail_general_0104
         run: exit 1
       - name: Read-only plan
         if: inputs.mode == 'plan'
