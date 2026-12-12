@@ -1482,7 +1482,13 @@ async function saveLifecycleDetail(env,session,request,form,admin){
  }else if(admin&&action==="baseline"&&revision==="0"&&["active","paused"].includes(form.get("state"))){
   statement=db.prepare("INSERT INTO member_lifecycle_history(member_id,revision,state,actor_id) SELECT ?,1,?,? WHERE "+revisionGuard+" AND "+actorGuard+" RETURNING 1 AS affected").bind(member,form.get("state"),session.id,member,0,...auth);
  }else if(admin&&action==="transition"&&safeId(form.get("application"))&&/^[1-9]\d{0,8}$/.test(revision)){
-  statement=db.prepare("INSERT INTO member_lifecycle_history(member_id,revision,state,application_id,actor_id) SELECT q.account_id,?,CASE q.kind WHEN 'pause' THEN 'paused' WHEN 'resume' THEN 'active' WHEN 'leave' THEN 'left' END,q.id,? FROM member_applications q JOIN member_lifecycle_history h ON h.member_id=q.account_id AND h.revision=? WHERE q.id=? AND q.account_id=? AND "+availableApplication+" AND ((h.state='active' AND q.kind IN ('pause','leave')) OR (h.state='paused' AND q.kind IN ('resume','leave'))) AND "+revisionGuard+" AND "+actorGuard+" RETURNING 1 AS affected").bind(Number(revision)+1,session.id,Number(revision),form.get("application"),member,member,Number(revision),...auth);
+  const {mailTransitionGuard,stopBeforeAccountTransition}=await import("./mail-lifecycle.mjs");
+  const guard=await mailTransitionGuard(db,"q.account_id");
+  const eligible=await db.prepare("SELECT q.kind FROM member_applications q JOIN member_lifecycle_history h ON h.member_id=q.account_id AND h.revision=? WHERE q.id=? AND q.account_id=? AND "+availableApplication+" AND ((h.state='active' AND q.kind IN ('pause','leave')) OR (h.state='paused' AND q.kind IN ('resume','leave'))) AND "+revisionGuard+" AND "+actorGuard).bind(Number(revision),form.get("application"),member,member,Number(revision),...auth).first();
+  if(!eligible)return json({error:"Lifecycle transition unavailable"},409);
+  if(eligible.kind==="leave"){try{await stopBeforeAccountTransition(env,member);}catch{return json({error:"Mail stop requires review; lifecycle unchanged"},409);}}
+  const mailGuard=guard?" AND (q.kind<>'leave' OR (1=1"+guard+"))":"";
+  statement=db.prepare("INSERT INTO member_lifecycle_history(member_id,revision,state,application_id,actor_id) SELECT q.account_id,?,CASE q.kind WHEN 'pause' THEN 'paused' WHEN 'resume' THEN 'active' WHEN 'leave' THEN 'left' END,q.id,? FROM member_applications q JOIN member_lifecycle_history h ON h.member_id=q.account_id AND h.revision=? WHERE q.id=? AND q.account_id=? AND "+availableApplication+" AND ((h.state='active' AND q.kind IN ('pause','leave')) OR (h.state='paused' AND q.kind IN ('resume','leave'))) AND "+revisionGuard+" AND "+actorGuard+mailGuard+" RETURNING 1 AS affected").bind(Number(revision)+1,session.id,Number(revision),form.get("application"),member,member,Number(revision),...auth);
  }else if(admin&&action==="offboard"&&Object.hasOwn(offboardingKinds,kind)){
   statement=db.prepare("INSERT INTO member_offboarding_checks(member_id,kind,actor_id) SELECT ?,?,? WHERE ("+latestLifecycle+")='left' AND "+actorGuard+" ON CONFLICT(member_id,kind) DO NOTHING RETURNING 1 AS affected").bind(member,kind,session.id,member,...auth);
  }else{return json({error:"Invalid action"},400);}
@@ -4104,9 +4110,13 @@ async function changePassword(env,session,form){
 async function resetMemberAccount(env,session,form){
  if(!memberModeEnabled(env)||!pepperReady(env)||!kdfConfigValid(env)||form.get("confirm")!=="yes"||!safeId(form.get("id")))return json({error:"Reset unavailable"},403);
  const db=env.DB,id=form.get("id"),token=randomToken(),hash=await digest(token);
+ const {mailTransitionGuard,stopBeforeAccountTransition}=await import("./mail-lifecycle.mjs");
+ const mailGuard=await mailTransitionGuard(db,"accounts.member_id");
+ if(!await db.prepare("SELECT id FROM accounts WHERE id=? AND role='member' AND status IN ('active','suspended') AND NOT EXISTS(SELECT 1 FROM publication_jobs WHERE account_id=accounts.id AND state='processing') AND NOT EXISTS(SELECT 1 FROM collab_publication_jobs WHERE account_id=accounts.id AND state='processing') AND EXISTS(SELECT 1 FROM accounts WHERE id=? AND role='admin' AND status='active')").bind(id,session.id).first())return json({error:"Reset unavailable"},409);
+ try{await stopBeforeAccountTransition(env,id);}catch{return json({error:"Mail stop requires review; account status unchanged"},409);}
  // Insert a fresh unique token only if the reset is eligible, then use it as the batch guard.
  const result=await db.batch([
- db.prepare("INSERT INTO activation_tokens(token_hash,account_id,expires_at) SELECT ?,id,? FROM accounts WHERE id=? AND role='member' AND status IN ('active','suspended') AND NOT EXISTS(SELECT 1 FROM publication_jobs WHERE account_id=accounts.id AND state='processing') AND NOT EXISTS(SELECT 1 FROM collab_publication_jobs WHERE account_id=accounts.id AND state='processing') AND EXISTS(SELECT 1 FROM accounts WHERE id=? AND role='admin' AND status='active') RETURNING 1 AS affected").bind(hash,now()+86400,id,session.id),
+ db.prepare("INSERT INTO activation_tokens(token_hash,account_id,expires_at) SELECT ?,id,? FROM accounts WHERE id=? AND role='member' AND status IN ('active','suspended') AND NOT EXISTS(SELECT 1 FROM publication_jobs WHERE account_id=accounts.id AND state='processing') AND NOT EXISTS(SELECT 1 FROM collab_publication_jobs WHERE account_id=accounts.id AND state='processing') AND EXISTS(SELECT 1 FROM accounts WHERE id=? AND role='admin' AND status='active')"+mailGuard+" RETURNING 1 AS affected").bind(hash,now()+86400,id,session.id),
  db.prepare("UPDATE accounts SET status='invited',password_hash=NULL,updated_at=CURRENT_TIMESTAMP WHERE id=? AND role='member' AND status IN ('active','suspended') AND EXISTS(SELECT 1 FROM activation_tokens WHERE token_hash=? AND account_id=accounts.id) RETURNING 1 AS affected").bind(id,hash),
  db.prepare("DELETE FROM sessions WHERE account_id=? AND EXISTS(SELECT 1 FROM activation_tokens WHERE token_hash=? AND account_id=?)").bind(id,hash,id),
  db.prepare("DELETE FROM activation_tokens WHERE account_id=? AND token_hash<>? AND EXISTS(SELECT 1 FROM activation_tokens WHERE token_hash=? AND account_id=?)").bind(id,hash,hash,id)
@@ -7120,8 +7130,12 @@ async function handleRequest(request,env){
   return await adminPage(db,"招待コードを発行しました。",200,true,token,false,env.POPPOO_MAIL_LOGIN_ENABLED==="true");
  }
  if(path!=="/admin/suspend")return json({error:"Not found"},404);
+ const {mailTransitionGuard,stopBeforeAccountTransition}=await import("./mail-lifecycle.mjs");
+ const mailGuard=await mailTransitionGuard(db,"accounts.member_id");
+ if(!await db.prepare("SELECT id FROM accounts WHERE id=? AND role='member' AND status<>'suspended' AND NOT EXISTS(SELECT 1 FROM publication_jobs WHERE account_id=accounts.id AND state='processing') AND NOT EXISTS(SELECT 1 FROM collab_publication_jobs WHERE account_id=accounts.id AND state='processing') AND EXISTS(SELECT 1 FROM accounts WHERE id=? AND role='admin' AND status='active')").bind(id,session.id).first())return json({error:"Account unavailable or publication in progress"},409);
+ try{await stopBeforeAccountTransition(env,id);}catch{return json({error:"Mail stop requires review; account status unchanged"},409);}
  const stopped=await db.batch([
- db.prepare("UPDATE accounts SET status='suspended',updated_at=CURRENT_TIMESTAMP WHERE id=? AND role='member' AND status<>'suspended' AND NOT EXISTS(SELECT 1 FROM publication_jobs WHERE account_id=accounts.id AND state='processing') AND NOT EXISTS(SELECT 1 FROM collab_publication_jobs WHERE account_id=accounts.id AND state='processing') AND EXISTS(SELECT 1 FROM accounts WHERE id=? AND role='admin' AND status='active') RETURNING 1 AS affected").bind(id,session.id),
+ db.prepare("UPDATE accounts SET status='suspended',updated_at=CURRENT_TIMESTAMP WHERE id=? AND role='member' AND status<>'suspended' AND NOT EXISTS(SELECT 1 FROM publication_jobs WHERE account_id=accounts.id AND state='processing') AND NOT EXISTS(SELECT 1 FROM collab_publication_jobs WHERE account_id=accounts.id AND state='processing') AND EXISTS(SELECT 1 FROM accounts WHERE id=? AND role='admin' AND status='active')"+mailGuard+" RETURNING 1 AS affected").bind(id,session.id),
  db.prepare("DELETE FROM sessions WHERE account_id IN (SELECT id FROM accounts WHERE id=? AND role='member' AND status='suspended')").bind(id),
  db.prepare("DELETE FROM activation_tokens WHERE account_id IN (SELECT id FROM accounts WHERE id=? AND role='member' AND status='suspended')").bind(id)
  ]);
