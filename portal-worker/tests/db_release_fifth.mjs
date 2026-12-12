@@ -106,3 +106,38 @@ test("DR14-G4 authenticates fourth encrypted settings and rejects drift without 
  assert.deepEqual(calls,[root,root+"/contents/"+path+"?ref=main",root]);
  for(const patch of [{database:version},{version:database},{bindingHash:cronHash},{cronHash:bindingHash},{normal:{...normal,PORTAL_DISCORD_ENABLED:"false"}},{key:"12".repeat(32)},{repositoryId:43}])await assert.rejects(verifyFourthRecoveryRecord({...ctx,...patch}));
 });
+
+import {verifyFifthHistoricalAuthorization} from "../../scripts/db-release-fifth.mjs";
+import {mailGeneralFailedAttempt,secondMailFailedAttempt,thirdMailFailedAttempt} from "../../scripts/db-release-adapter.mjs";
+test("DR14-G4 verifies four exact historical records and rejects every missing or changed record",async()=>{
+ const prior=[mailGeneralFailedAttempt,secondMailFailedAttempt,thirdMailFailedAttempt,failedFourthAttempt],numbers=[12,15,19,25];
+ const key="ab".repeat(32),repositoryId=42,database="aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",version="baeb88b9-bbbb-bbbb-bbbb-bbbbbbbbbbbb",bindingHash="c".repeat(64),cronHash="d".repeat(64);
+ const normal={PORTAL_MAINTENANCE:"false",PORTAL_PUBLICATION_ENABLED:"true",PORTAL_DISCORD_ENABLED:"true",PORTAL_TEST_MODE:"false",PORTAL_RECOVERY_ENABLED:"false",PORTAL_PRODUCTION_ENABLED:"true"};
+ const root="/repos/rinseishirasu/poppoo-release-recovery",plan={base:env.GITHUB_SHA,candidate,baselineVersion:103,targetVersion:104},runId="999";
+ const make=(fault="",index=-1)=>{
+  const calls=[];
+  const gh=async(url,o)=>{
+   calls.push([url,o.method]);assert.equal(o.method,"GET");assert.equal(o.body,undefined);
+   const i=prior.findIndex(p=>url==="/git/ref/"+p.ref.slice(5)||url==="/actions/runs/"+p.runId);assert.ok(i>=0);
+   const p=prior[i];
+   if(url.startsWith("/git/ref/"))return {ref:p.ref,object:{type:"commit",sha:fault==="lock"&&index===i?candidate:p.candidate}};
+   return {id:Number(p.runId),run_number:numbers[i],workflow_id:448232137,head_sha:p.base,head_branch:"main",event:"workflow_dispatch",run_attempt:fault==="rerun"&&index===i?2:1,status:"completed",conclusion:"failure"};
+  };
+  const recovery=async(url,o)=>{
+   calls.push([url,o.method]);assert.equal(o.method,"GET");assert.equal(o.body,undefined);
+   if(url===root)return {id:repositoryId,full_name:root.slice(7),private:true,visibility:"private",default_branch:"main",archived:false,disabled:false};
+   const i=prior.findIndex(p=>url===root+"/contents/settings/"+p.candidate+"/"+p.runId+".json?ref=main");assert.ok(i>=0);
+   if(fault==="missing"&&index===i)throw Error("HTTP_404");
+   const p=prior[i],path="settings/"+p.candidate+"/"+p.runId+".json";
+   const envelope=encryptSettings({database,base:p.base,candidate:p.candidate,workerVersion:version,bindingDigest:fault==="drift"&&index===i?cronHash:bindingHash,cronDigest:cronHash,controls:normal,checkedAt:"2026-12-12T15:42:20.000Z"},p.runId,key);
+   if(fault==="cipher"&&index===i)envelope.tag=(envelope.tag[0]==="a"?"b":"a")+envelope.tag.slice(1);
+   return {type:"file",path,sha:"e".repeat(40),encoding:"base64",content:Buffer.from(JSON.stringify(envelope)).toString("base64")};
+  };
+  return {calls,ctx:{plan,runId,key,repositoryId,gh,recovery,database,version,bindingHash,cronHash,normal}};
+ };
+ const f=make();
+ assert.deepEqual(await verifyFifthHistoricalAuthorization(f.ctx),{historicalSettingsAuthenticated:4,applyAuthorized:false,liveWrites:0});
+ assert.ok(f.calls.every(([,method])=>method==="GET"));
+ for(let i=0;i<4;i++)for(const fault of ["lock","rerun","missing","drift","cipher"])await assert.rejects(verifyFifthHistoricalAuthorization(make(fault,i).ctx));
+ for(const p of prior)await assert.rejects(verifyFifthHistoricalAuthorization({...f.ctx,runId:p.runId}),/HISTORY_SCOPE/);
+});
