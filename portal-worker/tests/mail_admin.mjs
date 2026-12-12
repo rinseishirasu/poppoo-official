@@ -302,3 +302,33 @@ test("common mailbox operation blocks personal forwarding destination changes un
   assert.equal((await beginForwardingRequest(db,"one","new@example.net",102)).revision,2);
  }finally{sql.close();}
 });
+
+
+test("mail diagnostics use only GET and redact credentials and provider data",async()=>{
+ const {diagnoseMailRouting}=await import("../mail-routing.mjs");
+ const env={POPPOO_MAIL_ROUTING_ENABLED:"true",POPPOO_MAIL_CF_ACCOUNT_ID:"a".repeat(32),POPPOO_MAIL_CF_ZONE_ID:"b".repeat(32),POPPOO_MAIL_CF_TOKEN:"private-token"};
+ const calls=[];
+ const result=await diagnoseMailRouting(env,async(url,options)=>{
+  calls.push(options.method);
+  assert.equal(options.redirect,"error");
+  if(url.endsWith("/catch_all"))return new Response(JSON.stringify({success:true,result:{enabled:false}}));
+  if(url.includes("/addresses"))return new Response("denied",{status:403});
+  return new Response(JSON.stringify({success:true,result:[{email:"private@example.net"}]}));
+ });
+ assert.deepEqual(calls,["GET","GET","GET"]);
+ assert.deepEqual(result,{config:{routing:true,account:true,zone:true,token:true},rules:"ok",catchAll:"ok",destinations:"permission-denied",catchAllEnabled:false});
+ assert.ok(!JSON.stringify(result).includes("private"));
+ const invalid=await diagnoseMailRouting({...env,POPPOO_MAIL_CF_ZONE_ID:"bad"},async()=>{throw Error("must not call")});
+ assert.equal(invalid.config.zone,false);
+ assert.equal(invalid.rules,"not-tested");
+ const failed=await diagnoseMailRouting(env,async(url)=>{
+  if(url.endsWith("/catch_all"))return new Response(JSON.stringify({success:true,result:{enabled:"false"}}));
+  if(url.includes("/addresses"))throw Error("private details");
+  return new Response(JSON.stringify({success:false,result:[]}));
+ });
+ assert.equal(failed.rules,"provider-rejected");
+ assert.equal(failed.catchAll,"invalid-response");
+ assert.equal(failed.destinations,"transport-failed");
+ assert.equal(failed.catchAllEnabled,null);
+ assert.ok(!JSON.stringify(failed).includes("private"));
+});
