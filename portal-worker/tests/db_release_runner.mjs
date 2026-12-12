@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {assertMailGeneralDormant,assertDomainMailDormant,validateDbInvocation,verifyRemoteCandidate,makePlanTransports,validateApplyCredentials,selectApplyTransport,thirdAttemptCertificate,assertThirdAttemptGitScope,verifyThirdPlanEvidence,fourthAttemptCertificate,verifyFourthPlanEvidence,createCloudflareRequestGuard,makeFourthHistoryRecoveryRead,assertFourthIncidentReport,assertFourthAttemptGitScope,assertFourthLockUnused,selectPlanCredentials,adapterRecoveryCredentials} from "../../scripts/db-release-runner.mjs";
+import {assertMailGeneralDormant,assertDomainMailDormant,validateDbInvocation,verifyRemoteCandidate,makePlanTransports,validateApplyCredentials,selectApplyTransport,thirdAttemptCertificate,assertThirdAttemptGitScope,verifyThirdPlanEvidence,fourthAttemptCertificate,verifyFourthPlanEvidence,createCloudflareRequestGuard,makeFourthHistoryRecoveryRead,assertFourthIncidentReport,assertFourthAttemptGitScope,assertFourthLockUnused,selectPlanCredentials,adapterRecoveryCredentials,fourthAuditCertificate,assertFourthAuditGitScope,verifyFourthAuditEvidence} from "../../scripts/db-release-runner.mjs";
 const base="a".repeat(40),candidate="b".repeat(40),branch="development/db-release-0097";
 const env={GITHUB_ACTIONS:"true",GITHUB_EVENT_NAME:"workflow_dispatch",GITHUB_REPOSITORY:"rinseishirasu/poppoo-official",GITHUB_REF:"refs/heads/main",GITHUB_ACTOR:"rinseishirasu",GITHUB_TRIGGERING_ACTOR:"rinseishirasu",GITHUB_RUN_ATTEMPT:"1",GITHUB_SHA:base,DB_RELEASE_ENABLED:"true"};
 test("trusted plan invocation, apply hard-disabled even with authorization",()=>{
@@ -250,4 +250,21 @@ test("DR10E protected PLAN never hands recovery credentials to generic adapter a
  assert.throws(()=>adapterRecoveryCredentials(e,"unknown"),/RECOVERY_MODE/);
  const transport=makePlanTransports({account:"a".repeat(32),token:"w",d1Token:"d",githubToken:"g",database:"aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",base,candidate,branch,reapply:true,detachedProbe:true,historyProbe:true});
  for(const method of ["GET","POST","PUT","PATCH","DELETE"])assert.throws(()=>transport.recovery("/anything",{method}),/PLAN_RECOVERY_WRITE_FORBIDDEN/);
+});
+
+test("DR10F pins PLAN 24 but both third and fourth writes remain suspended",async()=>{
+ const c=fourthAuditCertificate,run={id:c.runId,run_number:c.runNumber,workflow_id:448232137,head_sha:c.base,head_branch:"main",event:"workflow_dispatch",run_attempt:1,status:"completed",conclusion:"success"};
+ const steps=["Trusted release tests without credentials","Read-only plan","Apply frozen candidate (explicitly enabled only)"].map((name,i)=>({name,status:"completed",conclusion:i===2?"skipped":"success"}));
+ const gh=(r,s)=>async p=>p.endsWith("/jobs")?{jobs:[{id:c.jobId,name:"release",status:"completed",conclusion:"success",steps:s}]}:r;
+ assert.equal(await verifyFourthAuditEvidence(gh(run,steps)),true);
+ await assert.rejects(verifyFourthAuditEvidence(gh({...run,run_attempt:2},steps)),/PLAN_RUN/);
+ await assert.rejects(verifyFourthAuditEvidence(gh(run,steps.slice(1))),/PLAN_JOB/);
+ const e={...env,DB_RELEASE_MAIL_GENERAL_0104:"true",DB_RELEASE_MAIL_GENERAL_REAPPLY:"true"};
+ assert.throws(()=>validateDbInvocation(e,{candidate,mode:"apply",paused:"true",thirdCertified:true,fourthCertified:true}),/APPLY_SUSPENDED/);
+});
+test("DR10F requires exact application delta across both certified ancestors",()=>{
+ const c=fourthAuditCertificate,old=fourthAttemptCertificate,paths=[".github/workflows/production-db-release.yml","portal-worker/tests/db_release_runner.mjs","scripts/db-release-runner.mjs"];
+ const git=(cmd,...args)=>cmd==="merge-base"?args[0]:args[0]==="--name-only"?(args[2]===c.base?paths:paths.concat(["portal-worker/tests/db_release_adapter.mjs","scripts/db-release-adapter.mjs"])).sort().join("\n"):"exact delta";
+ assert.equal(assertFourthAuditGitScope(base,candidate,git),true);
+ assert.throws(()=>assertFourthAuditGitScope(base,candidate,(cmd,...args)=>args[0]==="--raw"&&args.at(-1)===candidate?"changed":git(cmd,...args)),/AUDIT_DELTA/);
 });
