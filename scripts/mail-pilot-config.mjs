@@ -37,7 +37,9 @@ async function run(){
  validatePilotInvocation(env,mode,paused);
  const main=env.GITHUB_SHA,candidate=env.PILOT_RUNNER_SHA;
  demand(SHA.test(main||"")&&SHA.test(candidate||"")&&git("rev-parse","HEAD")===candidate&&git("merge-base",PIN,candidate)===PIN&&!git("status","--porcelain","--untracked-files=no"),"PILOT_CHECKOUT_INVALID");
- demand(git("rev-list","--parents","-n","1",main)===main+" "+PIN&&git("diff","--name-status",PIN,main)==="A\t"+WORKFLOW,"PILOT_WORKFLOW_BOOTSTRAP_INVALID");
+ demand(git("merge-base",PIN,main)===PIN&&git("diff","--name-status",PIN,main)==="A\t"+WORKFLOW,"PILOT_WORKFLOW_BOOTSTRAP_INVALID");
+ const history=git("rev-list","--parents",PIN+".."+main).split("\n");
+ demand(history.length>=1&&history.length<=10&&history.every((line,i)=>{const [sha,parent,...extra]=line.split(" ");return !extra.length&&parent===(i+1<history.length?history[i+1].split(" ")[0]:PIN)&&git("diff","--name-only",parent,sha)===WORKFLOW;}),"PILOT_WORKFLOW_HISTORY_INVALID");
  const account=env.CLOUDFLARE_ACCOUNT_ID,ct=env.CLOUDFLARE_API_TOKEN,gt=env.RELEASE_GITHUB_TOKEN;
  demand(CFID.test(account||"")&&ct&&gt,"PILOT_CREDENTIALS_MISSING");
  const call=(service,path,o={})=>{assertPilotApi(mode,service,path,o.method,o.body);return service==="cf"?request("https://api.cloudflare.com/client/v4",ct,"/accounts/"+account+path,o):request("https://api.github.com",gt,"/repos/"+REPO+path,o);};
