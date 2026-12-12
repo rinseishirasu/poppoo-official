@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {assertMailGeneralDormant,assertDomainMailDormant,validateDbInvocation,verifyRemoteCandidate,makePlanTransports,validateApplyCredentials,selectApplyTransport,thirdAttemptCertificate,assertThirdAttemptGitScope,verifyThirdPlanEvidence,fourthAttemptCertificate,verifyFourthPlanEvidence,createCloudflareRequestGuard} from "../../scripts/db-release-runner.mjs";
+import {assertMailGeneralDormant,assertDomainMailDormant,validateDbInvocation,verifyRemoteCandidate,makePlanTransports,validateApplyCredentials,selectApplyTransport,thirdAttemptCertificate,assertThirdAttemptGitScope,verifyThirdPlanEvidence,fourthAttemptCertificate,verifyFourthPlanEvidence,createCloudflareRequestGuard,makeFourthHistoryRecoveryRead,assertFourthIncidentReport} from "../../scripts/db-release-runner.mjs";
 const base="a".repeat(40),candidate="b".repeat(40),branch="development/db-release-0097";
 const env={GITHUB_ACTIONS:"true",GITHUB_EVENT_NAME:"workflow_dispatch",GITHUB_REPOSITORY:"rinseishirasu/poppoo-official",GITHUB_REF:"refs/heads/main",GITHUB_ACTOR:"rinseishirasu",GITHUB_TRIGGERING_ACTOR:"rinseishirasu",GITHUB_RUN_ATTEMPT:"1",GITHUB_SHA:base,DB_RELEASE_ENABLED:"true"};
 test("trusted plan invocation, apply hard-disabled even with authorization",()=>{
@@ -191,4 +191,20 @@ test("DR10C 429 from either API path permanently stops Cloudflare calls without 
   await assert.rejects(g.send(cf+"/accounts/a",{}),/STOPPED/);
   assert.equal(attempts,1);assert.equal(g.metrics().stopped,true);
  }
+});
+
+test("DR10E history probe only permits exact historical reads, never writes",async()=>{
+ const calls=[],read=makeFourthHistoryRecoveryRead({token:"fixture",requestJson:async(...args)=>{calls.push(args);return {};}}),root="/repos/rinseishirasu/poppoo-release-recovery";
+ await read(root);
+ await read(root+"/contents/settings/bd679d18ea9e51cfbaee49dbe2d7fa80cccae267/48976440577.json?ref=main");
+ for(const method of ["POST","PATCH","PUT","DELETE"])assert.throws(()=>read(root,{method}),/READ_ONLY/);
+ for(const path of [root+"/contents",root+"/actions/secrets",root+"/contents/settings/bd679d18ea9e51cfbaee49dbe2d7fa80cccae267/48976440577.json?ref=other"])assert.throws(()=>read(path),/READ_ONLY/);
+ assert.equal(calls.length,2);
+ const args={candidate,mode:"plan",paused:"false"},e={...env,DB_RELEASE_MAIL_GENERAL_0104:"true",DB_RELEASE_MAIL_GENERAL_REAPPLY:"true",DB_RELEASE_MAIL_GENERAL_DETACHED_PROBE:"true",DB_RELEASE_MAIL_GENERAL_RECOVERY_PROBE:"true"};
+ assert.doesNotThrow(()=>validateDbInvocation(e,args));
+ assert.throws(()=>validateDbInvocation({...e,DB_RELEASE_MAIL_GENERAL_DETACHED_PROBE:"false"},args),/RECOVERY_PROBE_READ_ONLY/);
+ assert.throws(()=>validateDbInvocation(e,{...args,mode:"apply"}),/RECOVERY_PROBE_READ_ONLY/);
+ const ok={optimizedMatchesLegacy:true,inventoryComplete:true,uniqueCorrelatedVersion:true,correlatedVersionActive:false,correlatedVersionReferencedByDeployment:false,liveWrites:0};
+ assert.doesNotThrow(()=>assertFourthIncidentReport(ok));
+ for(const k of Object.keys(ok))assert.throws(()=>assertFourthIncidentReport({...ok,[k]:undefined}),/INCIDENT_NOT_CLEAR/);
 });
