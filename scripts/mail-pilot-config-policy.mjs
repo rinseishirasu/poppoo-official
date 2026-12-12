@@ -9,7 +9,7 @@ const require=(v,code)=>{if(!v)throw Error(code);};
 const prefix="POPPOO_MAIL_";
 const required={PILOT_ENABLED:true,RESERVATION_ENABLED:true,LIFECYCLE_ENABLED:true,ROUTING_ENABLED:true,SETUP_ENABLED:false,LOGIN_ENABLED:false,ACTIVATION_ENABLED:false};
 function entry(b,name){return b.find(x=>x.name===name);}
-export function pilotBindingPlan(bindings){
+export function pilotBindingPlan(bindings,{verifyEnabled=false}={}){
  require(Array.isArray(bindings)&&bindings.every(x=>typeof x.name==="string")&&new Set(bindings.map(x=>x.name)).size===bindings.length,"PILOT_BINDINGS_INVALID");
  for(const [key,value] of Object.entries(required)){
   const b=entry(bindings,prefix+key);
@@ -18,10 +18,11 @@ export function pilotBindingPlan(bindings){
  const target=entry(bindings,prefix+"PILOT_MEMBER_ID");
  require(target?.type==="plain_text"&&target.text===TARGET,"PILOT_TARGET_INVALID");
  const previous=entry(bindings,FLAG);
- require(!previous||previous.type==="plain_text"&&previous.text==="false","PILOT_ALREADY_ENABLED_OR_INVALID");
+ require(verifyEnabled?previous?.type==="plain_text"&&previous.text==="true":!previous||previous.type==="plain_text"&&previous.text==="false","PILOT_ALREADY_ENABLED_OR_INVALID");
  require(isPortalSender(entry(bindings,prefix+"SENDER")),"PILOT_SENDER_SCOPE");
  const normal=controlSnapshot(bindings);
  require(normal.PORTAL_MAINTENANCE==="false"&&normal.PORTAL_PRODUCTION_ENABLED==="true"&&normal.PORTAL_PUBLICATION_ENABLED==="true"&&normal.PORTAL_TEST_MODE==="false"&&normal.PORTAL_RECOVERY_ENABLED==="false","PILOT_BASE_CONTROLS");
+ if(verifyEnabled)return {planned:null,expected:bindings,normal,target:target.text};
  const planned=bindingList(bindings,{[FLAG]:"true"});
  validateReleaseBindings(bindings,planned);
  const expected=[...bindings.filter(x=>x.name!==FLAG),{name:FLAG,type:"plain_text",text:"true"}];
@@ -42,10 +43,11 @@ export async function executePilotConfiguration({mode,baseline,latest,readSettin
  require(["plan","apply"].includes(mode),"PILOT_MODE_INVALID");
  const {bindings,version,cron,main}=baseline;
  require(main===PIN||main===baseline.reviewedWorkflowMain&&/^[a-f0-9]{40}$/.test(main),"PILOT_MAIN_MISMATCH");
- const policy=pilotBindingPlan(bindings);
+ const verifyEnabled=mode==="plan"&&entry(bindings,FLAG)?.text==="true";
+ const policy=pilotBindingPlan(bindings,{verifyEnabled});
  const check=async()=>{require(await readMain()===main&&await latest()===version,"PILOT_CONCURRENT_CHANGE");assertPilotSettings(bindings,await readSettings());require(await readCron()===cron,"PILOT_CRON_CHANGED");assertPilotHealth(await readHealth(),bindings);await verifyIntegrity();await ensureIdle();};
  await check();
- if(mode==="plan")return {status:"planned"};
+ if(mode==="plan")return {status:verifyEnabled?"verified":"planned"};
  // Durable external attempt marker must be acquired before the only upload.
  await markAttempt();
  await check();
