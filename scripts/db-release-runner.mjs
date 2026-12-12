@@ -9,7 +9,7 @@ import {restartControl} from "./db-release-restart.mjs";
 import {createControlClient,createRetainedEightControl} from "./db-release-control.mjs";
 import {createDbAdapter,makeTransports,reapplyGithubRead,mailGeneralFailedAttempt,reapplyWorkerVersionRead,detachedProbeWorkerRead,detachedProbeGithubRead,verifyDetachedReadOnly,secondMailFailedAttempt,makeThirdAttemptTransports,incidentWorkerRead,releaseInventoryRead,incidentGithubRead,inspectThirdAttemptReadOnly,thirdMailFailedAttempt} from "./db-release-adapter.mjs";
 import {verifyRecoveryAccess} from "./db-release-recovery.mjs";
-import {assertFifthProfile,assertFifthApplyFrozen} from "./db-release-fifth.mjs";
+import {assertFifthProfile,assertFifthApplyFrozen,inspectFifthReadOnly} from "./db-release-fifth.mjs";
 const REPO="rinseishirasu/poppoo-official",WP="/workers/scripts/poppoo-member-portal",HEALTH_ORIGIN="https://poppoo-member-portal.rinsei-shirasu.workers.dev";
 const SHA=/^[a-f0-9]{40}$/,CFID=/^[a-f0-9]{32}$/,UUID=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
 const demand=(v,c)=>{if(!v)throw Error(c)};
@@ -88,6 +88,10 @@ async function verifyPinnedPlanEvidence(gh,c){
  return true;
 }
 export function validateDbInvocation(e,{candidate,mode,paused,thirdCertified=false,fourthCertified=false}){
+ if(e.DB_RELEASE_MAIL_GENERAL_FIFTH_PROBE!==undefined&&e.DB_RELEASE_MAIL_GENERAL_FIFTH_PROBE!=="false"){
+  demand(e.DB_RELEASE_MAIL_GENERAL_FIFTH_PROBE==="true"&&mode==="plan"&&paused==="false"&&e.DB_RELEASE_MAIL_GENERAL_0104==="true"&&e.DB_RELEASE_MAIL_GENERAL_REAPPLY==="true","DB_FIFTH_PROBE_PROFILE");
+  for(const k of ["DB_RELEASE_MAIL_GENERAL_FIFTH_APPLY","DB_RELEASE_MAIL_GENERAL_FOURTH_APPLY","DB_RELEASE_MAIL_GENERAL_DETACHED_PROBE","DB_RELEASE_MAIL_GENERAL_RECOVERY_PROBE","DB_RELEASE_DOMAIN_MAIL_PLAN","DB_RELEASE_DOMAIN_MAIL_APPLY"])demand(e[k]===undefined||e[k]==="false","DB_FIFTH_PROBE_CONFLICT");
+ }
  // DR14-F: explicitly reject fifth requests at the runner boundary until certified.
  // Never fall through to an earlier attempt or another apply profile.
  if(e.DB_RELEASE_MAIL_GENERAL_FIFTH_APPLY!==undefined&&e.DB_RELEASE_MAIL_GENERAL_FIFTH_APPLY!=="false"){
@@ -267,6 +271,22 @@ async function run(){
  if(mode==="apply")validateApplyCredentials(e);
  const base=e.GITHUB_SHA;
  demand(Number(process.versions.node.split(".")[0])>=22&&git("rev-parse","HEAD")===base&&!git("status","--porcelain","--untracked-files=no"),"DB_RELEASE_CHECKOUT");
+ if(e.DB_RELEASE_MAIL_GENERAL_FIFTH_PROBE==="true"){
+  const prepared=prepareDbRelease(base,candidate,{mailGeneral0104:true});
+  demand(prepared.plan.targetVersion===104&&!prepared.restart,"DB_FIFTH_PROBE_SCOPE");
+  const database=e.POPPOO_D1_DATABASE_ID,control=e.POPPOO_RELEASE_CONTROL_DB_ID,account=e.CLOUDFLARE_ACCOUNT_ID;
+  demand(UUID.test(database||"")&&UUID.test(control||"")&&database!==control&&CFID.test(account||""),"DB_RELEASE_TARGET_REQUIRED");
+  const credentials=selectPlanCredentials(e);
+  const remote=makePlanTransports({account,token:credentials.worker,d1Token:credentials.d1,githubToken:credentials.github,database,base,candidate,branch:prepared.branch,reapply:true});
+  await verifyRemoteCandidate(remote.gh,prepared);
+  const result=await inspectFifthReadOnly({
+   gh:(p,o)=>request("https://api.github.com",credentials.github,"/repos/"+REPO+p,o),
+   controlContext:{control,database,runId:e.GITHUB_RUN_ID,cf:(p,o)=>request("https://api.cloudflare.com/client/v4",credentials.control,"/accounts/"+account+p,o)}
+  });
+  await verifyRemoteCandidate(remote.gh,prepared);
+  console.log("DB_FIFTH_READ_ONLY_OK",JSON.stringify({commit:candidate,...result}));
+  return;
+ }
  const domainMailPlanOnly=mode==="plan"&&e.DB_RELEASE_DOMAIN_MAIL_PLAN==="true";
  const domainMailApplyProfile=mode==="apply"&&e.DB_RELEASE_DOMAIN_MAIL_APPLY==="true";
  const mailGeneral0104=e.DB_RELEASE_MAIL_GENERAL_0104==="true";
