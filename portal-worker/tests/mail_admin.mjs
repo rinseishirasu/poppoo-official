@@ -332,3 +332,30 @@ test("mail diagnostics use only GET and redact credentials and provider data",as
  assert.equal(failed.catchAllEnabled,null);
  assert.ok(!JSON.stringify(failed).includes("private"));
 });
+
+
+test("mail routing default fetch preserves global receiver and redacts classified exceptions",async()=>{
+ const {emailRoutingClient,diagnoseMailRouting}=await import("../mail-routing.mjs");
+ const env={POPPOO_MAIL_ROUTING_ENABLED:"true",POPPOO_MAIL_CF_ACCOUNT_ID:"a".repeat(32),POPPOO_MAIL_CF_ZONE_ID:"b".repeat(32),POPPOO_MAIL_CF_TOKEN:"private-token"};
+ const original=globalThis.fetch;
+ try{
+  let calls=0;
+  globalThis.fetch=async function(url,options){
+   if(this!==globalThis)throw new TypeError("Illegal invocation");
+   calls++;assert.equal(options.method,"GET");
+   return new Response(JSON.stringify({success:true,result:url.endsWith("/catch_all")?{enabled:false}:[]}));
+  };
+  assert.deepEqual(await emailRoutingClient(env).listRules(),[]);
+  const d=await diagnoseMailRouting(env);
+  assert.equal(d.rules,"ok");assert.equal(d.catchAll,"ok");assert.equal(d.destinations,"ok");assert.equal(calls,4);
+  const failures=await diagnoseMailRouting(env,async(url)=>{
+   if(url.endsWith("/catch_all"))throw new DOMException("private timeout","TimeoutError");
+   if(url.includes("/addresses"))throw Error("private details");
+   throw new TypeError("Illegal invocation: private-token");
+  });
+  assert.equal(failures.rules,"fetch-context");
+  assert.equal(failures.catchAll,"transport-timeout");
+  assert.equal(failures.destinations,"transport-failed");
+  assert.ok(!JSON.stringify(failures).includes("private"));
+ }finally{globalThis.fetch=original;}
+});
