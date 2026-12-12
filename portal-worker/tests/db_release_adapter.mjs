@@ -468,6 +468,7 @@ function fullThirdFixture(fault=""){
    const id=uid(created),bindings=body.bindings.map(b=>{if(b.type!=="inherit")return b;assert.equal(b.version_id,active);return versions.get(active).bindings.find(x=>x.name===b.name);});
    versions.set(id,{...body,id,bindings});delete versions.get(id).deploy;
    if(fault==="readback"+created)versions.get(id).modules=versions.get(id).modules.slice(1);
+   if(fault==="pending-drift"+created)versions.set(uid(50+created),{...versions.get(id),id:uid(50+created)});
    return response({id});
   }
   assert.equal(p,"/workers/scripts/poppoo-member-portal/deployments");
@@ -526,9 +527,9 @@ test("DR06 complete third-attempt controller, adapter and HTTP rehearsal runs in
 });
 test("DR06 complete third-attempt rehearsal stops at every injected mutation failure without retry",async()=>{
  const order=["lock","settings","create1","deploy1","close","bookmark","checkpoint","ddl","create2","deploy2","publish","create3","deploy3","open"];
- for(const fault of ["settings","create1","readback1","deploy1","checkpoint","ddl","create2","readback2","deploy2","pages","create3","readback3","deploy3"]){
+ for(const fault of ["settings","create1","readback1","deploy1","checkpoint","ddl","create2","readback2","pending-drift2","deploy2","pages","create3","readback3","pending-drift3","deploy3"]){
   const f=fullThirdFixture(fault);await assert.rejects(f.execute(),undefined,fault);
-  const last=fault==="pages"?"publish":fault.startsWith("readback")?fault.replace("readback","create"):fault;
+  const last=fault==="pages"?"publish":fault.startsWith("readback")?fault.replace("readback","create"):fault.startsWith("pending-drift")?fault.replace("pending-drift","create"):fault;
   assert.deepEqual(f.calls,order.slice(0,order.indexOf(last)+1),fault);
   assert.ok(!f.logs.includes("DB_INTEGRATED_RELEASE_SUCCESS"),fault);
  }

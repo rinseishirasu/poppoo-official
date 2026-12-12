@@ -614,7 +614,20 @@ export async function createDbAdapter({restart=false,reapply=false,detachedApply
  const d1Read=(path,o={})=>{if(!(path===p+"/query"&&o.method==="POST"&&same(Object.keys(o.body||{}),["sql"])&&[countsSql,busyExtra].includes(o.body.sql)))assertDbRead({path,method:o.method,body:o.body,id:database});return d1(path,o)};
  const rows=async sql=>{const r=await d1Read(p+"/query",{method:"POST",body:{sql},label:"DB_READ"});demand(Array.isArray(r)&&r.length===1&&r[0]?.success===true&&Array.isArray(r[0].results)&&r[0].meta?.served_by_primary===true,"DB_ADAPTER_READ_FAILED");return r[0].results;};
  let allowRecoveredVersion=reapply,rollbackStoredControls=null,rollbackVersion=null;
- const latest=async()=>{const [v,d]=await Promise.all([workerRead("/versions"),workerRead("/deployments")]);return selectWorkerVersion(v,d,{rollback:allowRecoveredVersion});};
+ // During a detached follow-up, the newest uploaded version is deliberately
+ // not active yet. Permit precisely the one read-back-verified pending version
+ // only inside its pre-deploy authorization, never a general latest exception.
+ let pendingAuthorization=null;
+ const latest=async()=>{
+  const [v,d]=await Promise.all([workerRead("/versions"),workerRead("/deployments")]);
+  if(pendingAuthorization!==null){
+   const {source,pending}=pendingAuthorization;
+   const live=deployedIdentity({deployment:d?.deployments?.[0],versionIds:v?.items?.map(x=>x.id)});
+   demand(detachedApply&&!allowRecoveredVersion&&live.version===source&&source===version&&v.items[0]?.id===pending&&v.items[1]?.id===source&&live.versionIds.includes(pending),"DB_DETACHED_AUTH_PENDING_DRIFT");
+   return source;
+  }
+  return selectWorkerVersion(v,d,{rollback:allowRecoveredVersion});
+ };
  const settings=async()=>{
   const stored=await workerRead("/settings");
   if(!allowRecoveredVersion){
@@ -681,7 +694,13 @@ export async function createDbAdapter({restart=false,reapply=false,detachedApply
  const followup=async phase=>{
   const exit=phase==="exit",prior=version,revision=exit?targetRevision:baseRevision;
   const target=targetModules(),detail=await worker(betaWP+"/versions/"+prior+"?include=modules",{label:"DB_DETACHED_FOLLOWUP_SOURCE"});
-  const authorize=async()=>{
+  const authorize=async context=>{
+   demand(context?.phase===phase&&context.version===prior&&["create","deploy"].includes(context.step)&&pendingAuthorization===null,"DB_DETACHED_AUTH_CONTEXT");
+   if(context.step==="deploy"){
+    demand(UUID.test(context.newVersion||"")&&context.newVersion!==prior,"DB_DETACHED_AUTH_PENDING");
+    pendingAuthorization={source:prior,pending:context.newVersion};
+   }else demand(context.newVersion===undefined,"DB_DETACHED_AUTH_CONTEXT");
+   try{
    // Snapshot verification still refers to the original rollback version,
    // not the newly created maintenance or candidate version.
    const proof=await readThirdMailAuthorization({plan,runId,key,repositoryId,gh,recovery});
@@ -690,6 +709,7 @@ export async function createDbAdapter({restart=false,reapply=false,detachedApply
    await checkRemote(strictControls);await checkHealth(true);await assertDrained();await completeDb();await idle();
    demand(await probeBlocked()===true,"DB_DETACHED_FOLLOWUP_GATE");
    if(exit){const main=async()=>(await gh("/git/ref/heads/main",{label:"DB_MAIN"})).object?.sha;demand((await waitPublished(gh,main,plan.candidate)).head===plan.candidate,"DB_DETACHED_FOLLOWUP_PAGES");}
+   }finally{pendingAuthorization=null;}
   };
   const changed=await transport.followupDetached({phase,version:prior,detail,baseline:bindings,normal,sourceModules:exit?target:reviewedModules,targetModules:target,authorize,readHealth,matchesBefore:h=>matchesRevisionHealth(h,true,revision)&&h.dbReleaseTrackingClosed===true,matchesAfter:h=>matchesRevisionHealth(h,!exit,targetRevision)&&h.dbReleaseTrackingClosed===true});
   demand(UUID.test(changed?.version||"")&&changed.version!==prior&&UUID.test(changed?.deployment||""),"DB_DETACHED_ADAPTER_RESULT");
