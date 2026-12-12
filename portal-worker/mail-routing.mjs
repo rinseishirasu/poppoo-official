@@ -55,7 +55,14 @@ export function forwardRulePayload(memberId, destination, verifiedDestination, m
 }
 
 const validProviderId = id => typeof id==="string" && /^[a-f0-9]{32}$/i.test(id);
-export function emailRoutingClient(env, transport=fetch) {
+// Keep the Workers global receiver when calling the native Fetch API.
+const workerFetch = (url, options) => globalThis.fetch(url, options);
+function transportFailure(error) {
+  if (error instanceof TypeError && /illegal invocation|incompatible receiver|invalid this/i.test(error.message)) return "fetch-context";
+  if (error?.name === "AbortError" || error?.name === "TimeoutError") return "transport-timeout";
+  return "transport-failed";
+}
+export function emailRoutingClient(env, transport=workerFetch) {
   if (env.POPPOO_MAIL_ROUTING_ENABLED!=="true") throw new Error("routing-disabled");
   const account = env.POPPOO_MAIL_CF_ACCOUNT_ID, zone = env.POPPOO_MAIL_CF_ZONE_ID;
   const token = env.POPPOO_MAIL_CF_TOKEN;
@@ -141,7 +148,7 @@ export function emailRoutingClient(env, transport=fetch) {
 
 
 /** Read-only diagnostics. Never return credentials, addresses or provider payloads. */
-export async function diagnoseMailRouting(env, transport=fetch) {
+export async function diagnoseMailRouting(env, transport=workerFetch) {
   const config={
     routing:env.POPPOO_MAIL_ROUTING_ENABLED==="true",
     account:validProviderId(env.POPPOO_MAIL_CF_ACCOUNT_ID),
@@ -163,7 +170,7 @@ export async function diagnoseMailRouting(env, transport=fetch) {
         result.catchAllEnabled=data.result.enabled;
       }else if(!Array.isArray(data.result))return "invalid-response";
       return "ok";
-    }catch{return "transport-failed";}
+    }catch(error){return transportFailure(error);}
   }
   const rules="/zones/"+env.POPPOO_MAIL_CF_ZONE_ID+"/email/routing/rules";
   const addresses="/accounts/"+env.POPPOO_MAIL_CF_ACCOUNT_ID+"/email/routing/addresses";
