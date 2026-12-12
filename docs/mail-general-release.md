@@ -49,3 +49,5 @@ GR01 complete; GR02–GR10 pending. No production modifications in this branch.
 - Linked-member general enrollment now has its own default-off POPPOO_MAIL_LINKED_SETUP_ENABLED gate, additionally requiring the existing account-link authentication gates. A specific unexpired member-mode session grant and link revision are checked at every proof/route write; no administrator session or secondary password is created. Full-schema and live linked-role validation remain required before opening this gate.
 
 - Linked account lifecycle: a blocked or unavailable canonical link triggers managed forward stopping (reservation retained; no silent reassignment), while ordinary activity breaks do not. Review this safety default before linked rollout. No provider change is made by this development commit.
+
+- GR02 aggregate inventory now includes forwarding request states and optional registry/provider reconciliation counts, without private destinations or identifiers. Actual production counts still require a read-only production run. Linked route stopping also rechecks the canonical-link condition when claiming a stop, so an active linked account does not bypass the stop guard.

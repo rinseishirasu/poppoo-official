@@ -65,7 +65,9 @@ export async function stopKnownMemberRoute(env,row,desired,client=emailRoutingCl
  if(env.POPPOO_MAIL_LIFECYCLE_ENABLED!=="true"||!["stop","retire","before-transition"].includes(desired))throw Error("mail-lifecycle-disabled");
  if(row.route_state!=="active"||locked.has(row.request_state)||memberMailAddress(row.member_id)!==row.address)throw Error("mail-stop-unavailable");
  const db=env.DB;
- const claim=await db.prepare("UPDATE mail_member_routes SET state='stopping',updated_at=? WHERE member_id=? AND provider_rule_id=? AND revision=? AND state='active' AND NOT EXISTS(SELECT 1 FROM mail_forwarding_requests q WHERE q.member_id=mail_member_routes.member_id AND q.state IN ('activating','activation_review')) AND (? IN ('retire','before-transition') OR NOT EXISTS(SELECT 1 FROM accounts a JOIN mail_member_addresses r ON r.member_id=a.member_id WHERE a.member_id=mail_member_routes.member_id AND a.role='member' AND a.status='active' AND a.email=r.address COLLATE NOCASE))").bind(now(),row.member_id,row.provider_rule_id,row.revision,desired).run();
+ const links=await db.prepare("SELECT name FROM sqlite_master WHERE type='view' AND name='account_links_active'").first();
+ const linkedGuard=links?" AND (a.password_hash IS NOT 'linked-secondary-disabled-v1' OR EXISTS(SELECT 1 FROM account_links_active l WHERE l.member_id=a.id))":"";
+ const claim=await db.prepare("UPDATE mail_member_routes SET state='stopping',updated_at=? WHERE member_id=? AND provider_rule_id=? AND revision=? AND state='active' AND NOT EXISTS(SELECT 1 FROM mail_forwarding_requests q WHERE q.member_id=mail_member_routes.member_id AND q.state IN ('activating','activation_review')) AND (? IN ('retire','before-transition') OR NOT EXISTS(SELECT 1 FROM accounts a JOIN mail_member_addresses r ON r.member_id=a.member_id WHERE a.member_id=mail_member_routes.member_id AND a.role='member' AND a.status='active' AND a.email=r.address COLLATE NOCASE"+linkedGuard+"))").bind(now(),row.member_id,row.provider_rule_id,row.revision,desired).run();
  if(affected(claim)!==1)throw Error("mail-stop-conflict");
  let attempted=false;
  try{
