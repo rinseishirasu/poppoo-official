@@ -9,6 +9,7 @@ import {restartControl} from "./db-release-restart.mjs";
 import {createControlClient,createRetainedEightControl} from "./db-release-control.mjs";
 import {createDbAdapter,makeTransports,reapplyGithubRead,mailGeneralFailedAttempt,reapplyWorkerVersionRead,detachedProbeWorkerRead,detachedProbeGithubRead,verifyDetachedReadOnly,secondMailFailedAttempt,makeThirdAttemptTransports,incidentWorkerRead,releaseInventoryRead,incidentGithubRead,inspectThirdAttemptReadOnly,thirdMailFailedAttempt} from "./db-release-adapter.mjs";
 import {verifyRecoveryAccess} from "./db-release-recovery.mjs";
+import {assertFifthProfile,assertFifthApplyFrozen} from "./db-release-fifth.mjs";
 const REPO="rinseishirasu/poppoo-official",WP="/workers/scripts/poppoo-member-portal",HEALTH_ORIGIN="https://poppoo-member-portal.rinsei-shirasu.workers.dev";
 const SHA=/^[a-f0-9]{40}$/,CFID=/^[a-f0-9]{32}$/,UUID=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
 const demand=(v,c)=>{if(!v)throw Error(c)};
@@ -87,6 +88,13 @@ async function verifyPinnedPlanEvidence(gh,c){
  return true;
 }
 export function validateDbInvocation(e,{candidate,mode,paused,thirdCertified=false,fourthCertified=false}){
+ // DR14-F: explicitly reject fifth requests at the runner boundary until certified.
+ // Never fall through to an earlier attempt or another apply profile.
+ if(e.DB_RELEASE_MAIL_GENERAL_FIFTH_APPLY!==undefined&&e.DB_RELEASE_MAIL_GENERAL_FIFTH_APPLY!=="false"){
+  assertFifthProfile(e,{candidate,mode,paused});
+  assertFifthApplyFrozen();
+  throw Error("DB_FIFTH_RUNNER_NOT_CONNECTED");
+ }
  demand(e.DB_RELEASE_MAIL_GENERAL_FOURTH_APPLY!=="true"||(mode==="apply"&&e.DB_RELEASE_MAIL_GENERAL_0104==="true"&&e.DB_RELEASE_MAIL_GENERAL_REAPPLY==="true"&&e.DB_RELEASE_MAIL_GENERAL_DETACHED_PROBE!=="true"&&e.DB_RELEASE_MAIL_GENERAL_RECOVERY_PROBE!=="true"&&e.DB_RELEASE_DOMAIN_MAIL_PLAN!=="true"&&e.DB_RELEASE_DOMAIN_MAIL_APPLY!=="true"),"DB_FOURTH_APPLY_PROFILE_ONLY");
  demand(e.DB_RELEASE_MAIL_GENERAL_RECOVERY_PROBE!=="true"||(mode==="plan"&&e.DB_RELEASE_MAIL_GENERAL_0104==="true"&&e.DB_RELEASE_MAIL_GENERAL_REAPPLY==="true"&&e.DB_RELEASE_MAIL_GENERAL_DETACHED_PROBE==="true"&&paused==="false"),"DB_FOURTH_RECOVERY_PROBE_READ_ONLY");
  demand(e.GITHUB_ACTIONS==="true"&&e.GITHUB_EVENT_NAME==="workflow_dispatch"&&e.GITHUB_REPOSITORY===REPO&&e.GITHUB_REF==="refs/heads/main"&&e.GITHUB_ACTOR==="rinseishirasu"&&e.GITHUB_TRIGGERING_ACTOR===e.GITHUB_ACTOR&&e.GITHUB_RUN_ATTEMPT==="1","DB_RELEASE_TRUSTED_MAIN_ONLY");
