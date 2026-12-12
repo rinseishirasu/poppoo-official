@@ -766,5 +766,42 @@
     "tags": [],
     "links": [],
     "profileFormat": 2
+  },
+  {
+    "id": "rinon",
+    "published": true,
+    "name": "りのん",
+    "nameEn": "",
+    "imageColor": "",
+    "cohort": [
+      "2期生"
+    ],
+    "memberDisplayOrder": "",
+    "hideNewMemberBadge": false,
+    "isRetired": false,
+    "isManagement": false,
+    "managementSortOrder": "",
+    "roles": [],
+    "affiliationAgency": "321.inc",
+    "iconImage": "",
+    "avatarImages": [],
+    "catchphrase": "",
+    "bio": "",
+    "achievements": [],
+    "hiddenSections": [],
+    "birthday": "11月15日",
+    "debutDate": "2025-12-22",
+    "joinDate": "2026-12-13",
+    "anniversaries": [],
+    "activityStatus": "",
+    "regularSchedule": "",
+    "fanName": "#りの隊",
+    "oshiMark": "🎂🎮🍷",
+    "streamTag": "",
+    "fanArtTag": "",
+    "likes": "",
+    "tags": [],
+    "links": [],
+    "profileFormat": 2
   }
 ]
