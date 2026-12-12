@@ -366,11 +366,15 @@ async function detachedFullLive(get){
  demand(same(deployedIdentity(before),deployedIdentity(after))&&same(before.versionIds,after.versionIds),"DB_RELEASE_INVENTORY_DRIFT");
  return after;
 }
+export function assertFailedThirdAttempt(lock,run){
+ const p=thirdMailFailedAttempt;
+ demand(lock?.ref===p.ref&&lock.object?.type==="commit"&&lock.object.sha===p.candidate,"DB_INCIDENT_THIRD_LOCK");
+ demand(run?.id===Number(p.runId)&&run.run_number===19&&run.workflow_id===448232137&&run.head_sha===p.base&&run.head_branch==="main"&&run.event==="workflow_dispatch"&&run.run_attempt===1&&run.status==="completed"&&run.conclusion==="failure","DB_INCIDENT_THIRD_RUN");
+}
 export async function inspectThirdAttemptReadOnly({worker,gh,readHealth}){
  const p=thirdMailFailedAttempt;
  const [lock,run]=await Promise.all([gh(thirdFailedLockRead,{label:"DB_INCIDENT_LOCK"}),gh(thirdFailedRunRead,{label:"DB_INCIDENT_RUN"})]);
- demand(lock?.ref===p.ref&&lock.object?.type==="commit"&&lock.object.sha===p.candidate,"DB_INCIDENT_THIRD_LOCK");
- demand(run?.id===Number(p.runId)&&run.run_number===19&&run.workflow_id===448232137&&run.head_sha===p.base&&run.head_branch==="main"&&run.event==="workflow_dispatch"&&run.run_attempt===1&&run.status==="completed"&&run.conclusion==="failure","DB_INCIDENT_THIRD_RUN");
+ assertFailedThirdAttempt(lock,run);
  const get=path=>worker(path,{label:"DB_INCIDENT_READ"});
  const readPage=(value,kind)=>kind==="beta"?value:kind==="deploy"?value?.deployments:value?.items;
  const collect=async(prefix,kind)=>{
@@ -426,6 +430,29 @@ export function assertHistoricalMailAuthorization({plan,runId,database,version,b
  demand(proof.firstSettings.version===2,"DB_DETACHED_RECOVERY_VERSION");
  return ref;
 }
+// DR10A: fourth attempt authorization is deliberately not wired to any write
+// transport or runner. All previous consumed locks and records are mandatory.
+export function fourthMailAttemptRef(plan){
+ thirdMailAttemptRef(plan);
+ demand(plan.base!==thirdMailFailedAttempt.base&&plan.candidate!==thirdMailFailedAttempt.candidate,"DB_FOURTH_NEW_SCOPE_REQUIRED");
+ return mailGeneralFailedAttempt.ref+"-hf22-r4";
+}
+export function assertFourthHistoricalAuthorization(ctx){
+ const ref=fourthMailAttemptRef(ctx.plan),{proof,runId,database,version,bindingHash,cronHash,normal}=ctx,p=thirdMailFailedAttempt;
+ assertHistoricalMailAuthorization(ctx);
+ demand(runId!==p.runId,"DB_FOURTH_NEW_RUN_REQUIRED");
+ assertFailedThirdAttempt(proof?.failedThirdLock,proof?.failedThirdRun);
+ const saved=proof?.failedThirdSettings;
+ demand(saved?.version===2&&saved.runId===p.runId&&saved.database===database&&saved.base===p.base&&saved.candidate===p.candidate&&saved.workerVersion===version&&saved.bindingDigest===bindingHash&&saved.cronDigest===cronHash&&sameControls(saved.controls,normal),"DB_FOURTH_THIRD_RECOVERY_DRIFT");
+ return ref;
+}
+export function assertFourthMailAuthorization(ctx){
+ const ref=assertFourthHistoricalAuthorization(ctx),{plan,runId,database,version,bindingHash,cronHash,normal,proof}=ctx;
+ demand(proof?.fourthLock?.ref===ref&&proof.fourthLock.object?.type==="commit"&&proof.fourthLock.object.sha===plan.candidate,"DB_FOURTH_LOCK");
+ const saved=proof.currentSettings;
+ demand(saved?.version===2&&saved.runId===runId&&saved.database===database&&saved.base===plan.base&&saved.candidate===plan.candidate&&saved.workerVersion===version&&saved.bindingDigest===bindingHash&&saved.cronDigest===cronHash&&sameControls(saved.controls,normal),"DB_FOURTH_CURRENT_RECOVERY_DRIFT");
+ return ref;
+}
 export function assertThirdMailAuthorization(ctx){
  const ref=assertHistoricalMailAuthorization(ctx),{plan,runId,database,version,bindingHash,cronHash,normal,proof}=ctx;
  demand(proof?.thirdLock?.ref===ref&&proof.thirdLock.object?.type==="commit"&&proof.thirdLock.object.sha===plan.candidate,"DB_DETACHED_THIRD_LOCK");
@@ -435,8 +462,9 @@ export function assertThirdMailAuthorization(ctx){
 }
 // Fixed read-only acquisition of the two historical and the current encrypted
 // records. Never accept caller-supplied decrypted snapshots in the live wrapper.
-export async function readThirdMailAuthorization({plan,runId,key,repositoryId,gh,recovery,historicalOnly=false}){
- const ref=thirdMailAttemptRef(plan);
+export async function readThirdMailAuthorization({plan,runId,key,repositoryId,gh,recovery,historicalOnly=false,fourth=false}){
+ const ref=fourth?fourthMailAttemptRef(plan):thirdMailAttemptRef(plan);
+ if(fourth)demand(runId!==thirdMailFailedAttempt.runId,"DB_FOURTH_NEW_RUN_REQUIRED");
  demand(/^[a-f0-9]{64}$/i.test(key||"")&&Number.isSafeInteger(repositoryId)&&repositoryId>0&&typeof gh==="function"&&typeof recovery==="function"&&/^[1-9][0-9]{0,19}$/.test(runId||"")&&![mailGeneralFailedAttempt.runId,secondMailFailedAttempt.runId].includes(runId),"DB_DETACHED_AUTH_READ_CONTEXT");
  const checkRepo=async()=>{
   const r=await recovery(RECOVERY,{method:"GET",label:"DB_DETACHED_RECOVERY_REPO"});
@@ -458,6 +486,18 @@ export async function readThirdMailAuthorization({plan,runId,key,repositoryId,gh
  assertPriorMailAttempt(firstLock,firstRun);
  const secondLock=await get(secondMailLockRead),secondRun=await get(secondMailRunRead);
  assertSecondMailAttempt(secondLock,secondRun);
+ if(fourth){
+  const failedThirdLock=await get(thirdFailedLockRead),failedThirdRun=await get(thirdFailedRunRead);
+  assertFailedThirdAttempt(failedThirdLock,failedThirdRun);
+  const firstSettings=await read(mailGeneralFailedAttempt),secondSettings=await read(secondMailFailedAttempt),failedThirdSettings=await read(thirdMailFailedAttempt);
+  const evidence={firstLock,firstRun,secondLock,secondRun,firstSettings,secondSettings,failedThirdLock,failedThirdRun,failedThirdSettings};
+  if(!historicalOnly){
+   const fourthLock=await get("/git/ref/"+ref.slice(5));
+   demand(fourthLock?.ref===ref&&fourthLock.object?.type==="commit"&&fourthLock.object.sha===plan.candidate,"DB_FOURTH_LOCK");
+   evidence.fourthLock=fourthLock;evidence.currentSettings=await read({...plan,runId});
+  }
+  await checkRepo();return evidence;
+ }
  if(historicalOnly){const firstSettings=await read(mailGeneralFailedAttempt),secondSettings=await read(secondMailFailedAttempt);await checkRepo();return {firstLock,firstRun,secondLock,secondRun,firstSettings,secondSettings};}
  const thirdLock=await get("/git/ref/"+ref.slice("refs/".length));
  demand(thirdLock?.ref===ref&&thirdLock.object?.type==="commit"&&thirdLock.object.sha===plan.candidate,"DB_DETACHED_THIRD_LOCK");

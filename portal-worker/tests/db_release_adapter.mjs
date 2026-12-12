@@ -5,7 +5,7 @@ import {encryptSettings} from "../../scripts/db-release-recovery.mjs";
 import {executeIntegratedRelease} from "../../scripts/db-release-controller.mjs";
 import {schemaSql,signature} from "../../scripts/release-renewal.mjs";
 import {strictControls} from "../../scripts/db-release-execute.mjs";
-import {assertRecoveryRequest,makeTransports,sameControls,confirmGateTransition,mailGeneralFailedAttempt,releaseAttemptRef,assertPriorMailAttempt,selectWorkerVersion,assertMailRollbackSettings,resolveMailRollbackBindings,reapplyWorkerVersionRead,workerErrorCodes,requestWorkerMutation,planPinnedMaintenanceBindings,prepareDetachedMaintenance,makeDetachedMaintenanceTrial,secondMailFailedAttempt,assertSecondMailAttempt,verifyDetachedReadOnly,detachedProbeWorkerRead,detachedProbeGithubRead,thirdMailAttemptRef,assertThirdMailAuthorization,makeDetachedMaintenanceWrite,readThirdMailAuthorization,makeAuthenticatedDetachedMaintenanceWrite,assertHistoricalMailAuthorization,createDbAdapter,prepareDetachedFollowup,makeDetachedFollowupTrial,makeDetachedFollowupWrite,makeThirdAttemptTransports,incidentWorkerRead,incidentGithubRead,inspectThirdAttemptReadOnly,thirdMailFailedAttempt,readReleaseInventory,releaseInventoryRead} from "../../scripts/db-release-adapter.mjs";
+import {assertRecoveryRequest,makeTransports,sameControls,confirmGateTransition,mailGeneralFailedAttempt,releaseAttemptRef,assertPriorMailAttempt,selectWorkerVersion,assertMailRollbackSettings,resolveMailRollbackBindings,reapplyWorkerVersionRead,workerErrorCodes,requestWorkerMutation,planPinnedMaintenanceBindings,prepareDetachedMaintenance,makeDetachedMaintenanceTrial,secondMailFailedAttempt,assertSecondMailAttempt,verifyDetachedReadOnly,detachedProbeWorkerRead,detachedProbeGithubRead,thirdMailAttemptRef,assertThirdMailAuthorization,makeDetachedMaintenanceWrite,readThirdMailAuthorization,makeAuthenticatedDetachedMaintenanceWrite,assertHistoricalMailAuthorization,createDbAdapter,prepareDetachedFollowup,makeDetachedFollowupTrial,makeDetachedFollowupWrite,makeThirdAttemptTransports,incidentWorkerRead,incidentGithubRead,inspectThirdAttemptReadOnly,thirdMailFailedAttempt,readReleaseInventory,releaseInventoryRead,fourthMailAttemptRef,assertFourthHistoricalAuthorization,assertFourthMailAuthorization} from "../../scripts/db-release-adapter.mjs";
 const candidate="b".repeat(40),runId="123",root="/repos/rinseishirasu/poppoo-release-recovery",url=root+"/contents/checkpoints/"+candidate+"/"+runId+".json";
 const env={version:1,algorithm:"AES-256-GCM",candidate,runId,nonce:"1".repeat(24),tag:"2".repeat(32),ciphertext:"YWJj"};
 const body={branch:"main",message:"Store encrypted D1 recovery checkpoint",content:Buffer.from(JSON.stringify(env)).toString("base64")};
@@ -606,4 +606,37 @@ test("DR09 measure offline Cloudflare request volume at 146 and 149 versions",as
   assert.ok(m.workerGet+m.workerPost+m.d1Get+m.d1Post<=900,"DR09 fixture API budget exceeded");
   console.log("DB_DR09_OFFLINE_REQUEST_COUNTS "+JSON.stringify({initialVersions:n,...m,cloudflareApiInFixture:m.workerGet+m.workerPost+m.d1Get+m.d1Post,excludesRunnerPreflight:true,barrierIsMock:true,liveWrites:0}));
  }
+});
+
+test("DR10A fourth attempt requires third consumed lock and authenticated third snapshot",async()=>{
+ const {ctx}=thirdFixture(),p=thirdMailFailedAttempt;
+ const failedThirdLock={ref:p.ref,object:{type:"commit",sha:p.candidate}};
+ const failedThirdRun={id:Number(p.runId),run_number:19,workflow_id:448232137,head_sha:p.base,head_branch:"main",event:"workflow_dispatch",run_attempt:1,status:"completed",conclusion:"failure"};
+ const failedThirdSettings={...ctx.proof.firstSettings,base:p.base,candidate:p.candidate,runId:p.runId};
+ const fourthLock={ref:fourthMailAttemptRef(ctx.plan),object:{type:"commit",sha:ctx.plan.candidate}};
+ const proof={...ctx.proof,failedThirdLock,failedThirdRun,failedThirdSettings,fourthLock};
+ assert.equal(fourthLock.ref,"refs/tags/poppoo-db-release-attempt/0104-hf22-r4");
+ assert.equal(assertFourthHistoricalAuthorization({...ctx,proof}),fourthLock.ref);
+ assert.equal(assertFourthMailAuthorization({...ctx,proof}),fourthLock.ref);
+ for(const k of ["failedThirdLock","failedThirdRun","failedThirdSettings","fourthLock","currentSettings"])assert.throws(()=>assertFourthMailAuthorization({...ctx,proof:{...proof,[k]:null}}));
+ for(const k of ["runId","database","base","candidate","workerVersion","bindingDigest","cronDigest"])assert.throws(()=>assertFourthHistoricalAuthorization({...ctx,proof:{...proof,failedThirdSettings:{...failedThirdSettings,[k]:"wrong"}}}),/THIRD_RECOVERY_DRIFT/);
+ assert.throws(()=>assertFourthHistoricalAuthorization({...ctx,runId:p.runId,proof}),/NEW_RUN/);
+ assert.throws(()=>fourthMailAttemptRef({...ctx.plan,candidate:p.candidate}),/NEW_SCOPE/);
+ const key="7".repeat(64),repositoryId=1234,records=[proof.firstSettings,proof.secondSettings,failedThirdSettings,proof.currentSettings].map(x=>({...x,checkedAt:"2026-12-12T13:00:00.000Z"}));
+ const refs=new Map();
+ for(const [attempt,lock,run] of [[mailGeneralFailedAttempt,proof.firstLock,proof.firstRun],[secondMailFailedAttempt,proof.secondLock,proof.secondRun],[p,failedThirdLock,failedThirdRun]]){refs.set("/git/ref/"+attempt.ref.slice(5),lock);refs.set("/actions/runs/"+attempt.runId,run);}
+ refs.set("/git/ref/"+fourthLock.ref.slice(5),fourthLock);
+ const gh=async(path,o)=>{assert.equal(o.method,"GET");assert.ok(refs.has(path));return refs.get(path);};
+ const recovery=async(path,o)=>{
+  assert.equal(o.method,"GET");
+  if(path===root)return {id:repositoryId,full_name:"rinseishirasu/poppoo-release-recovery",private:true,visibility:"private",default_branch:"main",archived:false,disabled:false};
+  const x=records.find(x=>path===root+"/contents/settings/"+x.candidate+"/"+x.runId+".json?ref=main");assert.ok(x);
+  return {type:"file",path:"settings/"+x.candidate+"/"+x.runId+".json",encoding:"base64",sha:"a".repeat(40),content:Buffer.from(JSON.stringify(encryptSettings(x,x.runId,key))).toString("base64")};
+ };
+ const args={plan:ctx.plan,runId:ctx.runId,key,repositoryId,gh,recovery,fourth:true};
+ const historical=await readThirdMailAuthorization({...args,historicalOnly:true});
+ assert.equal(assertFourthHistoricalAuthorization({...ctx,proof:historical}),fourthLock.ref);
+ assert.equal(historical.fourthLock,undefined);
+ assert.equal(assertFourthMailAuthorization({...ctx,proof:await readThirdMailAuthorization(args)}),fourthLock.ref);
+ await assert.rejects(readThirdMailAuthorization({...args,recovery:async(path,o)=>path.includes(p.runId)?{type:"file"}:recovery(path,o)}),/RECOVERY_FILE/);
 });

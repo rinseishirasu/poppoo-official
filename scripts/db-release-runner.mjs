@@ -39,8 +39,11 @@ export function assertThirdAttemptGitScope(base,candidate,readGit=git){
  demand(raw(base,candidate)===raw(c.base,c.candidate),"DB_THIRD_CERT_DELTA");
  return true;
 }
-export async function verifyThirdPlanEvidence(gh){
- const c=thirdAttemptCertificate,run=await gh("/actions/runs/"+c.runId,{label:"DB_THIRD_PLAN_RUN"});
+export const fourthAttemptCertificate=Object.freeze({base:"ce6ff80ef55bbb1d353474aa43261c26d4a39556",candidate:"580236b92b29945e7c342bf4a474053f1a9ec6e1",runId:48980147966,runNumber:21,jobId:150650844690,ci:743});
+export async function verifyThirdPlanEvidence(gh){return verifyPinnedPlanEvidence(gh,thirdAttemptCertificate);}
+export async function verifyFourthPlanEvidence(gh){return verifyPinnedPlanEvidence(gh,fourthAttemptCertificate);}
+async function verifyPinnedPlanEvidence(gh,c){
+ const run=await gh("/actions/runs/"+c.runId,{label:"DB_THIRD_PLAN_RUN"});
  demand(run?.id===c.runId&&run.run_number===c.runNumber&&run.workflow_id===448232137&&run.head_sha===c.base&&run.head_branch==="main"&&run.event==="workflow_dispatch"&&run.run_attempt===1&&run.status==="completed"&&run.conclusion==="success","DB_THIRD_CERT_PLAN_RUN");
  const jobs=(await gh("/actions/runs/"+c.runId+"/jobs",{label:"DB_THIRD_PLAN_JOB"}))?.jobs;
  const j=Array.isArray(jobs)&&jobs.find(j=>j.id===c.jobId&&j.name==="release"&&j.status==="completed"&&j.conclusion==="success");

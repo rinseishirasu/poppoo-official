@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {assertMailGeneralDormant,assertDomainMailDormant,validateDbInvocation,verifyRemoteCandidate,makePlanTransports,validateApplyCredentials,selectApplyTransport,thirdAttemptCertificate,assertThirdAttemptGitScope,verifyThirdPlanEvidence} from "../../scripts/db-release-runner.mjs";
+import {assertMailGeneralDormant,assertDomainMailDormant,validateDbInvocation,verifyRemoteCandidate,makePlanTransports,validateApplyCredentials,selectApplyTransport,thirdAttemptCertificate,assertThirdAttemptGitScope,verifyThirdPlanEvidence,fourthAttemptCertificate,verifyFourthPlanEvidence} from "../../scripts/db-release-runner.mjs";
 const base="a".repeat(40),candidate="b".repeat(40),branch="development/db-release-0097";
 const env={GITHUB_ACTIONS:"true",GITHUB_EVENT_NAME:"workflow_dispatch",GITHUB_REPOSITORY:"rinseishirasu/poppoo-official",GITHUB_REF:"refs/heads/main",GITHUB_ACTOR:"rinseishirasu",GITHUB_TRIGGERING_ACTOR:"rinseishirasu",GITHUB_RUN_ATTEMPT:"1",GITHUB_SHA:base,DB_RELEASE_ENABLED:"true"};
 test("trusted plan invocation, apply hard-disabled even with authorization",()=>{
@@ -155,4 +155,14 @@ test("incident pagination is limited to detached read-only PLAN",()=>{
  const x=makePlanTransports({...args,reapply:true,detachedProbe:true});
  for(const method of ["POST","PUT","PATCH","DELETE"])assert.throws(()=>x.worker(path,{method}),/WRITE_FORBIDDEN/);
  assert.throws(()=>x.worker(path+"&extra=1",{}),/WORKER_PATH/);
+});
+
+test("DR10A pin PLAN 21 exactly and reject rerun or apply step",async()=>{
+ const c=fourthAttemptCertificate,run={id:c.runId,run_number:c.runNumber,workflow_id:448232137,head_sha:c.base,head_branch:"main",event:"workflow_dispatch",run_attempt:1,status:"completed",conclusion:"success"};
+ const steps=[["Trusted release tests without credentials","success"],["Read-only plan","success"],["Apply frozen candidate (explicitly enabled only)","skipped"]].map(([name,conclusion])=>({name,conclusion,status:"completed"}));
+ const gh=(r,s)=>async path=>{if(path==="/actions/runs/"+c.runId)return r;assert.equal(path,"/actions/runs/"+c.runId+"/jobs");return {jobs:[{id:c.jobId,name:"release",status:"completed",conclusion:"success",steps:s}]};};
+ assert.equal(await verifyFourthPlanEvidence(gh(run,steps)),true);
+ await assert.rejects(verifyFourthPlanEvidence(gh({...run,run_attempt:2},steps)),/PLAN_RUN/);
+ await assert.rejects(verifyFourthPlanEvidence(gh({...run,id:thirdAttemptCertificate.runId},steps)),/PLAN_RUN/);
+ await assert.rejects(verifyFourthPlanEvidence(gh(run,steps.map(s=>s.name.startsWith("Apply")?{...s,conclusion:"success"}:s))),/PLAN_JOB/);
 });
