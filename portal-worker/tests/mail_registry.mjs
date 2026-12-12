@@ -369,3 +369,28 @@ test("linked general enrollment requires a live exact member-mode grant and pres
   assert.equal(await memberMailSetupState(db,scoped),null);
  }finally{sql.close();}
 });
+
+test("attestation conflict rejects route finalization before changing route or request",async()=>{
+ const {sql,db}=fixture();try{
+  sql.exec(readFileSync(new URL("../migrations/0104_mail_route_attestations.sql",import.meta.url),"utf8"));
+  sql.exec("CREATE TABLE account_links(member_id TEXT); CREATE TABLE member_lifecycle_history(member_id TEXT,state TEXT,revision INTEGER); INSERT INTO accounts(id,email,member_id,role,status,password_hash) VALUES('one','legacy@example.net','one','member','active','fixture')");
+  await reserveMemberMail(db,"one",[{id:"one",published:true}],100);
+  const session={id:"one",member_id:"one",role:"member",mailGeneral:true,mailGeneralActivation:true};
+  const ruleId="a".repeat(32),destId="b".repeat(32),target="private@example.net";
+  await prepareMemberForwarding(db,session,target,101);
+  const proof=await issueMemberMailProof(db,session,102);
+  assert.equal(await acceptMemberMailProof(db,session,proof.code,103),true);
+  assert.equal(await saveMemberProviderDestination(db,session,1,target,destId,104),true);
+  const state=await memberMailSetupState(db,session);
+  assert.equal(await claimMemberRouteActivation(db,session,state,105),true);
+  sql.prepare("INSERT INTO mail_route_attestations VALUES('other',?,1,?,100,100)").run(ruleId,destId);
+  await assert.rejects(finishMemberRouteActivation(db,session,state,ruleId,106),/commit-failed/);
+  assert.equal(sql.prepare("SELECT count(*) n FROM mail_member_routes").get().n,0);
+  assert.equal(sql.prepare("SELECT state FROM mail_forwarding_requests").get().state,"activating");
+  assert.equal(sql.prepare("SELECT member_id FROM mail_route_attestations").get().member_id,"other");
+  sql.exec("DELETE FROM mail_route_attestations");
+  assert.equal(await finishMemberRouteActivation(db,session,state,ruleId,107),true);
+  assert.equal(sql.prepare("SELECT state FROM mail_forwarding_requests").get().state,"active");
+  assert.equal(sql.prepare("SELECT member_id FROM mail_route_attestations").get().member_id,"one");
+ }finally{sql.close();}
+});
