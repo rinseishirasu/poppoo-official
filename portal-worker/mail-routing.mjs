@@ -138,3 +138,39 @@ export function emailRoutingClient(env, transport=fetch) {
       request("POST",rules,forwardRulePayload(memberId,destination,verifiedDestination,memberProof))
   });
 }
+
+
+/** Read-only diagnostics. Never return credentials, addresses or provider payloads. */
+export async function diagnoseMailRouting(env, transport=fetch) {
+  const config={
+    routing:env.POPPOO_MAIL_ROUTING_ENABLED==="true",
+    account:validProviderId(env.POPPOO_MAIL_CF_ACCOUNT_ID),
+    zone:validProviderId(env.POPPOO_MAIL_CF_ZONE_ID),
+    token:typeof env.POPPOO_MAIL_CF_TOKEN==="string" && /^[A-Za-z0-9_-]+$/.test(env.POPPOO_MAIL_CF_TOKEN)
+  };
+  const result={config,rules:"not-tested",catchAll:"not-tested",destinations:"not-tested",catchAllEnabled:null};
+  if(!Object.values(config).every(Boolean))return result;
+  const base="https://api.cloudflare.com/client/v4";
+  async function probe(path,kind){
+    try {
+      const response=await transport(base+path,{method:"GET",redirect:"error",headers:{Authorization:"Bearer "+env.POPPOO_MAIL_CF_TOKEN,Accept:"application/json"}});
+      if(response.status===401||response.status===403)return "permission-denied";
+      if(!response.ok)return "http-error";
+      let data;try{data=await response.json();}catch{return "invalid-response";}
+      if(data?.success!==true)return "provider-rejected";
+      if(kind==="catchAll"){
+        if(typeof data.result?.enabled!=="boolean")return "invalid-response";
+        result.catchAllEnabled=data.result.enabled;
+      }else if(!Array.isArray(data.result))return "invalid-response";
+      return "ok";
+    }catch{return "transport-failed";}
+  }
+  const rules="/zones/"+env.POPPOO_MAIL_CF_ZONE_ID+"/email/routing/rules";
+  const addresses="/accounts/"+env.POPPOO_MAIL_CF_ACCOUNT_ID+"/email/routing/addresses";
+  [result.rules,result.catchAll,result.destinations]=await Promise.all([
+    probe(rules+"?per_page=50&page=1","rules"),
+    probe(rules+"/catch_all","catchAll"),
+    probe(addresses+"?per_page=50&page=1","destinations")
+  ]);
+  return result;
+}
