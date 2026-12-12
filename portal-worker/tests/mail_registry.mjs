@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
 import {DatabaseSync} from "node:sqlite";
 import {classifyAdditive} from "../../scripts/db-release-plan.mjs";
-import {reserveMemberMail,reserveLoginAddress,reserveRegistryMail,beginForwardingRequest,retireMemberMail,memberMailSetupState,prepareMemberForwarding,issueMemberMailProof,acceptMemberMailProof} from "../mail-registry.mjs";
+import {reserveMemberMail,reserveLoginAddress,reserveRegistryMail,beginForwardingRequest,retireMemberMail,memberMailSetupState,prepareMemberForwarding,issueMemberMailProof,acceptMemberMailProof,saveMemberProviderDestination,claimMemberRouteActivation,finishMemberRouteActivation} from "../mail-registry.mjs";
 
 const sqlText=readFileSync(new URL("../migrations/0097_mail_member_registry.sql",import.meta.url),"utf8");
 function fixture(){
@@ -133,5 +133,35 @@ test("mail proof is member-bound, expires, is single-use and never enables forwa
   assert.equal((await prepareMemberForwarding(db,one,"changed@example.net",1007)).unchanged,true);
   assert.equal(sql.prepare("SELECT count(*) n FROM mail_member_routes").get().n,0);
   await assert.rejects(issueMemberMailProof(db,one,1008),/unavailable/);
+ }finally{sql.close();}
+});
+
+test("pilot keeps legacy credentials, verifies only its own destination, never activates routes",async()=>{
+ const {sql,db}=fixture();
+ try{
+  await reserveMemberMail(db,"Pilot_1",[{id:"Pilot_1"}],100);
+  sql.prepare("INSERT INTO accounts(id,email,member_id,role,status,password_hash) VALUES(?,?,?,'member','active','fixture')").run("pilot","legacy@example.net","Pilot_1");
+  const normal={id:"pilot",member_id:"Pilot_1",role:"member"},pilot={...normal,mailPilot:true};
+  assert.equal(await memberMailSetupState(db,normal),null);
+  assert.equal((await memberMailSetupState(db,pilot)).address,"pilot_1@poppoo.jp");
+  assert.equal(await memberMailSetupState(db,{...pilot,member_id:"other"}),null);
+  assert.equal(await memberMailSetupState(db,{...pilot,role:"admin"}),null);
+  await assert.rejects(prepareMemberForwarding(db,normal,"private@example.net"),/unavailable/);
+  await prepareMemberForwarding(db,pilot,"private@example.net",101);
+  const proof=await issueMemberMailProof(db,pilot,102);
+  assert.equal(await acceptMemberMailProof(db,normal,proof.code,103),false);
+  assert.equal(await acceptMemberMailProof(db,pilot,proof.code,103),true);
+  assert.equal(await acceptMemberMailProof(db,pilot,proof.code,104),false);
+  assert.equal(await saveMemberProviderDestination(db,pilot,1,"private@example.net","a".repeat(32),105),true);
+  const state=await memberMailSetupState(db,pilot);
+  assert.equal(state.ready,false);
+  assert.equal(await claimMemberRouteActivation(db,pilot,state),false);
+  await assert.rejects(finishMemberRouteActivation(db,pilot,state,"b".repeat(32)),/invalid/);
+  assert.equal(sql.prepare("SELECT email FROM accounts").get().email,"legacy@example.net");
+  assert.equal(sql.prepare("SELECT count(*) n FROM mail_member_routes").get().n,0);
+  sql.prepare("UPDATE accounts SET status='suspended' WHERE id='pilot'").run();
+  assert.equal(await memberMailSetupState(db,pilot),null);
+  await assert.rejects(prepareMemberForwarding(db,pilot,"new@example.net"),/unavailable/);
+  assert.equal(await saveMemberProviderDestination(db,pilot,1,"private@example.net","a".repeat(32),106),false);
  }finally{sql.close();}
 });
