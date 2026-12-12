@@ -129,3 +129,24 @@ export async function verifyFourthRecoveryRecord({recovery,repositoryId,key,data
  await check();
  return true;
 }
+
+// G4: authenticate the four consumed attempts against one baseline. The old
+// reader is used in historical-only mode and cannot authorize an r4 write.
+export async function verifyFifthHistoricalAuthorization({plan,runId,key,repositoryId,gh,recovery,database,version,bindingHash,cronHash,normal}){
+ const {mailGeneralFailedAttempt,secondMailFailedAttempt,thirdMailFailedAttempt,readThirdMailAuthorization,assertFourthHistoricalAuthorization}=await import("./db-release-adapter.mjs");
+ const p=failedFourthAttempt;
+ const prior=[mailGeneralFailedAttempt,secondMailFailedAttempt,thirdMailFailedAttempt,p];
+ demand(plan?.baselineVersion===103&&plan.targetVersion===104&&sha.test(plan.base||"")&&sha.test(plan.candidate||"")&&plan.base!==plan.candidate&&prior.every(x=>x.base!==plan.base&&x.candidate!==plan.candidate&&x.runId!==runId)&&/^[1-9][0-9]{0,19}$/.test(runId||""),"DB_FIFTH_HISTORY_SCOPE");
+ demand(typeof gh==="function"&&typeof recovery==="function","DB_FIFTH_HISTORY_CONTEXT");
+ const allowed=new Set(prior.flatMap(x=>["/git/ref/"+x.ref.slice(5),"/actions/runs/"+x.runId]));
+ const root="/repos/rinseishirasu/poppoo-release-recovery";
+ const records=new Set([root,...prior.map(x=>root+"/contents/settings/"+x.candidate+"/"+x.runId+".json?ref=main")]);
+ const read=(path,o)=>{demand(allowed.has(path)&&o?.method==="GET"&&o.body===undefined,"DB_FIFTH_HISTORY_READ_ONLY");return gh(path,o);};
+ const readRecovery=(path,o)=>{demand(records.has(path)&&o?.method==="GET"&&o.body===undefined,"DB_FIFTH_RECOVERY_READ_ONLY");return recovery(path,o);};
+ const context={plan,runId,key,repositoryId,gh:read,recovery:readRecovery,database,version,bindingHash,cronHash,normal};
+ const proof=await readThirdMailAuthorization({...context,historicalOnly:true,fourth:true});
+ assertFourthHistoricalAuthorization({...context,proof});
+ assertFailedFourthAttempt(await read("/git/ref/"+p.ref.slice(5),{method:"GET",label:"DB_FIFTH_PRIOR_LOCK"}),await read("/actions/runs/"+p.runId,{method:"GET",label:"DB_FIFTH_PRIOR_RUN"}));
+ await verifyFourthRecoveryRecord(context);
+ return Object.freeze({historicalSettingsAuthenticated:4,applyAuthorized:false,liveWrites:0});
+}
