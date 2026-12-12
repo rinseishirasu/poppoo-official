@@ -62,7 +62,7 @@ import {readFileSync} from 'node:fs';
 import {attemptRef,digestItems,restartControl} from '../../scripts/db-release-restart.mjs';
 test('retry tag is unique and cannot be used on another baseline',()=>{
  const p={baselineVersion:96,targetVersion:103};
- assert.equal(attemptRef(p,true),'refs/tags/poppoo-db-release-attempt/0103-hf14-r2');
+ assert.equal(attemptRef(p,true),'refs/tags/poppoo-db-release-attempt/0103-hf14-r3');
  assert.equal(attemptRef(p,false),'refs/tags/poppoo-db-release-attempt/0103');
  assert.throws(()=>attemptRef({...p,targetVersion:104},true));
 });
