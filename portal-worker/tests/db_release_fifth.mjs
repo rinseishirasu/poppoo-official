@@ -80,3 +80,29 @@ test("DR14-G4 atomic fifth lock requires exact receipt and readback; no retry",a
  assert.throws(()=>createLiveFifthLockAcquirer({candidate,gh:async()=>{calls++;}}),/DB_FIFTH_APPLY_FROZEN/);
  assert.equal(calls,0);
 });
+
+import {failedFourthAttempt,assertFailedFourthAttempt,verifyFourthRecoveryRecord} from "../../scripts/db-release-fifth.mjs";
+import {encryptSettings} from "../../scripts/db-release-recovery.mjs";
+test("DR14-G4 pins exact consumed fourth lock and failed run",()=>{
+ const p=failedFourthAttempt,lock={ref:p.ref,object:{type:"commit",sha:p.candidate}},run={id:Number(p.runId),run_number:25,workflow_id:p.workflowId,head_sha:p.base,head_branch:"main",event:"workflow_dispatch",run_attempt:1,status:"completed",conclusion:"failure"};
+ assert.equal(assertFailedFourthAttempt(lock,run),true);
+ assert.throws(()=>assertFailedFourthAttempt({...lock,object:{type:"commit",sha:candidate}},run),/PRIOR_LOCK/);
+ for(const patch of [{id:1},{run_attempt:2},{head_sha:candidate},{conclusion:"success"},{workflow_id:1}])assert.throws(()=>assertFailedFourthAttempt(lock,{...run,...patch}),/PRIOR_RUN/);
+});
+test("DR14-G4 authenticates fourth encrypted settings and rejects drift without writes",async()=>{
+ const p=failedFourthAttempt,key="ab".repeat(32),repositoryId=42,database="aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",version="bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb",bindingHash="c".repeat(64),cronHash="d".repeat(64);
+ const normal={PORTAL_MAINTENANCE:"false",PORTAL_PUBLICATION_ENABLED:"true",PORTAL_DISCORD_ENABLED:"true",PORTAL_TEST_MODE:"false",PORTAL_RECOVERY_ENABLED:"false",PORTAL_PRODUCTION_ENABLED:"true"};
+ const envelope=encryptSettings({database,base:p.base,candidate:p.candidate,workerVersion:version,bindingDigest:bindingHash,cronDigest:cronHash,controls:normal,checkedAt:"2026-12-12T15:42:20.000Z"},p.runId,key);
+ const root="/repos/rinseishirasu/poppoo-release-recovery",path="settings/"+p.candidate+"/"+p.runId+".json";
+ const calls=[];
+ const read=async(url,o)=>{
+  calls.push(url);assert.equal(o.method,"GET");assert.equal(o.body,undefined);
+  if(url===root)return {id:repositoryId,full_name:root.slice(7),private:true,visibility:"private",default_branch:"main",archived:false,disabled:false};
+  assert.equal(url,root+"/contents/"+path+"?ref=main");
+  return {type:"file",path,sha:"e".repeat(40),encoding:"base64",content:Buffer.from(JSON.stringify(envelope)).toString("base64")};
+ };
+ const ctx={recovery:read,repositoryId,key,database,version,bindingHash,cronHash,normal};
+ assert.equal(await verifyFourthRecoveryRecord(ctx),true);
+ assert.deepEqual(calls,[root,root+"/contents/"+path+"?ref=main",root]);
+ for(const patch of [{database:version},{version:database},{bindingHash:cronHash},{cronHash:bindingHash},{normal:{...normal,PORTAL_DISCORD_ENABLED:"false"}},{key:"12".repeat(32)},{repositoryId:43}])await assert.rejects(verifyFourthRecoveryRecord({...ctx,...patch}));
+});
