@@ -310,6 +310,65 @@ export async function verifyDetachedReadOnly({worker,gh,readHealth,reviewedModul
  // No body, module text, binding name or identifier in the diagnostic output.
  return {modules:p.proof.length,bindings:p.baseline.length,liveWrites:0,secondAttemptConfirmed:true};
 }
+// DR07: incident investigation only; no version creation, deployment or deletion.
+// Legacy and beta inventories are separate API shapes. Never assume a default
+// page is the full inventory, or infer historical state from a current page.
+export const thirdMailFailedAttempt=Object.freeze({
+ runId:"48976440577",base:"e4cfcff6e0c1aa450ea3e033304df832407c4fd9",
+ candidate:"bd679d18ea9e51cfbaee49dbe2d7fa80cccae267",ref:mailGeneralFailedAttempt.ref+"-hf22-r3",
+ windowStart:"2026-12-12T12:53:17Z",windowEnd:"2026-12-12T12:53:38Z"
+});
+const thirdFailedLockRead="/git/ref/"+thirdMailFailedAttempt.ref.slice(5),thirdFailedRunRead="/actions/runs/"+thirdMailFailedAttempt.runId;
+export const incidentGithubRead=p=>[thirdFailedLockRead,thirdFailedRunRead].includes(p);
+const incidentPageLimit=50,incidentPageSize=10;
+const incidentCollections=[WP+"/versions",betaWP+"/versions",WP+"/deployments"];
+export function incidentWorkerRead(p){
+ return incidentCollections.some(prefix=>{
+  if(!p.startsWith(prefix+"?page="))return false;
+  const tail=p.slice(prefix.length+6),m=/^([1-9][0-9]?)&per_page=10$/.exec(tail);
+  return !!m&&Number(m[1])<=incidentPageLimit;
+ });
+}
+export async function inspectThirdAttemptReadOnly({worker,gh,readHealth}){
+ const p=thirdMailFailedAttempt;
+ const [lock,run]=await Promise.all([gh(thirdFailedLockRead,{label:"DB_INCIDENT_LOCK"}),gh(thirdFailedRunRead,{label:"DB_INCIDENT_RUN"})]);
+ demand(lock?.ref===p.ref&&lock.object?.type==="commit"&&lock.object.sha===p.candidate,"DB_INCIDENT_THIRD_LOCK");
+ demand(run?.id===Number(p.runId)&&run.run_number===19&&run.workflow_id===448232137&&run.head_sha===p.base&&run.head_branch==="main"&&run.event==="workflow_dispatch"&&run.run_attempt===1&&run.status==="completed"&&run.conclusion==="failure","DB_INCIDENT_THIRD_RUN");
+ const get=path=>worker(path,{label:"DB_INCIDENT_READ"});
+ const readPage=(value,kind)=>kind==="beta"?value:kind==="deploy"?value?.deployments:value?.items;
+ const collect=async(prefix,kind)=>{
+  const all=[],seen=new Set();
+  for(let i=1;i<=incidentPageLimit;i++){
+   const items=readPage(await get(prefix+"?page="+i+"&per_page="+incidentPageSize),kind);
+   demand(Array.isArray(items)&&items.length<=incidentPageSize,"DB_INCIDENT_PAGE_SHAPE");
+   for(const item of items){
+    demand(UUID.test(item?.id||"")&&!seen.has(item.id),"DB_INCIDENT_PAGE_OVERLAP");
+    seen.add(item.id);all.push(item);
+   }
+   if(items.length<incidentPageSize)return {all,pages:i,complete:true};
+  }
+  return {all,pages:incidentPageLimit,complete:false};
+ };
+ const snapshot=async()=>{
+  const [legacy,beta,deploy,first,active]=await Promise.all([collect(incidentCollections[0],"legacy"),collect(incidentCollections[1],"beta"),collect(incidentCollections[2],"deploy"),get(WP+"/versions"),get(WP+"/deployments")]);
+  demand(Array.isArray(first?.items)&&Array.isArray(active?.deployments)&&active.deployments.length>0&&deploy.all.length>0,"DB_INCIDENT_DEFAULT_SHAPE");
+  const ids=x=>x.map(y=>y.id);
+  demand(same(ids(first.items),ids(legacy.all.slice(0,first.items.length)))&&active.deployments[0].id===deploy.all[0].id,"DB_INCIDENT_PAGE_DRIFT");
+  const live=deployedIdentity({deployment:active.deployments[0],versionIds:ids(legacy.all)});
+  demand(live.version.startsWith(mailGeneralFailedAttempt.rollbackPrefix),"DB_INCIDENT_ACTIVE_DRIFT");
+  const inWindow=x=>{const ms=Date.parse(x);return Number.isFinite(ms)&&ms>=Date.parse(p.windowStart)&&ms<=Date.parse(p.windowEnd);};
+  const legacyMatches=legacy.all.filter(x=>inWindow(x.metadata?.created_on)),betaMatches=beta.all.filter(x=>inWindow(x.created_on));
+  const matched=legacyMatches.length===1&&betaMatches.length===1&&legacyMatches[0].id===betaMatches[0].id?legacyMatches[0].id:null;
+  const referenced=matched===null?null:deploy.all.some(d=>Array.isArray(d.versions)&&d.versions.some(v=>v.version_id===matched));
+  return {identity:{live,legacy:ids(legacy.all),beta:ids(beta.all),deploy:ids(deploy.all),matched,referenced},
+   report:{legacyCount:legacy.all.length,betaCount:beta.all.length,deploymentCount:deploy.all.length,legacyPages:legacy.pages,betaPages:beta.pages,deploymentPages:deploy.pages,inventoryComplete:legacy.complete&&beta.complete&&deploy.complete,defaultCount:first.items.length,activeInDefault:first.items.some(x=>x.id===live.version),legacyWindowMatches:legacyMatches.length,betaWindowMatches:betaMatches.length,uniqueCorrelatedVersion:matched!==null,correlatedVersionActive:matched===null?null:live.version===matched,correlatedVersionInDefault:matched===null?null:first.items.some(x=>x.id===matched),correlatedVersionReferencedByDeployment:referenced,liveWrites:0}};
+ };
+ const before=await snapshot(),h=await readHealth();
+ demand(h?.ok===true&&h.hotfixRevision==="renewal-hotfix21"&&h.stage==="production"&&h.productionEnabled===true&&h.maintenanceEnabled===false&&h.dbReleaseGateActive===false&&h.dbReleaseTrackingReady===true&&h.dbReleaseTrackingClosed===false&&h.schemaReady===true,"DB_INCIDENT_HEALTH");
+ const after=await snapshot();
+ demand(same(before.identity,after.identity)&&same(before.report,after.report),"DB_INCIDENT_LIVE_DRIFT");
+ return before.report;
+}
 // DR05: the next attempt uses a new create-only ref. Existing two attempts
 // and their authenticated recovery records must agree with current live state.
 // Not wired to the production workflow; 0104 apply remains suspended.
