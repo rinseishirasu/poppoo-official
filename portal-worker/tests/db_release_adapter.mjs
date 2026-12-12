@@ -1,7 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {createHash} from "node:crypto";
-import {assertRecoveryRequest,makeTransports,sameControls,confirmGateTransition,mailGeneralFailedAttempt,releaseAttemptRef,assertPriorMailAttempt,selectWorkerVersion,assertMailRollbackSettings,resolveMailRollbackBindings,reapplyWorkerVersionRead,workerErrorCodes,requestWorkerMutation,planPinnedMaintenanceBindings,prepareDetachedMaintenance,makeDetachedMaintenanceTrial,secondMailFailedAttempt,assertSecondMailAttempt,verifyDetachedReadOnly,detachedProbeWorkerRead,detachedProbeGithubRead} from "../../scripts/db-release-adapter.mjs";
+import {encryptSettings} from "../../scripts/db-release-recovery.mjs";
+import {executeIntegratedRelease} from "../../scripts/db-release-controller.mjs";
+import {schemaSql,signature} from "../../scripts/release-renewal.mjs";
+import {strictControls} from "../../scripts/db-release-execute.mjs";
+import {assertRecoveryRequest,makeTransports,sameControls,confirmGateTransition,mailGeneralFailedAttempt,releaseAttemptRef,assertPriorMailAttempt,selectWorkerVersion,assertMailRollbackSettings,resolveMailRollbackBindings,reapplyWorkerVersionRead,workerErrorCodes,requestWorkerMutation,planPinnedMaintenanceBindings,prepareDetachedMaintenance,makeDetachedMaintenanceTrial,secondMailFailedAttempt,assertSecondMailAttempt,verifyDetachedReadOnly,detachedProbeWorkerRead,detachedProbeGithubRead,thirdMailAttemptRef,assertThirdMailAuthorization,makeDetachedMaintenanceWrite,readThirdMailAuthorization,makeAuthenticatedDetachedMaintenanceWrite,assertHistoricalMailAuthorization,createDbAdapter,prepareDetachedFollowup,makeDetachedFollowupTrial,makeDetachedFollowupWrite,makeThirdAttemptTransports} from "../../scripts/db-release-adapter.mjs";
 const candidate="b".repeat(40),runId="123",root="/repos/rinseishirasu/poppoo-release-recovery",url=root+"/contents/checkpoints/"+candidate+"/"+runId+".json";
 const env={version:1,algorithm:"AES-256-GCM",candidate,runId,nonce:"1".repeat(24),tag:"2".repeat(32),ciphertext:"YWJj"};
 const body={branch:"main",message:"Store encrypted D1 recovery checkpoint",content:Buffer.from(JSON.stringify(env)).toString("base64")};
@@ -221,4 +225,312 @@ test("DR04 source-inclusive version GET allows only the documented exact query",
  const path="/workers/workers/poppoo-member-portal/versions/baeb88b9-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
  assert.equal(detachedProbeWorkerRead(path+"?include=modules"),true);
  for(const p of [path,path+"?include=modules,sourcemaps",path+"?include=modules&extra=1",path+"?include=modules?include=modules",path+"?include=other",path+"?include=modules#fragment",path.replace("baeb88b9","11111111")+"?include=modules"])assert.equal(detachedProbeWorkerRead(p),false);
+});
+
+function thirdFixture(){
+ const f=detachedFixture(),database="aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
+ for(const list of [f.args.stored,f.args.legacyDetail.resources.bindings,f.args.betaDetail.bindings])list.find(b=>b.name==="DB").id=database;
+ const plan={base:"c".repeat(40),candidate:"d".repeat(40),baselineVersion:103,targetVersion:104},runId="48999999999",normal=Object.fromEntries(f.args.betaDetail.bindings.filter(b=>["PORTAL_MAINTENANCE","PORTAL_PRODUCTION_ENABLED","PORTAL_PUBLICATION_ENABLED","PORTAL_DISCORD_ENABLED","PORTAL_TEST_MODE","PORTAL_RECOVERY_ENABLED"].includes(b.name)).map(b=>[b.name,b.text]));
+ const bindingHash=createHash("sha256").update(JSON.stringify([["DB","d1",database],["KV","kv_namespace","kv"],["POPPOO_MAIL_SENDER","send_email",null],["SECRET","secret_text",null]])).digest("hex");
+ const cronHash=createHash("sha256").update(JSON.stringify(["0 * * * *"])).digest("hex");
+ const first=mailGeneralFailedAttempt,second=secondMailFailedAttempt;
+ const lock=p=>({ref:p.ref,object:{type:"commit",sha:p.candidate}}),run=(p,n)=>({id:Number(p.runId),run_number:n,workflow_id:448232137,head_sha:p.base,head_branch:"main",event:"workflow_dispatch",run_attempt:1,status:"completed",conclusion:"failure"});
+ const settings=p=>({version:2,runId:p.runId,database,base:p.base,candidate:p.candidate,workerVersion:f.args.version,bindingDigest:bindingHash,cronDigest:cronHash,controls:normal});
+ const proof={firstLock:lock(first),firstRun:run(first,12),secondLock:lock(second),secondRun:run(second,15),thirdLock:lock({...plan,ref:thirdMailAttemptRef(plan)}),firstSettings:settings(first),secondSettings:settings(second),currentSettings:settings({...plan,runId})};
+ return {...f,ctx:{plan,runId,database,version:f.args.version,bindingHash,cronHash,normal,proof}};
+}
+test("DR05 third lock never reuses previous attempts and all recovery records must match",()=>{
+ const {ctx}=thirdFixture();
+ assert.equal(thirdMailAttemptRef(ctx.plan),"refs/tags/poppoo-db-release-attempt/0104-hf22-r3");
+ assert.equal(assertThirdMailAuthorization(ctx),thirdMailAttemptRef(ctx.plan));
+ assert.throws(()=>thirdMailAttemptRef({...ctx.plan,targetVersion:105}),/SCOPE/);
+ for(const key of ["firstSettings","secondSettings","currentSettings"]){
+  for(const field of ["database","base","candidate","runId","workerVersion","bindingDigest","cronDigest"])assert.throws(()=>assertThirdMailAuthorization({...ctx,proof:{...ctx.proof,[key]:{...ctx.proof[key],[field]:"wrong"}}}));
+ }
+ for(const key of ["firstLock","secondLock","thirdLock"])assert.throws(()=>assertThirdMailAuthorization({...ctx,proof:{...ctx.proof,[key]:{...ctx.proof[key],ref:"wrong"}}}));
+ assert.throws(()=>assertThirdMailAuthorization({...ctx,runId:secondMailFailedAttempt.runId}),/CONTEXT/);
+});
+test("DR05 exact HTTP create and deploy require current authorization twice; no unsafe retries",async()=>{
+ for(const fault of ["","auth-create","auth-deploy","create-http","deploy-http","binding-drift"]){
+  const f=thirdFixture(),calls=[];let auth=0;
+  const response=result=>new Response(JSON.stringify({success:true,result}));
+  const rejected=()=>new Response(JSON.stringify({success:false,errors:[{code:10057,message:"PRIVATE_VALUE"}]}),{status:400});
+  const send=async(url,opt)=>{
+   assert.equal(url.startsWith("https://api.cloudflare.com/client/v4/accounts/"+"a".repeat(32)+"/"),true);
+   assert.equal(opt.redirect,"error");const path=url.split("client/v4/accounts/"+"a".repeat(32))[1];
+   if(opt.method==="GET"){
+    assert.equal(opt.body,undefined);
+    if(path.endsWith("/versions"))return response({items:(await f.io.readLive()).versionIds.map(id=>({id}))});
+    if(path.endsWith("/deployments"))return response({deployments:[(await f.io.readLive()).deployment]});
+    if(path.endsWith("/schedules"))return response({schedules:[{cron:"0 * * * *"}]});
+    const id=path.split("/").pop().split("?")[0];assert.equal(path.endsWith("?include=modules"),true);
+    const detail=await f.io.readVersion(id);detail.bindings.find(b=>b.name==="DB").id=f.ctx.database;
+    if(fault==="binding-drift"&&id===f.newId)detail.bindings=detail.bindings.filter(b=>b.name!=="SECRET");
+    return response(detail);
+   }
+   assert.equal(opt.method,"POST");const body=JSON.parse(opt.body);
+   if(path.endsWith("/versions?deploy=false")){
+    calls.push("create");assert.equal(Object.hasOwn(body,"deploy"),false);
+    if(fault==="create-http")return rejected();
+    return response(await f.io.createVersion(body,{deploy:false}));
+   }
+   assert.equal(path,"/workers/scripts/poppoo-member-portal/deployments");calls.push("deploy");
+   if(fault==="deploy-http")return rejected();
+   return response(await f.io.deployVersion(body));
+  };
+  const run=makeDetachedMaintenanceWrite({...f.args,account:"a".repeat(32),token:"fixture",plan:f.ctx.plan,runId:f.ctx.runId,database:f.ctx.database,send,readHealth:f.io.readHealth,matchesHealth:f.io.matchesHealth,sleep:async()=>{},readAuthorization:async()=>{auth++;return (fault==="auth-create"||fault==="auth-deploy"&&auth===2)?{...f.ctx.proof,thirdLock:null}:f.ctx.proof;}});
+  if(!fault){assert.deepEqual(await run(),{version:f.newId,deployment:f.newDeploy});assert.equal(auth,2);assert.deepEqual(calls,["create","deploy"]);}
+  else{
+   const expected={"auth-create":[/THIRD_LOCK/,[]],"auth-deploy":[/THIRD_LOCK/,["create"]],"create-http":[/CREATE_HTTP_400_CF_CODES_10057/,["create"]],"deploy-http":[/DEPLOY_HTTP_400_CF_CODES_10057/,["create","deploy"]],"binding-drift":[/BINDING_DRIFT/,["create"]]}[fault];
+   await assert.rejects(run(),expected[0],fault);assert.deepEqual(calls,expected[1],fault);
+  }
+  await assert.rejects(run(),/ALREADY_ATTEMPTED/);
+ }
+});
+
+test("DR05 authorization reader authenticates only exact private recovery files and immutable attempt refs",async()=>{
+ const {ctx}=thirdFixture(),key="7".repeat(64),repositoryId=1234;
+ const records=[ctx.proof.firstSettings,ctx.proof.secondSettings,ctx.proof.currentSettings].map(r=>({...r,checkedAt:"2026-12-12T11:00:00.000Z"}));
+ const files=new Map(records.map(r=>{
+  const path="settings/"+r.candidate+"/"+r.runId+".json";
+  return [root+"/contents/"+path+"?ref=main",{type:"file",path,encoding:"base64",sha:"a".repeat(40),content:Buffer.from(JSON.stringify(encryptSettings(r,r.runId,key))).toString("base64")}];
+ }));
+ const refs=new Map([["/git/ref/tags/poppoo-db-release-attempt/0104",ctx.proof.firstLock],["/actions/runs/"+mailGeneralFailedAttempt.runId,ctx.proof.firstRun],["/git/ref/tags/poppoo-db-release-attempt/0104-hf22-r2",ctx.proof.secondLock],["/actions/runs/"+secondMailFailedAttempt.runId,ctx.proof.secondRun],["/git/ref/tags/poppoo-db-release-attempt/0104-hf22-r3",ctx.proof.thirdLock]]);
+ for(const fault of ["","public","bad-id","bad-file","swapped","bad-cipher","wrong-key","bad-lock"]){
+  const calls=[];
+  const gh=async(p,o)=>{assert.equal(o.method,"GET");assert.equal(o.body,undefined);calls.push(p);assert.ok(refs.has(p));return fault==="bad-lock"&&p.endsWith("-r3")?null:refs.get(p);};
+  const recovery=async(p,o)=>{
+   assert.equal(o.method,"GET");assert.equal(o.body,undefined);calls.push(p);
+   if(p===root)return {id:fault==="bad-id"?999:repositoryId,full_name:"rinseishirasu/poppoo-release-recovery",private:fault!=="public",visibility:"private",default_branch:"main",archived:false,disabled:false};
+   assert.ok(files.has(p));const f=files.get(p);
+   if(fault==="bad-file")return {...f,path:"wrong"};
+   if(fault==="swapped")return {...f,content:[...files.values()].find(x=>x.path!==f.path).content};
+   if(fault==="bad-cipher"){const e=JSON.parse(Buffer.from(f.content,"base64"));e.tag="0".repeat(32);return {...f,content:Buffer.from(JSON.stringify(e)).toString("base64")};}
+   return f;
+  };
+  const args={plan:ctx.plan,runId:ctx.runId,key:fault==="wrong-key"?"8".repeat(64):key,repositoryId,gh,recovery};
+  if(!fault){
+   const proof=await readThirdMailAuthorization(args);
+   assert.equal(assertThirdMailAuthorization({...ctx,proof}),thirdMailAttemptRef(ctx.plan));
+   assert.equal(calls.length,10);assert.equal(calls.filter(x=>x===root).length,2);
+   assert.equal(typeof makeAuthenticatedDetachedMaintenanceWrite,"function");
+  }else await assert.rejects(readThirdMailAuthorization(args),/DB_DETACHED_|RECOVERY_SETTINGS_AUTHENTICATION_FAILED/,fault);
+ }
+});
+
+test("DR05 historical evidence can be checked before consuming a third lock",()=>{
+ const {ctx}=thirdFixture(),{thirdLock,currentSettings,...proof}=ctx.proof;
+ assert.equal(assertHistoricalMailAuthorization({...ctx,proof}),thirdMailAttemptRef(ctx.plan));
+ assert.throws(()=>assertHistoricalMailAuthorization({...ctx,proof:{...proof,secondSettings:{...proof.secondSettings,base:"0".repeat(40)}}}),/RECOVERY_DRIFT/);
+ assert.throws(()=>assertThirdMailAuthorization({...ctx,proof}),/THIRD_LOCK/);
+});
+test("DR06 partial third-attempt adapter never creates production transport or uses legacy PATCH",async()=>{
+ const {ctx}=thirdFixture(),prepared={plan:ctx.plan,branch:"development/db-release-0104",reapply:true,detachedApply:true};
+ for(const detachedApply of [false,true])assert.throws(()=>makeTransports({prepared:{...prepared,detachedApply}}),/0104_TRANSPORT_SUSPENDED/);
+ // A caller cannot accidentally use the old adapter for a detached profile.
+ const sql="CREATE TABLE rehearsal_fixture (id INTEGER PRIMARY KEY);",sha256=createHash("sha256").update(sql).digest("hex"),schema="c".repeat(64),name="0104_fixture.sql";
+ const plan={...ctx.plan,baselineSchemaSha256:schema,targetSchemaSha256:schema,steps:[{version:104,name,sha256,schemaSha256:schema}]};
+ const migration={version:104,name,path:"portal-worker/migrations/"+name,sql,digest:sha256};
+ const history=Array.from({length:103},(_,i)=>({version:i+1}));
+ await assert.rejects(createDbAdapter({detachedApply:true,reapply:true,plan,migrations:[migration],history,ledger:"absent",database:ctx.database,branch:prepared.branch,baseRevision:"renewal-hotfix21",targetRevision:"renewal-hotfix22",transport:{},key:"7".repeat(64),repositoryId:1}),/DETACHED_ADAPTER_CONTEXT/);
+});
+
+function followupFixture(phase,fault=""){
+ const {args}=detachedFixture(),version="22222222-aaaa-aaaa-aaaa-aaaaaaaaaaaa",id="33333333-aaaa-aaaa-aaaa-aaaaaaaaaaaa",oldDeployment="44444444-aaaa-aaaa-aaaa-aaaaaaaaaaaa",newDeployment="55555555-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
+ const baseline=args.legacyDetail.resources.bindings,normal=Object.fromEntries(baseline.filter(b=>b.name.startsWith("PORTAL_")&&b.name!=="POPPOO_MAIL_SENDER").map(b=>[b.name,b.text]));
+ const sourceModules=args.reviewedModules,targetModules=phase==="exit"?sourceModules:[{...sourceModules[0],content_base64:Buffer.from("export default {fetch(){}}").toString("base64")}];
+ const detail={...args.betaDetail,id:version,bindings:args.stored,modules:sourceModules};
+ const calls=[];let versionIds=[version],deployment={id:oldDeployment,versions:[{version_id:version,percentage:100}]},switched=false;
+ const io={
+  readLive:async()=>structuredClone({versionIds,deployment}),readHealth:async()=>({stage:switched?fault==="bad-health"?"other":"after":"before"}),matchesBefore:h=>h.stage==="before",matchesAfter:h=>h.stage==="after",sleep:async()=>{},
+  readVersion:async v=>{
+   if(v===version)return structuredClone(detail);
+   const d={...detail,id,bindings:phase==="exit"?baseline:args.stored,modules:targetModules};
+   if(fault==="readback")d.modules=[{...targetModules[0],content_base64:"YWJj"}];
+   if(fault==="binding")d.bindings=d.bindings.filter(b=>b.name!=="SECRET");
+   return structuredClone(d);
+  },
+  authorize:async ({step})=>{calls.push("auth-"+step);if(fault==="auth-"+step)throw Error("AUTH");if(fault==="drift"&&step==="deploy")versionIds.push("66666666-aaaa-aaaa-aaaa-aaaaaaaaaaaa");},
+  createVersion:async(body,opt)=>{calls.push("create");assert.deepEqual(opt,{deploy:false});assert.equal(body.bindings.filter(b=>b.type==="inherit").every(b=>b.version_id===version),true);assert.deepEqual(body.modules,targetModules);versionIds.push(id);if(fault==="implicit")deployment={id:newDeployment,versions:[{version_id:id,percentage:100}]};return {id};},
+  deployVersion:async body=>{calls.push("deploy");assert.deepEqual(body,{strategy:"percentage",versions:[{version_id:id,percentage:100}]});if(fault==="deploy")throw Error("DEPLOY");deployment={id:newDeployment,versions:body.versions};switched=true;return {id:newDeployment};}
+ };
+ return {args:{phase,version,detail,baseline,normal,sourceModules,targetModules,io},calls,id,newDeployment};
+}
+test("DR06 candidate and exit transitions inherit from current exact version and verify code, controls and health",async()=>{
+ for(const phase of ["candidate","exit"]){
+  const f=followupFixture(phase),p=prepareDetachedFollowup(f.args),run=makeDetachedFollowupTrial(f.args);
+  assert.equal(p.controls.PORTAL_MAINTENANCE,phase==="candidate"?"true":"false");
+  assert.deepEqual(await run(),{version:f.id,deployment:f.newDeployment});
+  assert.deepEqual(f.calls,["auth-create","create","auth-deploy","deploy"]);
+  await assert.rejects(run(),/ALREADY_ATTEMPTED/);
+ }
+});
+test("DR06 later transition fails closed on authorization, readback, live state or health mismatch",async()=>{
+ for(const phase of ["candidate","exit"])for(const [fault,error,expected] of [
+  ["auth-create",/AUTH/,["auth-create"]],["implicit",/UNEXPECTED_DEPLOYMENT/,["auth-create","create"]],["readback",/READBACK_DRIFT/,["auth-create","create"]],["binding",/BINDING_DRIFT/,["auth-create","create"]],["auth-deploy",/AUTH/,["auth-create","create","auth-deploy"]],["drift",/PREDEPLOY_DRIFT/,["auth-create","create","auth-deploy"]],["deploy",/DEPLOY/,["auth-create","create","auth-deploy","deploy"]],["bad-health",/GATE_HEALTH/,["auth-create","create","auth-deploy","deploy"]]
+ ]){
+  const f=followupFixture(phase,fault),run=makeDetachedFollowupTrial(f.args);
+  await assert.rejects(run(),error,phase+":"+fault);assert.deepEqual(f.calls,expected);
+  await assert.rejects(run(),/ALREADY_ATTEMPTED/);
+ }
+ const f=followupFixture("exit");
+ assert.throws(()=>prepareDetachedFollowup({...f.args,targetModules:[{...f.args.targetModules[0],content_base64:"YWJj"}]}),/EXIT_CODE_CHANGE/);
+});
+
+test("DR06 follow-up HTTP boundary permits only exact detached create and confirmed version deploy",async()=>{
+ for(const phase of ["candidate","exit"])for(const fault of ["","create-http","deploy-http"]){
+  const f=followupFixture(phase),{io,...args}=f.args,calls=[];
+  const reply=result=>new Response(JSON.stringify({success:true,result}));
+  const fail=()=>new Response(JSON.stringify({success:false,errors:[{code:10057,message:"DO_NOT_LOG"}]}),{status:400});
+  const send=async(url,opt)=>{
+   const path=url.split("/accounts/"+"a".repeat(32))[1];assert.ok(path);assert.equal(opt.redirect,"error");
+   if(opt.method==="GET"){
+    assert.equal(opt.body,undefined);
+    if(path.endsWith("/versions"))return reply({items:(await io.readLive()).versionIds.map(id=>({id}))});
+    if(path.endsWith("/deployments"))return reply({deployments:[(await io.readLive()).deployment]});
+    const versionId=path.split("/").pop().split("?")[0];assert.ok(/^[a-f0-9-]+$/.test(versionId));assert.equal(path,"/workers/workers/poppoo-member-portal/versions/"+versionId+"?include=modules");
+    return reply(await io.readVersion(path.split("/").pop().split("?")[0]));
+   }
+   assert.equal(opt.method,"POST");const body=JSON.parse(opt.body);calls.push(path);
+   if(path==="/workers/workers/poppoo-member-portal/versions?deploy=false"){assert.equal(Object.hasOwn(body,"deploy"),false);return fault==="create-http"?fail():reply(await io.createVersion(body,{deploy:false}));}
+   assert.equal(path,"/workers/scripts/poppoo-member-portal/deployments");return fault==="deploy-http"?fail():reply(await io.deployVersion(body));
+  };
+  const run=makeDetachedFollowupWrite({...args,account:"a".repeat(32),token:"fixture",send,authorize:io.authorize,readHealth:io.readHealth,matchesBefore:io.matchesBefore,matchesAfter:io.matchesAfter,sleep:io.sleep});
+  if(!fault)assert.deepEqual(await run(),{version:f.id,deployment:f.newDeployment});
+  else await assert.rejects(run(),fault==="create-http"?/CREATE_HTTP_400_CF_CODES_10057/:/DEPLOY_HTTP_400_CF_CODES_10057/);
+  assert.equal(calls.length,fault==="create-http"?1:2);
+  await assert.rejects(run(),/ALREADY_ATTEMPTED/);
+ }
+});
+
+test("DR06 third transport denies legacy writes, early migration, publication and out-of-scope recovery access",async()=>{
+ const f=thirdFixture(),sql="CREATE TABLE rehearsal_fixture (id INTEGER PRIMARY KEY);",sha256=createHash("sha256").update(sql).digest("hex"),schema="c".repeat(64),name="0104_fixture.sql";
+ const plan={...f.ctx.plan,baselineSchemaSha256:schema,targetSchemaSha256:schema,steps:[{version:104,name,sha256,schemaSha256:schema}]};
+ const migration={version:104,name,path:"portal-worker/migrations/"+name,sql,digest:sha256};
+ const prepared={plan,branch:"development/db-release-0104",reapply:true,migrations:[migration],modules:[{path:"portal-worker/index.js",content:"export default {fetch(){}}"}]};
+ const calls=[],args={account:"a".repeat(32),workerToken:"worker",d1Token:"d1",githubToken:"git",recoveryToken:"recovery",prepared,database:f.ctx.database,runId:f.ctx.runId,ledger:"absent",key:"7".repeat(64),repositoryId:1,reviewedModules:f.args.reviewedModules,send:async()=>{assert.fail("unexpected worker request");},requestJson:async(origin,token,p,o)=>{calls.push(p);return {ref:thirdMailAttemptRef(plan),object:{type:"commit",sha:plan.candidate}};}};
+ const x=makeThirdAttemptTransports(args),p="/d1/database/"+f.ctx.database;
+ assert.throws(()=>x.worker("/workers/scripts/poppoo-member-portal/settings",{method:"PATCH",body:new FormData()}),/READ_ONLY/);
+ assert.throws(()=>x.worker("/workers/workers/poppoo-member-portal/versions/11111111-aaaa-aaaa-aaaa-aaaaaaaaaaaa?include=modules",{}),/READ_ONLY/);
+ assert.throws(()=>x.d1(p+"/query",{method:"POST",body:{batch:[{sql}]}}),/BATCH_STAGE/);
+ assert.throws(()=>x.d1(p+"/time_travel/bookmark",{}),/BOOKMARK_STAGE/);
+ assert.throws(()=>x.gh("/git/refs/heads/main",{method:"PATCH",body:{sha:plan.candidate,force:false}}),/PUBLISH_STAGE/);
+ assert.throws(()=>x.gh("/git/refs",{method:"POST",body:{ref:mailGeneralFailedAttempt.ref,sha:plan.candidate}}),/LOCK_SCOPE/);
+ assert.throws(()=>x.recovery(root+"/contents/settings/"+"f".repeat(40)+"/123.json?ref=main",{}),/FORBIDDEN/);
+ assert.equal(calls.length,0);
+ await x.gh("/git/refs",{method:"POST",body:{ref:thirdMailAttemptRef(plan),sha:plan.candidate}});
+ assert.throws(()=>x.gh("/git/refs",{method:"POST",body:{ref:thirdMailAttemptRef(plan),sha:plan.candidate}}),/LOCK_SCOPE/);
+ await assert.rejects(x.enterDetached(f.args),/ENTER_STAGE/);
+ await assert.rejects(x.followupDetached({phase:"candidate"}),/FOLLOWUP_STAGE/);
+ assert.throws(()=>x.d1(p+"/query",{method:"POST",body:{batch:[{sql}]}}),/BATCH_STAGE/);
+ assert.deepEqual(calls,["/repos/rinseishirasu/poppoo-official/git/refs"]);
+});
+
+function fullThirdFixture(fault=""){
+ const f=thirdFixture(),{ctx}=f,database=ctx.database,controlDatabase="bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb",key="7".repeat(64),repositoryId=1234;
+ const hash=x=>createHash("sha256").update(x).digest("hex"),sql="CREATE TABLE rehearsal_fixture (id INTEGER PRIMARY KEY);",digest=hash(sql),name="0104_fixture.sql";
+ const targetRows=[{type:"table",name:"rehearsal_fixture",tbl_name:"rehearsal_fixture",sql:sql.slice(0,-1)}];
+ const plan={...ctx.plan,baselineSchemaSha256:hash(signature([])),targetSchemaSha256:hash(signature(targetRows)),steps:[{version:104,name,sha256:digest,schemaSha256:hash(signature(targetRows))}]};
+ const migration={version:104,name,path:"portal-worker/migrations/"+name,sql,digest};
+ const history=Array.from({length:103},(_,i)=>({version:i+1}));
+ const source=Array.from({length:20},(_,i)=>({path:"portal-worker/"+(i===0?"index.js":"module-"+i+".mjs"),content:i===0?'export default {}; const h={hotfixRevision:"renewal-hotfix21",dbReleaseGateVersion:1};':"export default "+i+";"}));
+ const modules=source.map(m=>({...m,content:m.content.replace("renewal-hotfix21","renewal-hotfix22")}));
+ const encode=ms=>ms.map(m=>({name:m.path.split("/").pop(),content_type:"application/javascript+module",content_base64:Buffer.from(m.content).toString("base64")}));
+ const reviewedModules=encode(source),prepared={plan,migrations:[migration],history,modules,branch:"development/db-release-0104",baseRevision:"renewal-hotfix21",targetRevision:"renewal-hotfix22",reapply:true};
+ const baseline=[...f.args.legacyDetail.resources.bindings,{name:"RELEASE_CONTROL_DB",type:"d1",id:controlDatabase}],strict=baseline.map(b=>Object.hasOwn(strictControls,b.name)?{...b,text:strictControls[b.name]}:b);
+ const bindingHash=hash(JSON.stringify(baseline.filter(b=>!Object.hasOwn(strictControls,b.name)).map(b=>[b.name,b.type,b.type==="d1"?b.id:b.type==="kv_namespace"?b.namespace_id:b.type==="plain_text"?b.text:null]).sort((a,b)=>a[0].localeCompare(b[0]))));
+ const files=new Map(),refs=new Map(),runs=new Map(),calls=[],logs=[],initial=ctx.version;
+ for(const [p,lock,run] of [[mailGeneralFailedAttempt,ctx.proof.firstLock,ctx.proof.firstRun],[secondMailFailedAttempt,ctx.proof.secondLock,ctx.proof.secondRun]]){
+  refs.set("/git/ref/"+p.ref.slice(5),lock);runs.set("/actions/runs/"+p.runId,run);
+  const path="settings/"+p.candidate+"/"+p.runId+".json";
+  const record={...ctx.proof.firstSettings,base:p.base,candidate:p.candidate,runId:p.runId,bindingDigest:bindingHash,checkedAt:"2026-12-12T11:00:00.000Z"};
+  files.set(root+"/contents/"+path,{path,type:"file",sha:"a".repeat(40),encoding:"base64",content:Buffer.from(JSON.stringify(encryptSettings(record,p.runId,key))).toString("base64")});
+ }
+ const versions=new Map([[initial,{...f.args.betaDetail,id:initial,bindings:baseline,modules:reviewedModules}]]);
+ const uid=n=>String(n).padStart(8,"0")+"-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
+ let active=initial,deployment=uid(100),main=plan.base,closed=false,migrated=false,created=0,deployed=0;
+ const getWorker=p=>{
+  if(p.endsWith("/settings"))return {bindings:strict};
+  if(p.endsWith("/versions"))return {items:[...versions.keys()].reverse().map(id=>({id}))};
+  if(p.endsWith("/deployments"))return {deployments:[{id:deployment,versions:[{version_id:active,percentage:100}]}]};
+  if(p.endsWith("/schedules"))return {schedules:[{cron:"0 * * * *"}]};
+  const id=p.split("/").pop().split("?")[0],d=versions.get(id);assert.ok(d,p);
+  return p.includes("?include=modules")?structuredClone(d):{id,resources:{bindings:d.bindings}};
+ };
+ const response=result=>new Response(JSON.stringify({success:true,result}));
+ const send=async(url,opt)=>{
+  const p=url.split("/accounts/"+"a".repeat(32))[1];assert.ok(p);
+  if(opt.method==="GET")return response(getWorker(p));
+  const body=JSON.parse(opt.body);assert.equal(opt.method,"POST");
+  if(p.endsWith("/versions?deploy=false")){
+   created++;calls.push("create"+created);assert.equal(Object.hasOwn(body,"deploy"),false);
+   if(fault==="create"+created)throw Error("injected");
+   const id=uid(created),bindings=body.bindings.map(b=>{if(b.type!=="inherit")return b;assert.equal(b.version_id,active);return versions.get(active).bindings.find(x=>x.name===b.name);});
+   versions.set(id,{...body,id,bindings});
+   if(fault==="readback"+created)versions.get(id).modules=versions.get(id).modules.slice(1);
+   if(fault==="pending-drift"+created)versions.set(uid(50+created),{...versions.get(id),id:uid(50+created)});
+   return response({id});
+  }
+  assert.equal(p,"/workers/scripts/poppoo-member-portal/deployments");
+  deployed++;calls.push("deploy"+deployed);if(fault==="deploy"+deployed)throw Error("injected");
+  assert.deepEqual(body,{strategy:"percentage",versions:[{version_id:uid(created),percentage:100}]});
+  active=uid(created);deployment=uid(100+deployed);return response({id:deployment});
+ };
+ const requestJson=async(origin,token,p,o={})=>{
+  if(token==="worker"){assert.equal(o.method??"GET","GET");return getWorker(p.split("/accounts/"+"a".repeat(32))[1]);}
+  if(token==="git"){
+   p=p.slice("/repos/rinseishirasu/poppoo-official".length);
+   if(p==="/git/ref/heads/main")return {object:{sha:main}};
+   if(p==="/git/ref/heads/"+prepared.branch)return {object:{sha:plan.candidate}};
+   if(p==="/git/refs"){calls.push("lock");assert.equal(o.method,"POST");assert.deepEqual(o.body,{ref:thirdMailAttemptRef(plan),sha:plan.candidate});const lock={ref:o.body.ref,object:{type:"commit",sha:plan.candidate}};refs.set("/git/ref/"+o.body.ref.slice(5),lock);return lock;}
+   if(p==="/git/refs/heads/main"){calls.push("publish");assert.equal(deployed,2);assert.equal(closed,true);main=o.body.sha;return {object:{sha:main}};}
+   if(refs.has(p))return refs.get(p);if(runs.has(p))return runs.get(p);
+   if(p.includes("/workflows/426837622/runs?")){if(fault==="pages")throw Error("INJECTED_PAGES");return {workflow_runs:[{id:123,workflow_id:426837622,name:"Deploy static site to GitHub Pages",head_sha:plan.candidate,head_branch:"main",event:"push",status:"completed",conclusion:"success"}]};}
+   if(p==="/actions/runs/123/jobs")return {jobs:[{name:"deploy",status:"completed",conclusion:"success",steps:[{name:"Deploy",status:"completed",conclusion:"success"}]}]};
+  }
+  if(token==="recovery"){
+   if(p===root)return {id:repositoryId,full_name:"rinseishirasu/poppoo-release-recovery",private:true,visibility:"private",default_branch:"main",archived:false,disabled:false};
+   const filePath=p.split("?")[0];
+   if(o.method==="PUT"){
+    assert.ok(!files.has(filePath));const name=p.includes("/settings/")?"settings":"checkpoint";calls.push(name);if(fault===name)throw Error("INJECTED_"+name);
+    const path=p.slice((root+"/contents/").length),file={type:"file",path,sha:"b".repeat(40),encoding:"base64",content:o.body.content};files.set(filePath,file);return {content:file,commit:{sha:"a".repeat(40)}};
+   }
+   assert.ok(files.has(filePath),p);return files.get(filePath);
+  }
+  if(token==="d1"){
+   const dp="/accounts/"+"a".repeat(32)+"/d1/database/"+database;
+   if(p===dp)return {uuid:database,name:"poppoo-member-portal",version:"production"};
+   if(p===dp+"/time_travel/bookmark"){calls.push("bookmark");assert.equal(closed,true);return {bookmark:"00000085-0000024c-00004c6d-8e61117bf38d7adb71b934ebbf891683"};}
+   assert.equal(p,dp+"/query");
+   if(o.body.batch){calls.push("ddl");assert.equal(closed,true);assert.equal(deployed,1);if(fault==="ddl")throw Error("INJECTED_DDL");migrated=true;return o.body.batch.map(()=>({success:true}));}
+   const q=o.body.sql;let rows;
+   if(q===schemaSql)rows=migrated?targetRows:[];
+   else if(q.startsWith("SELECT name FROM sqlite_master")||q==="PRAGMA foreign_key_check")rows=[];
+   else if(q.startsWith("SELECT COUNT(*)"))rows=[{n:0}];
+   else if(q.startsWith("SELECT role,status"))rows=[{role:"admin",status:"active",n:1}];
+   else if(q.startsWith("SELECT stopped"))rows=[{stopped:1}];
+   else assert.fail(q);
+   return [{success:true,results:rows,meta:{served_by_primary:true}}];
+  }
+  assert.fail("unexpected path "+p);
+ };
+ const barrier={status:async()=>({owner:closed?ctx.runId:null,epoch:1,active:0}),close:async owner=>{calls.push("close");assert.equal(deployed,1);assert.equal(owner,ctx.runId);closed=true;return {owner,epoch:1};},verify:async proof=>{assert.equal(closed,true);assert.equal(proof.owner,ctx.runId);return {...proof,closed:true,active:0};},open:async()=>{calls.push("open");assert.equal(deployed,3);closed=false;}};
+ const readHealth=async()=>{const b=versions.get(active).bindings,maintenance=b.find(x=>x.name==="PORTAL_MAINTENANCE").text==="true";return {ok:true,revision:"renewal-update-rc1",hotfixRevision:deployed>=2?"renewal-hotfix22":"renewal-hotfix21",schemaReady:true,featureConfigurationValid:true,productionEnabled:!maintenance,publicationEnabled:!maintenance,maintenanceEnabled:maintenance,scheduledPublicationEnabled:true,auditDiffSchemaReady:true,passwordKdfConfigValid:true,discordEnabled:!maintenance,dbReleaseGateVersion:1,dbReleaseGateActive:maintenance,dbReleaseTrackingVersion:1,dbReleaseTrackingReady:true,dbReleaseTrackingClosed:closed};};
+ const transport=makeThirdAttemptTransports({account:"a".repeat(32),workerToken:"worker",d1Token:"d1",githubToken:"git",recoveryToken:"recovery",prepared,database,runId:ctx.runId,ledger:"absent",key,repositoryId,reviewedModules,send,requestJson});
+ const execute=async()=>{const io=await createDbAdapter({...prepared,detachedApply:true,reviewedModules,ledger:"absent",database,controlDatabase,runId:ctx.runId,key,repositoryId,transport,readHealth,probeBlocked:async()=>{assert.equal((await readHealth()).maintenanceEnabled,true);return true;},writerBarrier:barrier,log:n=>logs.push(n)});return executeIntegratedRelease({mode:"apply",enabled:true,paused:true,prepared,ledger:"absent",database,io});};
+ return {execute,calls,logs,readHealth};
+}
+test("DR06 complete third-attempt controller, adapter and HTTP rehearsal runs in exact order",async()=>{
+ const f=fullThirdFixture();assert.equal((await f.execute()).status,"applied");
+ assert.deepEqual(f.calls,["lock","settings","create1","deploy1","close","bookmark","checkpoint","ddl","create2","deploy2","publish","create3","deploy3","open"]);
+ assert.equal(f.logs.at(-1),"DB_INTEGRATED_RELEASE_SUCCESS");assert.equal((await f.readHealth()).productionEnabled,true);assert.equal((await f.readHealth()).dbReleaseTrackingClosed,false);
+});
+test("DR06 complete third-attempt rehearsal stops at every injected mutation failure without retry",async()=>{
+ const order=["lock","settings","create1","deploy1","close","bookmark","checkpoint","ddl","create2","deploy2","publish","create3","deploy3","open"];
+ for(const fault of ["settings","create1","readback1","deploy1","checkpoint","ddl","create2","readback2","pending-drift2","deploy2","pages","create3","readback3","pending-drift3","deploy3"]){
+  const f=fullThirdFixture(fault);await assert.rejects(f.execute(),undefined,fault);
+  const last=fault==="pages"?"publish":fault.startsWith("readback")?fault.replace("readback","create"):fault.startsWith("pending-drift")?fault.replace("pending-drift","create"):fault;
+  assert.deepEqual(f.calls,order.slice(0,order.indexOf(last)+1),fault);
+  assert.ok(!f.logs.includes("DB_INTEGRATED_RELEASE_SUCCESS"),fault);
+ }
 });

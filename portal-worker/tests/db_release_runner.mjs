@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {assertMailGeneralDormant,assertDomainMailDormant,validateDbInvocation,verifyRemoteCandidate,makePlanTransports,validateApplyCredentials} from "../../scripts/db-release-runner.mjs";
+import {assertMailGeneralDormant,assertDomainMailDormant,validateDbInvocation,verifyRemoteCandidate,makePlanTransports,validateApplyCredentials,selectApplyTransport} from "../../scripts/db-release-runner.mjs";
 const base="a".repeat(40),candidate="b".repeat(40),branch="development/db-release-0097";
 const env={GITHUB_ACTIONS:"true",GITHUB_EVENT_NAME:"workflow_dispatch",GITHUB_REPOSITORY:"rinseishirasu/poppoo-official",GITHUB_REF:"refs/heads/main",GITHUB_ACTOR:"rinseishirasu",GITHUB_TRIGGERING_ACTOR:"rinseishirasu",GITHUB_RUN_ATTEMPT:"1",GITHUB_SHA:base,DB_RELEASE_ENABLED:"true"};
 test("trusted plan invocation, apply hard-disabled even with authorization",()=>{
@@ -110,4 +110,12 @@ test("DR04 probe is plan-only and exact path scoped",()=>{
  for(const p of [path.split("?")[0],path+"/content",path+"&extra=1",path.replace("include=modules","include=modules,sourcemaps"),path.replace("baeb88b9","11111111"),path.replace("poppoo-member-portal","other"),"/workers/workers/poppoo-member-portal/versions"])assert.throws(()=>x.worker(p,{}),/WORKER_PATH/);
  assert.throws(()=>x.gh("/git/refs",{method:"POST",body:{}}),/WRITE_FORBIDDEN/);
  assert.throws(()=>x.recovery(),/FORBIDDEN/);
+});
+
+test("third-attempt production factory stays suspended regardless of runtime flags",()=>{
+ const prepared={plan:{base,candidate,baselineVersion:103,targetVersion:104},branch:"development/db-release-0104",reapply:true};
+ const e={...env,DB_RELEASE_MAIL_GENERAL_0104:"true",DB_RELEASE_MAIL_GENERAL_REAPPLY:"true",THIRD_ATTEMPT_CERTIFIED:"true",DB_RELEASE_ENABLED:"true"};
+ for(const patch of [{},{reapply:false},{restart:true}])assert.throws(()=>selectApplyTransport({prepared:{...prepared,...patch},e}),/DB_0104_APPLY_SUSPENDED/);
+ assert.throws(()=>validateDbInvocation(e,{candidate,mode:"apply",paused:"true"}),/DB_0104_APPLY_SUSPENDED/);
+ assert.throws(()=>selectApplyTransport({prepared,e:{...e,DB_RELEASE_MAIL_GENERAL_0104:"false"}}),/DB_0104_APPLY_SUSPENDED/);
 });
