@@ -1,5 +1,5 @@
 import {memberMailAddress, forwardingAddress} from "./mail-routing.mjs";
-import {mailRouteAttestationsAvailable} from "./mail-route-attestations.mjs";
+import {mailRouteAttestationsAvailable,recordConfirmedMailRouteStatement} from "./mail-route-attestations.mjs";
 
 // These operations are server-side only. Callers must authenticate the actor and
 // fetch authoritative member records before passing them to this module.
@@ -169,9 +169,10 @@ export async function saveMemberProviderDestination(db,session,revision,destinat
 // ambiguous write stays locked for reconciliation; never blindly retry it.
 export async function claimMemberRouteActivation(db,session,state,at=clock()){
  if(session?.role!=="member"||session.mailGeneral===true&&session.mailGeneralActivation!==true||session.mailPilot===true&&session.mailPilotActivation!==true||!state?.provider_destination_id)return false;
- const pilot=session.mailPilot===true, general=session.mailGeneral===true, firstOnly=pilot||general;
+ const pilot=session.mailPilot===true, general=session.mailGeneral===true, change=general&&session.mailGeneralRouteChange===true, firstOnly=pilot||general&&!change;
+ if(change&&(!state?.route_id||state.route_state!=="active"||!await mailRouteAttestationsAvailable(db)))return false;
  if(firstOnly&&(state.route_id||state.route_state||state.address!==memberMailAddress(session.member_id)))return false;
- const accountGuard=general?generalProofGuard:pilot?await pilotClaimGuard(db):activeAccountGuard;
+ const accountGuard=general?(change?generalChangeProofGuard:generalProofGuard):pilot?await pilotClaimGuard(db):activeAccountGuard;
  const commonGuard=await commonRouteGuard(db);
  const r=await db.prepare("UPDATE mail_forwarding_requests SET state='activating',updated_at=? WHERE member_id=? AND revision=? AND destination=? AND provider_destination_id=? AND state='proof_verified' AND proof_verified_at IS NOT NULL AND NOT EXISTS(SELECT 1 FROM mail_member_routes t WHERE t.member_id=mail_forwarding_requests.member_id AND t.state NOT IN ('active','stopped')) AND "+(accountGuard+(firstOnly?" AND NOT EXISTS(SELECT 1 FROM mail_member_routes t WHERE t.member_id=mail_forwarding_requests.member_id)":""))+commonGuard).bind(at,session.member_id,state.request_revision,state.pending_destination,state.provider_destination_id,session.id,...(commonGuard?[session.member_id]:[])).run();
  return affected(r)===1;
@@ -182,16 +183,20 @@ export async function releaseMemberRouteClaim(db,session,state,uncertain,at=cloc
 }
 export async function finishMemberRouteActivation(db,session,state,ruleId,at=clock()){
  if(session?.role!=="member"||session.mailGeneral===true&&session.mailGeneralActivation!==true||session.mailPilot===true&&session.mailPilotActivation!==true||! /^[a-f0-9]{32}$/i.test(ruleId))throw Error("mail-rule-invalid");
- const pilot=session.mailPilot===true, general=session.mailGeneral===true, firstOnly=pilot||general;
+ const pilot=session.mailPilot===true, general=session.mailGeneral===true, change=general&&session.mailGeneralRouteChange===true, firstOnly=pilot||general&&!change;
+ if(change&&(!state?.route_id||state.route_state!=="active"||!await mailRouteAttestationsAvailable(db)))throw Error("mail-rule-invalid");
+ if(change&&ruleId!==state.route_id)throw Error("mail-rule-invalid");
  if(firstOnly&&(state.route_id||state.route_state||state.address!==memberMailAddress(session.member_id)))throw Error("mail-rule-invalid");
  let guard="EXISTS(SELECT 1 FROM mail_forwarding_requests q JOIN accounts a ON a.member_id=q.member_id JOIN mail_member_addresses r ON r.member_id=q.member_id WHERE q.member_id=? AND q.revision=? AND q.destination=? AND q.provider_destination_id=? AND q.state IN ('activating','activation_review') AND q.proof_verified_at IS NOT NULL AND a.id=? AND a.role='member' AND a.status='active' AND a.email=r.address COLLATE NOCASE AND r.state='reserved')";
  const accountGuard=general?activeAccountGuard.replace("a.email=r.address COLLATE NOCASE","r.address=lower(a.member_id)||'@poppoo.jp' AND "+generalEligibilitySql):pilot?await pilotClaimGuard(db):activeAccountGuard;
- if(general)guard=guard.replace("a.email=r.address COLLATE NOCASE","r.address=lower(a.member_id)||'@poppoo.jp' AND "+generalEligibilitySql)+" AND NOT EXISTS(SELECT 1 FROM mail_member_routes t WHERE t.member_id=?)";
+ if(general)guard=guard.replace("a.email=r.address COLLATE NOCASE","r.address=lower(a.member_id)||'@poppoo.jp' AND "+generalEligibilitySql)+(change?" AND EXISTS(SELECT 1 FROM mail_member_routes t JOIN mail_route_attestations x ON x.member_id=t.member_id AND x.provider_rule_id=t.provider_rule_id AND x.route_revision=t.revision WHERE t.member_id=? AND t.provider_rule_id=? AND t.revision=? AND t.state='active' AND x.proof_verified_at>0)":" AND NOT EXISTS(SELECT 1 FROM mail_member_routes t WHERE t.member_id=?)");
  else if(pilot)guard=guard.replace("a.email=r.address COLLATE NOCASE","r.address=lower(a.member_id)||'@poppoo.jp' AND NOT EXISTS(SELECT 1 FROM accounts other WHERE other.member_id=a.member_id AND other.role='member' AND other.id<>a.id)").replace(/\)$/, (await pilotLifecycleGuard(db))+")")+" AND NOT EXISTS(SELECT 1 FROM mail_member_routes t WHERE t.member_id=?)";
+ const attest=await mailRouteAttestationsAvailable(db);
  const out=await db.batch([
-  db.prepare("INSERT INTO mail_member_routes(member_id,provider_rule_id,destination,revision,state,updated_at) SELECT ?,?,?,?,'active',? WHERE "+guard+" ON CONFLICT(member_id) DO UPDATE SET destination=excluded.destination,revision=excluded.revision,state='active',updated_at=excluded.updated_at WHERE mail_member_routes.provider_rule_id=excluded.provider_rule_id AND mail_member_routes.revision<excluded.revision").bind(session.member_id,ruleId,state.pending_destination,state.request_revision,at,session.member_id,state.request_revision,state.pending_destination,state.provider_destination_id,session.id,...(firstOnly?[session.member_id]:[])),
-  db.prepare("UPDATE mail_forwarding_requests SET state='active',updated_at=? WHERE member_id=? AND revision=? AND state IN ('activating','activation_review') AND EXISTS(SELECT 1 FROM mail_member_routes t WHERE t.member_id=mail_forwarding_requests.member_id AND t.provider_rule_id=? AND t.revision=mail_forwarding_requests.revision AND t.destination=mail_forwarding_requests.destination AND t.state='active') AND "+accountGuard).bind(at,session.member_id,state.request_revision,ruleId,session.id)
+  db.prepare("INSERT INTO mail_member_routes(member_id,provider_rule_id,destination,revision,state,updated_at) SELECT ?,?,?,?,'active',? WHERE "+guard+" ON CONFLICT(member_id) DO UPDATE SET destination=excluded.destination,revision=excluded.revision,state='active',updated_at=excluded.updated_at WHERE mail_member_routes.provider_rule_id=excluded.provider_rule_id AND mail_member_routes.revision<excluded.revision").bind(session.member_id,ruleId,state.pending_destination,state.request_revision,at,session.member_id,state.request_revision,state.pending_destination,state.provider_destination_id,session.id,...(change?[session.member_id,state.route_id,state.route_revision]:firstOnly?[session.member_id]:[])),
+  db.prepare("UPDATE mail_forwarding_requests SET state='active',updated_at=? WHERE member_id=? AND revision=? AND state IN ('activating','activation_review') AND EXISTS(SELECT 1 FROM mail_member_routes t WHERE t.member_id=mail_forwarding_requests.member_id AND t.provider_rule_id=? AND t.revision=mail_forwarding_requests.revision AND t.destination=mail_forwarding_requests.destination AND t.state='active') AND "+accountGuard).bind(at,session.member_id,state.request_revision,ruleId,session.id),
+  ...(attest?[recordConfirmedMailRouteStatement(db,session.member_id,ruleId,state.request_revision,at)]:[])
  ]);
- if(affected(out[0])!==1||affected(out[1])!==1)throw Error("mail-route-commit-failed");
+ if(affected(out[0])!==1||affected(out[1])!==1||attest&&affected(out[2])!==1)throw Error("mail-route-commit-failed");
  return true;
 }
