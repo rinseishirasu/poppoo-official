@@ -106,3 +106,26 @@ export function assertFailedFourthAttempt(lock,run){
  demand(run?.id===Number(p.runId)&&run.run_number===p.runNumber&&run.workflow_id===p.workflowId&&run.head_sha===p.base&&run.head_branch==="main"&&run.event==="workflow_dispatch"&&run.run_attempt===1&&run.status==="completed"&&run.conclusion==="failure","DB_FIFTH_PRIOR_RUN_UNCONFIRMED");
  return true;
 }
+
+// Read only the exact fourth encrypted settings record; never expose plaintext
+// in logs or accept a caller-supplied decrypted record.
+export async function verifyFourthRecoveryRecord({recovery,repositoryId,key,database,version,bindingHash,cronHash,normal}){
+ const {decryptSettings}=await import("./db-release-recovery.mjs");
+ const p=failedFourthAttempt,root="/repos/rinseishirasu/poppoo-release-recovery";
+ demand(typeof recovery==="function"&&Number.isSafeInteger(repositoryId)&&repositoryId>0&&/^[a-f0-9]{64}$/i.test(key||""),"DB_FIFTH_RECOVERY_CONTEXT");
+ const check=async()=>{
+  const r=await recovery(root,{method:"GET",label:"DB_FIFTH_RECOVERY_REPO"});
+  demand(r?.id===repositoryId&&r.full_name==="rinseishirasu/poppoo-release-recovery"&&r.private===true&&r.visibility==="private"&&r.default_branch==="main"&&r.archived===false&&r.disabled===false,"DB_FIFTH_RECOVERY_REPO");
+ };
+ await check();
+ const path="settings/"+p.candidate+"/"+p.runId+".json";
+ const file=await recovery(root+"/contents/"+path+"?ref=main",{method:"GET",label:"DB_FIFTH_RECOVERY_READ"});
+ demand(file?.type==="file"&&file.path===path&&sha.test(file.sha||"")&&file.encoding==="base64"&&typeof file.content==="string"&&file.content.length>0&&file.content.length<16000,"DB_FIFTH_RECOVERY_FILE");
+ let envelope;try{envelope=JSON.parse(Buffer.from(file.content,"base64").toString("utf8"));}catch{throw Error("DB_FIFTH_RECOVERY_ENVELOPE");}
+ demand(envelope?.runId===p.runId&&envelope.candidate===p.candidate,"DB_FIFTH_RECOVERY_IDENTITY");
+ const record=decryptSettings(envelope,key);
+ demand(record.runId===p.runId&&record.base===p.base&&record.candidate===p.candidate&&record.database===database&&record.workerVersion===version&&record.bindingDigest===bindingHash&&record.cronDigest===cronHash,"DB_FIFTH_RECOVERY_DRIFT");
+ demand(normal&&Object.keys(normal).length===Object.keys(record.controls).length&&Object.keys(record.controls).every(k=>Object.hasOwn(normal,k)&&normal[k]===record.controls[k]),"DB_FIFTH_RECOVERY_CONTROLS");
+ await check();
+ return true;
+}
