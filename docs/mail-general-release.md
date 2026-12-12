@@ -24,3 +24,9 @@ Existing MEMBER ID remains manually assigned; official address is derived from M
 
 ## Status
 GR01 complete; GR02–GR10 pending. No production modifications in this branch.
+
+## GR02 source audit
+- mail-migration.mjs already provides read-only per-account migration classification: invalid-member-id, retired, conflict, linked-review, inactive-review, reservation-required, official-active, official-setup, legacy-review. It is not a verified production inventory.
+- mail-registry.mjs normal setup requires account email equal to reserved official address; pilot permits exact configured legacy-ID member to establish first route. General rollout must not migrate login IDs merely to permit setup.
+- GR03 design: authorize eligible legacy-ID members using authenticated account, authoritative registry, exact reservation, lifecycle status, proof, provider verification and atomic claims. Preserve existing pilot active route. Review linked account role isolation separately; never grant admin authority via member mail setup.
+- GR02 live inventory remains pending. Collect aggregate counts only and reconcile public registry, D1 and provider inventory without destination addresses or credentials. No flags or production data changed.
