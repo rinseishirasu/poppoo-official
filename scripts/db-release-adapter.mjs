@@ -16,6 +16,18 @@ const demand=(v,c)=>{if(!v)throw Error(c)};
 const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
 export const sameControls=(a,b)=>!!a&&!!b&&Object.keys(a).length===6&&Object.keys(b).length===6&&Object.keys(strictControls).every(k=>Object.hasOwn(a,k)&&Object.hasOwn(b,k)&&a[k]===b[k]);
 const digest=s=>createHash("sha256").update(s).digest("hex");
+// After a successful settings PATCH, allow only the known previous healthy
+// state while propagation finishes. Never retry a mutation or accept drift.
+export async function confirmGateTransition({readHealth,matches,fromStrict,toStrict,attempts=13,sleep=ms=>new Promise(r=>setTimeout(r,ms))}){
+ demand(fromStrict!==toStrict&&Number.isInteger(attempts)&&attempts>0&&attempts<=13,"DB_GATE_TRANSITION_CONTEXT");
+ for(let i=0;i<attempts;i++){
+  const h=await readHealth();
+  if(matches(h,toStrict))return;
+  demand(matches(h,fromStrict),"DB_ADAPTER_GATE_HEALTH");
+  if(i+1<attempts)await sleep(5000);
+ }
+ throw Error("DB_ADAPTER_GATE_PROPAGATION_TIMEOUT");
+}
 const countsSql="SELECT role,status,COUNT(*) AS n FROM accounts GROUP BY role,status ORDER BY role,status";
 const tableSql="SELECT name FROM sqlite_master WHERE type='table' AND name='d1_migrations'",ledgerSql="SELECT name FROM d1_migrations ORDER BY name";
 const busyExtra="SELECT COUNT(*) AS n FROM private_media_objects WHERE state='reserved'";
@@ -99,7 +111,9 @@ export async function createDbAdapter({restart=false,plan,migrations,history,led
  }
  const checkBinding=async expected=>{const s=await settings(),b=s.bindings;assertControlBinding(b,controlDatabase,database);demand(Array.isArray(b)&&b.length===bindings.length&&frozenBindings(b)===bindingHash&&sameControls(controlSnapshot(b),expected)&&b.filter(x=>x.name==="DB").length===1&&b.some(x=>x.name==="DB"&&x.type==="d1"&&x.id===database),"DB_ADAPTER_BINDING_CHANGED");return s;};
  const checkRemote=async expected=>{await refs();await target();await checkBinding(expected);demand(await latest()===version&&await cron()===oldCron,"DB_ADAPTER_WORKER_DRIFT");};
- const checkHealth=async strict=>{const h=await readHealth();demand(h?.dbReleaseGateVersion===1&&h.dbReleaseTrackingVersion===1&&h.dbReleaseTrackingReady===true&&h.dbReleaseGateActive===strict&&h.hotfixRevision===activeRevision&&h.schemaReady===true&&h.featureConfigurationValid===true&&(strict?(h.maintenanceEnabled===true&&h.productionEnabled===false&&h.publicationEnabled===false&&h.discordEnabled===false):normalHealth(h,normal)),"DB_ADAPTER_GATE_HEALTH");};
+ const matchesHealth=(h,strict)=>h?.dbReleaseGateVersion===1&&h.dbReleaseTrackingVersion===1&&h.dbReleaseTrackingReady===true&&h.dbReleaseGateActive===strict&&h.hotfixRevision===activeRevision&&h.schemaReady===true&&h.featureConfigurationValid===true&&(strict?(h.maintenanceEnabled===true&&h.productionEnabled===false&&h.publicationEnabled===false&&h.discordEnabled===false):normalHealth(h,normal));
+ const checkHealth=async strict=>demand(matchesHealth(await readHealth(),strict),"DB_ADAPTER_GATE_HEALTH");
+ const confirmGate=async strict=>confirmGateTransition({readHealth,matches:matchesHealth,fromStrict:!strict,toStrict:strict});
  const idle=async()=>{await ensureNotBusy(rows);demand((await rows(busyExtra))[0]?.n===0,"DB_ADAPTER_MEDIA_BUSY");};
  const counts=await rows(countsSql);
  const integrity=async()=>{demand((await rows("PRAGMA foreign_key_check")).length===0&&same(await rows(countsSql),counts)&&(await rows("SELECT stopped FROM media_legacy_write_policy WHERE singleton=1"))[0]?.stopped===1,"DB_ADAPTER_INTEGRITY");};
@@ -131,7 +145,8 @@ export async function createDbAdapter({restart=false,plan,migrations,history,led
    const b=(await checkBinding(normal)).bindings,planned=bindingList(b,strictControls);validateReleaseBindings(b,planned);
    if(restart)await writerBarrier.status();
    await worker(WP+"/settings",{method:"PATCH",body:multipart("settings",{bindings:planned}),label:"DB_STRICT_MAINTENANCE"});
-   version=await latest();await checkBinding(strictControls);await checkHealth(true);maintenance=true;
+   const previous=version;version=await latest();demand(version!==previous,"DB_ADAPTER_MAINTENANCE_VERSION_UNCHANGED");await checkBinding(strictControls);
+   await confirmGate(true);await checkRemote(strictControls);await checkHealth(true);maintenance=true;
   },
   assertMaintenance,
   drainWriters:async()=>{await assertMaintenance();demand(!writerProof,"DB_ADAPTER_WRITER_PROOF_ALREADY_SET");writerProof=await writerBarrier.close(runId);demand(writerProof?.owner===runId&&Number.isSafeInteger(writerProof.epoch)&&writerProof.epoch>0,"DB_ADAPTER_WRITER_LOCK_INVALID");if(restart)await writerBarrier.verify(writerProof);else await waitForDrain({barrier:writerBarrier,proof:writerProof,...drainOptions});await assertMaintenance();demand(await probeBlocked()===true,"DB_ADAPTER_GATE_PROBE");await assertDrained();await idle();log(restart?"DB_EXACT_EIGHT_RETAINED":"DB_WRITER_DRAIN_CONFIRMED");},
@@ -178,8 +193,8 @@ export async function createDbAdapter({restart=false,plan,migrations,history,led
    exitAttempted=true;
    await worker(WP+"/settings",{method:"PATCH",body:multipart("settings",{bindings:planned}),label:"DB_EXIT_MAINTENANCE"});
    if(restart)await poll(async()=>{const v=await latest();if(v===version)return false;await checkBinding(normal);version=v;return true;},"DB_EXIT_SETTINGS");
-   else {version=await latest();await checkBinding(normal);}
-   await poll(async()=>{await checkHealth(false);return true;},"DB_ADAPTER_NORMAL_HEALTH");maintenance=false;
+   else {const previous=version;version=await latest();demand(version!==previous,"DB_ADAPTER_EXIT_VERSION_UNCHANGED");await checkBinding(normal);}
+   await confirmGate(false);await checkRemote(normal);await checkHealth(false);maintenance=false;
   },
   assertFinalHealth:async()=>{
    demand(exitAttempted&&!maintenance&&pagesConfirmed,"DB_ADAPTER_FINAL_STATE");await checkRemote(normal);await checkHealth(false);

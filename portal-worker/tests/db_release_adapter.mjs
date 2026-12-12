@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {createHash} from "node:crypto";
-import {assertRecoveryRequest,makeTransports,sameControls} from "../../scripts/db-release-adapter.mjs";
+import {assertRecoveryRequest,makeTransports,sameControls,confirmGateTransition} from "../../scripts/db-release-adapter.mjs";
 const candidate="b".repeat(40),runId="123",root="/repos/rinseishirasu/poppoo-release-recovery",url=root+"/contents/checkpoints/"+candidate+"/"+runId+".json";
 const env={version:1,algorithm:"AES-256-GCM",candidate,runId,nonce:"1".repeat(24),tag:"2".repeat(32),ciphertext:"YWJj"};
 const body={branch:"main",message:"Store encrypted D1 recovery checkpoint",content:Buffer.from(JSON.stringify(env)).toString("base64")};
@@ -31,4 +31,16 @@ test("settings and bookmark storage paths are distinct",()=>{
  assert.doesNotThrow(()=>assertRecoveryRequest({path,method:"PUT",body:b,candidate,runId}));
  assert.throws(()=>assertRecoveryRequest({path,method:"PUT",body,candidate,runId}));
  assert.throws(()=>assertRecoveryRequest({path:url,method:"PUT",body:b,candidate,runId}));
+});
+
+test("gate transition tolerates only the previous healthy state after a successful mutation",async()=>{
+ const calls=[];const states=[false,false,true];
+ const readHealth=async()=>({ok:true,strict:states.shift()});
+ const matches=(h,strict)=>h.ok===true&&h.strict===strict;
+ await confirmGateTransition({readHealth,matches,fromStrict:false,toStrict:true,sleep:async ms=>calls.push(ms)});
+ assert.deepEqual(calls,[5000,5000]);
+ await assert.rejects(confirmGateTransition({readHealth:async()=>({ok:false,strict:false}),matches,fromStrict:false,toStrict:true,sleep:async()=>assert.fail("unexpected retry")}),/GATE_HEALTH/);
+ await assert.rejects(confirmGateTransition({readHealth:async()=>({ok:true,strict:false}),matches,fromStrict:false,toStrict:true,attempts:2,sleep:async()=>{}}),/PROPAGATION_TIMEOUT/);
+ await assert.rejects(confirmGateTransition({readHealth:async()=>{throw Error("transport")},matches,fromStrict:false,toStrict:true,sleep:async()=>assert.fail("unexpected retry")}),/transport/);
+ await confirmGateTransition({readHealth:async()=>({ok:true,strict:false}),matches,fromStrict:true,toStrict:false,sleep:async()=>assert.fail("unnecessary wait")});
 });
