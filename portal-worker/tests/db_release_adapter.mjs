@@ -210,9 +210,15 @@ test("DR04 compatibility probe only reads and returns counts, fails on live drif
  const health=async()=>({ok:true,revision:"renewal-update-rc1",hotfixRevision:"renewal-hotfix21",schemaReady:true,featureConfigurationValid:true,productionEnabled:true,publicationEnabled:true,maintenanceEnabled:false,scheduledPublicationEnabled:true,auditDiffSchemaReady:true,passwordKdfConfigValid:true,discordEnabled:true,dbReleaseGateVersion:1,dbReleaseGateActive:false,dbReleaseTrackingReady:true,dbReleaseTrackingClosed:false});
  for(const drift of [false,true]){
   let reads=0;
-  const worker=async(path,o)=>{assert.equal(o.method,undefined);calls.push(path);if(path.endsWith("/versions"))return {items:[{id:version}]};if(path.endsWith("/deployments"))return {deployments:[{id:drift&&++reads>1?"44444444-aaaa-aaaa-aaaa-aaaaaaaaaaaa":id,versions:[{version_id:version,percentage:100}]}]};if(path.endsWith("/settings"))return {bindings:args.stored};if(detachedProbeWorkerRead(path))return args.betaDetail;if(path.endsWith("/"+version))return args.legacyDetail;assert.fail("unexpected read");};
+  const worker=async(path,o)=>{assert.equal(o.method,undefined);calls.push(path);if(path.endsWith("/versions"))return {items:[{id:version}]};if(path.endsWith("/deployments"))return {deployments:[{id:drift&&++reads>1?"44444444-aaaa-aaaa-aaaa-aaaaaaaaaaaa":id,versions:[{version_id:version,percentage:100}]}]};if(path.endsWith("/settings"))return {bindings:args.stored};if(detachedProbeWorkerRead(path)){assert.equal(path,"/workers/workers/poppoo-member-portal/versions/"+version+"?include=modules");return args.betaDetail;}if(path.endsWith("/"+version))return args.legacyDetail;assert.fail("unexpected read");};
   const promise=verifyDetachedReadOnly({worker,gh,readHealth:health,reviewedModules:args.reviewedModules});
   if(drift)await assert.rejects(promise,/LIVE_DRIFT/);else assert.deepEqual(await promise,{modules:1,bindings:args.stored.length,liveWrites:0,secondAttemptConfirmed:true});
  }
  assert.equal(calls.some(x=>x.includes("/deployments")),true);
+});
+
+test("DR04 source-inclusive version GET allows only the documented exact query",()=>{
+ const path="/workers/workers/poppoo-member-portal/versions/baeb88b9-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
+ assert.equal(detachedProbeWorkerRead(path+"?include=modules"),true);
+ for(const p of [path,path+"?include=modules,sourcemaps",path+"?include=modules&extra=1",path+"?include=modules?include=modules",path+"?include=other",path+"?include=modules#fragment",path.replace("baeb88b9","11111111")+"?include=modules"])assert.equal(detachedProbeWorkerRead(p),false);
 });

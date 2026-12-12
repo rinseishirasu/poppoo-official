@@ -102,12 +102,12 @@ test("DR04 probe is plan-only and exact path scoped",()=>{
  assert.throws(()=>validateDbInvocation(e,{...p,mode:"apply",paused:"true"}),/PROBE_READ_ONLY/);
  assert.throws(()=>validateDbInvocation({...e,DB_RELEASE_MAIL_GENERAL_REAPPLY:"false"},p),/PROBE_READ_ONLY/);
  const args={account:"a".repeat(32),token:"fixture",githubToken:"fixture",database:"aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",base,candidate,branch};
- const path="/workers/workers/poppoo-member-portal/versions/baeb88b9-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
+ const path="/workers/workers/poppoo-member-portal/versions/baeb88b9-aaaa-aaaa-aaaa-aaaaaaaaaaaa?include=modules";
  assert.throws(()=>makePlanTransports({...args,reapply:true}).worker(path,{}),/WORKER_PATH/);
  assert.throws(()=>makePlanTransports({...args,detachedProbe:true}),/PROBE_SCOPE/);
  const x=makePlanTransports({...args,reapply:true,detachedProbe:true});
  for(const method of ["POST","PATCH","PUT","DELETE"])assert.throws(()=>x.worker(path,{method}),/WRITE_FORBIDDEN/);
- for(const p of [path+"/content",path+"?extra=1",path.replace("baeb88b9","11111111"),path.replace("poppoo-member-portal","other"),"/workers/workers/poppoo-member-portal/versions"])assert.throws(()=>x.worker(p,{}),/WORKER_PATH/);
+ for(const p of [path.split("?")[0],path+"/content",path+"&extra=1",path.replace("include=modules","include=modules,sourcemaps"),path.replace("baeb88b9","11111111"),path.replace("poppoo-member-portal","other"),"/workers/workers/poppoo-member-portal/versions"])assert.throws(()=>x.worker(p,{}),/WORKER_PATH/);
  assert.throws(()=>x.gh("/git/refs",{method:"POST",body:{}}),/WRITE_FORBIDDEN/);
  assert.throws(()=>x.recovery(),/FORBIDDEN/);
 });
