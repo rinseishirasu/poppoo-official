@@ -18,11 +18,12 @@ export function validateDbInvocation(e,{candidate,mode,paused}){
  demand(SHA.test(e.GITHUB_SHA||"")&&SHA.test(candidate||"")&&candidate!==e.GITHUB_SHA&&["plan","apply"].includes(mode),"DB_RELEASE_USAGE");
  demand(e.DB_RELEASE_DOMAIN_MAIL_PLAN!=="true"||mode==="plan","DB_DOMAIN_PLAN_READ_ONLY");
  demand(e.DB_RELEASE_DOMAIN_MAIL_APPLY!=="true"||mode==="apply","DB_DOMAIN_APPLY_PROFILE_ONLY");
+ demand(e.DB_RELEASE_MAIL_GENERAL_0104!=="true"||(e.DB_RELEASE_DOMAIN_MAIL_PLAN!=="true"&&e.DB_RELEASE_DOMAIN_MAIL_APPLY!=="true"),"DB_DOMAIN_PROFILE_CONFLICT");
  if(mode==="apply"){
   demand(e.DB_RELEASE_ENABLED==="true"&&paused==="true","DB_RELEASE_DISABLED_OR_WRITERS_ACTIVE");
   // This exception only reaches the frozen-delta validator, not a generic
   // certification. All live inspections, locks and recovery gates still run.
-  demand(APPLY_CERTIFIED||e.DB_RELEASE_DOMAIN_MAIL_APPLY==="true","DB_RELEASE_APPLY_NOT_CERTIFIED");
+  demand(APPLY_CERTIFIED||e.DB_RELEASE_DOMAIN_MAIL_APPLY==="true"||e.DB_RELEASE_MAIL_GENERAL_0104==="true","DB_RELEASE_APPLY_NOT_CERTIFIED");
  }
 }
 // First source/DB deployment must not activate domains or new mail services.
@@ -32,6 +33,18 @@ export function assertDomainMailDormant(e,settings){
  for(const b of settings.bindings){
   if(/^POPPOO_MAIL_[A-Z_]+_ENABLED$/.test(b.name))demand(b.type==="plain_text"&&b.text==="false","DB_DOMAIN_MAIL_FLAGS_NOT_DORMANT");
  }
+}
+// The active pilot and its existing management/lifecycle bindings must be
+// preserved; do not activate any new service through the source/DDL release.
+export function assertMailGeneralDormant(settings){
+ demand(Array.isArray(settings?.bindings),"DB_MAIL_GENERAL_BINDINGS_UNAVAILABLE");
+ const bindings=settings.bindings,activeAllowed=new Set(["POPPOO_MAIL_RESERVATION_ENABLED","POPPOO_MAIL_ROUTING_ENABLED","POPPOO_MAIL_MANAGEMENT_ENABLED","POPPOO_MAIL_SEND_ENABLED","POPPOO_MAIL_LIFECYCLE_ENABLED","POPPOO_MAIL_PILOT_ENABLED","POPPOO_MAIL_PILOT_ACTIVATION_ENABLED","POPPOO_MAIL_RECOVERY_ENABLED","POPPOO_MAIL_MIGRATION_ENABLED"]);
+ const required=["POPPOO_MAIL_RESERVATION_ENABLED","POPPOO_MAIL_ROUTING_ENABLED","POPPOO_MAIL_SEND_ENABLED","POPPOO_MAIL_LIFECYCLE_ENABLED","POPPOO_MAIL_PILOT_ENABLED","POPPOO_MAIL_PILOT_ACTIVATION_ENABLED"];
+ const flags=bindings.filter(b=>/^POPPOO_MAIL_[A-Z_]+_ENABLED$/.test(b.name));
+ demand(new Set(flags.map(b=>b.name)).size===flags.length,"DB_MAIL_GENERAL_FLAG_DUPLICATE");
+ for(const b of flags)demand(b.type==="plain_text"&&["true","false"].includes(b.text)&&(b.text==="false"||activeAllowed.has(b.name)),"DB_MAIL_GENERAL_NEW_FLAG_ACTIVE");
+ demand(required.every(name=>flags.some(b=>b.name===name&&b.text==="true")),"DB_MAIL_GENERAL_PILOT_FLAGS");
+ demand(bindings.filter(b=>b.name==="POPPOO_MAIL_SENDER"&&b.type==="send_email").length===1,"DB_MAIL_GENERAL_SENDER_MISSING");
 }
 // Validate all final apply credentials before any network calls. Do not log values.
 export function validateApplyCredentials(e){
@@ -52,7 +65,7 @@ export async function verifyRemoteCandidate(gh,prepared){
  const ci=runs.workflow_runs?.find(r=>r.head_sha===plan.candidate&&r.head_branch===branch&&r.event==="push"&&r.status==="completed"&&r.conclusion==="success"&&Number.isSafeInteger(r.id)&&r.id>0);
  demand(ci,"DB_RELEASE_CI_NOT_GREEN");
  const jobs=(await gh("/actions/runs/"+ci.id+"/jobs",{label:"DB_CI_JOBS"})).jobs;
- demand(Array.isArray(jobs)&&["test","public-browser","cache-build","mobile-media",...(prepared.plan.targetVersion===103?["custom-domain","domain-mail-db-plan"]:[])].every(n=>jobs.some(j=>j.name===n&&j.status==="completed"&&j.conclusion==="success")),"DB_RELEASE_CI_JOBS_NOT_GREEN");
+ demand(Array.isArray(jobs)&&["test","public-browser","cache-build","mobile-media",...(prepared.plan.targetVersion===103?["custom-domain","domain-mail-db-plan"]:prepared.plan.targetVersion===104?["domain-mail-db-plan"]:[])].every(n=>jobs.some(j=>j.name===n&&j.status==="completed"&&j.conclusion==="success")),"DB_RELEASE_CI_JOBS_NOT_GREEN");
  await refs();return ci.run_number;
 }
 export function makePlanTransports({account,token,githubToken,database,base,candidate,branch}){
@@ -85,13 +98,15 @@ async function run(){
  demand(Number(process.versions.node.split(".")[0])>=22&&git("rev-parse","HEAD")===base&&!git("status","--porcelain","--untracked-files=no"),"DB_RELEASE_CHECKOUT");
  const domainMailPlanOnly=mode==="plan"&&e.DB_RELEASE_DOMAIN_MAIL_PLAN==="true";
  const domainMailApplyProfile=mode==="apply"&&e.DB_RELEASE_DOMAIN_MAIL_APPLY==="true";
- const prepared=prepareDbRelease(base,candidate,{domainMailPlanOnly,domainMailApplyProfile}),database=e.POPPOO_D1_DATABASE_ID,controlDatabase=e.POPPOO_RELEASE_CONTROL_DB_ID,account=e.CLOUDFLARE_ACCOUNT_ID;
+ const mailGeneral0104=e.DB_RELEASE_MAIL_GENERAL_0104==="true";
+ const prepared=prepareDbRelease(base,candidate,{domainMailPlanOnly,domainMailApplyProfile,mailGeneral0104}),database=e.POPPOO_D1_DATABASE_ID,controlDatabase=e.POPPOO_RELEASE_CONTROL_DB_ID,account=e.CLOUDFLARE_ACCOUNT_ID;
  demand(UUID.test(database||"")&&UUID.test(controlDatabase||"")&&database!==controlDatabase&&CFID.test(account||""),"DB_RELEASE_TARGET_REQUIRED");
  const readTransport=makePlanTransports({account,token:mode==="plan"?e.CLOUDFLARE_API_TOKEN:e.DB_WORKER_TOKEN,githubToken:mode==="plan"?e.GITHUB_TOKEN:e.RELEASE_GITHUB_TOKEN,database,base,candidate,branch:prepared.branch});
  const ci=await verifyRemoteCandidate(readTransport.gh,prepared),baseline=baselineFromGit(base);
  const inspection=await inspectDatabase({cf:(p,o)=>{if(p===WP+"/settings")return readTransport.worker(p,o);if(mode==="plan")return readTransport.d1(p,o);assertDbRead({path:p,method:o.method,body:o.body,id:database});return request("https://api.cloudflare.com/client/v4",e.DB_D1_TOKEN,"/accounts/"+account+p,o);},baseline,expectedDatabase:database,requireIdle:true,requirePrimary:true});
  demand(inspection.version===prepared.plan.baselineVersion,"DB_RELEASE_BASELINE_CHANGED");
  if(domainMailApplyProfile)assertDomainMailDormant(e,await readTransport.worker(WP+"/settings",{label:"DB_DOMAIN_DORMANT_SETTINGS"}));
+ if(mailGeneral0104)assertMailGeneralDormant(await readTransport.worker(WP+"/settings",{label:"DB_MAIL_GENERAL_SETTINGS"}));
  const transport=mode==="plan"?readTransport:makeTransports({account,workerToken:e.DB_WORKER_TOKEN,d1Token:e.DB_D1_TOKEN,githubToken:e.RELEASE_GITHUB_TOKEN,recoveryToken:e.DB_RECOVERY_TOKEN,prepared,database,ledger:inspection.ledger,runId:e.GITHUB_RUN_ID});
  if(mode==="apply")await verifyRecoveryAccess({key:e.DB_RECOVERY_KEY,repositoryId:Number(e.DB_RECOVERY_REPOSITORY_ID),gh:transport.recovery});
  let log=()=>{throw Error("DB_PLAN_LOG_FORBIDDEN");};
