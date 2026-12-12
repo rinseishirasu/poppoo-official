@@ -15,7 +15,7 @@ function fixture(){
   first:async()=>sql.prepare(q).get(...args)??null,
   run:async()=>({meta:{changes:Number(sql.prepare(q).run(...args).changes)}})
  });
- return {sql,db:{prepare:q=>statement(q)}};
+ return {sql,db:{prepare:q=>statement(q),batch:async stmts=>{sql.exec("BEGIN");try{const out=[];for(const st of stmts)out.push(await st.run());sql.exec("COMMIT");return out;}catch(e){sql.exec("ROLLBACK");throw e;}}}};
 }
 test("migration accepted by additive release planner",()=>assert.equal(classifyAdditive(sqlText).length,5));
 test("reserve from committed registry, preserve case and existing IDs, reject ambiguous and retired records",async()=>{
@@ -163,5 +163,31 @@ test("pilot keeps legacy credentials, verifies only its own destination, never a
   assert.equal(await memberMailSetupState(db,pilot),null);
   await assert.rejects(prepareMemberForwarding(db,pilot,"new@example.net"),/unavailable/);
   assert.equal(await saveMemberProviderDestination(db,pilot,1,"private@example.net","a".repeat(32),106),false);
+ }finally{sql.close();}
+});
+
+test("pilot first-route claim is exclusive and commits without changing legacy credentials",async()=>{
+ const {sql,db}=fixture();
+ try{
+  await reserveMemberMail(db,"Pilot_1",[{id:"Pilot_1"}],100);
+  sql.prepare("INSERT INTO accounts(id,email,member_id,role,status,password_hash) VALUES(?,?,?,'member','active','fixture')").run("pilot","legacy@example.net","Pilot_1");
+  const proofOnly={id:"pilot",member_id:"Pilot_1",role:"member",mailPilot:true},pilot={...proofOnly,mailPilotActivation:true};
+  await prepareMemberForwarding(db,proofOnly,"private@example.net",101);
+  const proof=await issueMemberMailProof(db,proofOnly,102);
+  assert.equal(await acceptMemberMailProof(db,proofOnly,proof.code,103),true);
+  assert.equal(await saveMemberProviderDestination(db,proofOnly,1,"private@example.net","a".repeat(32),104),true);
+  const state=await memberMailSetupState(db,pilot);
+  assert.equal(await claimMemberRouteActivation(db,proofOnly,state),false);
+  assert.equal(await claimMemberRouteActivation(db,pilot,state,105),true);
+  assert.equal(await claimMemberRouteActivation(db,pilot,state,106),false);
+  assert.equal((await memberMailSetupState(db,pilot)).request_state,"activating");
+  assert.equal(await memberMailSetupState(db,proofOnly),null);
+  await assert.rejects(finishMemberRouteActivation(db,proofOnly,state,"b".repeat(32)),/invalid/);
+  assert.equal(await finishMemberRouteActivation(db,pilot,state,"b".repeat(32),107),true);
+  const result=await memberMailSetupState(db,pilot);
+  assert.equal(result.route_state,"active");assert.equal(result.request_state,"active");
+  assert.equal(result.ready,false); // never releases normal official-login gate
+  assert.equal(await claimMemberRouteActivation(db,pilot,result),false);
+  assert.equal(sql.prepare("SELECT email FROM accounts").get().email,"legacy@example.net");
  }finally{sql.close();}
 });
