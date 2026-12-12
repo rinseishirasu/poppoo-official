@@ -270,7 +270,7 @@ test("DR05 exact HTTP create and deploy require current authorization twice; no 
    }
    assert.equal(opt.method,"POST");const body=JSON.parse(opt.body);
    if(path.endsWith("/versions?deploy=false")){
-    calls.push("create");assert.equal(body.deploy,false);delete body.deploy;
+    calls.push("create");assert.equal(Object.hasOwn(body,"deploy"),false);
     if(fault==="create-http")return rejected();
     return response(await f.io.createVersion(body,{deploy:false}));
    }
@@ -392,7 +392,7 @@ test("DR06 follow-up HTTP boundary permits only exact detached create and confir
     return reply(await io.readVersion(path.split("/").pop().split("?")[0]));
    }
    assert.equal(opt.method,"POST");const body=JSON.parse(opt.body);calls.push(path);
-   if(path==="/workers/workers/poppoo-member-portal/versions?deploy=false"){assert.equal(body.deploy,false);delete body.deploy;return fault==="create-http"?fail():reply(await io.createVersion(body,{deploy:false}));}
+   if(path==="/workers/workers/poppoo-member-portal/versions?deploy=false"){assert.equal(Object.hasOwn(body,"deploy"),false);return fault==="create-http"?fail():reply(await io.createVersion(body,{deploy:false}));}
    assert.equal(path,"/workers/scripts/poppoo-member-portal/deployments");return fault==="deploy-http"?fail():reply(await io.deployVersion(body));
   };
   const run=makeDetachedFollowupWrite({...args,account:"a".repeat(32),token:"fixture",send,authorize:io.authorize,readHealth:io.readHealth,matchesBefore:io.matchesBefore,matchesAfter:io.matchesAfter,sleep:io.sleep});
@@ -463,10 +463,10 @@ function fullThirdFixture(fault=""){
   if(opt.method==="GET")return response(getWorker(p));
   const body=JSON.parse(opt.body);assert.equal(opt.method,"POST");
   if(p.endsWith("/versions?deploy=false")){
-   created++;calls.push("create"+created);assert.equal(body.deploy,false);
+   created++;calls.push("create"+created);assert.equal(Object.hasOwn(body,"deploy"),false);
    if(fault==="create"+created)throw Error("injected");
    const id=uid(created),bindings=body.bindings.map(b=>{if(b.type!=="inherit")return b;assert.equal(b.version_id,active);return versions.get(active).bindings.find(x=>x.name===b.name);});
-   versions.set(id,{...body,id,bindings});delete versions.get(id).deploy;
+   versions.set(id,{...body,id,bindings});
    if(fault==="readback"+created)versions.get(id).modules=versions.get(id).modules.slice(1);
    if(fault==="pending-drift"+created)versions.set(uid(50+created),{...versions.get(id),id:uid(50+created)});
    return response({id});

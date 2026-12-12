@@ -428,7 +428,7 @@ export function makeDetachedMaintenanceWrite({account,token,plan,runId,database,
   createVersion:async(body,opt)=>{
    demand(stage===0&&same(opt,{deploy:false})&&equalCanonical(body,prepared.body),"DB_DETACHED_HTTP_CREATE_SCOPE");
    stage=1;await beforePost();
-   const result=await requestExact(betaWP+"/versions?deploy=false","POST",{...body,deploy:false},"DB_DETACHED_CREATE");
+   const result=await requestExact(betaWP+"/versions?deploy=false","POST",body,"DB_DETACHED_CREATE");
    demand(UUID.test(result?.id||"")&&result.id!==version,"DB_DETACHED_HTTP_CREATE_RESULT");
    createdId=result.id;return result;
   },
@@ -455,7 +455,7 @@ export function makeDetachedFollowupWrite({account,token,send,authorize,readHeal
   readVersion:id=>get(betaWP+"/versions/"+id+"?include=modules"),
   createVersion:async(body,opt)=>{
    demand(stage===0&&same(opt,{deploy:false})&&equalCanonical(body,p.body),"DB_DETACHED_HTTP_CREATE_SCOPE");
-   stage=1;const result=await requestExact(betaWP+"/versions?deploy=false","POST",{...body,deploy:false},"DB_DETACHED_CREATE");
+   stage=1;const result=await requestExact(betaWP+"/versions?deploy=false","POST",body,"DB_DETACHED_CREATE");
    demand(UUID.test(result?.id||"")&&result.id!==args.version,"DB_DETACHED_HTTP_CREATE_RESULT");createdId=result.id;return result;
   },
   deployVersion:async body=>{
