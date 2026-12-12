@@ -6595,7 +6595,7 @@ async function memberMailSetupSubmit(env,session,form){
  if(!mailSetupEnabled(env)){session=await mailScopedSession(env,session);if(!session)return json({error:"Forbidden"},403);}
  if(session?.role!=="member")return json({error:"Forbidden"},403);
  const action=form.get("action");
- if(session.mailGeneral===true){
+ if(session.mailGeneral===true&&action!=="common-consent"){
   if(![null,"","send-proof","verify-proof","provider-check",...(session.mailGeneralActivation===true?["activate-route","reconcile-route"]:[])].includes(action))return json({error:"General mail action unavailable"},403);
   const {memberMailSetupState}=await import("./mail-registry.mjs"),state=await memberMailSetupState(env.DB,session);
   if(!state||(state.route_state||state.route_id)&&session.mailGeneralRouteChange!==true)return json({error:"General route changes unavailable"},409);
@@ -6705,7 +6705,7 @@ async function adminMailManagementPage(env,session,message="",status=200){
  if(env.POPPOO_MAIL_MIGRATION_ENABLED==="true"){
   const {planExistingMailMigration}=await import("./mail-migration.mjs"),plan=await planExistingMailMigration(env.DB);
   const labels={"invalid-member-id":"ID要確認",retired:"退所済み",conflict:"競合あり","linked-review":"統合アカウント・個別確認","inactive-review":"未有効化・停止中","reservation-required":"アドレス確保待ち","official-active":"公式ID・転送設定あり","official-setup":"公式ID・転送設定待ち","legacy-review":"旧ID・移行待ち"};
-  const canMigrate=productionReady(env)&&publicationReady(env)&&env.POPPOO_MAIL_LOGIN_ENABLED==="true"&&env.POPPOO_MAIL_LEGACY_LOGIN_ENABLED==="true"&&env.POPPOO_MAIL_MIGRATION_WRITE_ENABLED==="true";
+  const canMigrate=mailAccountRecoveryReady(env)&&publicationReady(env)&&env.POPPOO_MAIL_LOGIN_ENABLED==="true"&&env.POPPOO_MAIL_LEGACY_LOGIN_ENABLED==="true"&&env.POPPOO_MAIL_MIGRATION_WRITE_ENABLED==="true";
   const eligible=plan.filter(r=>r.state==="legacy-review");
   const canLinkedMigrate=canMigrate&&accountLinkAuthEnabled(env)&&env.POPPOO_MAIL_LINKED_LOGIN_ENABLED==="true";
   const confirmation='<label>管理者の現在のパスワード<input type="password" name="current" autocomplete="current-password" maxlength="1024" required></label><label><input type="checkbox" name="confirm" value="yes" required>対象と新しい公式IDを確認し、本人への案内を準備しました。</label><label><input type="checkbox" name="receipt_confirmed" value="yes" required>選択した全員について、公式アドレスへの実際の受信成功を本人から確認し、ログイン移行に同意を得ました。</label>';
@@ -7087,7 +7087,7 @@ async function handleRequest(request,env){
   catch(e){return adminMailManagementPage(env,session,e?.message==="mail-test-limit"?"送信試行上限に達しました。":"試験送信を確認できません。受信箱と監査ログを確認し、連続再送を避けてください。",409);}
  }
  if(path==="/admin/mail/migrate"){
-  if(!productionReady(env)||!publicationReady(env)||env.POPPOO_MAIL_MANAGEMENT_ENABLED!=="true"||env.POPPOO_MAIL_MIGRATION_ENABLED!=="true"||env.POPPOO_MAIL_MIGRATION_WRITE_ENABLED!=="true"||env.POPPOO_MAIL_LOGIN_ENABLED!=="true"||env.POPPOO_MAIL_LEGACY_LOGIN_ENABLED!=="true"||!await systemAdmin(db,session))return json({error:"Forbidden"},403);
+  if(!mailAccountRecoveryReady(env)||!publicationReady(env)||env.POPPOO_MAIL_MANAGEMENT_ENABLED!=="true"||env.POPPOO_MAIL_MIGRATION_ENABLED!=="true"||env.POPPOO_MAIL_MIGRATION_WRITE_ENABLED!=="true"||env.POPPOO_MAIL_LOGIN_ENABLED!=="true"||env.POPPOO_MAIL_LEGACY_LOGIN_ENABLED!=="true"||!await systemAdmin(db,session))return json({error:"Forbidden"},403);
   if(form.get("confirm")!=="yes"||form.get("receipt_confirmed")!=="yes"||!await limit(db,"mail-migration:"+session.id,5))return json({error:"Invalid or limited request"},400);
   const current=form.get("current"),actor=await db.prepare("SELECT password_hash FROM accounts WHERE id=? AND role='admin' AND status='active'").bind(session.id).first();
   if(!actor||typeof current!=="string"||!await verifyPassword(current,actor.password_hash,env))return json({error:"Forbidden"},403);

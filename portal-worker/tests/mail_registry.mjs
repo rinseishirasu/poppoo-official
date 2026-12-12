@@ -243,6 +243,9 @@ test("general first-route activation coexists with active pilot and preserves bo
   const env={DB:db,POPPOO_MAIL_GENERAL_SETUP_ENABLED:"true",POPPOO_MAIL_RESERVATION_ENABLED:"true",POPPOO_MAIL_ROUTING_ENABLED:"true",POPPOO_MAIL_LIFECYCLE_ENABLED:"true"};
   const normal={id:"Member_2",member_id:"Member_2",role:"member"};
   assert.equal(generalMailActivationEnabled(env),false);
+  assert.equal(await generalMailEligibility({...env,POPPOO_MAIL_LOGIN_ENABLED:"true"},normal,registry),null);
+  assert.equal((await generalMailEligibility({...env,POPPOO_MAIL_LOGIN_ENABLED:"true",POPPOO_MAIL_GENERAL_POST_LOGIN_ENABLED:"true"},normal,registry)).address,"member_2@poppoo.jp");
+  assert.equal(await generalMailEligibility({...env,POPPOO_MAIL_LOGIN_ENABLED:"true",POPPOO_MAIL_GENERAL_POST_LOGIN_ENABLED:"true",POPPOO_MAIL_SETUP_ENABLED:"true"},normal,registry),null);
   assert.equal((await generalMailEligibility(env,normal,registry)).address,"member_2@poppoo.jp");
   assert.equal(await generalMailEligibility(env,{...normal,role:"admin"},registry),null);
   assert.equal(await generalMailEligibility(env,normal,[...registry,{id:"member_2",published:true}]),null);

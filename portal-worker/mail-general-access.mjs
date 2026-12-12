@@ -2,7 +2,7 @@ import {memberMailAddress} from "./mail-routing.mjs";
 
 // Independent, default-off setup gate. This module performs no writes and
 // never trusts a submitted member ID or a client-provided authorization flag.
-export const generalMailSetupEnabled=env=>env.POPPOO_MAIL_GENERAL_SETUP_ENABLED==="true"&&env.POPPOO_MAIL_RESERVATION_ENABLED==="true"&&env.POPPOO_MAIL_ROUTING_ENABLED==="true"&&env.POPPOO_MAIL_LIFECYCLE_ENABLED==="true"&&env.POPPOO_MAIL_SETUP_ENABLED!=="true"&&env.POPPOO_MAIL_LOGIN_ENABLED!=="true";
+export const generalMailSetupEnabled=env=>env.POPPOO_MAIL_GENERAL_SETUP_ENABLED==="true"&&env.POPPOO_MAIL_RESERVATION_ENABLED==="true"&&env.POPPOO_MAIL_ROUTING_ENABLED==="true"&&env.POPPOO_MAIL_LIFECYCLE_ENABLED==="true"&&env.POPPOO_MAIL_SETUP_ENABLED!=="true"&&(env.POPPOO_MAIL_LOGIN_ENABLED!=="true"||env.POPPOO_MAIL_GENERAL_POST_LOGIN_ENABLED==="true");
 // Linked enrollment is a distinct default-off capability, restricted to a
 // live member-mode grant. The token digest is internal, never form input.
 export const linkedMailSetupEnabled=env=>generalMailSetupEnabled(env)&&env.POPPOO_MAIL_LINKED_SETUP_ENABLED==="true"&&env.PORTAL_ACCOUNT_LINK_ENABLED==="true"&&env.PORTAL_ACCOUNT_LINK_AUTH_ENABLED==="true";
