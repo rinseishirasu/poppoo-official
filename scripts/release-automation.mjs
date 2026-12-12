@@ -82,6 +82,63 @@ export function assertRequestPolicy({mode,service,path,method="GET",body,sha,tar
  }
  throw Error("RELEASE_API_OPERATION_FORBIDDEN");
 }
+// Worker uploads and deployments have independent histories. A rollback
+// redeploys an existing version. Only the reviewed RR13 A -> B -> A
+// trajectory qualifies, and only before the code upload.
+export function versionReader({read,release}){
+ let baseline,confirmed;
+ const single=d=>{
+  const parts=d?.versions;
+  demand(Array.isArray(parts)&&parts.length===1&&parts[0]?.percentage===100&&UUID.test(parts[0].version_id),"WORKER_VERSION_UNCERTAIN");
+  return parts[0].version_id;
+ };
+ return async (postUpload=false)=>{
+  const [v,d]=await read();
+  const history=d?.deployments,items=v?.items;
+  demand(Array.isArray(history)&&Array.isArray(items)&&UUID.test(items[0]?.id),"WORKER_VERSION_UNCERTAIN");
+  const active=single(history[0]),newest=items[0].id;
+  const stamp=JSON.stringify([history[0].id,active,newest]);
+  if(confirmed){
+   demand(stamp===confirmed,"WORKER_DEPLOYMENT_DRIFT");
+   return active;
+  }
+  if(postUpload){
+   demand(baseline,"WORKER_BASELINE_REQUIRED");
+   if(stamp===baseline.stamp||active!==newest)throw Error("WORKER_PROPAGATING");
+   demand(!baseline.seen.has(active)&&history[0].id!==baseline.deployment,"WORKER_UPLOAD_NOT_NEW");
+   confirmed=stamp;
+   return active;
+  }
+  if(active!==newest){
+   demand(release.previous==="renewal-hotfix11"&&release.target==="renewal-hotfix13"&&
+    active.startsWith("f7fae51b-")&&newest.startsWith("3feb645a-"),"WORKER_UNREVIEWED_ROLLBACK");
+   demand(items[1]?.id===active&&single(history[1])===newest&&single(history[2])===active,
+    "WORKER_ROLLBACK_HISTORY_MISMATCH");
+   const recent=history.slice(0,3);
+   demand(recent.every(x=>UUID.test(x.id))&&new Set(recent.map(x=>x.id)).size===3&&
+    Date.parse(recent[0].created_on)>Date.parse(recent[1].created_on)&&
+    Date.parse(recent[1].created_on)>Date.parse(recent[2].created_on),"WORKER_ROLLBACK_ORDER_UNCERTAIN");
+   if(!baseline)console.log("WORKER_ROLLBACK_HISTORY_CONFIRMED");
+  }
+  if(!baseline)baseline={stamp,deployment:history[0].id,seen:new Set(items.map(x=>x.id))};
+  demand(stamp===baseline.stamp,"WORKER_DEPLOYMENT_DRIFT");
+  return active;
+ };
+}
+// Only successful uploads may enter this bounded read-only polling phase.
+// Never repeat the PUT, a failed read or a split/invalid deployment.
+export async function confirmUpload(latest,previous,sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms))){
+ for(let n=0;n<13;n++){
+  try{
+   const next=await latest(true);
+   demand(typeof next==="string"&&next.length>0&&next!==previous,"HOTFIX_VERSION_NOT_CHANGED");
+   return next;
+  }catch(error){
+   if(error?.message!=="WORKER_PROPAGATING"||n===12)throw error;
+   await sleep(5000);
+  }
+ }
+}
 // The same transaction sequence is used in production and in isolated fault-injection tests.
 export async function executeRelease({mode,sha,base,release,version,oldCron,main,candidateHead,latest,checkSettings,ensureIdle,integrity,cron,verifyHealth,createJournal,gh,cf,wp,form,waitPages}){
  demand(["verify","plan","apply"].includes(mode),"RELEASE_API_MODE");
@@ -97,7 +154,7 @@ export async function executeRelease({mode,sha,base,release,version,oldCron,main
  await unchanged("RELEASE_STATE_CHANGED_AFTER_LOCK");
  log("RELEASE_WORKER_UPLOAD_START",{commit:sha,base});
  await cf(wp,{method:"PUT",body:form,label:"HOTFIX_WORKER_UPLOAD"});
- const deployed=await latest();demand(deployed!==version,"HOTFIX_VERSION_NOT_CHANGED");
+ const deployed=await confirmUpload(latest,version);
  await checkSettings();demand(await cron()===oldCron,"HOTFIX_CRON_CHANGED");
  await verifyHealth(true);log("RELEASE_WORKER_HEALTH_OK");
  demand(await main()===base&&await candidateHead()===sha&&await latest()===deployed,"HOTFIX_BEFORE_MAIN_CHANGED");
@@ -129,7 +186,9 @@ async function run(){
  const call=(service,p,o={})=>{assertRequestPolicy({mode,service,path:p,method:o.method,body:o.body,sha,target:release.target});return service==="cf"?request("https://api.cloudflare.com/client/v4",ct,"/accounts/"+account+p,o):request("https://api.github.com",gt,"/repos/"+REPO+p,o)};
  const cf=(p,o)=>call("cf",p,o),gh=(p,o)=>call("gh",p,o),wp="/workers/scripts/"+WORKER;
  const settings=()=>cf(wp+"/settings",{label:"WORKER_SETTINGS"}),main=async()=>(await gh("/git/ref/heads/main",{label:"MAIN_REF"})).object.sha;
- const latest=async()=>{const [v,d]=await Promise.all([cf(wp+"/versions",{label:"WORKER_VERSIONS"}),cf(wp+"/deployments",{label:"WORKER_DEPLOYMENTS"})]);const a=d.deployments?.[0]?.versions;demand(a?.length===1&&a[0].percentage===100&&a[0].version_id===v.items?.[0]?.id&&UUID.test(a[0].version_id),"WORKER_VERSION_UNCERTAIN");return a[0].version_id;};
+ const latest=versionReader({release,read:()=>Promise.all([
+  cf(wp+"/versions",{label:"WORKER_VERSIONS"}),cf(wp+"/deployments",{label:"WORKER_DEPLOYMENTS"})
+ ])});
  let ci=null;
  const candidateHead=async()=>(await gh("/git/ref/heads/"+release.branch,{label:"CANDIDATE_REF"})).object.sha;
  demand(await main()===BASE,"HOTFIX_MAIN_CHANGED");

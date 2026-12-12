@@ -125,3 +125,61 @@ test("configured control DB requires healthy open tracking during code release",
  for(const b of [[db,{...control,id:db.id}],[db,{...control,type:"plain_text"}],[db,control,control]])assert.equal(trackingHealthMatches(h,b,true),false);
  assert.equal(trackingHealthMatches(h,[db,control],false),false);
 });
+
+import {versionReader,confirmUpload} from "../../scripts/release-automation.mjs";
+const vid=n=>n+"-1234-4321-9876-123456789abc";
+const normal=vid("f7fae51b"),maintenance=vid("3feb645a"),fresh=vid("c1234567");
+function historyFixture(){
+ const release={previous:"renewal-hotfix11",target:"renewal-hotfix13"};
+ const deploy=(version_id,n)=>({id:vid(String(n).repeat(8)),created_on:"2026-12-12T00:0"+n+":00.000Z",versions:[{version_id,percentage:100}]});
+ const items=[{id:maintenance},{id:normal}];
+ const deployments=[deploy(normal,3),deploy(maintenance,2),deploy(normal,1)];
+ let reads=0;
+ const latest=versionReader({release,read:async()=>{reads++;return [{items},{deployments}];}});
+ return {latest,deployments,items,release,deploy,reads:()=>reads};
+}
+test("reviewed rollback: stable preflight, propagation, verified new version and later drift",async()=>{
+ const x=historyFixture();
+ assert.equal(await x.latest(),normal);assert.equal(await x.latest(),normal);
+ let waits=0;
+ assert.equal(await confirmUpload(x.latest,normal,async()=>{
+  if(++waits===1)x.items.unshift({id:fresh});
+  else x.deployments.unshift(x.deploy(fresh,4));
+ }),fresh);
+ assert.equal(waits,2);assert.equal(await x.latest(),fresh);
+ x.deployments[0].id=vid("11111111");
+ await assert.rejects(x.latest(),/DRIFT/);
+});
+test("reject split, unfamiliar rollback, wrong scope, missing history or ambiguous order",async()=>{
+ for(const change of [
+  x=>x.deployments[0].versions.push({version_id:fresh,percentage:0}),
+  x=>x.deployments[0].versions[0].percentage=50,
+  x=>x.items[0].id=fresh,x=>x.items.pop(),x=>x.deployments.pop(),
+  x=>x.deployments[2].versions[0].version_id=fresh,
+  x=>x.deployments[0].created_on=x.deployments[1].created_on,
+  x=>x.deployments[0].id=x.deployments[1].id,
+  x=>x.release.previous="renewal-hotfix10",x=>x.release.target="renewal-hotfix14"
+ ]){
+  const x=historyFixture();change(x);await assert.rejects(x.latest(),/WORKER_/);
+ }
+});
+test("rollback cannot accept an earlier maintenance version or an unrelated pre-upload change",async()=>{
+ const x=historyFixture();await x.latest();x.deployments.unshift(x.deploy(maintenance,4));
+ await assert.rejects(x.latest(),/DRIFT/);
+ await assert.rejects(confirmUpload(x.latest,normal),/NOT_NEW/);
+});
+test("bounded read checks never retry failures or touch a split deployment",async()=>{
+ const x=historyFixture();await x.latest();
+ await assert.rejects(confirmUpload(x.latest,normal,async()=>{}),/PROPAGATING/);
+ assert.equal(x.reads(),14);
+ x.deployments[0].versions[0].percentage=99;
+ await assert.rejects(confirmUpload(x.latest,normal),/UNCERTAIN/);assert.equal(x.reads(),15);
+ let n=0;await assert.rejects(confirmUpload(async()=>{n++;throw Error("network");},normal),/network/);assert.equal(n,1);
+});
+test("standard deployment requires a stable baseline and a new version",async()=>{
+ const x=historyFixture();x.deployments.shift();x.release.target="renewal-hotfix19";
+ assert.equal(await x.latest(),maintenance);
+ x.items.unshift({id:fresh});x.deployments.unshift(x.deploy(fresh,3));
+ assert.equal(await confirmUpload(x.latest,maintenance),fresh);
+ assert.equal(await x.latest(),fresh);
+});
