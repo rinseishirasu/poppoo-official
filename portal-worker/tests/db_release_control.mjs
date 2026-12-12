@@ -183,3 +183,32 @@ for(const fault of ["lost","changed","extra-old"]){
   assert.ok(f.calls.filter(Boolean).every(sql=>sql.startsWith("SELECT ")));
  });
 }
+
+import {inspectFifthReadOnly,dr12Evidence,fourthConsumedRef,fifthAttemptRef} from "../../scripts/db-release-fifth.mjs";
+test("DR14-E integrated preflight rejects unapproved retained rows before any write",async t=>{
+ const f=retainedFixture();t.after(()=>f.db.close());const calls=[];
+ const gh=async(p,o)=>{
+  calls.push(p);assert.equal(o.method,"GET");assert.equal(o.body,undefined);
+  if(p==="/git/ref/"+fourthConsumedRef.slice(5))return {ref:fourthConsumedRef,object:{type:"commit",sha:"a".repeat(40)}};
+  if(p==="/git/ref/"+fifthAttemptRef.slice(5))throw Error("DB_FIFTH_UNUSED_LOCK_HTTP_404");
+  const pin=dr12Evidence.runs.find(x=>p==="/actions/runs/"+x.id||p==="/actions/runs/"+x.id+"/jobs");assert.ok(pin);
+  if(p.endsWith("/jobs"))return {total_count:pin.jobs.length,jobs:pin.jobs.map(name=>({name,status:"completed",conclusion:"success"}))};
+  return {id:pin.id,run_number:pin.number,name:pin.name,head_sha:dr12Evidence.head,head_branch:dr12Evidence.branch,event:"push",run_attempt:1,status:"completed",conclusion:"success"};
+ };
+ const before=f.rows();
+ await assert.rejects(inspectFifthReadOnly({gh,controlContext:f.context}),/DB_RETAINED_STATE_DRIFT/);
+ assert.equal(calls.length,6);
+ assert.deepEqual(f.rows(),before);assert.ok(f.calls.filter(Boolean).every(sql=>sql.startsWith("SELECT ")));
+ for(const fault of ["old-missing","fifth-used","fifth-uncertain","ci-failed"]){
+  const n=f.calls.length;
+  const read=async(p,o)=>{
+   if(fault==="old-missing"&&p==="/git/ref/"+fourthConsumedRef.slice(5))throw Error("HTTP_404");
+   if(fault==="fifth-used"&&p==="/git/ref/"+fifthAttemptRef.slice(5))return {};
+   if(fault==="fifth-uncertain"&&p==="/git/ref/"+fifthAttemptRef.slice(5))throw Error("HTTP_403");
+   if(fault==="ci-failed"&&p==="/actions/runs/"+dr12Evidence.runs[0].id)return {};
+   return gh(p,o);
+  };
+  await assert.rejects(inspectFifthReadOnly({gh:read,controlContext:f.context}));
+  assert.equal(f.calls.length,n);
+ }
+});
