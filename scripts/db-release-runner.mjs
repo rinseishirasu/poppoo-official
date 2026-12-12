@@ -236,6 +236,12 @@ export function makePlanTransports({account,token,d1Token=token,githubToken,data
 // Even direct calls must pass the pinned Git certification scope.
 export function selectApplyTransport({prepared,account,database,ledger,e,reviewedModules,rateGuard}){
  const args={account,workerToken:e.DB_WORKER_TOKEN,d1Token:e.DB_D1_TOKEN,githubToken:e.RELEASE_GITHUB_TOKEN,recoveryToken:e.DB_RECOVERY_TOKEN,prepared,database,ledger,runId:e.GITHUB_RUN_ID};
+ // Independent transport boundary: reject any fifth request before constructing
+ // a legacy transport. The future certified path needs its own preapply proof.
+ if(e.DB_RELEASE_MAIL_GENERAL_FIFTH_APPLY!==undefined&&e.DB_RELEASE_MAIL_GENERAL_FIFTH_APPLY!=="false"){
+  assertFifthApplyFrozen();
+  throw Error("DB_FIFTH_TRANSPORT_NOT_CERTIFIED");
+ }
  if(prepared.plan.targetVersion===104){
   demand(THIRD_ATTEMPT_SUSPENDED&&FOURTH_ATTEMPT_CERTIFIED&&e.DB_RELEASE_MAIL_GENERAL_FOURTH_APPLY==="true","DB_0104_APPLY_SUSPENDED_AFTER_RUN19");
   demand(prepared.reapply===true&&!prepared.restart&&e.DB_RELEASE_MAIL_GENERAL_0104==="true"&&e.DB_RELEASE_MAIL_GENERAL_REAPPLY==="true"&&e.DB_RELEASE_MAIL_GENERAL_DETACHED_PROBE!=="true"&&e.DB_RELEASE_MAIL_GENERAL_RECOVERY_PROBE!=="true"&&e.DB_RELEASE_DOMAIN_MAIL_APPLY!=="true"&&e.DB_RELEASE_DOMAIN_MAIL_PLAN!=="true","DB_0104_APPLY_SUSPENDED_AFTER_RUN15");
