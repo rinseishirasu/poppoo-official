@@ -17,7 +17,7 @@ export function restartScope(base,candidate){
 }
 export function attemptRef(plan,restart){
  if(restart)demand(plan.baselineVersion===96&&plan.targetVersion===103,'DB_RESTART_VERSION');
- return 'refs/tags/poppoo-db-release-attempt/'+String(plan.targetVersion).padStart(4,'0')+(restart?'-hf14-r2':'');
+ return 'refs/tags/poppoo-db-release-attempt/'+String(plan.targetVersion).padStart(4,'0')+(restart?'-hf14-r3':'');
 }
 const list="(SELECT json_group_array(json_array(epoch,kind,id)) FROM (SELECT epoch,kind,id FROM release_invocations ORDER BY epoch,kind,id LIMIT 9))";
 const guard=" AND (SELECT COUNT(*) FROM release_invocations)=8 AND "+list+"=?";

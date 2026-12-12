@@ -6,8 +6,11 @@ import {controlSnapshot} from "./release-automation.mjs";
 import {assertDbRead,verifyLedger,validateBookmark} from "./db-release-inspect.mjs";
 import {approvedBatches,assertExactBatch,strictControls} from "./db-release-execute.mjs";
 import {assertControlBinding,waitForDrain} from "./db-release-control.mjs";
-import {persistCheckpoint,persistSettings} from "./db-release-recovery.mjs";
+import {persistCheckpoint,persistSettings,decryptSettings} from "./db-release-recovery.mjs";
 const REPO="rinseishirasu/poppoo-official",RECOVERY="/repos/rinseishirasu/poppoo-release-recovery",WP="/workers/scripts/poppoo-member-portal";
+const priorRun="48916716378",priorCandidate="1f0f8268e4deb0f60960fe89c802728b4a76bb01",priorMain="82135f7ec2cfdc1f4c825f919cc7142a23a78dad";
+const priorPath=RECOVERY+"/contents/settings/"+priorCandidate+"/"+priorRun+".json";
+const priorNormal=Object.freeze({...strictControls,PORTAL_MAINTENANCE:"false",PORTAL_PRODUCTION_ENABLED:"true",PORTAL_PUBLICATION_ENABLED:"true",PORTAL_DISCORD_ENABLED:"true"});
 const SHA=/^[a-f0-9]{40}$/,UUID=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/,CFID=/^[a-f0-9]{32}$/;
 const demand=(v,c)=>{if(!v)throw Error(c)};
 const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
@@ -38,7 +41,7 @@ export function makeTransports({account,workerToken,d1Token,githubToken,recovery
  demand(CFID.test(account||"")&&[workerToken,d1Token,githubToken,recoveryToken].every(t=>typeof t==="string"&&t.length>0)&&new Set([workerToken,d1Token,githubToken,recoveryToken]).size===4,"DB_RELEASE_SEPARATE_CREDENTIALS_REQUIRED");
  demand(UUID.test(database||"")&&SHA.test(base||"")&&SHA.test(candidate||"")&&branch==="development/db-release-"+String(plan.targetVersion).padStart(4,"0")&&/^[1-9][0-9]{0,19}$/.test(runId||""),"DB_TRANSPORT_CONTEXT");
  const batches=approvedBatches(plan,migrations,ledger),dp="/d1/database/"+database;
- let next=0,workerStage=0,locked=false,published=false;
+ let next=0,workerStage=prepared.restart?1:0,locked=false,published=false;
  const cf=(token,p,o)=>request("https://api.cloudflare.com/client/v4",token,"/accounts/"+account+p,o);
  const read=o=>(o?.method||"GET")==="GET"&&o?.body===undefined;
  return {
@@ -64,7 +67,7 @@ export function makeTransports({account,workerToken,d1Token,githubToken,recovery
    else throw Error("DB_TRANSPORT_GITHUB_WRITE");
    return request("https://api.github.com",githubToken,"/repos/"+REPO+p,o);
   },
-  recovery:(p,o)=>{assertRecoveryRequest({path:p,method:o?.method,body:o?.body,candidate,runId});return request("https://api.github.com",recoveryToken,p,o);}
+  recovery:(p,o)=>{if(prepared.restart&&read(o)&&p===priorPath+"?ref=main")return request("https://api.github.com",recoveryToken,p,o);assertRecoveryRequest({path:p,method:o?.method,body:o?.body,candidate,runId});return request("https://api.github.com",recoveryToken,p,o);}
  };
 }
 // API-shaped adapter. Caller must verify trusted workflow, green exact SHA and scope
@@ -83,10 +86,17 @@ export async function createDbAdapter({restart=false,plan,migrations,history,led
  const cron=async()=>{const s=(await workerRead("/schedules")).schedules;demand(Array.isArray(s)&&s.length>0&&s.every(x=>typeof x.cron==="string"),"DB_ADAPTER_CRON_INVALID");return JSON.stringify(s.map(x=>x.cron).sort());};
  const refs=async()=>{demand((await gh("/git/ref/heads/main",{label:"DB_MAIN"})).object?.sha===expectedMain&&(await gh("/git/ref/heads/"+branch,{label:"DB_CANDIDATE"})).object?.sha===plan.candidate,"DB_ADAPTER_REF_CHANGED");};
  const target=async()=>{const m=await d1Read(p,{label:"DB_TARGET"});demand(m?.uuid===database&&m.name==="poppoo-member-portal"&&m.version==="production","DB_ADAPTER_TARGET");};
- const first=await settings(),bindings=first.bindings,normal=controlSnapshot(bindings),bindingHash=frozenBindings(bindings),oldCron=await cron();
- demand(normalControls(normal),"DB_ADAPTER_NOT_NORMAL");assertControlBinding(bindings,controlDatabase,database);
+ const first=await settings(),bindings=first.bindings,initial=controlSnapshot(bindings),normal=restart?priorNormal:initial,bindingHash=frozenBindings(bindings),oldCron=await cron();
+ demand(normalControls(normal)&&(!restart||sameControls(initial,strictControls)),"DB_ADAPTER_NOT_NORMAL");assertControlBinding(bindings,controlDatabase,database);
  let version=await latest(),next=0,locked=false,maintenance=false,recoverySaved=false,entered=false,expectedMain=plan.base,activeRevision=baseRevision,uploadAttempted=false,publishAttempted=false,pagesConfirmed=false,exitAttempted=false;
- if(restart)demand(version.startsWith("4914df14-")&&ledger==="absent"&&baseRevision==="renewal-hotfix13"&&targetRevision==="renewal-hotfix14"&&batches.length===7,"DB_RESTART_CONTEXT");
+ if(restart)demand(version.startsWith("490dd8c7-")&&ledger==="absent"&&baseRevision==="renewal-hotfix13"&&targetRevision==="renewal-hotfix14"&&batches.length===7,"DB_RESTART_CONTEXT");
+ if(restart&&key){
+  const f=await recovery(priorPath+"?ref=main",{method:"GET",label:"DB_PRIOR_SETTINGS"});
+  demand(f.type==="file"&&f.encoding==="base64"&&f.path==="settings/"+priorCandidate+"/"+priorRun+".json"&&typeof f.content==="string"&&f.content.length<16000,"DB_PRIOR_FILE");
+  const saved=decryptSettings(JSON.parse(Buffer.from(f.content,"base64").toString()),key);
+  demand(saved.database===database&&saved.candidate===priorCandidate&&saved.base===priorMain&&saved.runId===priorRun&&saved.workerVersion.startsWith("4914df14-")&&saved.bindingDigest===bindingHash&&saved.cronDigest===digest(oldCron)&&sameControls(saved.controls,normal),"DB_PRIOR_SETTINGS_CHANGED");
+  log("DB_PRIOR_SETTINGS_CONFIRMED");
+ }
  const checkBinding=async expected=>{const s=await settings(),b=s.bindings;assertControlBinding(b,controlDatabase,database);demand(Array.isArray(b)&&b.length===bindings.length&&frozenBindings(b)===bindingHash&&sameControls(controlSnapshot(b),expected)&&b.filter(x=>x.name==="DB").length===1&&b.some(x=>x.name==="DB"&&x.type==="d1"&&x.id===database),"DB_ADAPTER_BINDING_CHANGED");return s;};
  const checkRemote=async expected=>{await refs();await target();await checkBinding(expected);demand(await latest()===version&&await cron()===oldCron,"DB_ADAPTER_WORKER_DRIFT");};
  const checkHealth=async strict=>{const h=await readHealth();demand(h?.dbReleaseGateVersion===1&&h.dbReleaseTrackingVersion===1&&h.dbReleaseTrackingReady===true&&h.dbReleaseGateActive===strict&&h.hotfixRevision===activeRevision&&h.schemaReady===true&&h.featureConfigurationValid===true&&(strict?(h.maintenanceEnabled===true&&h.productionEnabled===false&&h.publicationEnabled===false&&h.discordEnabled===false):normalHealth(h,normal)),"DB_ADAPTER_GATE_HEALTH");};
@@ -102,12 +112,18 @@ export async function createDbAdapter({restart=false,plan,migrations,history,led
  const candidateMaintenance=async()=>{demand(uploadAttempted&&activeRevision===targetRevision,"DB_ADAPTER_CANDIDATE_REQUIRED");await assertMaintenance();await assertDrained();await completeDb();};
  return {
   log,
-  assertState:async x=>{demand(x.ledger===ledger&&x.version===plan.baselineVersion+next&&x.schema===(next?batches[next-1].schemaSha256:plan.baselineSchemaSha256),"DB_ADAPTER_STAGE_INVALID");await checkRemote(x.phase==="maintenance"?strictControls:normal);await checkSchema(x.schema);await checkLedger(x.version);await integrity();},
-  assertStrictGateDeployed:async()=>{await checkHealth(false);demand(writerBarrier&&typeof writerBarrier.status==="function","DB_CONTROL_NOT_PROVISIONED");const s=await writerBarrier.status(),h=await readHealth();demand(s.owner===null&&h.dbReleaseTrackingClosed===false,"DB_CONTROL_ALREADY_CLOSED");},
+  assertState:async x=>{demand(x.ledger===ledger&&x.version===plan.baselineVersion+next&&x.schema===(next?batches[next-1].schemaSha256:plan.baselineSchemaSha256),"DB_ADAPTER_STAGE_INVALID");await checkRemote(x.phase==="maintenance"?strictControls:initial);await checkSchema(x.schema);await checkLedger(x.version);await integrity();},
+  assertStrictGateDeployed:async()=>{await checkHealth(restart);demand(writerBarrier&&typeof writerBarrier.status==="function","DB_CONTROL_NOT_PROVISIONED");const s=await writerBarrier.status(),h=await readHealth();demand(s.owner===null&&h.dbReleaseTrackingClosed===false,"DB_CONTROL_ALREADY_CLOSED");},
   assertIdle:idle,
   acquireLock:async x=>{demand(!locked&&x.base===plan.base&&x.candidate===plan.candidate&&x.target===plan.targetVersion,"DB_ADAPTER_LOCK_CONTEXT");if(restart)await writerBarrier.status();const ref=attemptRef(plan,restart),r=await gh("/git/refs",{method:"POST",body:{ref,sha:plan.candidate},label:"DB_ATTEMPT_LOCK"});demand(r.ref===ref&&r.object?.sha===plan.candidate,"DB_ADAPTER_LOCK_UNCONFIRMED");locked=true;},
   enterMaintenance:async controls=>{
    demand(locked&&!entered&&sameControls(controls,strictControls)&&writerBarrier&&["close","verify","open"].every(k=>typeof writerBarrier[k]==="function"),"DB_ADAPTER_ENTER_FORBIDDEN");entered=true;
+   if(restart){
+    demand(key&&repositoryId,"DB_PRIOR_SETTINGS_REQUIRED");
+    await checkRemote(strictControls);await checkHealth(true);await writerBarrier.status();await idle();
+    demand(await probeBlocked()===true,"DB_RESTART_GATE_PROBE");
+    maintenance=true;log("DB_MAINTENANCE_RESUMED");return;
+   }
    await checkRemote(normal);await checkHealth(false);await idle();
    const snapshot=await persistSettings({point:{database,base:plan.base,candidate:plan.candidate,workerVersion:version,bindingDigest:bindingHash,cronDigest:digest(oldCron),controls:normal,checkedAt:new Date().toISOString()},runId,key,repositoryId,gh:(path,o)=>{assertRecoveryRequest({path,method:o.method,body:o.body,candidate:plan.candidate,runId});return recovery(path,o);}});
    demand(snapshot.durable===true&&snapshot.verified===true,"DB_ADAPTER_SETTINGS_NOT_DURABLE");log("DB_PREMAINTENANCE_SETTINGS_CONFIRMED");
@@ -138,7 +154,8 @@ export async function createDbAdapter({restart=false,plan,migrations,history,led
    const form=multipart("metadata",meta);for(const m of modules){const n=m.path.split("/").pop();form.append(n,new Blob([m.content],{type:"application/javascript+module"}),n);}
    uploadAttempted=true;const old=version;
    await worker(WP,{method:"PUT",body:form,label:"DB_CANDIDATE_WORKER_UPLOAD"});
-   const deployed=await latest();demand(deployed!==old,"DB_ADAPTER_WORKER_UNCHANGED");version=deployed;activeRevision=targetRevision;
+   if(restart)await poll(async()=>{const v=await latest();if(v===old)return false;version=v;return true;},"DB_ADAPTER_WORKER_UNCHANGED");
+   else {const deployed=await latest();demand(deployed!==old,"DB_ADAPTER_WORKER_UNCHANGED");version=deployed;}activeRevision=targetRevision;
    await poll(async()=>{await checkHealth(true);return true;},"DB_ADAPTER_CANDIDATE_HEALTH");
    await candidateMaintenance();
   },
@@ -160,7 +177,8 @@ export async function createDbAdapter({restart=false,plan,migrations,history,led
    const b=(await checkBinding(strictControls)).bindings,planned=bindingList(b,normal);validateReleaseBindings(b,planned);
    exitAttempted=true;
    await worker(WP+"/settings",{method:"PATCH",body:multipart("settings",{bindings:planned}),label:"DB_EXIT_MAINTENANCE"});
-   version=await latest();await checkBinding(normal);
+   if(restart)await poll(async()=>{const v=await latest();if(v===version)return false;await checkBinding(normal);version=v;return true;},"DB_EXIT_SETTINGS");
+   else {version=await latest();await checkBinding(normal);}
    await poll(async()=>{await checkHealth(false);return true;},"DB_ADAPTER_NORMAL_HEALTH");maintenance=false;
   },
   assertFinalHealth:async()=>{
