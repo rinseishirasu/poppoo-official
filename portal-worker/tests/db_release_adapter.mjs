@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {createHash} from "node:crypto";
-import {assertRecoveryRequest,makeTransports,sameControls,confirmGateTransition,mailGeneralFailedAttempt,releaseAttemptRef,assertPriorMailAttempt,selectWorkerVersion,assertMailRollbackSettings} from "../../scripts/db-release-adapter.mjs";
+import {assertRecoveryRequest,makeTransports,sameControls,confirmGateTransition,mailGeneralFailedAttempt,releaseAttemptRef,assertPriorMailAttempt,selectWorkerVersion,assertMailRollbackSettings,resolveMailRollbackBindings,reapplyWorkerVersionRead} from "../../scripts/db-release-adapter.mjs";
 const candidate="b".repeat(40),runId="123",root="/repos/rinseishirasu/poppoo-release-recovery",url=root+"/contents/checkpoints/"+candidate+"/"+runId+".json";
 const env={version:1,algorithm:"AES-256-GCM",candidate,runId,nonce:"1".repeat(24),tag:"2".repeat(32),ciphertext:"YWJj"};
 const body={branch:"main",message:"Store encrypted D1 recovery checkpoint",content:Buffer.from(JSON.stringify(env)).toString("base64")};
@@ -68,4 +68,28 @@ test("rollback version exception is narrow and old encrypted settings must match
  const saved={database:ctx.database,base:p.base,candidate:p.candidate,runId:p.runId,workerVersion:version,bindingDigest:ctx.bindingHash,cronDigest:ctx.cronHash,controls:normal};
  assert.doesNotThrow(()=>assertMailRollbackSettings(saved,ctx));
  for(const [k,value] of [["workerVersion",other],["base","a".repeat(40)],["runId","1"],["bindingDigest","c".repeat(64)],["cronDigest","c".repeat(64)],["controls",{...normal,PORTAL_DISCORD_ENABLED:"false"}]])assert.throws(()=>assertMailRollbackSettings({...saved,[k]:value},ctx),/SETTINGS_CHANGED/);
+});
+
+test("0104 rollback reconciles only exact strict or normal controls against actual version",()=>{
+ const id=mailGeneralFailedAttempt.rollbackPrefix+"aaaa-aaaa-aaaa-aaaaaaaaaaaa";
+ const normal={PORTAL_MAINTENANCE:"false",PORTAL_PRODUCTION_ENABLED:"true",PORTAL_PUBLICATION_ENABLED:"true",PORTAL_DISCORD_ENABLED:"true",PORTAL_TEST_MODE:"false",PORTAL_RECOVERY_ENABLED:"false"};
+ const strict={...normal,PORTAL_MAINTENANCE:"true",PORTAL_PRODUCTION_ENABLED:"false",PORTAL_PUBLICATION_ENABLED:"false",PORTAL_DISCORD_ENABLED:"false"};
+ const other=[{name:"DB",type:"d1",id:"db"},{name:"KV",type:"kv_namespace",namespace_id:"kv"},{name:"SECRET",type:"secret_text"},{name:"FLAG",type:"plain_text",text:"true"},{name:"POPPOO_MAIL_SENDER",type:"send_email",allowed_sender_addresses:["noreply@poppoo.jp"]}];
+ const list=c=>[...Object.entries(c).map(([name,text])=>({name,type:"plain_text",text})),...other];
+ const active=list(normal),stored=list(strict),detail={id,resources:{bindings:active}};
+ assert.deepEqual(resolveMailRollbackBindings(stored,detail,id).bindings,active);
+ assert.deepEqual(resolveMailRollbackBindings(active,detail,id).bindings,active);
+ assert.deepEqual(resolveMailRollbackBindings(stored,{id,resources:{bindings:[...active].reverse()}},id).bindings,active);
+ assert.equal(stored[0].text,"true");
+ assert.throws(()=>resolveMailRollbackBindings(list({...strict,PORTAL_DISCORD_ENABLED:"true"}),detail,id),/CONTROL_DRIFT/);
+ assert.throws(()=>resolveMailRollbackBindings(stored,{id,resources:{bindings:stored}},id),/ACTIVE_NOT_NORMAL/);
+ assert.throws(()=>resolveMailRollbackBindings(stored,{...detail,id:"wrong"},id),/VERSION_BINDINGS/);
+ assert.throws(()=>resolveMailRollbackBindings([...stored,stored[0]],detail,id),/SHAPE/);
+ assert.throws(()=>resolveMailRollbackBindings(stored,{id,resources:{bindings:active.map(b=>b.name==="DB"?{...b,id:"other"}:b)}},id),/NONCONTROL_DRIFT/);
+ assert.throws(()=>resolveMailRollbackBindings(stored,{id,resources:{bindings:active.map(b=>b.name==="FLAG"?{...b,text:"false"}:b)}},id),/NONCONTROL_DRIFT/);
+ assert.throws(()=>resolveMailRollbackBindings(stored,{id,resources:{bindings:active.map(b=>b.type==="send_email"?{...b,allowed_sender_addresses:["other@example.com"]}:b)}},id),/SENDER_SCOPE/);
+ assert.throws(()=>resolveMailRollbackBindings(stored,{id,resources:{bindings:active.filter(b=>b.name!=="SECRET")}},id),/NONCONTROL_DRIFT/);
+ const path="/workers/scripts/poppoo-member-portal/versions/"+id;
+ assert.equal(reapplyWorkerVersionRead(path),true);
+ for(const p of [path+"/settings",path+"?x=1",path.replace(id,"11111111-aaaa-aaaa-aaaa-aaaaaaaaaaaa"),path.replace("poppoo-member-portal","other")])assert.equal(reapplyWorkerVersionRead(p),false);
 });

@@ -1,7 +1,7 @@
 // Phase 3-D: production API adapter; no CLI or secret-bearing workflow yet.
 import {attemptRef} from "./db-release-restart.mjs";
 import {createHash} from "node:crypto";
-import {request,bindingList,validateReleaseBindings,multipart,signature,schemaSql,ensureNotBusy,normalHealth,waitPublished,poll} from "./release-renewal.mjs";
+import {request,bindingList,validateReleaseBindings,multipart,signature,schemaSql,ensureNotBusy,normalHealth,waitPublished,poll,bindingDigest,isPortalSender} from "./release-renewal.mjs";
 import {controlSnapshot} from "./release-automation.mjs";
 import {assertDbRead,verifyLedger,validateBookmark} from "./db-release-inspect.mjs";
 import {approvedBatches,assertExactBatch,strictControls} from "./db-release-execute.mjs";
@@ -21,6 +21,10 @@ const mailGeneralLockRead="/git/ref/tags/poppoo-db-release-attempt/0104";
 const mailGeneralRunRead="/actions/runs/"+mailGeneralFailedAttempt.runId;
 const mailGeneralSettingsPath=RECOVERY+"/contents/settings/"+mailGeneralFailedAttempt.candidate+"/"+mailGeneralFailedAttempt.runId+".json";
 export const reapplyGithubRead=p=>[mailGeneralLockRead,mailGeneralRunRead].includes(p);
+export function reapplyWorkerVersionRead(path){
+ const prefix=WP+"/versions/",id=path.startsWith(prefix)?path.slice(prefix.length):"";
+ return UUID.test(id)&&id.startsWith(mailGeneralFailedAttempt.rollbackPrefix);
+}
 function assertReapplyScope(plan,restart){
  demand(!restart&&plan?.baselineVersion===103&&plan.targetVersion===104,"DB_REAPPLY_SCOPE");
 }
@@ -66,6 +70,23 @@ const tableSql="SELECT name FROM sqlite_master WHERE type='table' AND name='d1_m
 const busyExtra="SELECT COUNT(*) AS n FROM private_media_objects WHERE state='reserved'";
 const normalControls=c=>c.PORTAL_MAINTENANCE==="false"&&c.PORTAL_PRODUCTION_ENABLED==="true"&&c.PORTAL_PUBLICATION_ENABLED==="true"&&c.PORTAL_TEST_MODE==="false"&&c.PORTAL_RECOVERY_ENABLED==="false";
 const frozenBindings=b=>digest(JSON.stringify(b.filter(x=>!Object.hasOwn(strictControls,x.name)).map(x=>[x.name,x.type,x.type==="plain_text"?x.text:x.type==="json"?x.json:x.type==="d1"?x.id:x.type==="kv_namespace"?x.namespace_id:null]).sort((a,b)=>a[0].localeCompare(b[0]))));
+// /settings may describe the failed newest upload instead of the deployed
+// rollback. Never accept differences outside the six reviewed controls.
+// Preserve the legacy frozenBindings digest for the encrypted old snapshot.
+export function resolveMailRollbackBindings(stored,detail,version){
+ demand(reapplyWorkerVersionRead(WP+"/versions/"+version)&&detail?.id===version&&Array.isArray(stored)&&Array.isArray(detail.resources?.bindings),"DB_REAPPLY_VERSION_BINDINGS");
+ const active=detail.resources.bindings;
+ for(const list of [stored,active]){
+  demand(list.every(b=>typeof b?.name==="string"&&["plain_text","json","d1","kv_namespace","secret_text","send_email"].includes(b.type))&&new Set(list.map(b=>b.name)).size===list.length,"DB_REAPPLY_BINDING_SHAPE");
+  demand(list.filter(b=>b.type==="send_email"||b.name==="POPPOO_MAIL_SENDER").length===1&&list.some(isPortalSender),"DB_REAPPLY_SENDER_SCOPE");
+ }
+ const current=controlSnapshot(stored),normal=controlSnapshot(active);
+ demand(normalControls(normal),"DB_REAPPLY_ACTIVE_NOT_NORMAL");
+ demand(sameControls(current,normal)||sameControls(current,strictControls),"DB_REAPPLY_STORED_CONTROL_DRIFT");
+ const bindings=stored.map(b=>Object.hasOwn(strictControls,b.name)?{...b,text:normal[b.name]}:b);
+ demand(bindings.length===active.length&&frozenBindings(bindings)===frozenBindings(active)&&bindingDigest(bindings)===bindingDigest(active)&&sameControls(controlSnapshot(bindings),normal),"DB_REAPPLY_NONCONTROL_DRIFT");
+ return {bindings,storedControls:current};
+}
 export function assertRecoveryRequest({path,method="GET",body,candidate,runId}){
  demand(SHA.test(candidate||"")&&/^[1-9][0-9]{0,19}$/.test(runId||""),"DB_RECOVERY_CONTEXT");
  const urls=["checkpoints","settings"].map(k=>RECOVERY+"/contents/"+k+"/"+candidate+"/"+runId+".json");
@@ -91,7 +112,7 @@ export function makeTransports({account,workerToken,d1Token,githubToken,recovery
  const read=o=>(o?.method||"GET")==="GET"&&o?.body===undefined;
  return {
   worker:(p,o={})=>{
-   if(read(o)&&["/settings","/versions","/deployments","/schedules"].some(s=>p===WP+s))return cf(workerToken,p,o);
+   if(read(o)&&(["/settings","/versions","/deployments","/schedules"].some(s=>p===WP+s)||(prepared.reapply&&reapplyWorkerVersionRead(p))))return cf(workerToken,p,o);
    demand(locked&&o.body instanceof FormData&&((workerStage===0&&p===WP+"/settings"&&o.method==="PATCH")||(workerStage===1&&next===batches.length&&p===WP&&o.method==="PUT")||(workerStage===2&&published&&p===WP+"/settings"&&o.method==="PATCH")),"DB_TRANSPORT_WORKER_WRITE_FORBIDDEN");
    workerStage++;return cf(workerToken,p,o);
   },
@@ -124,18 +145,28 @@ export async function createDbAdapter({restart=false,reapply=false,plan,migratio
  const all=[...history,...migrations];
  demand(history.length===plan.baselineVersion&&all.every((m,i)=>m.version===i+1),"DB_ADAPTER_HISTORY");
  const {worker,d1,gh,recovery}=transport;
- const workerRead=(suffix)=>{demand(["/settings","/versions","/deployments","/schedules"].includes(suffix),"DB_WORKER_READ_FORBIDDEN");return worker(WP+suffix,{label:"DB_WORKER_READ"});};
+ const workerRead=(suffix)=>{demand(["/settings","/versions","/deployments","/schedules"].includes(suffix)||(reapply&&reapplyWorkerVersionRead(WP+suffix)),"DB_WORKER_READ_FORBIDDEN");return worker(WP+suffix,{label:"DB_WORKER_READ"});};
  const d1Read=(path,o={})=>{if(!(path===p+"/query"&&o.method==="POST"&&same(Object.keys(o.body||{}),["sql"])&&[countsSql,busyExtra].includes(o.body.sql)))assertDbRead({path,method:o.method,body:o.body,id:database});return d1(path,o)};
  const rows=async sql=>{const r=await d1Read(p+"/query",{method:"POST",body:{sql},label:"DB_READ"});demand(Array.isArray(r)&&r.length===1&&r[0]?.success===true&&Array.isArray(r[0].results)&&r[0].meta?.served_by_primary===true,"DB_ADAPTER_READ_FAILED");return r[0].results;};
- const settings=()=>workerRead("/settings");
- let allowRecoveredVersion=reapply;
+ let allowRecoveredVersion=reapply,rollbackStoredControls=null,rollbackVersion=null;
  const latest=async()=>{const [v,d]=await Promise.all([workerRead("/versions"),workerRead("/deployments")]);return selectWorkerVersion(v,d,{rollback:allowRecoveredVersion});};
+ const settings=async()=>{
+  const stored=await workerRead("/settings");
+  if(!allowRecoveredVersion)return stored;
+  const active=await latest();
+  demand(rollbackVersion===null||rollbackVersion===active,"DB_REAPPLY_VERSION_DRIFT");
+  const resolved=resolveMailRollbackBindings(stored.bindings,await workerRead("/versions/"+active),active);
+  demand(await latest()===active&&(rollbackStoredControls===null||sameControls(rollbackStoredControls,resolved.storedControls)),"DB_REAPPLY_SETTINGS_DRIFT");
+  rollbackVersion=active;rollbackStoredControls=resolved.storedControls;
+  return {...stored,bindings:resolved.bindings};
+ };
  const cron=async()=>{const s=(await workerRead("/schedules")).schedules;demand(Array.isArray(s)&&s.length>0&&s.every(x=>typeof x.cron==="string"),"DB_ADAPTER_CRON_INVALID");return JSON.stringify(s.map(x=>x.cron).sort());};
  const refs=async()=>{demand((await gh("/git/ref/heads/main",{label:"DB_MAIN"})).object?.sha===expectedMain&&(await gh("/git/ref/heads/"+branch,{label:"DB_CANDIDATE"})).object?.sha===plan.candidate,"DB_ADAPTER_REF_CHANGED");};
  const target=async()=>{const m=await d1Read(p,{label:"DB_TARGET"});demand(m?.uuid===database&&m.name==="poppoo-member-portal"&&m.version==="production","DB_ADAPTER_TARGET");};
  const first=await settings(),bindings=first.bindings,initial=controlSnapshot(bindings),normal=restart?priorNormal:initial,bindingHash=frozenBindings(bindings),oldCron=await cron();
  demand(normalControls(normal)&&(!restart||sameControls(initial,strictControls)),"DB_ADAPTER_NOT_NORMAL");assertControlBinding(bindings,controlDatabase,database);
  let version=await latest(),next=0,locked=false,maintenance=false,recoverySaved=false,entered=false,expectedMain=plan.base,activeRevision=baseRevision,uploadAttempted=false,publishAttempted=false,pagesConfirmed=false,exitAttempted=false;
+ if(reapply)demand(version===rollbackVersion,"DB_REAPPLY_VERSION_DRIFT");
  if(restart)demand(version.startsWith("490dd8c7-")&&ledger==="absent"&&baseRevision==="renewal-hotfix13"&&targetRevision==="renewal-hotfix14"&&batches.length===7,"DB_RESTART_CONTEXT");
  if(restart&&key){
   const f=await recovery(priorPath+"?ref=main",{method:"GET",label:"DB_PRIOR_SETTINGS"});

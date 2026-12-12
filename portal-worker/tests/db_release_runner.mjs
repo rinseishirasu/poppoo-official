@@ -86,3 +86,12 @@ test("0104 reapply requires explicit frozen profile, never a rerun",()=>{
  assert.throws(()=>validateDbInvocation({...retry,DB_RELEASE_MAIL_GENERAL_0104:"true",GITHUB_RUN_ATTEMPT:"2"},args),/TRUSTED/);
  assert.throws(()=>validateDbInvocation({...retry,DB_RELEASE_MAIL_GENERAL_0104:"true"},{...args,paused:"false"}),/WRITERS_ACTIVE/);
 });
+
+test("rollback detail route remains read-only and unavailable to ordinary plans",()=>{
+ const database="aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",args={account:"a".repeat(32),token:"fixture",githubToken:"fixture",database,base,candidate,branch};
+ const path="/workers/scripts/poppoo-member-portal/versions/baeb88b9-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
+ assert.throws(()=>makePlanTransports(args).worker(path,{}),/WORKER_PATH/);
+ const x=makePlanTransports({...args,reapply:true});
+ assert.throws(()=>x.worker(path,{method:"PATCH",body:{}}),/WRITE_FORBIDDEN/);
+ assert.throws(()=>x.worker(path+"?extra=1",{}),/WORKER_PATH/);
+});
