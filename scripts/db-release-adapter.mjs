@@ -329,21 +329,23 @@ export function incidentWorkerRead(p){
   return !!m&&Number(m[1])<=incidentPageLimit;
  });
 }
+const releasePageSize=100,releasePageLimit=5;
 export function releaseInventoryRead(path){
- return incidentWorkerRead(path)&&path.startsWith(WP+"/versions?");
+ const prefix=WP+"/versions?page=";
+ return path.startsWith(prefix)&&/^[1-5]&per_page=100$/.test(path.slice(prefix.length));
 }
 export async function readReleaseInventory(get){
  const ids=[],seen=new Set();
- for(let page=1;page<=incidentPageLimit;page++){
-  const response=await get(WP+"/versions?page="+page+"&per_page="+incidentPageSize),items=response?.items;
-  demand(Array.isArray(items)&&items.length<=incidentPageSize,"DB_RELEASE_INVENTORY_SHAPE");
+ for(let page=1;page<=releasePageLimit;page++){
+  const response=await get(WP+"/versions?page="+page+"&per_page="+releasePageSize),items=response?.items;
+  demand(Array.isArray(items)&&items.length<=releasePageSize,"DB_RELEASE_INVENTORY_SHAPE");
   for(const item of items){
    demand(UUID.test(item?.id||"")&&!seen.has(item.id),"DB_RELEASE_INVENTORY_OVERLAP");
    seen.add(item.id);ids.push(item.id);
   }
-  if(items.length<incidentPageSize){
-   const first=await get(WP+"/versions?page=1&per_page="+incidentPageSize);
-   demand(Array.isArray(first?.items)&&same(first.items.map(x=>x?.id),ids.slice(0,incidentPageSize)),"DB_RELEASE_INVENTORY_DRIFT");
+  if(items.length<releasePageSize){
+   const first=await get(WP+"/versions?page=1&per_page="+releasePageSize);
+   demand(Array.isArray(first?.items)&&same(first.items.map(x=>x?.id),ids.slice(0,releasePageSize)),"DB_RELEASE_INVENTORY_DRIFT");
    return ids;
   }
  }
@@ -385,9 +387,10 @@ export async function inspectThirdAttemptReadOnly({worker,gh,readHealth}){
   return {all,pages:incidentPageLimit,complete:false};
  };
  const snapshot=async()=>{
-  const [legacy,beta,deploy,first,active]=await Promise.all([collect(incidentCollections[0],"legacy"),collect(incidentCollections[1],"beta"),collect(incidentCollections[2],"deploy"),get(WP+"/versions"),get(WP+"/deployments")]);
+  const [legacy,beta,deploy,first,active,optimized]=await Promise.all([collect(incidentCollections[0],"legacy"),collect(incidentCollections[1],"beta"),collect(incidentCollections[2],"deploy"),get(WP+"/versions"),get(WP+"/deployments"),readReleaseInventory(get)]);
   demand(Array.isArray(first?.items)&&Array.isArray(active?.deployments)&&active.deployments.length>0&&deploy.all.length>0,"DB_INCIDENT_DEFAULT_SHAPE");
   const ids=x=>x.map(y=>y.id);
+  demand(legacy.complete&&same(optimized,ids(legacy.all)),"DB_RELEASE_INVENTORY_PAGE_SIZE_MISMATCH");
   demand(same(ids(first.items),ids(legacy.all.slice(0,first.items.length)))&&active.deployments[0].id===deploy.all[0].id,"DB_INCIDENT_PAGE_DRIFT");
   const live=deployedIdentity({deployment:active.deployments[0],versionIds:ids(legacy.all)});
   demand(live.version.startsWith(mailGeneralFailedAttempt.rollbackPrefix),"DB_INCIDENT_ACTIVE_DRIFT");
@@ -396,7 +399,7 @@ export async function inspectThirdAttemptReadOnly({worker,gh,readHealth}){
   const matched=legacyMatches.length===1&&betaMatches.length===1&&legacyMatches[0].id===betaMatches[0].id?legacyMatches[0].id:null;
   const referenced=matched===null?null:deploy.all.some(d=>Array.isArray(d.versions)&&d.versions.some(v=>v.version_id===matched));
   return {identity:{live,legacy:ids(legacy.all),beta:ids(beta.all),deploy:ids(deploy.all),matched,referenced},
-   report:{legacyCount:legacy.all.length,betaCount:beta.all.length,deploymentCount:deploy.all.length,legacyPages:legacy.pages,betaPages:beta.pages,deploymentPages:deploy.pages,inventoryComplete:legacy.complete&&beta.complete&&deploy.complete,defaultCount:first.items.length,activeInDefault:first.items.some(x=>x.id===live.version),legacyWindowMatches:legacyMatches.length,betaWindowMatches:betaMatches.length,uniqueCorrelatedVersion:matched!==null,correlatedVersionActive:matched===null?null:live.version===matched,correlatedVersionInDefault:matched===null?null:first.items.some(x=>x.id===matched),correlatedVersionReferencedByDeployment:referenced,liveWrites:0}};
+   report:{optimizedPageSize:releasePageSize,optimizedCount:optimized.length,optimizedMatchesLegacy:true,legacyCount:legacy.all.length,betaCount:beta.all.length,deploymentCount:deploy.all.length,legacyPages:legacy.pages,betaPages:beta.pages,deploymentPages:deploy.pages,inventoryComplete:legacy.complete&&beta.complete&&deploy.complete,defaultCount:first.items.length,activeInDefault:first.items.some(x=>x.id===live.version),legacyWindowMatches:legacyMatches.length,betaWindowMatches:betaMatches.length,uniqueCorrelatedVersion:matched!==null,correlatedVersionActive:matched===null?null:live.version===matched,correlatedVersionInDefault:matched===null?null:first.items.some(x=>x.id===matched),correlatedVersionReferencedByDeployment:referenced,liveWrites:0}};
  };
  const before=await snapshot(),h=await readHealth();
  demand(h?.ok===true&&h.hotfixRevision==="renewal-hotfix21"&&h.stage==="production"&&h.productionEnabled===true&&h.maintenanceEnabled===false&&h.dbReleaseGateActive===false&&h.dbReleaseTrackingReady===true&&h.dbReleaseTrackingClosed===false&&h.schemaReady===true,"DB_INCIDENT_HEALTH");

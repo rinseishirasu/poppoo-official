@@ -260,7 +260,7 @@ test("DR05 exact HTTP create and deploy require current authorization twice; no 
    assert.equal(opt.redirect,"error");const path=url.split("client/v4/accounts/"+"a".repeat(32))[1];
    if(opt.method==="GET"){
     assert.equal(opt.body,undefined);
-    if(path.endsWith("/versions")||/\/versions\?page=\d+&per_page=10$/.test(path)){const page=Number(/page=(\d+)/.exec(path)?.[1]||1);return response({items:(await f.io.readLive()).versionIds.slice((page-1)*10,page*10).map(id=>({id}))});}
+    if(path.endsWith("/versions")||/\/versions\?page=\d+&per_page=(10|100)$/.test(path)){const page=Number(/page=(\d+)/.exec(path)?.[1]||1),size=Number(/per_page=(\d+)/.exec(path)?.[1]||10);return response({items:(await f.io.readLive()).versionIds.slice((page-1)*size,page*size).map(id=>({id}))});}
     if(path.endsWith("/deployments"))return response({deployments:[(await f.io.readLive()).deployment]});
     if(path.endsWith("/schedules"))return response({schedules:[{cron:"0 * * * *"}]});
     const id=path.split("/").pop().split("?")[0];assert.equal(path.endsWith("?include=modules"),true);
@@ -386,7 +386,7 @@ test("DR06 follow-up HTTP boundary permits only exact detached create and confir
    const path=url.split("/accounts/"+"a".repeat(32))[1];assert.ok(path);assert.equal(opt.redirect,"error");
    if(opt.method==="GET"){
     assert.equal(opt.body,undefined);
-    if(path.endsWith("/versions")||/\/versions\?page=\d+&per_page=10$/.test(path)){const page=Number(/page=(\d+)/.exec(path)?.[1]||1);return reply({items:(await io.readLive()).versionIds.slice((page-1)*10,page*10).map(id=>({id}))});}
+    if(path.endsWith("/versions")||/\/versions\?page=\d+&per_page=(10|100)$/.test(path)){const page=Number(/page=(\d+)/.exec(path)?.[1]||1),size=Number(/per_page=(\d+)/.exec(path)?.[1]||10);return reply({items:(await io.readLive()).versionIds.slice((page-1)*size,page*size).map(id=>({id}))});}
     if(path.endsWith("/deployments"))return reply({deployments:[(await io.readLive()).deployment]});
     const versionId=path.split("/").pop().split("?")[0];assert.ok(/^[a-f0-9-]+$/.test(versionId));assert.equal(path,"/workers/workers/poppoo-member-portal/versions/"+versionId+"?include=modules");
     return reply(await io.readVersion(path.split("/").pop().split("?")[0]));
@@ -452,9 +452,11 @@ function fullThirdFixture(fault="",inventorySize=1){
  // Preserve the rollback version as the newest version before the transition.
  const first=versions.get(initial);versions.delete(initial);versions.set(initial,first);
  let active=initial,deployment=uid(100),main=plan.base,closed=false,migrated=false,created=0,deployed=0;
+ const metrics={workerGet:0,workerPost:0,inventoryPages:0,d1Get:0,d1Post:0,github:0,recovery:0,health:0,barrier:0};
  const getWorker=p=>{
+  metrics.workerGet++;if(p.includes("/versions?page="))metrics.inventoryPages++;
   if(p.endsWith("/settings"))return {bindings:strict};
-  if(p.endsWith("/versions")||/\/versions\?page=\d+&per_page=10$/.test(p)){const page=Number(/page=(\d+)/.exec(p)?.[1]||1);return {items:[...versions.keys()].reverse().slice((page-1)*10,page*10).map(id=>({id}))};}
+  if(p.endsWith("/versions")||/\/versions\?page=\d+&per_page=(10|100)$/.test(p)){const page=Number(/page=(\d+)/.exec(p)?.[1]||1),size=Number(/per_page=(\d+)/.exec(p)?.[1]||10);return {items:[...versions.keys()].reverse().slice((page-1)*size,page*size).map(id=>({id}))};}
   if(p.endsWith("/deployments"))return {deployments:[{id:deployment,versions:[{version_id:active,percentage:100}]}]};
   if(p.endsWith("/schedules"))return {schedules:[{cron:"0 * * * *"}]};
   const id=p.split("/").pop().split("?")[0],d=versions.get(id);assert.ok(d,p);
@@ -464,7 +466,7 @@ function fullThirdFixture(fault="",inventorySize=1){
  const send=async(url,opt)=>{
   const p=url.split("/accounts/"+"a".repeat(32))[1];assert.ok(p);
   if(opt.method==="GET")return response(getWorker(p));
-  const body=JSON.parse(opt.body);assert.equal(opt.method,"POST");
+  metrics.workerPost++;const body=JSON.parse(opt.body);assert.equal(opt.method,"POST");
   if(p.endsWith("/versions?deploy=false")){
    created++;calls.push("create"+created);assert.equal(Object.hasOwn(body,"deploy"),false);
    if(fault==="create"+created)throw Error("injected");
@@ -482,7 +484,7 @@ function fullThirdFixture(fault="",inventorySize=1){
  const requestJson=async(origin,token,p,o={})=>{
   if(token==="worker"){assert.equal(o.method??"GET","GET");return getWorker(p.split("/accounts/"+"a".repeat(32))[1]);}
   if(token==="git"){
-   p=p.slice("/repos/rinseishirasu/poppoo-official".length);
+   metrics.github++;p=p.slice("/repos/rinseishirasu/poppoo-official".length);
    if(p==="/git/ref/heads/main")return {object:{sha:main}};
    if(p==="/git/ref/heads/"+prepared.branch)return {object:{sha:plan.candidate}};
    if(p==="/git/refs"){calls.push("lock");assert.equal(o.method,"POST");assert.deepEqual(o.body,{ref:thirdMailAttemptRef(plan),sha:plan.candidate});const lock={ref:o.body.ref,object:{type:"commit",sha:plan.candidate}};refs.set("/git/ref/"+o.body.ref.slice(5),lock);return lock;}
@@ -492,7 +494,7 @@ function fullThirdFixture(fault="",inventorySize=1){
    if(p==="/actions/runs/123/jobs")return {jobs:[{name:"deploy",status:"completed",conclusion:"success",steps:[{name:"Deploy",status:"completed",conclusion:"success"}]}]};
   }
   if(token==="recovery"){
-   if(p===root)return {id:repositoryId,full_name:"rinseishirasu/poppoo-release-recovery",private:true,visibility:"private",default_branch:"main",archived:false,disabled:false};
+   metrics.recovery++;if(p===root)return {id:repositoryId,full_name:"rinseishirasu/poppoo-release-recovery",private:true,visibility:"private",default_branch:"main",archived:false,disabled:false};
    const filePath=p.split("?")[0];
    if(o.method==="PUT"){
     assert.ok(!files.has(filePath));const name=p.includes("/settings/")?"settings":"checkpoint";calls.push(name);if(fault===name)throw Error("INJECTED_"+name);
@@ -501,6 +503,7 @@ function fullThirdFixture(fault="",inventorySize=1){
    assert.ok(files.has(filePath),p);return files.get(filePath);
   }
   if(token==="d1"){
+   if((o.method??"GET")==="GET")metrics.d1Get++;else metrics.d1Post++;
    const dp="/accounts/"+"a".repeat(32)+"/d1/database/"+database;
    if(p===dp)return {uuid:database,name:"poppoo-member-portal",version:"production"};
    if(p===dp+"/time_travel/bookmark"){calls.push("bookmark");assert.equal(closed,true);return {bookmark:"00000085-0000024c-00004c6d-8e61117bf38d7adb71b934ebbf891683"};}
@@ -517,11 +520,11 @@ function fullThirdFixture(fault="",inventorySize=1){
   }
   assert.fail("unexpected path "+p);
  };
- const barrier={status:async()=>({owner:closed?ctx.runId:null,epoch:1,active:0}),close:async owner=>{calls.push("close");assert.equal(deployed,1);assert.equal(owner,ctx.runId);closed=true;return {owner,epoch:1};},verify:async proof=>{assert.equal(closed,true);assert.equal(proof.owner,ctx.runId);return {...proof,closed:true,active:0};},open:async()=>{calls.push("open");assert.equal(deployed,3);closed=false;}};
- const readHealth=async()=>{const b=versions.get(active).bindings,maintenance=b.find(x=>x.name==="PORTAL_MAINTENANCE").text==="true";return {ok:true,revision:"renewal-update-rc1",hotfixRevision:deployed>=2?"renewal-hotfix22":"renewal-hotfix21",schemaReady:true,featureConfigurationValid:true,productionEnabled:!maintenance,publicationEnabled:!maintenance,maintenanceEnabled:maintenance,scheduledPublicationEnabled:true,auditDiffSchemaReady:true,passwordKdfConfigValid:true,discordEnabled:!maintenance,dbReleaseGateVersion:1,dbReleaseGateActive:maintenance,dbReleaseTrackingVersion:1,dbReleaseTrackingReady:true,dbReleaseTrackingClosed:closed};};
+ const barrier={status:async()=>{metrics.barrier++;return {owner:closed?ctx.runId:null,epoch:1,active:0};},close:async owner=>{metrics.barrier++;calls.push("close");assert.equal(deployed,1);assert.equal(owner,ctx.runId);closed=true;return {owner,epoch:1};},verify:async proof=>{metrics.barrier++;assert.equal(closed,true);assert.equal(proof.owner,ctx.runId);return {...proof,closed:true,active:0};},open:async()=>{metrics.barrier++;calls.push("open");assert.equal(deployed,3);closed=false;}};
+ const readHealth=async()=>{metrics.health++;const b=versions.get(active).bindings,maintenance=b.find(x=>x.name==="PORTAL_MAINTENANCE").text==="true";return {ok:true,revision:"renewal-update-rc1",hotfixRevision:deployed>=2?"renewal-hotfix22":"renewal-hotfix21",schemaReady:true,featureConfigurationValid:true,productionEnabled:!maintenance,publicationEnabled:!maintenance,maintenanceEnabled:maintenance,scheduledPublicationEnabled:true,auditDiffSchemaReady:true,passwordKdfConfigValid:true,discordEnabled:!maintenance,dbReleaseGateVersion:1,dbReleaseGateActive:maintenance,dbReleaseTrackingVersion:1,dbReleaseTrackingReady:true,dbReleaseTrackingClosed:closed};};
  const transport=makeThirdAttemptTransports({account:"a".repeat(32),workerToken:"worker",d1Token:"d1",githubToken:"git",recoveryToken:"recovery",prepared,database,runId:ctx.runId,ledger:"absent",key,repositoryId,reviewedModules,send,requestJson});
  const execute=async()=>{const io=await createDbAdapter({...prepared,detachedApply:true,reviewedModules,ledger:"absent",database,controlDatabase,runId:ctx.runId,key,repositoryId,transport,readHealth,probeBlocked:async()=>{assert.equal((await readHealth()).maintenanceEnabled,true);return true;},writerBarrier:barrier,log:n=>logs.push(n)});return executeIntegratedRelease({mode:"apply",enabled:true,paused:true,prepared,ledger:"absent",database,io});};
- return {execute,calls,logs,readHealth};
+ return {execute,calls,logs,readHealth,metrics};
 }
 test("DR06 complete third-attempt controller, adapter and HTTP rehearsal runs in exact order",async()=>{
  const f=fullThirdFixture();assert.equal((await f.execute()).status,"applied");
@@ -548,10 +551,11 @@ test("DR07 incident reads paginated inventories, correlates timestamp and reject
   let defaults=0;
   const worker=async(path,o)=>{
    assert.equal(o.method,undefined);
-   const beta=path.includes("/workers/workers/"),d=path.includes("/deployments"),m=/\?page=(\d+)&per_page=10$/.exec(path),page=m?Number(m[1]):1;
+   const beta=path.includes("/workers/workers/"),d=path.includes("/deployments"),m=/\?page=(\d+)&per_page=(10|100)$/.exec(path),page=m?Number(m[1]):1,size=m?Number(m[2]):10;
    if(!m&&path.endsWith("/versions"))defaults++;
    if(d)return {deployments:page===1?[deploy]:[]};
-   let list=ids.slice((page-1)*10,page*10);
+   let list=ids.slice((page-1)*size,page*size);
+   if(fault==="clamped"&&size===100)list=list.slice(0,10);
    if(fault==="overlap"&&page===2)list=[ids[0],...list.slice(1)];
    if(fault==="drift"&&defaults>1&&!m)list=list.slice(1);
    const rows=list.map(id=>({id,...(beta?{created_on:id===created?p.windowStart:"2026-12-01T00:00:00Z"}:{metadata:{created_on:id===created?p.windowStart:"2026-12-01T00:00:00Z"}})}));
@@ -561,8 +565,9 @@ test("DR07 incident reads paginated inventories, correlates timestamp and reject
   return {worker,gh,readHealth:async()=>health};
  }
  const out=await inspectThirdAttemptReadOnly(fixture());
- assert.equal(out.legacyCount,14);assert.equal(out.legacyPages,2);assert.equal(out.activeInDefault,false);assert.equal(out.uniqueCorrelatedVersion,true);assert.equal(out.correlatedVersionReferencedByDeployment,false);assert.equal(out.liveWrites,0);
+ assert.equal(out.optimizedMatchesLegacy,true);assert.equal(out.optimizedCount,14);assert.equal(out.legacyCount,14);assert.equal(out.legacyPages,2);assert.equal(out.activeInDefault,false);assert.equal(out.uniqueCorrelatedVersion,true);assert.equal(out.correlatedVersionReferencedByDeployment,false);assert.equal(out.liveWrites,0);
  await assert.rejects(inspectThirdAttemptReadOnly(fixture("overlap")),/PAGE_OVERLAP/);
+ await assert.rejects(inspectThirdAttemptReadOnly(fixture("clamped")),/PAGE_SIZE_MISMATCH/);
  await assert.rejects(inspectThirdAttemptReadOnly(fixture("drift")),/PAGE_DRIFT|LIVE_DRIFT/);
  for(const path of ["/workers/scripts/poppoo-member-portal/versions?page=1&per_page=10","/workers/workers/poppoo-member-portal/versions?page=50&per_page=10","/workers/scripts/poppoo-member-portal/deployments?page=2&per_page=10"])assert.equal(incidentWorkerRead(path),true);
  for(const path of ["/workers/scripts/poppoo-member-portal/versions?page=51&per_page=10","/workers/scripts/poppoo-member-portal/versions?page=0&per_page=10","/workers/scripts/poppoo-member-portal/versions?page=01&per_page=10","/workers/scripts/poppoo-member-portal/versions?page=1&per_page=10&extra=1"])assert.equal(incidentWorkerRead(path),false);
@@ -578,14 +583,27 @@ test("DR08 complete version list rejects duplicates, incomplete pages and change
  const fixture=(fault="")=>{let headReads=0;return async path=>{
   assert.equal(releaseInventoryRead(path),true);
   const p=Number(/page=(\d+)/.exec(path)[1]);
-  let list=ids.slice((p-1)*10,p*10);
+  let list=ids.slice((p-1)*100,p*100);
   if(fault==="duplicate"&&p===2)list=[ids[0],...list.slice(1)];
   if(fault==="head"&&p===1&&++headReads>1)list=list.slice(1);
-  if(fault==="full")list=Array.from({length:10},(_,i)=>String(p*10+i).padStart(8,"0")+"-aaaa-aaaa-aaaa-aaaaaaaaaaaa");
+  if(fault==="full")list=Array.from({length:100},(_,i)=>String(p*100+i).padStart(8,"0")+"-aaaa-aaaa-aaaa-aaaaaaaaaaaa");
   return {items:list.map(id=>({id}))};
  };};
  assert.deepEqual(await readReleaseInventory(fixture()),ids);
  for(const [fault,code] of [["duplicate",/OVERLAP/],["head",/DRIFT/],["full",/INCOMPLETE/]])await assert.rejects(readReleaseInventory(fixture(fault)),code);
- assert.equal(releaseInventoryRead("/workers/workers/poppoo-member-portal/versions?page=1&per_page=10"),false);
+ assert.equal(releaseInventoryRead("/workers/workers/poppoo-member-portal/versions?page=1&per_page=100"),false);
+ assert.equal(releaseInventoryRead("/workers/scripts/poppoo-member-portal/versions?page=6&per_page=100"),false);
  assert.equal(releaseInventoryRead("/workers/scripts/poppoo-member-portal/deployments?page=1&per_page=10"),false);
+});
+
+test("DR09 measure offline Cloudflare request volume at 146 and 149 versions",async()=>{
+ for(const n of [146,149]){
+  const f=fullThirdFixture("",n);
+  assert.equal((await f.execute()).status,"applied");
+  const m=f.metrics;
+  assert.equal(m.workerPost,6);
+  assert.ok(m.inventoryPages>0&&m.workerGet>=m.inventoryPages&&m.d1Post>0);
+  assert.ok(m.workerGet+m.workerPost+m.d1Get+m.d1Post<=900,"DR09 fixture API budget exceeded");
+  console.log("DB_DR09_OFFLINE_REQUEST_COUNTS "+JSON.stringify({initialVersions:n,...m,cloudflareApiInFixture:m.workerGet+m.workerPost+m.d1Get+m.d1Post,excludesRunnerPreflight:true,barrierIsMock:true,liveWrites:0}));
+ }
 });
