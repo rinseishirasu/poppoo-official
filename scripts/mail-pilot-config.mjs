@@ -47,7 +47,7 @@ async function run(){
  const readMain=async()=>(await gh("/git/ref/heads/main")).object.sha;
  demand(await readMain()===main,"PILOT_MAIN_MISMATCH");
  const settings=()=>cf(wp+"/settings"),old=await settings(),bindings=old.bindings;
- const policy=pilotBindingPlan(bindings);demand(policy.target===TARGET,"PILOT_TARGET_INVALID");
+ const policy=pilotBindingPlan(bindings,{verifyEnabled:mode==="plan"&&bindings.find(x=>x.name==="POPPOO_MAIL_PILOT_ACTIVATION_ENABLED")?.text==="true"});demand(policy.target===TARGET,"PILOT_TARGET_INVALID");
  const latest=pilotVersionReader(()=>Promise.all([cf(wp+"/versions"),cf(wp+"/deployments")]));
  const version=await latest();
  const readCron=async()=>{const c=(await cf(wp+"/schedules")).schedules;demand(Array.isArray(c)&&c.length>0&&c.every(x=>typeof x.cron==="string"),"PILOT_CRON_INVALID");return JSON.stringify(c.map(x=>x.cron).sort());};
@@ -68,6 +68,6 @@ async function run(){
  const upload=async planned=>{const meta={main_module:"index.js",bindings:planned,compatibility_date:old.compatibility_date,compatibility_flags:old.compatibility_flags||[]};for(const k of metaKeys.slice(2))if(old[k]!=null)meta[k]=old[k];const form=multipart("metadata",meta);for(const p of modules){const n=p.split("/").pop();form.append(n,new Blob([source(PIN,p)],{type:"application/javascript+module"}),n);}console.log("PILOT_UPLOAD_START");await cf(wp,{method:"PUT",body:form});};
  const markAttempt=async()=>{const ref="refs/tags/poppoo-mail-pilot-activation-attempt";const r=await gh("/git/refs",{method:"POST",body:{ref,sha:PIN}});demand(r.ref===ref&&r.object?.sha===PIN,"PILOT_LOCK_UNCONFIRMED");console.log("PILOT_ATTEMPT_LOCKED");};
  const result=await executePilotConfiguration({mode,baseline:{bindings,version,cron,main,reviewedWorkflowMain:main},latest,readSettings,readCron,readMain,readHealth:health,verifyIntegrity,ensureIdle:()=>ensureNotBusy(rows),upload,markAttempt});
- console.log(result.status==="planned"?"PILOT_PLAN_OK":"PILOT_APPLY_OK");
+ console.log(result.status==="verified"?"PILOT_VERIFY_OK":result.status==="planned"?"PILOT_PLAN_OK":"PILOT_APPLY_OK");
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href)run().catch(e=>{console.error("PILOT_STOP:",/^[A-Z0-9_ :()./-]+$/.test(e.message)?e.message:"UNEXPECTED_ERROR_REVIEW");process.exitCode=1;});
