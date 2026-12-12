@@ -292,7 +292,8 @@ export function assertSecondMailAttempt(lock,run){
  demand(lock?.ref===p.ref&&lock.object?.type==="commit"&&lock.object.sha===p.candidate,"DB_DETACHED_SECOND_LOCK");
  demand(run?.id===Number(p.runId)&&run.run_number===15&&run.workflow_id===448232137&&run.head_sha===p.base&&run.head_branch==="main"&&run.event==="workflow_dispatch"&&run.run_attempt===1&&run.status==="completed"&&run.conclusion==="failure","DB_DETACHED_SECOND_RUN");
 }
-export async function verifyDetachedReadOnly({worker,gh,readHealth,reviewedModules,history}){
+export async function verifyDetachedReadOnly({worker,gh,readHealth,reviewedModules,history,fifth=false}){
+ demand(!fifth||history,"DB_FIFTH_HISTORY_REQUIRED");
  assertSecondMailAttempt(await gh(secondMailLockRead,{label:"DB_DETACHED_SECOND_LOCK"}),await gh(secondMailRunRead,{label:"DB_DETACHED_SECOND_RUN"}));
  const read=async()=>{const [v,d]=await Promise.all([worker(WP+"/versions",{label:"DB_DETACHED_VERSIONS"}),worker(WP+"/deployments",{label:"DB_DETACHED_DEPLOYMENTS"})]);
   const version=selectWorkerVersion(v,d,{rollback:true});
@@ -312,8 +313,9 @@ export async function verifyDetachedReadOnly({worker,gh,readHealth,reviewedModul
   const cron=async()=>{const s=(await worker(WP+"/schedules",{label:"DB_FOURTH_HISTORY_CRON"})).schedules;demand(Array.isArray(s)&&s.length>0&&s.every(x=>typeof x.cron==="string"),"DB_FOURTH_HISTORY_CRON");return digest(JSON.stringify(s.map(x=>x.cron).sort()));};
   const cronHash=await cron(),bindingHash=frozenBindings(p.baseline);
   assertControlBinding(p.baseline,controlDatabase,database);
-  const proof=await readThirdMailAuthorization({plan,runId,key,repositoryId,gh,recovery,historicalOnly:true,fourth:true});
-  assertFourthHistoricalAuthorization({plan,runId,database,version,bindingHash,cronHash,normal:p.normal,proof});
+  if(fifth)await verifyFifthHistoricalAuthorization({plan,runId,key,repositoryId,gh,recovery,database,version,bindingHash,cronHash,normal:p.normal});
+  else {const proof=await readThirdMailAuthorization({plan,runId,key,repositoryId,gh,recovery,historicalOnly:true,fourth:true});
+  assertFourthHistoricalAuthorization({plan,runId,database,version,bindingHash,cronHash,normal:p.normal,proof});}
   demand(await cron()===cronHash,"DB_FOURTH_HISTORY_CRON_DRIFT");
   const after=await worker(WP+"/settings",{label:"DB_FOURTH_HISTORY_SETTINGS"});
   const detail=await worker(WP+"/versions/"+version,{label:"DB_FOURTH_HISTORY_LEGACY"});
@@ -324,7 +326,7 @@ export async function verifyDetachedReadOnly({worker,gh,readHealth,reviewedModul
  }
  demand(same(await read(),before),"DB_DETACHED_LIVE_DRIFT");
  // No body, module text, binding name or identifier in the diagnostic output.
- return {modules:p.proof.length,bindings:p.baseline.length,liveWrites:0,secondAttemptConfirmed:true,...(history?{historicalSettingsAuthenticated:3,thirdAttemptConfirmed:true}:{})};
+ return {modules:p.proof.length,bindings:p.baseline.length,liveWrites:0,secondAttemptConfirmed:true,...(history?{historicalSettingsAuthenticated:fifth?4:3,thirdAttemptConfirmed:true,...(fifth?{fourthAttemptConfirmed:true}:{})}:{})};
 }
 // DR07: incident investigation only; no version creation, deployment or deletion.
 // Legacy and beta inventories are separate API shapes. Never assume a default
