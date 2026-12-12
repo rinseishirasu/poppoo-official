@@ -9,7 +9,7 @@ import {restartControl} from "./db-release-restart.mjs";
 import {createControlClient,createRetainedEightControl} from "./db-release-control.mjs";
 import {createDbAdapter,makeTransports,reapplyGithubRead,mailGeneralFailedAttempt,reapplyWorkerVersionRead,detachedProbeWorkerRead,detachedProbeGithubRead,verifyDetachedReadOnly,secondMailFailedAttempt,makeThirdAttemptTransports,incidentWorkerRead,releaseInventoryRead,incidentGithubRead,inspectThirdAttemptReadOnly,thirdMailFailedAttempt} from "./db-release-adapter.mjs";
 import {verifyRecoveryAccess} from "./db-release-recovery.mjs";
-import {assertFifthProfile,assertFifthApplyFrozen,inspectFifthReadOnly} from "./db-release-fifth.mjs";
+import {assertFifthProfile,assertFifthApplyFrozen,inspectFifthReadOnly,failedFourthAttempt} from "./db-release-fifth.mjs";
 const REPO="rinseishirasu/poppoo-official",WP="/workers/scripts/poppoo-member-portal",HEALTH_ORIGIN="https://poppoo-member-portal.rinsei-shirasu.workers.dev";
 const SHA=/^[a-f0-9]{40}$/,CFID=/^[a-f0-9]{32}$/,UUID=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
 const demand=(v,c)=>{if(!v)throw Error(c)};
@@ -191,10 +191,10 @@ export function createCloudflareRequestGuard({now=()=>performance.now(),sleep=ms
 }
 // Strict GET-only history transport. No current-attempt file, list, mutation,
 // arbitrary repo or untrusted path can be reached with the recovery credential.
-export function makeFourthHistoryRecoveryRead({token,requestJson=request}){
+export function makeFourthHistoryRecoveryRead({token,requestJson=request,fifth=false}){
  const root="/repos/rinseishirasu/poppoo-release-recovery";
  demand(typeof token==="string"&&token.length>0&&token.trim()===token,"DB_FOURTH_HISTORY_CREDENTIAL");
- const allowed=[root,...[mailGeneralFailedAttempt,secondMailFailedAttempt,thirdMailFailedAttempt].map(p=>root+"/contents/settings/"+p.candidate+"/"+p.runId+".json?ref=main")];
+ const allowed=[root,...[mailGeneralFailedAttempt,secondMailFailedAttempt,thirdMailFailedAttempt,...(fifth?[failedFourthAttempt]:[])].map(p=>root+"/contents/settings/"+p.candidate+"/"+p.runId+".json?ref=main")];
  return (p,o={})=>{
   demand((o.method||"GET")==="GET"&&o.body===undefined&&allowed.includes(p),"DB_FOURTH_HISTORY_READ_ONLY");
   return requestJson("https://api.github.com",token,p,{method:"GET",label:"DB_FOURTH_HISTORY_READ"});
@@ -234,13 +234,21 @@ export function makePlanTransports({account,token,d1Token=token,githubToken,data
 }
 // Single factory: no environment flag alone can authorize the third attempt.
 // Even direct calls must pass the pinned Git certification scope.
+// Separate fifth factory. No caller may bypass the compiled freeze.
+export function selectFifthApplyTransport({prepared,account,database,ledger,e,reviewedModules,rateGuard}){
+ assertFifthApplyFrozen();
+ assertFifthProfile(e,{candidate:prepared.plan.candidate,mode:"apply",paused:"true"});
+ demand(prepared.reapply===true&&!prepared.restart&&prepared.plan.baselineVersion===103&&prepared.plan.targetVersion===104&&e.GITHUB_SHA===prepared.plan.base,"DB_FIFTH_TRANSPORT_SCOPE");
+ validateApplyCredentials(e);
+ demand(rateGuard&&typeof rateGuard.send==="function"&&typeof rateGuard.requestJson==="function","DB_FIFTH_RATE_GUARD_REQUIRED");
+ return makeThirdAttemptTransports({account,workerToken:e.DB_WORKER_TOKEN,d1Token:e.DB_D1_TOKEN,githubToken:e.RELEASE_GITHUB_TOKEN,recoveryToken:e.DB_RECOVERY_TOKEN,prepared,database,ledger,runId:e.GITHUB_RUN_ID,fifth:true,key:e.DB_RECOVERY_KEY,repositoryId:Number(e.DB_RECOVERY_REPOSITORY_ID),reviewedModules,send:rateGuard.send,requestJson:rateGuard.requestJson});
+}
 export function selectApplyTransport({prepared,account,database,ledger,e,reviewedModules,rateGuard}){
  const args={account,workerToken:e.DB_WORKER_TOKEN,d1Token:e.DB_D1_TOKEN,githubToken:e.RELEASE_GITHUB_TOKEN,recoveryToken:e.DB_RECOVERY_TOKEN,prepared,database,ledger,runId:e.GITHUB_RUN_ID};
  // Independent transport boundary: reject any fifth request before constructing
  // a legacy transport. The future certified path needs its own preapply proof.
  if(e.DB_RELEASE_MAIL_GENERAL_FIFTH_APPLY!==undefined&&e.DB_RELEASE_MAIL_GENERAL_FIFTH_APPLY!=="false"){
-  assertFifthApplyFrozen();
-  throw Error("DB_FIFTH_TRANSPORT_NOT_CERTIFIED");
+  return selectFifthApplyTransport({prepared,account,database,ledger,e,reviewedModules,rateGuard});
  }
  if(prepared.plan.targetVersion===104){
   demand(THIRD_ATTEMPT_SUSPENDED&&FOURTH_ATTEMPT_CERTIFIED&&e.DB_RELEASE_MAIL_GENERAL_FOURTH_APPLY==="true","DB_0104_APPLY_SUSPENDED_AFTER_RUN19");
