@@ -67,11 +67,27 @@ function bindingList(existing,overrides={},remove=new Set(),extra=[]){
  out.push(...extra);
  demand(new Set(out.map(x=>x.name)).size===out.length,"BINDING_COLLISION");return out;
 }
+// Keep the production sender scoped across configuration and code releases.
+export function isPortalSender(b){
+ return b?.type==="send_email" && b.name==="POPPOO_MAIL_SENDER"
+   && Array.isArray(b.allowed_sender_addresses) && b.allowed_sender_addresses.length===1
+   && b.allowed_sender_addresses[0]==="noreply@poppoo.jp"
+   && b.destination_address==null && b.allowed_destination_addresses==null;
+}
 // Resolve inherited types against the settings snapshot before any mutation.
 export function variableCount(existing,planned){
- const prior=new Map(existing.map(x=>[x.name,x.type]));
- const resolved=planned.map(x=>x.type==="inherit"?prior.get(x.name):x.type);
- demand(resolved.every(t=>["plain_text","json","secret_text","d1","kv_namespace"].includes(t)),"PLANNED_BINDING_TYPE_UNKNOWN");
+ const prior=new Map(existing.map(x=>[x.name,x]));
+ const sender="POPPOO_MAIL_SENDER";
+ if(existing.some(b=>b.type==="send_email"||b.name===sender)){
+  demand(existing.filter(b=>b.type==="send_email"||b.name===sender).length===1 && isPortalSender(prior.get(sender)) &&
+    planned.filter(b=>b.name===sender).length===1 && planned.some(b=>b.name===sender&&b.type==="inherit"),"MAIL_SENDER_INHERIT_REQUIRED");
+ }
+ const resolved=planned.map(x=>{
+  const b=x.type==="inherit"?prior.get(x.name):x;
+  if(b?.type==="send_email"||x.name===sender)demand(isPortalSender(b),"MAIL_SENDER_SCOPE");
+  return b?.type;
+ });
+ demand(resolved.every(t=>["plain_text","json","secret_text","d1","kv_namespace","send_email"].includes(t)),"PLANNED_BINDING_TYPE_UNKNOWN");
  return resolved.filter(t=>["plain_text","json","secret_text"].includes(t)).length;
 }
 export function validateReleaseBindings(existing,planned,label="VARIABLE_COUNT_LIMIT"){
@@ -174,7 +190,7 @@ function maintenanceHealth(h){return h.ok===true&&h.revision===REV&&h.schemaRead
 function normalHealth(h,normal){return h.ok===true&&h.revision===REV&&h.schemaReady===true&&h.featureConfigurationValid===true&&h.productionEnabled===true&&h.publicationEnabled===true&&h.maintenanceEnabled===false&&h.scheduledPublicationEnabled===true&&h.auditDiffSchemaReady===true&&h.passwordKdfConfigValid===true&&h.discordEnabled===(normal.PORTAL_DISCORD_ENABLED==="true");}
 // Only non-secret settings are hashed; no credentials are persisted.
 function bindingDigest(bindings){
- return createHash("sha256").update(JSON.stringify(bindings.filter(b=>!Object.hasOwn(critical,b.name)).map(b=>[b.name,b.type,b.type==="plain_text"?b.text:b.type==="json"?b.json:b.type==="d1"?b.id:b.type==="kv_namespace"?b.namespace_id:null]).sort((a,b)=>a[0].localeCompare(b[0])))).digest("hex");
+ return createHash("sha256").update(JSON.stringify(bindings.filter(b=>!Object.hasOwn(critical,b.name)).map(b=>[b.name,b.type,b.type==="plain_text"?b.text:b.type==="json"?b.json:b.type==="d1"?b.id:b.type==="kv_namespace"?b.namespace_id:b.type==="send_email"?[b.allowed_sender_addresses,b.destination_address,b.allowed_destination_addresses]:null]).sort((a,b)=>a[0].localeCompare(b[0])))).digest("hex");
 }
 function loadMigrations(sha){
  const m=git("ls-tree","-r","--name-only",sha,"portal-worker/migrations").split("\n").filter(x=>/\/\d{4}_.+\.sql$/.test(x)).map(path=>({path,name:path.split("/").pop(),version:Number(path.split("/").pop().slice(0,4)),sql:source(sha,path)})).sort((a,b)=>a.version-b.version);

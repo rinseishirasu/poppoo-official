@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import {readFileSync,readdirSync} from "node:fs";
 import {DatabaseSync} from "node:sqlite";
-import {buildSchemas,identifySchema,groupedBindings,validateReleaseBindings,migrationQuery,normalizeSchemaSQL,maintenancePlan,variableCount,isAllowedSEOCommit,successfulMainRun,deployJobSucceeded,recoverableCheckpoint,isStaleAncestorRead,publishedMain} from "../../scripts/release-renewal.mjs";
+import {bindingDigest,buildSchemas,identifySchema,groupedBindings,validateReleaseBindings,migrationQuery,normalizeSchemaSQL,maintenancePlan,variableCount,isAllowedSEOCommit,successfulMainRun,deployJobSucceeded,recoverableCheckpoint,isStaleAncestorRead,publishedMain} from "../../scripts/release-renewal.mjs";
 const root=new URL("../",import.meta.url),read=p=>readFileSync(new URL(p,root),"utf8");
 const migrations=readdirSync(new URL("migrations/",root)).filter(x=>/^\d{4}_.+\.sql$/.test(x)).sort().map(name=>({version:Number(name.slice(0,4)),sql:read("migrations/"+name)})).filter(m=>m.version<=96);
 const schemas=buildSchemas(read("install-v1.sql"),migrations);
@@ -99,3 +99,18 @@ assert.throws(()=>recoverableCheckpoint(resumeEntries.slice(1),namedMigrations,r
 assert.throws(()=>recoverableCheckpoint([...resumeEntries.slice(0,-1),{step:"LEGACY_CUTOFF_START"},stopEntry],namedMigrations,releaseSha),/RESUME_STAGE_UNSAFE/);
 assert.throws(()=>recoverableCheckpoint(resumeEntries,namedMigrations,seoSha),/RESUME_CHECKPOINT_INVALID/);
 console.log("PASS release runner schema signatures 0070-0096 and grouped config compatibility; no production calls");
+
+const sender={name:"POPPOO_MAIL_SENDER",type:"send_email",allowed_sender_addresses:["noreply@poppoo.jp"]};
+const keepSender={name:sender.name,type:"inherit"};
+assert.equal(validateReleaseBindings(existing,[...inherited,...vars,sender]),64);
+assert.equal(validateReleaseBindings([...existing,sender],[...inherited,...vars,keepSender]),64);
+for(const bad of [{allowed_sender_addresses:[]},{allowed_sender_addresses:["admin@poppoo.jp"]},{allowed_sender_addresses:["noreply@poppoo.jp","another@poppoo.jp"]},{destination_address:"someone@example.invalid"},{name:"OTHER"},{allowed_sender_addresses:null}]){
+ const other={...sender,...bad};
+ assert.throws(()=>validateReleaseBindings(existing,[...inherited,other]),/MAIL_SENDER/);
+ assert.throws(()=>validateReleaseBindings([other],[{name:other.name,type:"inherit"}]),/MAIL_SENDER/);
+ assert.notEqual(bindingDigest([sender]),bindingDigest([other]));
+}
+assert.throws(()=>validateReleaseBindings([sender],[]),/MAIL_SENDER/);
+assert.throws(()=>validateReleaseBindings([sender],[sender]),/MAIL_SENDER/);
+assert.throws(()=>validateReleaseBindings([sender],[keepSender,keepSender]),/MAIL_SENDER/);
+assert.throws(()=>validateReleaseBindings([],[{name:"UNSUPPORTED",type:"unknown"}]),/PLANNED_BINDING_TYPE_UNKNOWN/);
