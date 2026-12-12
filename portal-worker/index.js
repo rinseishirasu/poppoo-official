@@ -6519,14 +6519,14 @@ async function mailPilotSession(env,session){
 // Preserve the configured pilot path; general setup is separately authorized on every request.
 async function mailScopedSession(env,session){
  const pilot=await mailPilotSession(env,session);
- if(pilot)return pilot;
- if(!productionReady(env)||!memberModeEnabled(env)||!publicationReady(env))return null;
+ if(pilot&&env.POPPOO_MAIL_GENERAL_ROUTE_CHANGE_ENABLED!=="true")return pilot;
+ if(!productionReady(env)||!memberModeEnabled(env)||!publicationReady(env))return pilot;
  try{
   const {generalMailSetupEnabled,generalMailActivationEnabled,generalMailEligibility}=await import("./mail-general-access.mjs");
-  if(!generalMailSetupEnabled(env))return null;
+  if(!generalMailSetupEnabled(env))return pilot;
   const {data}=await githubDataset(env,"talents");
   const actor=await generalMailEligibility(env,session,data);
-  if(!actor)return null;
+  if(!actor)return pilot;
   const scoped={...session,mailGeneral:true,mailGeneralActivation:generalMailActivationEnabled(env)};
   if(env.POPPOO_MAIL_GENERAL_ROUTE_CHANGE_ENABLED==="true"&&scoped.mailGeneralActivation){
    const {memberMailSetupState}=await import("./mail-registry.mjs");
@@ -6534,8 +6534,8 @@ async function mailScopedSession(env,session){
    const state=await memberMailSetupState(env.DB,scoped);
    if(state?.route_id&&await mailRouteAttestationsAvailable(env.DB)&&(state.route_state==="stopped"||state.route_state==="active"&&await hasCurrentMailRouteAttestation(env.DB,session.member_id)))scoped.mailGeneralRouteChange=true;
   }
-  return scoped;
- }catch{return null;}
+  return pilot&&!scoped.mailGeneralRouteChange?pilot:scoped;
+ }catch{return pilot;}
 }
 // Read-only administrator diagnostic uses the configured target, not request parameters.
 async function adminMailPilotDiagnostic(env){
@@ -6704,7 +6704,7 @@ async function adminMailManagementPage(env,session,message="",status=200){
   const canMigrate=productionReady(env)&&publicationReady(env)&&env.POPPOO_MAIL_LOGIN_ENABLED==="true"&&env.POPPOO_MAIL_LEGACY_LOGIN_ENABLED==="true"&&env.POPPOO_MAIL_MIGRATION_WRITE_ENABLED==="true";
   const eligible=plan.filter(r=>r.state==="legacy-review");
   const canLinkedMigrate=canMigrate&&accountLinkAuthEnabled(env)&&env.POPPOO_MAIL_LINKED_LOGIN_ENABLED==="true";
-  const confirmation='<label>管理者の現在のパスワード<input type="password" name="current" autocomplete="current-password" maxlength="1024" required></label><label><input type="checkbox" name="confirm" value="yes" required>対象と新しい公式IDを確認し、本人への案内を準備しました。</label>';
+  const confirmation='<label>管理者の現在のパスワード<input type="password" name="current" autocomplete="current-password" maxlength="1024" required></label><label><input type="checkbox" name="confirm" value="yes" required>対象と新しい公式IDを確認し、本人への案内を準備しました。</label><label><input type="checkbox" name="receipt_confirmed" value="yes" required>選択した全員について、公式アドレスへの実際の受信成功を本人から確認し、ログイン移行に同意を得ました。</label>';
   migrationCards='<h2>既存アカウント移行診断</h2><p>旧ログインIDやパスワード情報は表示しません。移行後は既存セッションが無効になります。通常メンバーの旧IDは30日間利用可能です。統合アカウントの旧ライバーIDは復活せず、運営用IDは維持されます。</p>'+plan.map(r=>'<article><strong>'+esc(r.memberId)+'</strong><p>'+esc(r.officialAddress||"未確保")+' / '+esc(labels[r.state]||"要確認")+'</p>'+(canMigrate&&r.state==="legacy-review"?'<form method="post" action="/admin/mail/migrate">'+hInput("member_id",r.memberId)+hInput("official",r.officialAddress)+confirmation+'<button>このアカウントを移行</button></form>':canLinkedMigrate&&r.state==="linked-review"&&r.officialAddress?'<form method="post" action="/admin/mail/migrate">'+hInput("operation","linked")+hInput("member_id",r.memberId)+hInput("official",r.officialAddress)+confirmation+'<button>統合アカウントを個別移行</button></form>':"")+'</article>').join("")+(canMigrate&&eligible.length?'<h3>一括移行（最大20件）</h3><form method="post" action="/admin/mail/migrate">'+hInput("operation","batch")+eligible.slice(0,20).map(r=>'<label><input type="checkbox" name="members" value="'+esc(r.memberId)+'">'+esc(r.memberId)+' / '+esc(r.officialAddress)+'</label>').join("")+confirmation+'<button>選択したアカウントを移行</button></form>':"");
  }
  const sendEnabled=env.POPPOO_MAIL_SEND_ENABLED==="true",senderReady=typeof env.POPPOO_MAIL_SENDER?.send==="function";
@@ -7084,7 +7084,7 @@ async function handleRequest(request,env){
  }
  if(path==="/admin/mail/migrate"){
   if(!productionReady(env)||!publicationReady(env)||env.POPPOO_MAIL_MANAGEMENT_ENABLED!=="true"||env.POPPOO_MAIL_MIGRATION_ENABLED!=="true"||env.POPPOO_MAIL_MIGRATION_WRITE_ENABLED!=="true"||env.POPPOO_MAIL_LOGIN_ENABLED!=="true"||env.POPPOO_MAIL_LEGACY_LOGIN_ENABLED!=="true"||!await systemAdmin(db,session))return json({error:"Forbidden"},403);
-  if(form.get("confirm")!=="yes"||!await limit(db,"mail-migration:"+session.id,5))return json({error:"Invalid or limited request"},400);
+  if(form.get("confirm")!=="yes"||form.get("receipt_confirmed")!=="yes"||!await limit(db,"mail-migration:"+session.id,5))return json({error:"Invalid or limited request"},400);
   const current=form.get("current"),actor=await db.prepare("SELECT password_hash FROM accounts WHERE id=? AND role='admin' AND status='active'").bind(session.id).first();
   if(!actor||typeof current!=="string"||!await verifyPassword(current,actor.password_hash,env))return json({error:"Forbidden"},403);
   const batch=form.get("operation")==="batch",linked=form.get("operation")==="linked",ids=batch?form.getAll("members"):[form.get("member_id")];

@@ -36,3 +36,10 @@ GR01 complete; GR02–GR10 pending. No production modifications in this branch.
 - Personal email remains a forwarding destination, not a permanent login alias. New accounts use MEMBER ID based official addresses after issuance/login gates are approved.
 - Linked accounts: preserve canonical operator credential; retire old secondary member login, with separate linked-role verification. No change to operator login policy implied.
 - User confirmed this transition policy. Calendar rollout date remains unset; no migration or production flag change is authorized by this documentation commit alone.
+
+## Development checkpoints after CI 691
+- Common forwarding acceptance and activation require a current route attestation, active unlinked unique member account and non-left lifecycle; withdrawal remains available for the existing consent. Backfill and reconcile attestations before enabling common routing/lifecycle in production.
+- Legacy login and linked alias authentication also check current lifecycle and unique account identity; linked alias requires an explicit migration ledger entry. The canonical operator credential and role remain unchanged.
+- Pilot remains on its original path unless general route-change capability is separately enabled and the member is eligible with a current attestation or stopped route.
+- Login migration admin form and server endpoint require explicit confirmation of actual receipt and member agreement for every selected account. This is human confirmation, not automatic proof of delivery. No migration before support/recovery readiness and live verification.
+- General enrollment and official login gates are mutually exclusive; finish enrollment before switching gates or validate the post-migration official setup path. Linked-member enrollment, role isolation, live inventory and all new CI results remain release blockers until verified.
