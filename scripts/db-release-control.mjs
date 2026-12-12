@@ -129,3 +129,12 @@ export function createPinnedRetainedControl({control,database,mode,runId,cf},pin
  };
 }
 export function createRetainedEightControl(context){return createPinnedRetainedControl(context,retainedEightFingerprint);}
+
+// DR14-D: fifth-attempt preflight uses the immutable production pin, never
+// a caller-supplied fingerprint. No close/open capability escapes this check.
+export async function inspectFifthRetainedEight(context){
+ const client=createRetainedEightControl({...context,mode:"plan"});
+ const s=await client.status();
+ demand(s.owner===null&&Number.isSafeInteger(s.epoch)&&s.epoch>=2&&s.retained===8&&Number.isSafeInteger(s.active)&&s.active>=0&&s.totalActive===s.active+8,"DB_FIFTH_RETAINED_PREFLIGHT");
+ return Object.freeze({...s});
+}
