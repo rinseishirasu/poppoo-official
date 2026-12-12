@@ -25,3 +25,28 @@ export function fifthLockDescriptor(candidate){
  demand(sha.test(candidate||""),"DB_FIFTH_SCOPE");
  return {ref:fifthAttemptRef,sha:candidate};
 }
+
+// DR14-C: pin the exact offline DR12 evidence, not a mutable branch or latest run.
+export const dr12Evidence=Object.freeze({
+ head:"58334fc1fd962ead9f647e5df91b3ec8a4861eab",
+ branch:"development/db-release-0104-certification",
+ runs:Object.freeze([
+ Object.freeze({id:49040133615,number:43,name:"Mail general 0104 trusted controller rehearsal (offline)",jobs:Object.freeze(["rehearsal"])}),
+ Object.freeze({id:49040133597,number:761,name:"Integrated update isolated validation",jobs:Object.freeze(["test","mobile-media","cache-build","public-browser"])})
+ ])
+});
+export async function verifyDr12Evidence(gh){
+ for(const pin of dr12Evidence.runs){
+  const run=await gh("/actions/runs/"+pin.id,{method:"GET",label:"DB_FIFTH_DR12_RUN"});
+  demand(run?.id===pin.id&&run.run_number===pin.number&&run.name===pin.name&&run.head_sha===dr12Evidence.head&&run.head_branch===dr12Evidence.branch&&run.event==="push"&&run.run_attempt===1&&run.status==="completed"&&run.conclusion==="success","DB_FIFTH_DR12_RUN");
+  const result=await gh("/actions/runs/"+pin.id+"/jobs",{method:"GET",label:"DB_FIFTH_DR12_JOBS"});
+  const jobs=result?.jobs;
+  demand(Array.isArray(jobs)&&result.total_count===jobs.length,"DB_FIFTH_DR12_JOBS");
+  for(const name of pin.jobs){
+   const matches=jobs.filter(j=>j.name===name);
+   demand(matches.length===1&&matches[0].status==="completed"&&matches[0].conclusion==="success","DB_FIFTH_DR12_JOB");
+  }
+  demand(jobs.every(j=>j.status==="completed"&&(j.conclusion==="success"||(!pin.jobs.includes(j.name)&&j.conclusion==="skipped"))),"DB_FIFTH_DR12_JOB");
+ }
+ return true;
+}
