@@ -4,7 +4,9 @@ import {request,health,ensureNotBusy,multipart,source,git,schemaSql} from "./rel
 import {verifyCodeOnlySchema} from "./release-automation.mjs";
 import {baselineFromGit} from "./db-release-inspect.mjs";
 import {PIN,TARGET,pilotBindingPlan,pilotVersionReader,executePilotConfiguration} from "./mail-pilot-config-policy.mjs";
-const REPO="rinseishirasu/poppoo-official",BRANCH="refs/heads/development/mail-pilot-activation-config",WORKER="poppoo-member-portal";
+const REPO="rinseishirasu/poppoo-official",BRANCH="refs/heads/main",WORKER="poppoo-member-portal";
+const SHA=/^[a-f0-9]{40}$/;
+const WORKFLOW=".github/workflows/production-mail-pilot-config.yml";
 const UUID=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
 const CFID=/^[a-f0-9]{32}$/;
 const demand=(v,e)=>{if(!v)throw Error(e);};
@@ -33,13 +35,15 @@ export function assertPilotApi(mode,service,path,method="GET",body){
 async function run(){
  const [mode,paused]=process.argv.slice(2),env=process.env;
  validatePilotInvocation(env,mode,paused);
- demand(git("rev-parse","HEAD")===env.GITHUB_SHA&&git("merge-base",PIN,env.GITHUB_SHA)===PIN&&!git("status","--porcelain","--untracked-files=no"),"PILOT_CHECKOUT_INVALID");
+ const main=env.GITHUB_SHA,candidate=env.PILOT_RUNNER_SHA;
+ demand(SHA.test(main||"")&&SHA.test(candidate||"")&&git("rev-parse","HEAD")===candidate&&git("merge-base",PIN,candidate)===PIN&&!git("status","--porcelain","--untracked-files=no"),"PILOT_CHECKOUT_INVALID");
+ demand(git("rev-list","--parents","-n","1",main)===main+" "+PIN&&git("diff","--name-status",PIN,main)==="A\t"+WORKFLOW,"PILOT_WORKFLOW_BOOTSTRAP_INVALID");
  const account=env.CLOUDFLARE_ACCOUNT_ID,ct=env.CLOUDFLARE_API_TOKEN,gt=env.RELEASE_GITHUB_TOKEN;
  demand(CFID.test(account||"")&&ct&&gt,"PILOT_CREDENTIALS_MISSING");
  const call=(service,path,o={})=>{assertPilotApi(mode,service,path,o.method,o.body);return service==="cf"?request("https://api.cloudflare.com/client/v4",ct,"/accounts/"+account+path,o):request("https://api.github.com",gt,"/repos/"+REPO+path,o);};
  const cf=(p,o)=>call("cf",p,o),gh=(p,o)=>call("gh",p,o),wp="/workers/scripts/"+WORKER;
  const readMain=async()=>(await gh("/git/ref/heads/main")).object.sha;
- demand(await readMain()===PIN,"PILOT_MAIN_MISMATCH");
+ demand(await readMain()===main,"PILOT_MAIN_MISMATCH");
  const settings=()=>cf(wp+"/settings"),old=await settings(),bindings=old.bindings;
  const policy=pilotBindingPlan(bindings);demand(policy.target===TARGET,"PILOT_TARGET_INVALID");
  const latest=pilotVersionReader(()=>Promise.all([cf(wp+"/versions"),cf(wp+"/deployments")]));
@@ -61,7 +65,7 @@ async function run(){
  const readSettings=async()=>{const s=await settings();demand(metaSnapshot(s)===metaSnapshot(old),"PILOT_METADATA_CHANGED");return s.bindings;};
  const upload=async planned=>{const meta={main_module:"index.js",bindings:planned,compatibility_date:old.compatibility_date,compatibility_flags:old.compatibility_flags||[]};for(const k of metaKeys.slice(2))if(old[k]!=null)meta[k]=old[k];const form=multipart("metadata",meta);for(const p of modules){const n=p.split("/").pop();form.append(n,new Blob([source(PIN,p)],{type:"application/javascript+module"}),n);}console.log("PILOT_UPLOAD_START");await cf(wp,{method:"PUT",body:form});};
  const markAttempt=async()=>{const ref="refs/tags/poppoo-mail-pilot-activation-attempt";const r=await gh("/git/refs",{method:"POST",body:{ref,sha:PIN}});demand(r.ref===ref&&r.object?.sha===PIN,"PILOT_LOCK_UNCONFIRMED");console.log("PILOT_ATTEMPT_LOCKED");};
- const result=await executePilotConfiguration({mode,baseline:{bindings,version,cron,main:PIN},latest,readSettings,readCron,readMain,readHealth:health,verifyIntegrity,ensureIdle:()=>ensureNotBusy(rows),upload,markAttempt});
+ const result=await executePilotConfiguration({mode,baseline:{bindings,version,cron,main,reviewedWorkflowMain:main},latest,readSettings,readCron,readMain,readHealth:health,verifyIntegrity,ensureIdle:()=>ensureNotBusy(rows),upload,markAttempt});
  console.log(result.status==="planned"?"PILOT_PLAN_OK":"PILOT_APPLY_OK");
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href)run().catch(e=>{console.error("PILOT_STOP:",/^[A-Z0-9_ :()./-]+$/.test(e.message)?e.message:"UNEXPECTED_ERROR_REVIEW");process.exitCode=1;});
