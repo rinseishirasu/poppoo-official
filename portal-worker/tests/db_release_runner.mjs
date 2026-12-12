@@ -147,3 +147,12 @@ test("third attempt verifies exact historical read-only PLAN and rejects wrong r
  for(const bad of [{...run,run_attempt:2},{...run,head_sha:"0".repeat(40)},{...run,conclusion:"failure"}])await assert.rejects(verifyThirdPlanEvidence(gh(bad,steps)),/PLAN_RUN/);
  for(const bad of [steps.slice(1),steps.map(s=>s.name==="Read-only plan"?{...s,conclusion:"skipped"}:s),steps.map(s=>s.name.startsWith("Apply")?{...s,conclusion:"success"}:s)])await assert.rejects(verifyThirdPlanEvidence(gh(run,bad)),/PLAN_JOB/);
 });
+
+test("incident pagination is limited to detached read-only PLAN",()=>{
+ const args={account:"a".repeat(32),token:"fixture",githubToken:"fixture",database:"aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",base,candidate,branch};
+ const path="/workers/scripts/poppoo-member-portal/versions?page=1&per_page=10";
+ assert.throws(()=>makePlanTransports(args).worker(path,{}),/WORKER_PATH/);
+ const x=makePlanTransports({...args,reapply:true,detachedProbe:true});
+ for(const method of ["POST","PUT","PATCH","DELETE"])assert.throws(()=>x.worker(path,{method}),/WRITE_FORBIDDEN/);
+ assert.throws(()=>x.worker(path+"&extra=1",{}),/WORKER_PATH/);
+});

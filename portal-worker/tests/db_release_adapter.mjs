@@ -5,7 +5,7 @@ import {encryptSettings} from "../../scripts/db-release-recovery.mjs";
 import {executeIntegratedRelease} from "../../scripts/db-release-controller.mjs";
 import {schemaSql,signature} from "../../scripts/release-renewal.mjs";
 import {strictControls} from "../../scripts/db-release-execute.mjs";
-import {assertRecoveryRequest,makeTransports,sameControls,confirmGateTransition,mailGeneralFailedAttempt,releaseAttemptRef,assertPriorMailAttempt,selectWorkerVersion,assertMailRollbackSettings,resolveMailRollbackBindings,reapplyWorkerVersionRead,workerErrorCodes,requestWorkerMutation,planPinnedMaintenanceBindings,prepareDetachedMaintenance,makeDetachedMaintenanceTrial,secondMailFailedAttempt,assertSecondMailAttempt,verifyDetachedReadOnly,detachedProbeWorkerRead,detachedProbeGithubRead,thirdMailAttemptRef,assertThirdMailAuthorization,makeDetachedMaintenanceWrite,readThirdMailAuthorization,makeAuthenticatedDetachedMaintenanceWrite,assertHistoricalMailAuthorization,createDbAdapter,prepareDetachedFollowup,makeDetachedFollowupTrial,makeDetachedFollowupWrite,makeThirdAttemptTransports} from "../../scripts/db-release-adapter.mjs";
+import {assertRecoveryRequest,makeTransports,sameControls,confirmGateTransition,mailGeneralFailedAttempt,releaseAttemptRef,assertPriorMailAttempt,selectWorkerVersion,assertMailRollbackSettings,resolveMailRollbackBindings,reapplyWorkerVersionRead,workerErrorCodes,requestWorkerMutation,planPinnedMaintenanceBindings,prepareDetachedMaintenance,makeDetachedMaintenanceTrial,secondMailFailedAttempt,assertSecondMailAttempt,verifyDetachedReadOnly,detachedProbeWorkerRead,detachedProbeGithubRead,thirdMailAttemptRef,assertThirdMailAuthorization,makeDetachedMaintenanceWrite,readThirdMailAuthorization,makeAuthenticatedDetachedMaintenanceWrite,assertHistoricalMailAuthorization,createDbAdapter,prepareDetachedFollowup,makeDetachedFollowupTrial,makeDetachedFollowupWrite,makeThirdAttemptTransports,incidentWorkerRead,incidentGithubRead,inspectThirdAttemptReadOnly,thirdMailFailedAttempt} from "../../scripts/db-release-adapter.mjs";
 const candidate="b".repeat(40),runId="123",root="/repos/rinseishirasu/poppoo-release-recovery",url=root+"/contents/checkpoints/"+candidate+"/"+runId+".json";
 const env={version:1,algorithm:"AES-256-GCM",candidate,runId,nonce:"1".repeat(24),tag:"2".repeat(32),ciphertext:"YWJj"};
 const body={branch:"main",message:"Store encrypted D1 recovery checkpoint",content:Buffer.from(JSON.stringify(env)).toString("base64")};
@@ -533,4 +533,34 @@ test("DR06 complete third-attempt rehearsal stops at every injected mutation fai
   assert.deepEqual(f.calls,order.slice(0,order.indexOf(last)+1),fault);
   assert.ok(!f.logs.includes("DB_INTEGRATED_RELEASE_SUCCESS"),fault);
  }
+});
+
+test("DR07 incident reads paginated inventories, correlates timestamp and rejects drift",async()=>{
+ const p=thirdMailFailedAttempt,active="baeb88b9-aaaa-aaaa-aaaa-aaaaaaaaaaaa",created="11111111-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
+ const ids=[created,...Array.from({length:12},(_,i)=>String(i+20).padStart(8,"0")+"-aaaa-aaaa-aaaa-aaaaaaaaaaaa"),active];
+ const deploy={id:"22222222-aaaa-aaaa-aaaa-aaaaaaaaaaaa",versions:[{version_id:active,percentage:100}]};
+ const lock={ref:p.ref,object:{type:"commit",sha:p.candidate}},run={id:Number(p.runId),run_number:19,workflow_id:448232137,head_sha:p.base,head_branch:"main",event:"workflow_dispatch",run_attempt:1,status:"completed",conclusion:"failure"};
+ const health={ok:true,hotfixRevision:"renewal-hotfix21",stage:"production",productionEnabled:true,maintenanceEnabled:false,dbReleaseGateActive:false,dbReleaseTrackingReady:true,dbReleaseTrackingClosed:false,schemaReady:true};
+ function fixture(fault=""){
+  let defaults=0;
+  const worker=async(path,o)=>{
+   assert.equal(o.method,undefined);
+   const beta=path.includes("/workers/workers/"),d=path.includes("/deployments"),m=/\?page=(\d+)&per_page=10$/.exec(path),page=m?Number(m[1]):1;
+   if(!m&&path.endsWith("/versions"))defaults++;
+   if(d)return {deployments:page===1?[deploy]:[]};
+   let list=ids.slice((page-1)*10,page*10);
+   if(fault==="overlap"&&page===2)list=[ids[0],...list.slice(1)];
+   if(fault==="drift"&&defaults>1&&!m)list=list.slice(1);
+   const rows=list.map(id=>({id,...(beta?{created_on:id===created?p.windowStart:"2026-12-01T00:00:00Z"}:{metadata:{created_on:id===created?p.windowStart:"2026-12-01T00:00:00Z"}})}));
+   return beta?rows:{items:rows};
+  };
+  const gh=async path=>{assert.equal(incidentGithubRead(path),true);return path.includes("/git/ref/")?lock:run;};
+  return {worker,gh,readHealth:async()=>health};
+ }
+ const out=await inspectThirdAttemptReadOnly(fixture());
+ assert.equal(out.legacyCount,14);assert.equal(out.legacyPages,2);assert.equal(out.activeInDefault,false);assert.equal(out.uniqueCorrelatedVersion,true);assert.equal(out.correlatedVersionReferencedByDeployment,false);assert.equal(out.liveWrites,0);
+ await assert.rejects(inspectThirdAttemptReadOnly(fixture("overlap")),/PAGE_OVERLAP/);
+ await assert.rejects(inspectThirdAttemptReadOnly(fixture("drift")),/PAGE_DRIFT|LIVE_DRIFT/);
+ for(const path of ["/workers/scripts/poppoo-member-portal/versions?page=1&per_page=10","/workers/workers/poppoo-member-portal/versions?page=50&per_page=10","/workers/scripts/poppoo-member-portal/deployments?page=2&per_page=10"])assert.equal(incidentWorkerRead(path),true);
+ for(const path of ["/workers/scripts/poppoo-member-portal/versions?page=51&per_page=10","/workers/scripts/poppoo-member-portal/versions?page=0&per_page=10","/workers/scripts/poppoo-member-portal/versions?page=01&per_page=10","/workers/scripts/poppoo-member-portal/versions?page=1&per_page=10&extra=1"])assert.equal(incidentWorkerRead(path),false);
 });
