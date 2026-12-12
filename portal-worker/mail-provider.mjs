@@ -30,16 +30,21 @@ const exactRule=(rule,address,destination)=>rule?.enabled===true&&rule.name==="P
 const exactDrop=(rule,address)=>rule?.enabled===true&&rule.name==="POPPŌ member "+address&&(!rule.source||rule.source==="api")&&rule.matchers?.length===1&&matchesAddress(rule,address)&&rule.actions?.length===1&&rule.actions[0]?.type==="drop"&&(!rule.actions[0].value||rule.actions[0].value.length===0)&&/^[a-f0-9]{32}$/i.test(rule.id||"");
 const verifiedDestination=(row,state)=>row?.id===state.provider_destination_id&&row.email===state.pending_destination&&typeof row.verified==="string"&&Number.isFinite(Date.parse(row.verified));
 
+// Pilot write authorization is distinct from the proof-only HTTP session.
+// The HTTP entrypoint must not issue it until lifecycle guards are installed.
+const pilotWriteEnabled=(env,session)=>session?.mailPilot===true&&session.mailPilotActivation===true&&session.role==="member"&&env.POPPOO_MAIL_PILOT_ENABLED==="true"&&env.POPPOO_MAIL_PILOT_MEMBER_ID===session.member_id&&env.POPPOO_MAIL_PILOT_ACTIVATION_ENABLED==="true"&&env.POPPOO_MAIL_LIFECYCLE_ENABLED==="true"&&env.POPPOO_MAIL_RESERVATION_ENABLED==="true"&&env.POPPOO_MAIL_ROUTING_ENABLED==="true"&&env.POPPOO_MAIL_SETUP_ENABLED!=="true"&&env.POPPOO_MAIL_LOGIN_ENABLED!=="true";
 export async function activateMemberRoute(env,session,client=emailRoutingClient(env)){
- if(session?.mailPilot===true)throw Error("mail-pilot-activation-disabled");
- if(env.POPPOO_MAIL_ACTIVATION_ENABLED!=="true")throw Error("mail-activation-disabled");
+ const pilot=session?.mailPilot===true;
+ if(pilot&&!pilotWriteEnabled(env,session))throw Error("mail-pilot-activation-disabled");
+ if(!pilot&&env.POPPOO_MAIL_ACTIVATION_ENABLED!=="true")throw Error("mail-activation-disabled");
  const state=await memberMailSetupState(env.DB,session);
- if(!state||state.reservation_state!=="reserved"||state.address!==state.email.toLowerCase()||state.request_state!=="proof_verified"||!state.provider_destination_id)throw Error("mail-activation-unavailable");
+ if(!state||state.reservation_state!=="reserved"||(!pilot&&state.address!==state.email.toLowerCase()||pilot&&(state.route_id||state.route_state))||state.request_state!=="proof_verified"||!state.provider_destination_id)throw Error("mail-activation-unavailable");
  if(!await claimMemberRouteActivation(env.DB,session,state))throw Error("mail-activation-conflict");
  let writeAttempted=false;
  try{
   const destination=await client.getDestination(state.provider_destination_id);
   if(!verifiedDestination(destination,state))throw Error("mail-provider-unverified");
+  if(pilot&&(await client.getCatchAll())?.enabled!==false)throw Error("mail-pilot-catch-all-unsafe");
   const inventory=await client.listRules();
   if(!Array.isArray(inventory))throw Error("mail-rule-inventory-invalid");
   const matching=inventory.filter(r=>matchesAddress(r,state.address));
@@ -49,7 +54,7 @@ export async function activateMemberRoute(env,session,client=emailRoutingClient(
    if(current.id!==state.route_id||!(state.route_state==="stopped"?exactDrop(current,state.address):exactRule(current,state.address,state.active_destination)))throw Error("mail-rule-drift");
   }else if(matching.length)throw Error("mail-rule-conflict");
   const fresh=await memberMailSetupState(env.DB,session);
-  if(!fresh||fresh.request_state!=="activating"||fresh.reservation_state!=="reserved"||fresh.email!==state.email||fresh.request_revision!==state.request_revision||fresh.pending_destination!==state.pending_destination||fresh.provider_destination_id!==state.provider_destination_id)throw Error("mail-activation-stale");
+  if(!fresh||fresh.request_state!=="activating"||fresh.reservation_state!=="reserved"||fresh.email!==state.email||fresh.request_revision!==state.request_revision||fresh.pending_destination!==state.pending_destination||fresh.provider_destination_id!==state.provider_destination_id||pilot&&(fresh.route_id||fresh.route_state))throw Error("mail-activation-stale");
   const proof={memberId:session.member_id,destination:state.pending_destination,verified:true};
   writeAttempted=true;
   const result=state.route_id?await client.updateMemberRule(state.route_id,session.member_id,state.pending_destination,destination,proof):await client.createMemberRule(session.member_id,state.pending_destination,destination,proof);
