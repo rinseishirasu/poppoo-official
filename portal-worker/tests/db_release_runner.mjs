@@ -294,3 +294,17 @@ test("DR14-F fifth request cannot fall through to any existing runner path while
  assert.throws(()=>validateDbInvocation({...e,DB_RELEASE_MAIL_GENERAL_FIFTH_APPLY:"false"},args),/APPLY_SUSPENDED/);
  assert.doesNotThrow(()=>validateDbInvocation({...env,DB_RELEASE_MAIL_GENERAL_FIFTH_APPLY:"false"},{candidate,mode:"plan",paused:"false"}));
 });
+
+test("DR14-G3 fifth probe is exclusive, trusted and read only",()=>{
+ const e={...env,DB_RELEASE_MAIL_GENERAL_0104:"true",DB_RELEASE_MAIL_GENERAL_REAPPLY:"true",DB_RELEASE_MAIL_GENERAL_FIFTH_PROBE:"true"};
+ const args={candidate,mode:"plan",paused:"false"};
+ assert.doesNotThrow(()=>validateDbInvocation(e,args));
+ for(const patch of [{DB_RELEASE_MAIL_GENERAL_FIFTH_PROBE:"yes"},{DB_RELEASE_MAIL_GENERAL_0104:"false"},{DB_RELEASE_MAIL_GENERAL_REAPPLY:"false"}])
+  assert.throws(()=>validateDbInvocation({...e,...patch},args),/DB_FIFTH_PROBE_PROFILE/);
+ for(const k of ["DB_RELEASE_MAIL_GENERAL_FIFTH_APPLY","DB_RELEASE_MAIL_GENERAL_FOURTH_APPLY","DB_RELEASE_MAIL_GENERAL_DETACHED_PROBE","DB_RELEASE_MAIL_GENERAL_RECOVERY_PROBE","DB_RELEASE_DOMAIN_MAIL_PLAN","DB_RELEASE_DOMAIN_MAIL_APPLY"])
+  assert.throws(()=>validateDbInvocation({...e,[k]:"true"},args),/DB_FIFTH_PROBE_CONFLICT/);
+ for(const patch of [{GITHUB_RUN_ATTEMPT:"2"},{GITHUB_ACTOR:"other"},{GITHUB_REF:"refs/heads/dev"},{GITHUB_TRIGGERING_ACTOR:"other"}])
+  assert.throws(()=>validateDbInvocation({...e,...patch},args),/TRUSTED/);
+ assert.throws(()=>validateDbInvocation(e,{...args,mode:"apply",paused:"true"}),/DB_FIFTH_PROBE_PROFILE/);
+ assert.throws(()=>validateDbInvocation(e,{...args,paused:"true"}),/DB_FIFTH_PROBE_PROFILE/);
+});
