@@ -1,3 +1,4 @@
+import {generalMailSetupEnabled} from "./mail-general-access.mjs";
 import {issueMemberMailProof,memberMailSetupState} from "./mail-registry.mjs";
 
 export const MAIL_SEND_LIMIT=300;
@@ -18,9 +19,10 @@ export async function claimMailSend(db,session,at=now()){
 }
 
 export async function sendMemberMailProof(env,session,at=now()){
+ if(session?.mailGeneral===true&&!generalMailSetupEnabled(env))throw Error("mail-general-disabled");
  if(!verificationSendingReady(env))throw Error("mail-send-disabled");
  const state=await memberMailSetupState(env.DB,session);
- if(!state||state.request_state!=="pending"||state.reservation_state!=="reserved"||(session.mailPilot!==true&&state.address!==state.email.toLowerCase()))throw Error("mail-proof-unavailable");
+ if(!state||state.request_state!=="pending"||state.reservation_state!=="reserved"||(session.mailPilot!==true&&session.mailGeneral!==true&&state.address!==state.email.toLowerCase()))throw Error("mail-proof-unavailable");
  if(!await claimMailSend(env.DB,session,at))throw Error("mail-send-limit");
  const proof=await issueMemberMailProof(env.DB,session,at);
  try{
