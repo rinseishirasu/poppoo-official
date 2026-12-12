@@ -8,7 +8,7 @@ import {activateCommonRoute,stopCommonRoute,stopWithdrawnCommonRoute,reconcileCo
 import {sendAccountRecoveryMail,redeemMailAccountRecovery} from "../mail-account-recovery.mjs";
 import {findLinkedOfficialLogin,claimLinkedOfficialSession} from "../mail-linked-login.mjs";
 import {beginForwardingRequest,claimMemberRouteActivation} from "../mail-registry.mjs";
-import {planExistingMailMigration,migrateLinkedMemberLogin,migrateExistingMemberLogin,findLegacyLoginAccount,claimLegacyLoginSession,isReservedLegacyLogin,LEGACY_LOGIN_GRACE_SECONDS} from "../mail-migration.mjs";
+import {planExistingMailMigration,verifyMigrationDelivery,migrateLinkedMemberLogin,migrateExistingMemberLogin,findLegacyLoginAccount,claimLegacyLoginSession,isReservedLegacyLogin,LEGACY_LOGIN_GRACE_SECONDS} from "../mail-migration.mjs";
 const migration=name=>readFileSync(new URL("../migrations/"+name,import.meta.url),"utf8");
 function fixture(){
  const sql=new DatabaseSync(":memory:");
@@ -261,6 +261,7 @@ test("member login migration preserves identity and credentials and bounds legac
 test("linked migration preserves canonical admin credentials and blocks stale official alias session claims",async()=>{
  const {sql,db,add}=fixture();try{
   sql.exec(migration("0103_mail_login_migrations.sql"));
+  sql.exec(migration("0104_mail_route_attestations.sql"));
   sql.exec("CREATE TABLE account_links(id TEXT,admin_id TEXT,member_id TEXT,revision INTEGER,state TEXT); CREATE VIEW account_links_active AS SELECT * FROM account_links WHERE state='active'; CREATE TABLE member_lifecycle_history(member_id TEXT,state TEXT,revision INTEGER)");
   add("one","legacy@example.net","active","linked-secondary-disabled-v1");
   sql.exec("INSERT INTO accounts(id,email,role,status,password_hash) VALUES('operator','operator@example.net','admin','active','operator-hash'); INSERT INTO account_links VALUES('link1','operator','one',1,'active'); INSERT INTO sessions(token_hash,account_id,expires_at) VALUES('s1','one',9999999999),('s2','operator',9999999999)");
@@ -268,6 +269,16 @@ test("linked migration preserves canonical admin credentials and blocks stale of
   const registry=[{id:"one",published:true}],t=1000000;
   assert.equal(await findLinkedOfficialLogin(db,"one@poppoo.jp"),null);
   await assert.rejects(migrateLinkedMemberLogin(env,{id:"one",role:"member"},"one",registry,t),/disabled/);
+  await assert.rejects(migrateLinkedMemberLogin(env,admin,"one",registry,t),/conflict/);
+  const ruleId="a".repeat(32),destId="b".repeat(32),target="private@example.net";
+  sql.prepare("INSERT INTO mail_member_routes VALUES('one',?,?,1,'active',100)").run(ruleId,target);
+  sql.prepare("INSERT INTO mail_forwarding_requests(member_id,destination,provider_destination_id,proof_verified_at,state,revision,updated_at) VALUES('one',?,?,100,'active',1,100)").run(target,destId);
+  await assert.rejects(migrateLinkedMemberLogin(env,admin,"one",registry,t),/conflict/);
+  sql.prepare("INSERT INTO mail_route_attestations VALUES('one',?,1,?,100,100)").run(ruleId,destId);
+  const rule={id:ruleId,name:"POPPŌ member one@poppoo.jp",enabled:true,matchers:[{type:"literal",field:"to",value:"one@poppoo.jp"}],actions:[{type:"forward",value:[target]}]};
+  const client={getCatchAll:async()=>({enabled:false}),listRules:async()=>[rule],getRule:async()=>rule,getDestination:async()=>({id:destId,email:target,verified:"2026-01-01T00:00:00Z"})};
+  assert.equal(await verifyMigrationDelivery(env,"one",client),true);
+  assert.equal(await verifyMigrationDelivery(env,"one",{...client,getCatchAll:async()=>({enabled:true})}),false);
   sql.exec("INSERT INTO member_lifecycle_history VALUES('one','left',1)");
   await assert.rejects(migrateLinkedMemberLogin(env,admin,"one",registry,t),/conflict/);
   sql.exec("DELETE FROM member_lifecycle_history");

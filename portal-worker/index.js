@@ -7090,12 +7090,12 @@ async function handleRequest(request,env){
   const batch=form.get("operation")==="batch",linked=form.get("operation")==="linked",ids=batch?form.getAll("members"):[form.get("member_id")];
   if(linked&&(!accountLinkAuthEnabled(env)||env.POPPOO_MAIL_LINKED_LOGIN_ENABLED!=="true"))return json({error:"Forbidden"},403);
   if(!ids.length||ids.length>20||new Set(ids).size!==ids.length||ids.some(id=>typeof id!=="string"||! /^[A-Za-z0-9_-]{1,64}$/.test(id)))return json({error:"Invalid members"},400);
-  const {migrateExistingMemberLogin,migrateLinkedMemberLogin,planExistingMailMigration}=await import("./mail-migration.mjs"),plan=await planExistingMailMigration(db);
+  const {migrateExistingMemberLogin,migrateLinkedMemberLogin,planExistingMailMigration,verifyMigrationDelivery}=await import("./mail-migration.mjs"),plan=await planExistingMailMigration(db);
   if(ids.some(id=>!plan.some(r=>r.memberId===id&&r.state===(linked?"linked-review":"legacy-review")&&(batch||r.officialAddress===form.get("official")))))return adminMailManagementPage(env,session,"移行候補が変わりました。画面を再確認してください。",409);
   const {data}=await githubDataset(env,"talents");
   let success=0,failed=0;
   for(const id of ids){
-   try{await (linked?migrateLinkedMemberLogin:migrateExistingMemberLogin)(env,session,id,data);success++;}catch{failed++;}
+   try{if(!await verifyMigrationDelivery(env,id))throw Error("mail-migration-delivery-unverified");await (linked?migrateLinkedMemberLogin:migrateExistingMemberLogin)(env,session,id,data);success++;}catch{failed++;}
   }
   return adminMailManagementPage(env,session,"移行結果：成功 "+success+" 件 / 未完了 "+failed+" 件。",failed?409:200);
  }
