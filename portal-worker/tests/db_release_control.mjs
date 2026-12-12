@@ -111,3 +111,53 @@ for(const fault of ['none','plan','unknown','extra','lost','changed','race-close
   if(fault==='reused')await assert.rejects(sim.restartControl(context).close(runId));
  });
 }
+
+import {createPinnedRetainedControl,createRetainedEightControl,retainedFingerprint,retainedControlSql} from "../../scripts/db-release-control.mjs";
+function retainedFixture(fault="",mode="apply"){
+ const db=new DatabaseSync(":memory:");for(const sql of barrierSchema)db.exec(sql);
+ db.exec("UPDATE release_barrier SET epoch=3");
+ const items=Array.from({length:8},(_,i)=>[i===7?1:0,i===0?"cron":"http","0000000"+i+"-aaaa-aaaa-aaaa-aaaaaaaaaaaa"]);
+ for(const row of items)db.prepare("INSERT INTO release_invocations(epoch,kind,id) VALUES(?,?,?)").run(...row);
+ const calls=[],rows=()=>db.prepare("SELECT epoch,kind,id FROM release_invocations ORDER BY epoch,kind,id").all().map(r=>Object.values(r));
+ const swap=()=>db.exec("UPDATE release_invocations SET id='99999999-aaaa-aaaa-aaaa-aaaaaaaaaaaa' WHERE id='00000001-aaaa-aaaa-aaaa-aaaaaaaaaaaa'");
+ const context={control,database,mode,runId,cf:async(p,o)=>{
+  calls.push(o.body?.sql);
+  if(p===path)return {uuid:control,name:"poppoo-release-control",version:"production"};
+  assert.equal(p,path+"/query");
+  const {sql,params=[]}=o.body;
+  assert.match(sql,/^(SELECT |UPDATE release_barrier )/);
+  if((fault==="race-close"&&sql===retainedControlSql.close)||(fault==="race-open"&&sql===retainedControlSql.open))swap();
+  return [{success:true,meta:{served_by_primary:true},results:db.prepare(sql).all(...params)}];
+ }};
+ return {db,items,rows,calls,swap,context,client:createPinnedRetainedControl(context,retainedFingerprint(JSON.stringify(items)))};
+}
+test("DR12 retained eight: ordinary current-epoch work drains and retained rows survive reopening",async t=>{
+ const f=retainedFixture();t.after(()=>f.db.close());
+ await assert.rejects(createRetainedEightControl(f.context).status(),/DRIFT/); // synthetic rows are not the production pin
+ assert.deepEqual(await f.client.status(),{epoch:3,owner:null,active:0,totalActive:8,retained:8});
+ f.db.exec("INSERT INTO release_invocations VALUES('live',3,'http')");
+ const proof=await f.client.close(runId);assert.equal(proof.epoch,4);
+ assert.equal((await f.client.status()).active,1);
+ await assert.rejects(f.client.open(proof),/NOT_DRAINED/);
+ let sleeps=0;
+ await waitForDrain({barrier:f.client,proof,maxChecks:2,intervalMs:0,sleep:async()=>{sleeps++;f.db.exec("DELETE FROM release_invocations WHERE id='live'");}});
+ assert.equal(sleeps,1);await f.client.open(proof);
+ assert.deepEqual(f.rows(),f.items);assert.equal((await f.client.status()).owner,null);
+ await assert.rejects(f.client.open(proof),/OWNER/);
+});
+for(const fault of ["changed","lost","extra-old","race-close","race-open","owner","epoch","plan"]){
+ test("DR12 retained eight rejects "+fault,async t=>{
+  const f=retainedFixture(fault,fault==="plan"?"plan":"apply");t.after(()=>f.db.close());
+  if(fault==="changed")f.swap();
+  if(fault==="lost")f.db.exec("DELETE FROM release_invocations WHERE id='00000001-aaaa-aaaa-aaaa-aaaaaaaaaaaa'");
+  if(fault==="extra-old")f.db.exec("INSERT INTO release_invocations VALUES('extra',0,'http')");
+  if(["changed","lost","extra-old","race-close","plan"].includes(fault)){
+   await assert.rejects(f.client.close(runId));assert.equal(f.db.prepare(barrierSql.status).get().owner,null);return;
+  }
+  const proof=await f.client.close(runId);
+  if(fault==="owner")f.db.exec("UPDATE release_barrier SET owner='999'");
+  if(fault==="epoch")f.db.exec("UPDATE release_barrier SET epoch=5");
+  await assert.rejects(f.client.open(proof));
+  assert.notEqual(f.db.prepare(barrierSql.status).get().owner,null);
+ });
+}
