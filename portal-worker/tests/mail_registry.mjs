@@ -225,3 +225,48 @@ test("pilot uncertain external write is never replayed; only exact verified rule
   assert.equal(sql.prepare("SELECT email FROM accounts").get().email,"legacy@example.net");
  }finally{sql.close();}
 });
+
+
+test("general first-route activation coexists with active pilot and preserves both legacy credentials",async()=>{
+ const {sql,db}=fixture();
+ try{
+  sql.exec("CREATE TABLE account_links(member_id TEXT); CREATE TABLE member_lifecycle_history(member_id TEXT,state TEXT,revision INTEGER)");
+  const registry=[{id:"Pilot_1",published:true},{id:"Member_2",published:true}];
+  const {generalMailEligibility,generalMailActivationEnabled}=await import("../mail-general-access.mjs");
+  for(const [id,email] of [["Pilot_1","pilot@example.net"],["Member_2","member@example.net"]]){
+   await reserveMemberMail(db,id,registry,100);
+   sql.prepare("INSERT INTO accounts(id,email,member_id,role,status,password_hash) VALUES(?,?,?,'member','active','fixture')").run(id,email,id);
+  }
+  const pilot={id:"Pilot_1",member_id:"Pilot_1",role:"member",mailPilot:true,mailPilotActivation:true};
+  sql.prepare("INSERT INTO mail_member_routes VALUES(?,?,?,1,'active',100)").run("Pilot_1","a".repeat(32),"pilot-destination@example.net");
+  sql.prepare("INSERT INTO mail_forwarding_requests(member_id,destination,state,revision,updated_at) VALUES(?,?,'active',1,100)").run("Pilot_1","pilot-destination@example.net");
+  const env={DB:db,POPPOO_MAIL_GENERAL_SETUP_ENABLED:"true",POPPOO_MAIL_RESERVATION_ENABLED:"true",POPPOO_MAIL_ROUTING_ENABLED:"true",POPPOO_MAIL_LIFECYCLE_ENABLED:"true"};
+  const normal={id:"Member_2",member_id:"Member_2",role:"member"};
+  assert.equal(generalMailActivationEnabled(env),false);
+  assert.equal((await generalMailEligibility(env,normal,registry)).address,"member_2@poppoo.jp");
+  assert.equal(await generalMailEligibility(env,{...normal,role:"admin"},registry),null);
+  assert.equal(await generalMailEligibility(env,normal,[...registry,{id:"member_2",published:true}]),null);
+  const general={...normal,mailGeneral:true};
+  await prepareMemberForwarding(db,general,"destination@example.net",101);
+  const proof=await issueMemberMailProof(db,general,102);
+  assert.equal(await acceptMemberMailProof(db,pilot,proof.code,103),false);
+  assert.equal(await acceptMemberMailProof(db,general,proof.code,103),true);
+  const destId="b".repeat(32),ruleId="c".repeat(32),target="destination@example.net";
+  assert.equal(await saveMemberProviderDestination(db,general,1,target,destId,104),true);
+  const state=await memberMailSetupState(db,general);
+  assert.equal(await claimMemberRouteActivation(db,general,state,105),false);
+  const authorized={...general,mailGeneralActivation:true};
+  let writes=0,rule=null;
+  const client={getCatchAll:async()=>({enabled:false}),listRules:async()=>rule?[rule]:[],getDestination:async()=>({id:destId,email:target,verified:"2026-01-01T00:00:00Z"}),createMemberRule:async()=>{writes++;return rule={id:ruleId,name:"POPPŌ member member_2@poppoo.jp",enabled:true,matchers:[{type:"literal",field:"to",value:"member_2@poppoo.jp"}],actions:[{type:"forward",value:[target]}]};},getRule:async()=>rule};
+  await assert.rejects(activateMemberRoute(env,authorized,client),/disabled/);
+  env.POPPOO_MAIL_GENERAL_ACTIVATION_ENABLED="true";
+  await activateMemberRoute(env,authorized,client);
+  assert.equal(writes,1);
+  assert.equal((await memberMailSetupState(db,pilot)).active_destination,"pilot-destination@example.net");
+  assert.equal((await memberMailSetupState(db,general)).route_state,"active");
+  await assert.rejects(prepareMemberForwarding(db,general,"other@example.net"),/route-change-unavailable/);
+  await assert.rejects(activateMemberRoute(env,authorized,client),/unavailable/);
+  assert.equal(writes,1);
+  assert.deepEqual(sql.prepare("SELECT email FROM accounts ORDER BY id").all().map(x=>x.email),["member@example.net","pilot@example.net"]);
+ }finally{sql.close();}
+});
