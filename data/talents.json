@@ -68,9 +68,10 @@
     "profileFormat": 2,
     "isManagement": true,
     "managementSortOrder": "1",
-    "memberDisplayOrder": "",
+    "memberDisplayOrder": "1",
     "hideNewMemberBadge": false,
-    "isRetired": false
+    "isRetired": false,
+    "nameEn": ""
   },
   {
     "id": "dondoko",
