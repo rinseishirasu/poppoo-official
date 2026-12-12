@@ -46,3 +46,37 @@ test("DR14-C verifies pinned DR12 evidence and fails closed on mismatches",async
   await assert.rejects(verifyDr12Evidence(read(x=>x.jobs?mutate(x):x)),/DB_FIFTH_DR12_JOB/);
  await assert.rejects(verifyDr12Evidence(async()=>{throw Error("HTTP_403");}),/HTTP_403/);
 });
+
+import {createFifthLockAcquirer,createLiveFifthLockAcquirer} from "../../scripts/db-release-fifth.mjs";
+test("DR14-G4 atomic fifth lock requires exact receipt and readback; no retry",async()=>{
+ const desc=fifthLockDescriptor(candidate);
+ const receipt={ref:desc.ref,object:{type:"commit",sha:candidate}};
+ for(const fault of ["","used","conflict","timeout","receipt","readback"]){
+  const calls=[];
+  const gh=async(p,o)=>{
+   calls.push([p,o]);
+   if(o.label==="DB_FIFTH_UNUSED_LOCK"){
+    if(fault==="used")return receipt;
+    throw Error("DB_FIFTH_UNUSED_LOCK_HTTP_404");
+   }
+   if(o.label==="DB_FIFTH_LOCK_CREATE"){
+    assert.equal(p,"/git/refs");assert.equal(o.method,"POST");assert.deepEqual(o.body,desc);
+    if(fault==="conflict")throw Error("HTTP_422");
+    if(fault==="timeout")throw Error("NETWORK_TIMEOUT");
+    if(fault==="receipt")return {...receipt,object:{type:"commit",sha:env.GITHUB_SHA}};
+    return receipt;
+   }
+   assert.equal(o.label,"DB_FIFTH_LOCK_CONFIRM");assert.equal(o.method,"GET");
+   assert.equal(p,"/git/ref/"+desc.ref.slice(5));
+   return fault==="readback"?{}:receipt;
+  };
+  const acquire=createFifthLockAcquirer({candidate,gh});
+  if(fault)await assert.rejects(acquire());else assert.deepEqual(await acquire(),desc);
+  const n=calls.length;await assert.rejects(acquire(),/DB_FIFTH_LOCK_ATTEMPTED/);assert.equal(calls.length,n);
+  assert.equal(calls.filter(([,o])=>o.method==="POST").length,fault==="used"?0:1);
+  assert.ok(calls.every(([,o])=>["GET","POST"].includes(o.method)));
+ }
+ let calls=0;
+ assert.throws(()=>createLiveFifthLockAcquirer({candidate,gh:async()=>{calls++;}}),/DB_FIFTH_APPLY_FROZEN/);
+ assert.equal(calls,0);
+});
