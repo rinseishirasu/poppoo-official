@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {createHash} from "node:crypto";
 import {encryptSettings} from "../../scripts/db-release-recovery.mjs";
-import {assertRecoveryRequest,makeTransports,sameControls,confirmGateTransition,mailGeneralFailedAttempt,releaseAttemptRef,assertPriorMailAttempt,selectWorkerVersion,assertMailRollbackSettings,resolveMailRollbackBindings,reapplyWorkerVersionRead,workerErrorCodes,requestWorkerMutation,planPinnedMaintenanceBindings,prepareDetachedMaintenance,makeDetachedMaintenanceTrial,secondMailFailedAttempt,assertSecondMailAttempt,verifyDetachedReadOnly,detachedProbeWorkerRead,detachedProbeGithubRead,thirdMailAttemptRef,assertThirdMailAuthorization,makeDetachedMaintenanceWrite,readThirdMailAuthorization,makeAuthenticatedDetachedMaintenanceWrite,assertHistoricalMailAuthorization,createDbAdapter,prepareDetachedFollowup,makeDetachedFollowupTrial} from "../../scripts/db-release-adapter.mjs";
+import {assertRecoveryRequest,makeTransports,sameControls,confirmGateTransition,mailGeneralFailedAttempt,releaseAttemptRef,assertPriorMailAttempt,selectWorkerVersion,assertMailRollbackSettings,resolveMailRollbackBindings,reapplyWorkerVersionRead,workerErrorCodes,requestWorkerMutation,planPinnedMaintenanceBindings,prepareDetachedMaintenance,makeDetachedMaintenanceTrial,secondMailFailedAttempt,assertSecondMailAttempt,verifyDetachedReadOnly,detachedProbeWorkerRead,detachedProbeGithubRead,thirdMailAttemptRef,assertThirdMailAuthorization,makeDetachedMaintenanceWrite,readThirdMailAuthorization,makeAuthenticatedDetachedMaintenanceWrite,assertHistoricalMailAuthorization,createDbAdapter,prepareDetachedFollowup,makeDetachedFollowupTrial,makeDetachedFollowupWrite} from "../../scripts/db-release-adapter.mjs";
 const candidate="b".repeat(40),runId="123",root="/repos/rinseishirasu/poppoo-release-recovery",url=root+"/contents/checkpoints/"+candidate+"/"+runId+".json";
 const env={version:1,algorithm:"AES-256-GCM",candidate,runId,nonce:"1".repeat(24),tag:"2".repeat(32),ciphertext:"YWJj"};
 const body={branch:"main",message:"Store encrypted D1 recovery checkpoint",content:Buffer.from(JSON.stringify(env)).toString("base64")};
@@ -372,4 +372,30 @@ test("DR06 later transition fails closed on authorization, readback, live state 
  }
  const f=followupFixture("exit");
  assert.throws(()=>prepareDetachedFollowup({...f.args,targetModules:[{...f.args.targetModules[0],content_base64:"YWJj"}]}),/EXIT_CODE_CHANGE/);
+});
+
+test("DR06 follow-up HTTP boundary permits only exact detached create and confirmed version deploy",async()=>{
+ for(const phase of ["candidate","exit"])for(const fault of ["","create-http","deploy-http"]){
+  const f=followupFixture(phase),{io,...args}=f.args,calls=[];
+  const reply=result=>new Response(JSON.stringify({success:true,result}));
+  const fail=()=>new Response(JSON.stringify({success:false,errors:[{code:10057,message:"DO_NOT_LOG"}]}),{status:400});
+  const send=async(url,opt)=>{
+   const path=url.split("/accounts/"+"a".repeat(32))[1];assert.ok(path);assert.equal(opt.redirect,"error");
+   if(opt.method==="GET"){
+    assert.equal(opt.body,undefined);
+    if(path.endsWith("/versions"))return reply({items:(await io.readLive()).versionIds.map(id=>({id}))});
+    if(path.endsWith("/deployments"))return reply({deployments:[(await io.readLive()).deployment]});
+    assert.match(path,/^\\/workers\\/workers\\/poppoo-member-portal\\/versions\\/[a-f0-9-]+\\?include=modules$/);
+    return reply(await io.readVersion(path.split("/").pop().split("?")[0]));
+   }
+   assert.equal(opt.method,"POST");const body=JSON.parse(opt.body);calls.push(path);
+   if(path==="/workers/workers/poppoo-member-portal/versions?deploy=false"){assert.equal(body.deploy,false);delete body.deploy;return fault==="create-http"?fail():reply(await io.createVersion(body,{deploy:false}));}
+   assert.equal(path,"/workers/scripts/poppoo-member-portal/deployments");return fault==="deploy-http"?fail():reply(await io.deployVersion(body));
+  };
+  const run=makeDetachedFollowupWrite({...args,account:"a".repeat(32),token:"fixture",send,authorize:io.authorize,readHealth:io.readHealth,matchesBefore:io.matchesBefore,matchesAfter:io.matchesAfter,sleep:io.sleep});
+  if(!fault)assert.deepEqual(await run(),{version:f.id,deployment:f.newDeployment});
+  else await assert.rejects(run(),fault==="create-http"?/CREATE_HTTP_400_CF_CODES_10057/:/DEPLOY_HTTP_400_CF_CODES_10057/);
+  assert.equal(calls.length,fault==="create-http"?1:2);
+  await assert.rejects(run(),/ALREADY_ATTEMPTED/);
+ }
 });

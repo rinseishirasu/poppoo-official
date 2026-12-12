@@ -382,12 +382,7 @@ export function makeAuthenticatedDetachedMaintenanceWrite({key,repositoryId,gh,r
 // Explicit JSON HTTP boundary for the new API. No automatic retries and no
 // response messages or payloads in logs. The only POST routes are the exact
 // version-create (deploy=false) and 100% deployment of the returned version.
-export function makeDetachedMaintenanceWrite({account,token,plan,runId,database,stored,legacyDetail,betaDetail,reviewedModules,version,readAuthorization,readHealth,matchesHealth,send,sleep}){
- demand(CFID.test(account||"")&&typeof token==="string"&&token.length>0&&typeof send==="function"&&typeof readAuthorization==="function","DB_DETACHED_HTTP_CONTEXT");
- thirdMailAttemptRef(plan);
- const prepared=prepareDetachedMaintenance({stored,legacyDetail,betaDetail,reviewedModules,version});
- demand(prepared.baseline.some(b=>b.name==="DB"&&b.type==="d1"&&b.id===database),"DB_DETACHED_DATABASE_TARGET");
- let createdId=null,stage=0;
+function detachedHttpRequest(account,token,send){
  const endpoint="https://api.cloudflare.com/client/v4/accounts/"+account;
  const requestExact=async(path,method,body,label)=>{
   let res;try{res=await send(endpoint+path,{method,headers:{Authorization:"Bearer "+token,Accept:"application/json",...(body===undefined?{}:{"Content-Type":"application/json"})},...(body===undefined?{}:{body:JSON.stringify(body)}),redirect:"error",signal:AbortSignal.timeout(120000)});}catch{throw Error(label+"_NETWORK_OR_TIMEOUT");}
@@ -396,6 +391,15 @@ export function makeDetachedMaintenanceWrite({account,token,plan,runId,database,
   if(json?.success!==true){const codes=Array.isArray(json?.errors)?[...new Set(json.errors.slice(0,32).map(e=>e?.code).filter(n=>Number.isSafeInteger(n)&&n>=1000&&n<=999999999))].sort((a,b)=>a-b).slice(0,8):[];throw Error(label+"_UNSUCCESSFUL"+(codes.length?"_CF_CODES_"+codes.join("_"):"_CF_CODE_UNAVAILABLE"));}
   return json.result;
  };
+ return requestExact;
+}
+export function makeDetachedMaintenanceWrite({account,token,plan,runId,database,stored,legacyDetail,betaDetail,reviewedModules,version,readAuthorization,readHealth,matchesHealth,send,sleep}){
+ demand(CFID.test(account||"")&&typeof token==="string"&&token.length>0&&typeof send==="function"&&typeof readAuthorization==="function","DB_DETACHED_HTTP_CONTEXT");
+ thirdMailAttemptRef(plan);
+ const prepared=prepareDetachedMaintenance({stored,legacyDetail,betaDetail,reviewedModules,version});
+ demand(prepared.baseline.some(b=>b.name==="DB"&&b.type==="d1"&&b.id===database),"DB_DETACHED_DATABASE_TARGET");
+ let createdId=null,stage=0;
+ const requestExact=detachedHttpRequest(account,token,send);
  const get=path=>{
   demand([WP+"/versions",WP+"/deployments",WP+"/schedules"].includes(path)||path===betaWP+"/versions/"+version+"?include=modules"||(createdId!==null&&path===betaWP+"/versions/"+createdId+"?include=modules"),"DB_DETACHED_HTTP_READ_SCOPE");
   return requestExact(path,"GET",undefined,"DB_DETACHED_HTTP_READ");
@@ -435,6 +439,31 @@ export function makeDetachedMaintenanceWrite({account,token,plan,runId,database,
   }
  };
  return makeDetachedMaintenanceTrial({stored,legacyDetail,betaDetail,reviewedModules,version,io});
+}
+// Exact HTTP counterpart of the two follow-up transitions. Only the active
+// version and the just-created version may be read; no implicit deploy.
+export function makeDetachedFollowupWrite({account,token,send,authorize,readHealth,matchesBefore,matchesAfter,sleep,...args}){
+ demand(CFID.test(account||"")&&typeof token==="string"&&token.length>0&&typeof send==="function"&&typeof authorize==="function","DB_DETACHED_HTTP_CONTEXT");
+ const p=prepareDetachedFollowup(args),requestExact=detachedHttpRequest(account,token,send);
+ let createdId=null,stage=0;
+ const get=path=>{
+  demand([WP+"/versions",WP+"/deployments"].includes(path)||path===betaWP+"/versions/"+args.version+"?include=modules"||(createdId!==null&&path===betaWP+"/versions/"+createdId+"?include=modules"),"DB_DETACHED_FOLLOWUP_HTTP_READ_SCOPE");
+  return requestExact(path,"GET",undefined,"DB_DETACHED_HTTP_READ");
+ };
+ const io={authorize,readHealth,matchesBefore,matchesAfter,sleep,
+  readLive:async()=>{const [v,d]=await Promise.all([get(WP+"/versions"),get(WP+"/deployments")]);demand(Array.isArray(v?.items)&&Array.isArray(d?.deployments)&&d.deployments.length>0,"DB_DETACHED_HTTP_LIVE");return {deployment:d.deployments[0],versionIds:v.items.map(x=>x.id)};},
+  readVersion:id=>get(betaWP+"/versions/"+id+"?include=modules"),
+  createVersion:async(body,opt)=>{
+   demand(stage===0&&same(opt,{deploy:false})&&equalCanonical(body,p.body),"DB_DETACHED_HTTP_CREATE_SCOPE");
+   stage=1;const result=await requestExact(betaWP+"/versions?deploy=false","POST",{...body,deploy:false},"DB_DETACHED_CREATE");
+   demand(UUID.test(result?.id||"")&&result.id!==args.version,"DB_DETACHED_HTTP_CREATE_RESULT");createdId=result.id;return result;
+  },
+  deployVersion:async body=>{
+   demand(stage===1&&createdId&&same(body,{strategy:"percentage",versions:[{version_id:createdId,percentage:100}]}),"DB_DETACHED_HTTP_DEPLOY_SCOPE");
+   stage=2;return requestExact(WP+"/deployments","POST",body,"DB_DETACHED_DEPLOY");
+  }
+ };
+ return makeDetachedFollowupTrial({...args,io});
 }
 export function assertRecoveryRequest({path,method="GET",body,candidate,runId}){
  demand(SHA.test(candidate||"")&&/^[1-9][0-9]{0,19}$/.test(runId||""),"DB_RECOVERY_CONTEXT");
@@ -499,7 +528,7 @@ export async function createDbAdapter({restart=false,reapply=false,detachedApply
  const {worker,d1,gh,recovery}=transport;
  if(detachedApply){
   assertReapplyScope(plan,restart);
-  demand(reapply&&key&&Number.isSafeInteger(repositoryId)&&repositoryId>0&&typeof transport.enterDetached==="function"&&Array.isArray(reviewedModules)&&reviewedModules.length>=20&&reviewedModules.length<=100,"DB_DETACHED_ADAPTER_CONTEXT");
+  demand(reapply&&key&&Number.isSafeInteger(repositoryId)&&repositoryId>0&&typeof transport.enterDetached==="function"&&typeof transport.followupDetached==="function"&&Array.isArray(reviewedModules)&&reviewedModules.length>=20&&reviewedModules.length<=100,"DB_DETACHED_ADAPTER_CONTEXT");
   moduleProof(reviewedModules);
  }
  const workerRead=(suffix)=>{demand(["/settings","/versions","/deployments","/schedules"].includes(suffix)||(reapply&&reapplyWorkerVersionRead(WP+suffix)),"DB_WORKER_READ_FORBIDDEN");return worker(WP+suffix,{label:"DB_WORKER_READ"});};
@@ -553,9 +582,10 @@ export async function createDbAdapter({restart=false,reapply=false,detachedApply
    assertMailRollbackSettings(decryptSettings(JSON.parse(Buffer.from(f.content,"base64").toString()),key),{database,version,bindingHash,cronHash:digest(oldCron),normal});
   }
  };
- const checkBinding=async expected=>{const s=await settings(),b=s.bindings;assertControlBinding(b,controlDatabase,database);demand(Array.isArray(b)&&b.length===bindings.length&&frozenBindings(b)===bindingHash&&sameControls(controlSnapshot(b),expected)&&b.filter(x=>x.name==="DB").length===1&&b.some(x=>x.name==="DB"&&x.type==="d1"&&x.id===database),"DB_ADAPTER_BINDING_CHANGED");return s;};
+ const checkBinding=async expected=>{const s=await settings(),b=s.bindings;assertControlBinding(b,controlDatabase,database);if(detachedApply)checkDetachedBindings(b,bindings,expected);demand(Array.isArray(b)&&b.length===bindings.length&&frozenBindings(b)===bindingHash&&sameControls(controlSnapshot(b),expected)&&b.filter(x=>x.name==="DB").length===1&&b.some(x=>x.name==="DB"&&x.type==="d1"&&x.id===database),"DB_ADAPTER_BINDING_CHANGED");return s;};
  const checkRemote=async expected=>{await refs();await target();await checkBinding(expected);demand(await latest()===version&&await cron()===oldCron,"DB_ADAPTER_WORKER_DRIFT");};
- const matchesHealth=(h,strict)=>h?.dbReleaseGateVersion===1&&h.dbReleaseTrackingVersion===1&&h.dbReleaseTrackingReady===true&&h.dbReleaseGateActive===strict&&h.hotfixRevision===activeRevision&&h.schemaReady===true&&h.featureConfigurationValid===true&&(strict?(h.maintenanceEnabled===true&&h.productionEnabled===false&&h.publicationEnabled===false&&h.discordEnabled===false):normalHealth(h,normal));
+ const matchesRevisionHealth=(h,strict,revision)=>h?.dbReleaseGateVersion===1&&h.dbReleaseTrackingVersion===1&&h.dbReleaseTrackingReady===true&&h.dbReleaseGateActive===strict&&h.hotfixRevision===revision&&h.schemaReady===true&&h.featureConfigurationValid===true&&(strict?(h.maintenanceEnabled===true&&h.productionEnabled===false&&h.publicationEnabled===false&&h.discordEnabled===false):normalHealth(h,normal));
+ const matchesHealth=(h,strict)=>matchesRevisionHealth(h,strict,activeRevision);
  const checkHealth=async strict=>demand(matchesHealth(await readHealth(),strict),"DB_ADAPTER_GATE_HEALTH");
  const confirmGate=async strict=>confirmGateTransition({readHealth,matches:matchesHealth,fromStrict:!strict,toStrict:strict});
  const idle=async()=>{await ensureNotBusy(rows);demand((await rows(busyExtra))[0]?.n===0,"DB_ADAPTER_MEDIA_BUSY");};
@@ -568,6 +598,26 @@ export async function createDbAdapter({restart=false,reapply=false,detachedApply
  const assertDrained=async()=>{demand(writerProof&&writerBarrier,"DB_ADAPTER_WRITER_PROOF_REQUIRED");const h=await readHealth();demand(h?.dbReleaseTrackingVersion===1&&h.dbReleaseTrackingReady===true&&h.dbReleaseTrackingClosed===true,"DB_ADAPTER_CONTROL_HEALTH_MISMATCH");const p=await writerBarrier.verify(writerProof);demand(p?.closed===true&&(restart?p.active===8&&p.retained===8&&p.epoch===2:p.active===0)&&p.owner===runId&&p.epoch===writerProof.epoch,"DB_ADAPTER_WRITER_PROOF_INVALID");};
  const completeDb=async()=>{demand(next===batches.length&&recoverySaved,"DB_ADAPTER_MIGRATIONS_INCOMPLETE");await checkSchema(plan.targetSchemaSha256);await checkLedger(plan.targetVersion);await integrity();};
  const candidateMaintenance=async()=>{demand(uploadAttempted&&activeRevision===targetRevision,"DB_ADAPTER_CANDIDATE_REQUIRED");await assertMaintenance();await assertDrained();await completeDb();};
+ const targetModules=()=>modules.map(m=>({name:m.path.split("/").pop(),content_type:moduleType,content_base64:Buffer.from(m.content,"utf8").toString("base64")}));
+ const followup=async phase=>{
+  const exit=phase==="exit",prior=version,revision=exit?targetRevision:baseRevision;
+  const target=targetModules(),detail=await worker(betaWP+"/versions/"+prior+"?include=modules",{label:"DB_DETACHED_FOLLOWUP_SOURCE"});
+  const authorize=async()=>{
+   // Snapshot verification still refers to the original rollback version,
+   // not the newly created maintenance or candidate version.
+   const proof=await readThirdMailAuthorization({plan,runId,key,repositoryId,gh,recovery});
+   assertThirdMailAuthorization({plan,runId,database,version:rollbackVersion,bindingHash,cronHash:digest(oldCron),normal,proof});
+   demand(locked&&maintenance&&uploadAttempted&&activeRevision===revision&&(exit?pagesConfirmed&&publishAttempted&&expectedMain===plan.candidate&&exitAttempted:!publishAttempted&&!exitAttempted&&expectedMain===plan.base),"DB_DETACHED_FOLLOWUP_STAGE");
+   await checkRemote(strictControls);await checkHealth(true);await assertDrained();await completeDb();await idle();
+   demand(await probeBlocked()===true,"DB_DETACHED_FOLLOWUP_GATE");
+   if(exit){const main=async()=>(await gh("/git/ref/heads/main",{label:"DB_MAIN"})).object?.sha;demand((await waitPublished(gh,main,plan.candidate)).head===plan.candidate,"DB_DETACHED_FOLLOWUP_PAGES");}
+  };
+  const changed=await transport.followupDetached({phase,version:prior,detail,baseline:bindings,normal,sourceModules:exit?target:reviewedModules,targetModules:target,authorize,readHealth,matchesBefore:h=>matchesRevisionHealth(h,true,revision)&&h.dbReleaseTrackingClosed===true,matchesAfter:h=>matchesRevisionHealth(h,!exit,targetRevision)&&h.dbReleaseTrackingClosed===true});
+  demand(UUID.test(changed?.version||"")&&changed.version!==prior&&UUID.test(changed?.deployment||""),"DB_DETACHED_ADAPTER_RESULT");
+  version=changed.version;activeRevision=targetRevision;
+  demand((await workerRead("/deployments"))?.deployments?.[0]?.id===changed.deployment,"DB_DETACHED_ADAPTER_DEPLOYMENT");
+  await checkRemote(exit?normal:strictControls);await checkHealth(!exit);await assertDrained();
+ };
  return {
   log,
   assertState:async x=>{demand(x.ledger===ledger&&x.version===plan.baselineVersion+next&&x.schema===(next?batches[next-1].schemaSha256:plan.baselineSchemaSha256),"DB_ADAPTER_STAGE_INVALID");await checkRemote(x.phase==="maintenance"?strictControls:initial);await checkSchema(x.schema);await checkLedger(x.version);await integrity();},
@@ -609,17 +659,16 @@ export async function createDbAdapter({restart=false,reapply=false,detachedApply
   getRecoveryPoint:async()=>{await assertMaintenance();await assertDrained();const result=await d1Read(p+"/time_travel/bookmark",{label:"DB_BOOKMARK"});return {bookmark:validateBookmark(result),checkedAt:new Date().toISOString()};},
   persistRecoveryPoint:async point=>{await assertMaintenance();await assertDrained();demand(!recoverySaved&&point.database===database&&point.base===plan.base&&point.candidate===plan.candidate,"DB_ADAPTER_RECOVERY_CONTEXT");const r=await persistCheckpoint({point,runId,key,repositoryId,gh:(path,o)=>{assertRecoveryRequest({path,method:o.method,body:o.body,candidate:plan.candidate,runId});return recovery(path,o);}});recoverySaved=r.verified===true&&r.durable===true;return r;},
   writeBatch:async r=>{
-   demand(!detachedApply,"DB_DETACHED_DDL_SUSPENDED_PENDING_FULL_FLOW");
    demand(maintenance&&locked&&recoverySaved&&next<batches.length,"DB_ADAPTER_WRITE_NOT_READY");const approved=batches[next];assertExactBatch({database,...r,approved});await assertMaintenance();await assertDrained();await idle();await checkSchema(next?batches[next-1].schemaSha256:plan.baselineSchemaSha256);await checkLedger(plan.baselineVersion+next);
    // Consume the attempt before network I/O; even an ambiguous failure cannot retry.
    next++;return d1(r.path,{method:r.method,body:r.body,label:"DB_APPROVED_MIGRATION"});
   },
   assertIntegrity:integrity,
   uploadCandidateWorker:async()=>{
-   demand(!detachedApply,"DB_DETACHED_CANDIDATE_TRANSITION_PENDING");
    demand(!uploadAttempted&&expectedMain===plan.base&&/^renewal-hotfix[1-9][0-9]{0,3}$/.test(targetRevision||"")&&Number(targetRevision.replace('renewal-hotfix',''))>Number(baseRevision.replace('renewal-hotfix','')),"DB_ADAPTER_UPLOAD_CONTEXT");
    await assertMaintenance();await assertDrained();await completeDb();await idle();
    demand(Array.isArray(modules)&&modules.length>=20&&modules.length<=100&&new Set(modules.map(m=>m.path)).size===modules.length&&modules.every(m=>/^portal-worker\/(?:index\.js|[a-z0-9-]+\.mjs)$/.test(m.path)&&typeof m.content==="string")&&modules.some(m=>m.path==="portal-worker/index.js"&&m.content.includes('hotfixRevision:"'+targetRevision+'"')&&m.content.includes("dbReleaseGateVersion:1")),"DB_ADAPTER_MODULES_INVALID");
+   if(detachedApply){uploadAttempted=true;await followup("candidate");await candidateMaintenance();log("DB_DETACHED_CANDIDATE_CONFIRMED");return;}
    const current=await checkBinding(strictControls),planned=bindingList(current.bindings);validateReleaseBindings(current.bindings,planned);
    demand(/^\d{4}-\d{2}-\d{2}$/.test(current.compatibility_date||""),"DB_ADAPTER_METADATA_INVALID");
    const meta={main_module:"index.js",bindings:planned,compatibility_date:current.compatibility_date,compatibility_flags:current.compatibility_flags||[]};
@@ -646,8 +695,8 @@ export async function createDbAdapter({restart=false,reapply=false,detachedApply
    await candidateMaintenance();pagesConfirmed=true;return r;
   },
   exitMaintenance:async()=>{
-   demand(!detachedApply,"DB_DETACHED_EXIT_TRANSITION_PENDING");
    demand(pagesConfirmed&&!exitAttempted,"DB_ADAPTER_EXIT_FORBIDDEN");await candidateMaintenance();await idle();
+   if(detachedApply){exitAttempted=true;await followup("exit");maintenance=false;log("DB_DETACHED_EXIT_CONFIRMED");return;}
    const b=(await checkBinding(strictControls)).bindings,planned=bindingList(b,normal);validateReleaseBindings(b,planned);
    exitAttempted=true;
    await worker(WP+"/settings",{method:"PATCH",body:multipart("settings",{bindings:planned}),label:"DB_EXIT_MAINTENANCE"});
