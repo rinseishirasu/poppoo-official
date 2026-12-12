@@ -252,7 +252,7 @@ test("DR10E protected PLAN never hands recovery credentials to generic adapter a
  for(const method of ["GET","POST","PUT","PATCH","DELETE"])assert.throws(()=>transport.recovery("/anything",{method}),/PLAN_RECOVERY_WRITE_FORBIDDEN/);
 });
 
-test("DR10F pins PLAN 24 but both third and fourth writes remain suspended",async()=>{
+test("DR10F pins PLAN 24; third and implicit fourth writes remain suspended",async()=>{
  const c=fourthAuditCertificate,run={id:c.runId,run_number:c.runNumber,workflow_id:448232137,head_sha:c.base,head_branch:"main",event:"workflow_dispatch",run_attempt:1,status:"completed",conclusion:"success"};
  const steps=["Trusted release tests without credentials","Read-only plan","Apply frozen candidate (explicitly enabled only)"].map((name,i)=>({name,status:"completed",conclusion:i===2?"skipped":"success"}));
  const gh=(r,s)=>async p=>p.endsWith("/jobs")?{jobs:[{id:c.jobId,name:"release",status:"completed",conclusion:"success",steps:s}]}:r;
@@ -267,4 +267,17 @@ test("DR10F requires exact application delta across both certified ancestors",()
  const git=(cmd,...args)=>cmd==="merge-base"?args[0]:args[0]==="--name-only"?(args[2]===c.base?paths:paths.concat(["portal-worker/tests/db_release_adapter.mjs","scripts/db-release-adapter.mjs"])).sort().join("\n"):"exact delta";
  assert.equal(assertFourthAuditGitScope(base,candidate,git),true);
  assert.throws(()=>assertFourthAuditGitScope(base,candidate,(cmd,...args)=>args[0]==="--raw"&&args.at(-1)===candidate?"changed":git(cmd,...args)),/AUDIT_DELTA/);
+});
+
+test("DR10F explicit fourth-only authorization requires pinned scope, first dispatch and paused writers",()=>{
+ const e={...env,DB_RELEASE_MAIL_GENERAL_0104:"true",DB_RELEASE_MAIL_GENERAL_REAPPLY:"true",DB_RELEASE_MAIL_GENERAL_FOURTH_APPLY:"true"},args={candidate,mode:"apply",paused:"true",fourthCertified:true};
+ assert.doesNotThrow(()=>validateDbInvocation(e,args));
+ assert.throws(()=>validateDbInvocation(e,{...args,fourthCertified:false,thirdCertified:true}),/APPLY_SUSPENDED/);
+ for(const k of ["DB_RELEASE_MAIL_GENERAL_0104","DB_RELEASE_MAIL_GENERAL_REAPPLY","DB_RELEASE_MAIL_GENERAL_FOURTH_APPLY","DB_RELEASE_ENABLED"])assert.throws(()=>validateDbInvocation({...e,[k]:"false"},args));
+ for(const k of ["DB_RELEASE_MAIL_GENERAL_DETACHED_PROBE","DB_RELEASE_MAIL_GENERAL_RECOVERY_PROBE","DB_RELEASE_DOMAIN_MAIL_PLAN","DB_RELEASE_DOMAIN_MAIL_APPLY"])assert.throws(()=>validateDbInvocation({...e,[k]:"true"},args),/FOURTH_APPLY_PROFILE_ONLY/);
+ assert.throws(()=>validateDbInvocation(e,{...args,mode:"plan",paused:"false"}),/FOURTH_APPLY_PROFILE_ONLY/);
+ assert.throws(()=>validateDbInvocation(e,{...args,paused:"false"}),/WRITERS_ACTIVE/);
+ assert.throws(()=>validateDbInvocation({...e,GITHUB_RUN_ATTEMPT:"2"},args),/TRUSTED/);
+ const c=fourthAuditCertificate;
+ assert.throws(()=>selectApplyTransport({prepared:{plan:{base:c.base,candidate:c.candidate,targetVersion:104},reapply:true},e:{...e,GITHUB_SHA:c.base}}),/FOURTH_AUDIT_SCOPE/);
 });

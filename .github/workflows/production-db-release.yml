@@ -28,7 +28,7 @@ on:
         type: boolean
         default: false
       mail_general_reapply:
-        description: "Reviewed third-attempt profile after two consumed locks; never rerun a job"
+        description: "Reviewed recovery profile after three consumed locks; never rerun a job"
         required: true
         type: boolean
         default: false
@@ -39,6 +39,11 @@ on:
         default: false
       mail_general_recovery_probe:
         description: "PLAN only: authenticate all three encrypted historical settings records; uses production release environment, no writes"
+        required: true
+        type: boolean
+        default: false
+      mail_general_fourth_apply:
+        description: "APPLY only: explicitly authorize fourth attempt r4 after PLAN 24; never rerun"
         required: true
         type: boolean
         default: false
@@ -88,8 +93,11 @@ jobs:
       - name: Reject historical recovery probe outside detached read-only plan
         if: inputs.mail_general_recovery_probe && (inputs.mode != 'plan' || !inputs.mail_general_0104 || !inputs.mail_general_reapply || !inputs.mail_general_detached_probe || inputs.writers_paused)
         run: exit 1
-      - name: Suspend all 0104 apply after failed run 19
-        if: inputs.mode == 'apply' && inputs.mail_general_0104
+      - name: Reject 0104 apply except explicit certified fourth attempt
+        if: inputs.mode == 'apply' && inputs.mail_general_0104 && (!inputs.mail_general_fourth_apply || !inputs.mail_general_reapply || !inputs.writers_paused || inputs.mail_general_detached_probe || inputs.mail_general_recovery_probe)
+        run: exit 1
+      - name: Reject fourth attempt outside exact apply profile
+        if: inputs.mail_general_fourth_apply && (inputs.mode != 'apply' || !inputs.mail_general_0104 || !inputs.mail_general_reapply || !inputs.writers_paused || inputs.mail_general_detached_probe || inputs.mail_general_recovery_probe || inputs.domain_mail_plan || inputs.domain_mail_apply)
         run: exit 1
       - name: Read-only plan
         if: inputs.mode == 'plan'
@@ -99,6 +107,7 @@ jobs:
           DB_RELEASE_MAIL_GENERAL_REAPPLY: ${{ inputs.mail_general_reapply }}
           DB_RELEASE_MAIL_GENERAL_DETACHED_PROBE: ${{ inputs.mail_general_detached_probe }}
           DB_RELEASE_DOMAIN_MAIL_PLAN: ${{ inputs.domain_mail_plan }}
+          DB_RELEASE_MAIL_GENERAL_FOURTH_APPLY: ${{ inputs.mail_general_fourth_apply }}
           DB_RELEASE_MAIL_GENERAL_RECOVERY_PROBE: ${{ inputs.mail_general_recovery_probe }}
           DB_RECOVERY_TOKEN: ${{ inputs.mail_general_recovery_probe && secrets.DB_RECOVERY_TOKEN || '' }}
           DB_RECOVERY_KEY: ${{ inputs.mail_general_recovery_probe && secrets.DB_RECOVERY_KEY || '' }}
@@ -119,6 +128,8 @@ jobs:
           DB_RELEASE_MAIL_GENERAL_0104: ${{ inputs.mail_general_0104 }}
           DB_RELEASE_MAIL_GENERAL_REAPPLY: ${{ inputs.mail_general_reapply }}
           DB_RELEASE_MAIL_GENERAL_DETACHED_PROBE: ${{ inputs.mail_general_detached_probe }}
+          DB_RELEASE_MAIL_GENERAL_RECOVERY_PROBE: ${{ inputs.mail_general_recovery_probe }}
+          DB_RELEASE_MAIL_GENERAL_FOURTH_APPLY: ${{ inputs.mail_general_fourth_apply }}
           WRITERS_PAUSED: ${{ inputs.writers_paused }}
           DB_RELEASE_ENABLED: ${{ vars.POPPOO_DB_RELEASE_ENABLED }}
           DB_RELEASE_DOMAIN_MAIL_APPLY: ${{ inputs.domain_mail_apply }}

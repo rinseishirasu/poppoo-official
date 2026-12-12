@@ -16,7 +16,7 @@ const APPLY_CERTIFIED=false;
 // Run #19 consumed r3. Freeze every 0104 write path, irrespective of prior certification.
 const THIRD_ATTEMPT_SUSPENDED=true;
 // Separate one-shot fourth attempt. Never re-enable the consumed third route.
-const FOURTH_ATTEMPT_CERTIFIED=false;
+const FOURTH_ATTEMPT_CERTIFIED=true; // Operator approved DR10 fourth attempt only.
 // Only the exact application delta that passed PLAN #18 can be applied.
 // Controller-only certification is a descendant of the reviewed main;
 // the candidate must merge that certification without altering any application blob.
@@ -54,7 +54,7 @@ export function assertFourthAttemptGitScope(base,candidate,readGit=git){
  demand(raw(base,candidate)===raw(c.base,c.candidate),"DB_FOURTH_CERT_DELTA");return true;
 }
 // PLAN #24 authenticated all three encrypted snapshots with zero live writes.
-// The operator's final authorization is still required; the flag remains false.
+// The operator approved DR10 certification; each apply still requires explicit fourth-only dispatch.
 export const fourthAuditCertificate=Object.freeze({base:"ae4efbe17a84e8a13777f48cc9d32aed1b2c81a6",candidate:"513e19b3669a989a10505b7c1f4a659a5a1fefa3",runId:48990377176,runNumber:24,jobId:150683291082,ci:755});
 const fourthAuditPaths=[".github/workflows/production-db-release.yml","portal-worker/tests/db_release_runner.mjs","scripts/db-release-runner.mjs"];
 export function assertFourthAuditGitScope(base,candidate,readGit=git){
@@ -87,6 +87,7 @@ async function verifyPinnedPlanEvidence(gh,c){
  return true;
 }
 export function validateDbInvocation(e,{candidate,mode,paused,thirdCertified=false,fourthCertified=false}){
+ demand(e.DB_RELEASE_MAIL_GENERAL_FOURTH_APPLY!=="true"||(mode==="apply"&&e.DB_RELEASE_MAIL_GENERAL_0104==="true"&&e.DB_RELEASE_MAIL_GENERAL_REAPPLY==="true"&&e.DB_RELEASE_MAIL_GENERAL_DETACHED_PROBE!=="true"&&e.DB_RELEASE_MAIL_GENERAL_RECOVERY_PROBE!=="true"&&e.DB_RELEASE_DOMAIN_MAIL_PLAN!=="true"&&e.DB_RELEASE_DOMAIN_MAIL_APPLY!=="true"),"DB_FOURTH_APPLY_PROFILE_ONLY");
  demand(e.DB_RELEASE_MAIL_GENERAL_RECOVERY_PROBE!=="true"||(mode==="plan"&&e.DB_RELEASE_MAIL_GENERAL_0104==="true"&&e.DB_RELEASE_MAIL_GENERAL_REAPPLY==="true"&&e.DB_RELEASE_MAIL_GENERAL_DETACHED_PROBE==="true"&&paused==="false"),"DB_FOURTH_RECOVERY_PROBE_READ_ONLY");
  demand(e.GITHUB_ACTIONS==="true"&&e.GITHUB_EVENT_NAME==="workflow_dispatch"&&e.GITHUB_REPOSITORY===REPO&&e.GITHUB_REF==="refs/heads/main"&&e.GITHUB_ACTOR==="rinseishirasu"&&e.GITHUB_TRIGGERING_ACTOR===e.GITHUB_ACTOR&&e.GITHUB_RUN_ATTEMPT==="1","DB_RELEASE_TRUSTED_MAIN_ONLY");
  demand(SHA.test(e.GITHUB_SHA||"")&&SHA.test(candidate||"")&&candidate!==e.GITHUB_SHA&&["plan","apply"].includes(mode),"DB_RELEASE_USAGE");
@@ -100,7 +101,7 @@ export function validateDbInvocation(e,{candidate,mode,paused,thirdCertified=fal
   // This exception only reaches the frozen-delta validator, not a generic
   // certification. All live inspections, locks and recovery gates still run.
   demand(APPLY_CERTIFIED||e.DB_RELEASE_DOMAIN_MAIL_APPLY==="true"||e.DB_RELEASE_MAIL_GENERAL_0104==="true","DB_RELEASE_APPLY_NOT_CERTIFIED");
-  demand(e.DB_RELEASE_MAIL_GENERAL_0104!=="true"||(THIRD_ATTEMPT_SUSPENDED&&FOURTH_ATTEMPT_CERTIFIED&&fourthCertified===true&&e.DB_RELEASE_MAIL_GENERAL_REAPPLY==="true"&&e.DB_RELEASE_MAIL_GENERAL_DETACHED_PROBE!=="true"&&e.DB_RELEASE_MAIL_GENERAL_RECOVERY_PROBE!=="true"),"DB_0104_APPLY_SUSPENDED_AFTER_RUN19");
+  demand(e.DB_RELEASE_MAIL_GENERAL_0104!=="true"||(THIRD_ATTEMPT_SUSPENDED&&FOURTH_ATTEMPT_CERTIFIED&&fourthCertified===true&&e.DB_RELEASE_MAIL_GENERAL_FOURTH_APPLY==="true"&&e.DB_RELEASE_MAIL_GENERAL_REAPPLY==="true"&&e.DB_RELEASE_MAIL_GENERAL_DETACHED_PROBE!=="true"&&e.DB_RELEASE_MAIL_GENERAL_RECOVERY_PROBE!=="true"),"DB_0104_APPLY_SUSPENDED_AFTER_RUN19");
  }
 }
 // First source/DB deployment must not activate domains or new mail services.
@@ -224,12 +225,13 @@ export function makePlanTransports({account,token,d1Token=token,githubToken,data
 export function selectApplyTransport({prepared,account,database,ledger,e,reviewedModules,rateGuard}){
  const args={account,workerToken:e.DB_WORKER_TOKEN,d1Token:e.DB_D1_TOKEN,githubToken:e.RELEASE_GITHUB_TOKEN,recoveryToken:e.DB_RECOVERY_TOKEN,prepared,database,ledger,runId:e.GITHUB_RUN_ID};
  if(prepared.plan.targetVersion===104){
-  demand(THIRD_ATTEMPT_SUSPENDED&&FOURTH_ATTEMPT_CERTIFIED,"DB_0104_APPLY_SUSPENDED_AFTER_RUN19");
-  demand(prepared.reapply===true&&!prepared.restart&&e.DB_RELEASE_MAIL_GENERAL_0104==="true"&&e.DB_RELEASE_MAIL_GENERAL_REAPPLY==="true"&&e.DB_RELEASE_MAIL_GENERAL_DETACHED_PROBE!=="true","DB_0104_APPLY_SUSPENDED_AFTER_RUN15");
+  demand(THIRD_ATTEMPT_SUSPENDED&&FOURTH_ATTEMPT_CERTIFIED&&e.DB_RELEASE_MAIL_GENERAL_FOURTH_APPLY==="true","DB_0104_APPLY_SUSPENDED_AFTER_RUN19");
+  demand(prepared.reapply===true&&!prepared.restart&&e.DB_RELEASE_MAIL_GENERAL_0104==="true"&&e.DB_RELEASE_MAIL_GENERAL_REAPPLY==="true"&&e.DB_RELEASE_MAIL_GENERAL_DETACHED_PROBE!=="true"&&e.DB_RELEASE_MAIL_GENERAL_RECOVERY_PROBE!=="true"&&e.DB_RELEASE_DOMAIN_MAIL_APPLY!=="true"&&e.DB_RELEASE_DOMAIN_MAIL_PLAN!=="true","DB_0104_APPLY_SUSPENDED_AFTER_RUN15");
   assertFourthAuditGitScope(prepared.plan.base,prepared.plan.candidate);
   demand(e.GITHUB_SHA===prepared.plan.base,"DB_FOURTH_CERT_CHECKOUT");
   validateApplyCredentials(e);
-  return makeThirdAttemptTransports({...args,fourth:true,key:e.DB_RECOVERY_KEY,repositoryId:Number(e.DB_RECOVERY_REPOSITORY_ID),reviewedModules,send:rateGuard?.send??fetch,requestJson:rateGuard?.requestJson??request});
+  demand(rateGuard&&typeof rateGuard.send==="function"&&typeof rateGuard.requestJson==="function","DB_FOURTH_RATE_GUARD_REQUIRED");
+  return makeThirdAttemptTransports({...args,fourth:true,key:e.DB_RECOVERY_KEY,repositoryId:Number(e.DB_RECOVERY_REPOSITORY_ID),reviewedModules,send:rateGuard.send,requestJson:rateGuard.requestJson});
  }
  return makeTransports(args);
 }
@@ -251,7 +253,7 @@ async function probeBlocked(){
 async function run(){
  const e=process.env,[candidate,mode,paused]=process.argv.slice(2);
  demand(process.argv.length===5,"DB_RELEASE_USAGE");
- const fourthRequested=mode==="apply"&&e.DB_RELEASE_MAIL_GENERAL_0104==="true"&&e.DB_RELEASE_MAIL_GENERAL_REAPPLY==="true";
+ const fourthRequested=mode==="apply"&&e.DB_RELEASE_MAIL_GENERAL_0104==="true"&&e.DB_RELEASE_MAIL_GENERAL_REAPPLY==="true"&&e.DB_RELEASE_MAIL_GENERAL_FOURTH_APPLY==="true";
  const fourthCertified=fourthRequested&&FOURTH_ATTEMPT_CERTIFIED?assertFourthAuditGitScope(e.GITHUB_SHA,candidate):false;
  validateDbInvocation(e,{candidate,mode,paused,fourthCertified});
  if(mode==="apply")validateApplyCredentials(e);
