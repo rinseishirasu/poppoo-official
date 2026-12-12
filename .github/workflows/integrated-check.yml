@@ -234,7 +234,7 @@ jobs:
       - run: node scripts/check-media-compression-browser.mjs --webkit
 
   domain-mail-db-plan:
-    if: github.ref_name == 'development/domain-mail-update' || github.ref_name == 'development/db-release-0103'
+    if: github.ref_name == 'development/domain-mail-update' || github.ref_name == 'development/db-release-0103' || github.ref_name == 'development/mail-general-release'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
