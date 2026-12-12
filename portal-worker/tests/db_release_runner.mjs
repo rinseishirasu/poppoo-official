@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {assertMailGeneralDormant,assertDomainMailDormant,validateDbInvocation,verifyRemoteCandidate,makePlanTransports,validateApplyCredentials,selectApplyTransport} from "../../scripts/db-release-runner.mjs";
+import {assertMailGeneralDormant,assertDomainMailDormant,validateDbInvocation,verifyRemoteCandidate,makePlanTransports,validateApplyCredentials,selectApplyTransport,thirdAttemptCertificate,assertThirdAttemptGitScope,verifyThirdPlanEvidence} from "../../scripts/db-release-runner.mjs";
 const base="a".repeat(40),candidate="b".repeat(40),branch="development/db-release-0097";
 const env={GITHUB_ACTIONS:"true",GITHUB_EVENT_NAME:"workflow_dispatch",GITHUB_REPOSITORY:"rinseishirasu/poppoo-official",GITHUB_REF:"refs/heads/main",GITHUB_ACTOR:"rinseishirasu",GITHUB_TRIGGERING_ACTOR:"rinseishirasu",GITHUB_RUN_ATTEMPT:"1",GITHUB_SHA:base,DB_RELEASE_ENABLED:"true"};
 test("trusted plan invocation, apply hard-disabled even with authorization",()=>{
@@ -118,4 +118,29 @@ test("third-attempt production factory stays suspended regardless of runtime fla
  for(const patch of [{},{reapply:false},{restart:true}])assert.throws(()=>selectApplyTransport({prepared:{...prepared,...patch},e}),/DB_0104_APPLY_SUSPENDED/);
  assert.throws(()=>validateDbInvocation(e,{candidate,mode:"apply",paused:"true"}),/DB_0104_APPLY_SUSPENDED/);
  assert.throws(()=>selectApplyTransport({prepared,e:{...e,DB_RELEASE_MAIL_GENERAL_0104:"false"}}),/DB_0104_APPLY_SUSPENDED/);
+});
+
+test("third attempt certification pins the reviewed delta, scope and ancestry",()=>{
+ const c=thirdAttemptCertificate,b="c".repeat(40),n="d".repeat(40),paths=[".github/workflows/production-db-release.yml","portal-worker/tests/db_release_runner.mjs","scripts/db-release-runner.mjs"].join("\n");
+ const read=fault=>(...args)=>{
+  if(args[0]==="merge-base")return fault==="ancestry"?"0".repeat(40):args[1];
+  if(args[1]==="--name-only")return fault==="scope"?paths+"\nportal-worker/index.js":paths;
+  if(args[1]==="--raw")return fault==="delta"&&args[4]===b?"different":"frozen";
+  assert.fail(args.join(" "));
+ };
+ assert.equal(assertThirdAttemptGitScope(b,n,read("")),true);
+ for(const fault of ["ancestry","scope","delta"])assert.throws(()=>assertThirdAttemptGitScope(b,n,read(fault)),/DB_THIRD_CERT_/);
+ assert.throws(()=>assertThirdAttemptGitScope(c.base,c.candidate,read("")),/APPLY_SUSPENDED/);
+ const e={...env,GITHUB_SHA:b,DB_RELEASE_MAIL_GENERAL_0104:"true",DB_RELEASE_MAIL_GENERAL_REAPPLY:"true"};
+ assert.doesNotThrow(()=>validateDbInvocation(e,{candidate:n,mode:"apply",paused:"true",thirdCertified:true}));
+ assert.throws(()=>validateDbInvocation(e,{candidate:n,mode:"apply",paused:"false",thirdCertified:true}),/WRITERS_ACTIVE/);
+ assert.throws(()=>validateDbInvocation({...e,GITHUB_RUN_ATTEMPT:"2"},{candidate:n,mode:"apply",paused:"true",thirdCertified:true}),/TRUSTED/);
+});
+test("third attempt verifies exact historical read-only PLAN and rejects wrong run or skipped checks",async()=>{
+ const c=thirdAttemptCertificate,run={id:c.runId,run_number:c.runNumber,workflow_id:448232137,head_sha:c.base,head_branch:"main",event:"workflow_dispatch",run_attempt:1,status:"completed",conclusion:"success"};
+ const steps=[["Trusted release tests without credentials","success"],["Read-only plan","success"],["Apply frozen candidate (explicitly enabled only)","skipped"]].map(([name,conclusion])=>({name,conclusion,status:"completed"}));
+ const gh=(run,steps)=>async path=>{if(path==="/actions/runs/"+c.runId)return run;assert.equal(path,"/actions/runs/"+c.runId+"/jobs");return {jobs:[{id:c.jobId,name:"release",status:"completed",conclusion:"success",steps}]};};
+ assert.equal(await verifyThirdPlanEvidence(gh(run,steps)),true);
+ for(const bad of [{...run,run_attempt:2},{...run,head_sha:"0".repeat(40)},{...run,conclusion:"failure"}])await assert.rejects(verifyThirdPlanEvidence(gh(bad,steps)),/PLAN_RUN/);
+ for(const bad of [steps.slice(1),steps.map(s=>s.name==="Read-only plan"?{...s,conclusion:"skipped"}:s),steps.map(s=>s.name.startsWith("Apply")?{...s,conclusion:"success"}:s)])await assert.rejects(verifyThirdPlanEvidence(gh(run,bad)),/PLAN_JOB/);
 });

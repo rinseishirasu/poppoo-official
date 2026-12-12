@@ -28,7 +28,7 @@ on:
         type: boolean
         default: false
       mail_general_reapply:
-        description: "One reviewed retry of failed 0104 run #12 after verified rollback; never rerun a job"
+        description: "Reviewed third-attempt profile after two consumed locks; never rerun a job"
         required: true
         type: boolean
         default: false
@@ -80,8 +80,8 @@ jobs:
       - name: Reject detached probe outside 0104 read-only reapply profile
         if: inputs.mail_general_detached_probe && (inputs.mode != 'plan' || !inputs.mail_general_0104 || !inputs.mail_general_reapply)
         run: exit 1
-      - name: Suspend 0104 apply after failed run 15
-        if: inputs.mode == 'apply' && inputs.mail_general_0104
+      - name: Require reviewed third-attempt profile for 0104 apply
+        if: inputs.mode == 'apply' && inputs.mail_general_0104 && (!inputs.mail_general_reapply || !inputs.writers_paused)
         run: exit 1
       - name: Read-only plan
         if: inputs.mode == 'plan'
