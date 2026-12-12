@@ -58,3 +58,20 @@ test("plan forbids writes and arbitrary SQL",()=>{
  assert.throws(()=>assertPilotApi("apply","cf",p+"/settings","PATCH",{}));
  assert.throws(()=>assertPilotApi("apply","gh","/git/refs/heads/main","PATCH",{sha:PIN}));
 });
+
+test("manually enabled pilot is accepted only for read-only verification",()=>{
+ const b=fixture();b.find(x=>x.name===FLAG).text="true";
+ const result=pilotBindingPlan(b,{verifyEnabled:true});
+ assert.equal(result.planned,null);assert.deepEqual(result.expected,b);
+ assert.throws(()=>pilotBindingPlan(b),/PILOT_ALREADY_ENABLED_OR_INVALID/);
+ assert.throws(()=>pilotBindingPlan(fixture(),{verifyEnabled:true}),/PILOT_ALREADY_ENABLED_OR_INVALID/);
+ for(const key of ["POPPOO_MAIL_LIFECYCLE_ENABLED","POPPOO_MAIL_ROUTING_ENABLED"]){
+  const c=structuredClone(b);c.find(x=>x.name===key).text="false";assert.throws(()=>pilotBindingPlan(c,{verifyEnabled:true}));
+ }
+ const c=structuredClone(b);c.find(x=>x.name===FLAG).type="secret_text";assert.throws(()=>pilotBindingPlan(c,{verifyEnabled:true}));
+});
+test("apply rejects a manually enabled pilot before marker or upload",async()=>{
+ const b=fixture();b.find(x=>x.name===FLAG).text="true";let writes=0;
+ await assert.rejects(()=>executePilotConfiguration({mode:"apply",baseline:{main:PIN,bindings:b},markAttempt:()=>writes++,upload:()=>writes++}),/PILOT_ALREADY_ENABLED_OR_INVALID/);
+ assert.equal(writes,0);
+});
