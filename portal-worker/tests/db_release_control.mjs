@@ -161,3 +161,25 @@ for(const fault of ["changed","lost","extra-old","race-close","race-open","owner
   assert.notEqual(f.db.prepare(barrierSql.status).get().owner,null);
  });
 }
+
+import {inspectFifthRetainedEight} from "../../scripts/db-release-control.mjs";
+test("DR14-D fifth preflight rejects synthetic eight and ignores caller pin overrides without writes",async t=>{
+ const f=retainedFixture();t.after(()=>f.db.close());
+ const before=f.rows();
+ await assert.rejects(inspectFifthRetainedEight({...f.context,pin:retainedFingerprint(JSON.stringify(f.items))}),/DB_RETAINED_STATE_DRIFT/);
+ assert.deepEqual(f.rows(),before);
+ assert.equal(f.db.prepare(barrierSql.status).get().owner,null);
+ assert.ok(f.calls.filter(Boolean).every(sql=>sql.startsWith("SELECT ")));
+});
+for(const fault of ["lost","changed","extra-old"]){
+ test("DR14-D fifth preflight fails closed on "+fault,async t=>{
+  const f=retainedFixture();t.after(()=>f.db.close());
+  if(fault==="lost")f.db.exec("DELETE FROM release_invocations WHERE epoch=1");
+  if(fault==="changed")f.swap();
+  if(fault==="extra-old")f.db.exec("INSERT INTO release_invocations VALUES('extra',0,'http')");
+  const before=f.rows();
+  await assert.rejects(inspectFifthRetainedEight(f.context),/DB_RETAINED_/);
+  assert.deepEqual(f.rows(),before);
+  assert.ok(f.calls.filter(Boolean).every(sql=>sql.startsWith("SELECT ")));
+ });
+}
