@@ -51,6 +51,14 @@ export function createControlClient({control,database,mode,runId,cf}){
   open:async t=>{demand(matches(t)&&!openAttempted,"DB_CONTROL_OPEN_FORBIDDEN");await checkTarget();await client.verify(t);openAttempted=true;await client.open(t);const s=await client.status();demand(s.owner===null&&s.epoch===t.epoch,"DB_CONTROL_REOPEN_UNCONFIRMED");}
  };
 }
+// Normal service may be open while an earlier epoch still has unresolved work.
+// Preflight is read-only. It cannot replace the post-close drain proof.
+export function assertOpenAndIdle(status,expectedEpoch){
+ demand(status?.owner===null&&Number.isSafeInteger(status.epoch)&&status.epoch>=0,"DB_CONTROL_ALREADY_CLOSED");
+ demand(expectedEpoch===undefined||status.epoch===expectedEpoch,"DB_CONTROL_PREFLIGHT_EPOCH_DRIFT");
+ demand(status.active===0,"DB_CONTROL_OUTSTANDING_BEFORE_MAINTENANCE");
+ return status.epoch;
+}
 // Read-only polling. A failed read or changed owner is terminal, not retried.
 export async function waitForDrain({barrier,proof,maxChecks=90,intervalMs=5000,sleep=ms=>new Promise(r=>setTimeout(r,ms))}){
  demand(proof&&ownerOk(proof.owner)&&epochOk(proof.epoch)&&Number.isInteger(maxChecks)&&maxChecks>=1&&maxChecks<=180&&Number.isInteger(intervalMs)&&intervalMs>=0&&intervalMs<=10000,"DB_CONTROL_DRAIN_CONTEXT");

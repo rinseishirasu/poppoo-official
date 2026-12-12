@@ -74,3 +74,35 @@ CI #384 all four jobs passed. Validate final apply credentials (five distinct no
 
 ## E6 final operational decision
 Operator reported E5b credentials configured. CI #386 all four passed and main bootstrap 209126e confirmed. Recovery repo private/main rechecked. Add trusted main-only final credential preflight using all ten existing environment secrets; split fixed read requests across respective Worker, business D1, control D1, GitHub and recovery tokens. Validate format/distinctness, GitHub Actions read and reported repository push access, current baseline and control health. No new environments, no live writes; real write permissions and atomicity remain unproven. APPLY stays hard-disabled and mutation workflow remains unwired pending specific real release risk decision. Actual preflight run requires owner workflow dispatch.
+
+## RR09–RR12　切り戻し後の運用と再適用前の確認
+
+通常受付とDB移行の可否は別々に判定する。受付再開後も、旧世代の未終了記録が残っていれば移行を見送る。
+本番の初回試行に使ったタグと固定済みの候補はそのまま保存する。過去の実行を再実行しない。
+
+### 追跡状況
+
+制御用D1（poppoo-release-control）で次の読み取り専用SQLを実行する。
+結果は世代、ロック状態、処理種別ごとの件数に限定している。
+
+```sql
+SELECT b.epoch AS current_epoch, b.owner IS NOT NULL AS closed,
+       i.epoch AS work_epoch, i.kind, COUNT(i.id) AS outstanding
+FROM release_barrier AS b LEFT JOIN release_invocations AS i ON 1=1
+WHERE b.singleton=1
+GROUP BY b.epoch, b.owner, i.epoch, i.kind
+ORDER BY i.epoch, i.kind;
+```
+
+- closed が 0 でも outstanding が正なら、当該記録は実行中または終了未確認。件数や経過時間から障害の原因は判定できない。
+- 旧版には処理開始時刻とリクエストの対応情報がない。新しい Worker は開始または終了の応答が確認できなかった場合に BARRIER_ADMIT_UNCONFIRMED または BARRIER_FINISH_UNCONFIRMED を記録する。処理種別と内部追跡IDで照合する。強制終了ではログ自体が残らない場合がある。
+- HTTP切断時の猶予は有限。処理が完了しなかった場合は記録を保持する。終了処理の通信例外に限り、主系で対象の有無を照合し、同一ID・世代・種別が確認できた場合だけ終了処理を1回再試行する。業務処理の再送は行わない。
+- 既存の未終了記録の削除やロックの強制解除は自動化しない。証拠が不足する記録は保留し、実行履歴、当該処理の完了、外部からの書き込み、公開・通知の実績を個別に照合する。
+
+### 実行記録の読み方
+
+- DB_CONTROL_OUTSTANDING_BEFORE_MAINTENANCE は通常受付中の検査で未終了の記録を検出したことを示す。待機中の利用者リクエストも含む。PLAN、適用前の確認、試行タグ作成直前、設定変更直前に検査する。
+- DB_STOP_BEFORE_MAINTENANCE_PATCH は設定保存後の最終確認で停止したことを示す。この場合、試行タグと暗号化設定が残り得る。PATCHを実行した証拠は DB_MAINTENANCE_START 単独では得られない。
+- DB_MAINTENANCE_PATCH_START 以降は実際のデプロイ、設定、ヘルスを確認する。DB_CONTROL_CLOSE_START 後は制御用D1の世代と所有者も確認する。応答が不明な書き込みを繰り返さない。
+- DB_CONTROL_DRAIN_TIMEOUT_BEFORE_MIGRATION は当該実行が業務DB移行に入る前の停止。メンテナンスと制御ロックを保持する。DB_MIGRATION_START 以降の停止では適用済み範囲を台帳と実スキーマで照合してから復旧方針を決める。
+- DB_CONTROL_REOPEN_CONFIRMED は正常終了時の受付再開確認。通常画面の表示と認証後の業務確認も別途行う。既存のリリース資格確認、試行タグ、候補固定、制御ロック、復旧点の条件を変更しない。

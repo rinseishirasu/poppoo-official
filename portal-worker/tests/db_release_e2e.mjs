@@ -98,7 +98,18 @@ function fixture(fault="",ledger="verified"){
   }
   return {type:"file",path,sha:sha(3),encoding:"base64",content:fault===(settings?"settings-readback":"checkpoint-readback")?"AAAA":settings?settingsContent:content};
  };
- let barrierClosed=false;const writerBarrier={status:async()=>({owner:barrierClosed?runId:null,epoch:barrierClosed?1:0,active:fault==="writer-active"?1:0}),close:async owner=>{assert.equal(maintenance,true);barrierClosed=true;return {owner,epoch:1};},verify:async t=>{assert.equal(barrierClosed,true);return {closed:true,active:fault==="writer-active"?1:0,owner:t.owner,epoch:t.epoch};},open:async()=>{assert.equal(maintenance,false);barrierClosed=false;}};
+ let barrierClosed=false,checks=0;
+ const writerBarrier={
+  status:async()=>{
+   checks++;
+   const late=fault==="before-patch"&&settingsContent;
+   const active=fault==="outstanding"?7:late||fault==="before-tag"&&checks===2||fault==="writer-active"&&barrierClosed?1:0;
+   return {owner:barrierClosed?runId:null,epoch:barrierClosed||fault==="epoch-drift"&&checks>1?1:0,active};
+  },
+  close:async owner=>{assert.equal(maintenance,true);barrierClosed=true;return {owner,epoch:1};},
+  verify:async t=>{assert.equal(barrierClosed,true);return {closed:true,active:fault==="writer-active"?1:0,owner:t.owner,epoch:t.epoch};},
+  open:async()=>{assert.equal(maintenance,false);barrierClosed=false;}
+ };
  const getIo=()=>createDbAdapter({...prepared,ledger,database:id,controlDatabase:controlId,runId,key,repositoryId:repoId,transport:{worker,d1,gh,recovery},readHealth,probeBlocked:async()=>fault!=="probe",drainOptions:{maxChecks:2,intervalMs:0,sleep:async()=>{}},writerBarrier,log:s=>logs.push(s)});
  return {db,rows,writes,logs,getIo,get maintenance(){return maintenance},get head(){return head},ledger};
 }
@@ -113,3 +124,28 @@ for(const [fault,expected] of [["lock",["lock"]],["settings",["lock","settings"]
  if(!["lock","settings","settings-readback","enter"].includes(fault))assert.equal(x.maintenance,true);
  assert.equal(signature(x.rows(schemaSql)),["sql-timeout-after-commit","upload","publish","pages","exit"].includes(fault)?spec.target.schema:spec.baseline.schema);
  }finally{x.db.close();}});
+
+for(const [fault,mode,expected] of [
+ ["outstanding","plan",[]],["outstanding","apply",[]],["before-tag","apply",[]],
+ ["before-patch","apply",["lock","settings"]],["epoch-drift","apply",[]]
+])test("before maintenance: "+fault+" / "+mode,async()=>{
+ const x=fixture(fault);
+ try{
+  await assert.rejects(run(x,mode),fault==="epoch-drift"?/PREFLIGHT_EPOCH_DRIFT/:/OUTSTANDING_BEFORE_MAINTENANCE/);
+  assert.deepEqual(x.writes,expected);
+  assert.equal(x.maintenance,false);
+  assert.ok(!x.logs.includes("DB_MAINTENANCE_PATCH_START"));
+  assert.equal(x.logs.includes("DB_STOP_BEFORE_MAINTENANCE_PATCH"),fault==="before-patch");
+  assert.equal(signature(x.rows(schemaSql)),spec.baseline.schema);
+ }finally{x.db.close();}
+});
+test("late drain timeout identifies pre-migration stop and keeps the barrier closed",async()=>{
+ const x=fixture("writer-active");
+ try{
+  await assert.rejects(run(x),/DB_CONTROL_DRAIN_TIMEOUT/);
+  assert.deepEqual(x.writes,["lock","settings","enter"]);
+  assert.deepEqual(x.logs.slice(-4),["DB_CONTROL_CLOSE_START","DB_CONTROL_CLOSE_CONFIRMED",
+   "DB_CONTROL_DRAIN_TIMEOUT_BEFORE_MIGRATION","DB_RELEASE_STOP_MAINTENANCE_REVIEW_REQUIRED"]);
+  assert.equal(x.maintenance,true);
+ }finally{x.db.close();}
+});

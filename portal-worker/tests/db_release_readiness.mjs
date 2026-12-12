@@ -21,6 +21,7 @@ function fixture(fault=""){
  const busy=["publication_jobs","collab_publication_jobs","event_master_jobs","participation_events","review_notifications","message_notifications","member_communication_deliveries","communication_shared_deliveries"];
  for(const t of busy)db.exec("CREATE TABLE "+t+"(state TEXT)");
  if(fault==="busy")db.exec("INSERT INTO publication_jobs VALUES('processing')");
+ if(fault==="outstanding")control.prepare(barrierSql.admit).all("old","http");
  if(fault==="closed")control.prepare(barrierSql.close).all("456");
  const normal={PORTAL_MAINTENANCE:"false",PORTAL_PUBLICATION_ENABLED:"true",PORTAL_DISCORD_ENABLED:"true",PORTAL_TEST_MODE:"false",PORTAL_RECOVERY_ENABLED:"false",PORTAL_PRODUCTION_ENABLED:"true"};
  const bindings=[...Object.entries(normal).map(([name,text])=>({name,type:"plain_text",text})),{name:"DB",type:"d1",id:database},{name:"RELEASE_CONTROL_DB",type:"d1",id:fault==="binding"?database:controlDatabase}];
@@ -40,4 +41,4 @@ function fixture(fault=""){
  return {args:{base,baseline,expectedRevision:"renewal-hotfix7",database,controlDatabase,cf,ghMain:async()=>fault==="main"?version:base,readHealth,runId:"123"},calls,close:()=>{db.close();control.close();}};
 }
 test("ready result is public-safe and does not require candidate",async()=>{const x=fixture();try{const r=await verifyReadiness(x.args);assert.equal(r.trackingReady,true);assert.equal(r.liveWrites,0);assert.equal(r.applyCertified,false);assert.ok(!JSON.stringify(r).includes(bookmark)&&!JSON.stringify(r).includes(database));}finally{x.close();}});
-for(const fault of ["busy","closed","binding","drift","tracking","main","replica"])test("readiness rejects "+fault,async()=>{const x=fixture(fault);try{await assert.rejects(verifyReadiness(x.args));}finally{x.close();}});
+for(const fault of ["busy","outstanding","closed","binding","drift","tracking","main","replica"])test("readiness rejects "+fault,async()=>{const x=fixture(fault);try{await assert.rejects(verifyReadiness(x.args));}finally{x.close();}});

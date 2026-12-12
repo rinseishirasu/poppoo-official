@@ -4,7 +4,7 @@ import {request,bindingList,validateReleaseBindings,multipart,signature,schemaSq
 import {controlSnapshot} from "./release-automation.mjs";
 import {assertDbRead,verifyLedger,validateBookmark} from "./db-release-inspect.mjs";
 import {approvedBatches,assertExactBatch,strictControls} from "./db-release-execute.mjs";
-import {assertControlBinding,waitForDrain} from "./db-release-control.mjs";
+import {assertControlBinding,waitForDrain,assertOpenAndIdle} from "./db-release-control.mjs";
 import {persistCheckpoint,persistSettings} from "./db-release-recovery.mjs";
 const REPO="rinseishirasu/poppoo-official",RECOVERY="/repos/rinseishirasu/poppoo-release-recovery",WP="/workers/scripts/poppoo-member-portal";
 const SHA=/^[a-f0-9]{40}$/,UUID=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/,CFID=/^[a-f0-9]{32}$/;
@@ -94,16 +94,20 @@ export async function createDbAdapter({plan,migrations,history,ledger,database,c
  const checkLedger=async v=>{const t=await rows(tableSql),l=verifyLedger(all.slice(0,v),t,t.length?await rows(ledgerSql):null);demand(l===ledger,"DB_ADAPTER_LEDGER_DRIFT");};
  const checkSchema=async schema=>demand(digest(signature(await rows(schemaSql)))===schema,"DB_ADAPTER_SCHEMA_CHANGED");
  const assertMaintenance=async()=>{demand(maintenance&&locked&&!exitAttempted,"DB_ADAPTER_MAINTENANCE_REQUIRED");await checkRemote(strictControls);await checkHealth(true);};
- let writerProof=null;
+ let writerProof=null,openEpoch;
+ const checkAdmission=async()=>{
+  demand(writerBarrier&&typeof writerBarrier.status==="function","DB_CONTROL_NOT_PROVISIONED");
+  openEpoch=assertOpenAndIdle(await writerBarrier.status(),openEpoch);
+ };
  const assertDrained=async()=>{demand(writerProof&&writerBarrier,"DB_ADAPTER_WRITER_PROOF_REQUIRED");const h=await readHealth();demand(h?.dbReleaseTrackingVersion===1&&h.dbReleaseTrackingReady===true&&h.dbReleaseTrackingClosed===true,"DB_ADAPTER_CONTROL_HEALTH_MISMATCH");const p=await writerBarrier.verify(writerProof);demand(p?.closed===true&&p.active===0&&p.owner===runId&&p.epoch===writerProof.epoch,"DB_ADAPTER_WRITER_PROOF_INVALID");};
  const completeDb=async()=>{demand(next===batches.length&&recoverySaved,"DB_ADAPTER_MIGRATIONS_INCOMPLETE");await checkSchema(plan.targetSchemaSha256);await checkLedger(plan.targetVersion);await integrity();};
  const candidateMaintenance=async()=>{demand(uploadAttempted&&activeRevision===targetRevision,"DB_ADAPTER_CANDIDATE_REQUIRED");await assertMaintenance();await assertDrained();await completeDb();};
  return {
   log,
   assertState:async x=>{demand(x.ledger===ledger&&x.version===plan.baselineVersion+next&&x.schema===(next?batches[next-1].schemaSha256:plan.baselineSchemaSha256),"DB_ADAPTER_STAGE_INVALID");await checkRemote(x.phase==="maintenance"?strictControls:normal);await checkSchema(x.schema);await checkLedger(x.version);await integrity();},
-  assertStrictGateDeployed:async()=>{await checkHealth(false);demand(writerBarrier&&typeof writerBarrier.status==="function","DB_CONTROL_NOT_PROVISIONED");const s=await writerBarrier.status(),h=await readHealth();demand(s.owner===null&&h.dbReleaseTrackingClosed===false,"DB_CONTROL_ALREADY_CLOSED");},
+  assertStrictGateDeployed:async()=>{await checkHealth(false);await checkAdmission();demand((await readHealth()).dbReleaseTrackingClosed===false,"DB_CONTROL_ALREADY_CLOSED");},
   assertIdle:idle,
-  acquireLock:async x=>{demand(!locked&&x.base===plan.base&&x.candidate===plan.candidate&&x.target===plan.targetVersion,"DB_ADAPTER_LOCK_CONTEXT");const ref="refs/tags/poppoo-db-release-attempt/"+String(x.target).padStart(4,"0"),r=await gh("/git/refs",{method:"POST",body:{ref,sha:plan.candidate},label:"DB_ATTEMPT_LOCK"});demand(r.ref===ref&&r.object?.sha===plan.candidate,"DB_ADAPTER_LOCK_UNCONFIRMED");locked=true;},
+  acquireLock:async x=>{demand(!locked&&x.base===plan.base&&x.candidate===plan.candidate&&x.target===plan.targetVersion,"DB_ADAPTER_LOCK_CONTEXT");await checkAdmission();const ref="refs/tags/poppoo-db-release-attempt/"+String(x.target).padStart(4,"0"),r=await gh("/git/refs",{method:"POST",body:{ref,sha:plan.candidate},label:"DB_ATTEMPT_LOCK"});demand(r.ref===ref&&r.object?.sha===plan.candidate,"DB_ADAPTER_LOCK_UNCONFIRMED");locked=true;},
   enterMaintenance:async controls=>{
    demand(locked&&!entered&&sameControls(controls,strictControls)&&writerBarrier&&["close","verify","open"].every(k=>typeof writerBarrier[k]==="function"),"DB_ADAPTER_ENTER_FORBIDDEN");entered=true;
    await checkRemote(normal);await checkHealth(false);await idle();
@@ -111,11 +115,30 @@ export async function createDbAdapter({plan,migrations,history,ledger,database,c
    demand(snapshot.durable===true&&snapshot.verified===true,"DB_ADAPTER_SETTINGS_NOT_DURABLE");log("DB_PREMAINTENANCE_SETTINGS_CONFIRMED");
    await checkRemote(normal);await checkHealth(false);await idle();
    const b=(await checkBinding(normal)).bindings,planned=bindingList(b,strictControls);validateReleaseBindings(b,planned);
+   // A new writer may have arrived while the settings snapshot was saved.
+   try{await checkAdmission();}
+   catch(error){log("DB_STOP_BEFORE_MAINTENANCE_PATCH");throw error;}
+   log("DB_MAINTENANCE_PATCH_START");
    await worker(WP+"/settings",{method:"PATCH",body:multipart("settings",{bindings:planned}),label:"DB_STRICT_MAINTENANCE"});
-   version=await latest();await checkBinding(strictControls);await checkHealth(true);maintenance=true;
+   version=await latest();await checkBinding(strictControls);await checkHealth(true);maintenance=true;log("DB_MAINTENANCE_HEALTH_CONFIRMED");
   },
   assertMaintenance,
-  drainWriters:async()=>{await assertMaintenance();demand(!writerProof,"DB_ADAPTER_WRITER_PROOF_ALREADY_SET");writerProof=await writerBarrier.close(runId);demand(writerProof?.owner===runId&&Number.isSafeInteger(writerProof.epoch)&&writerProof.epoch>0,"DB_ADAPTER_WRITER_LOCK_INVALID");await waitForDrain({barrier:writerBarrier,proof:writerProof,...drainOptions});await assertMaintenance();demand(await probeBlocked()===true,"DB_ADAPTER_GATE_PROBE");await assertDrained();await idle();log("DB_WRITER_DRAIN_CONFIRMED");},
+  drainWriters:async()=>{
+   await assertMaintenance();
+   demand(!writerProof,"DB_ADAPTER_WRITER_PROOF_ALREADY_SET");
+   log("DB_CONTROL_CLOSE_START");
+   writerProof=await writerBarrier.close(runId);
+   demand(writerProof?.owner===runId&&Number.isSafeInteger(writerProof.epoch)&&writerProof.epoch===openEpoch+1,"DB_ADAPTER_WRITER_LOCK_INVALID");
+   log("DB_CONTROL_CLOSE_CONFIRMED");
+   try{await waitForDrain({barrier:writerBarrier,proof:writerProof,...drainOptions});}
+   catch(error){
+    if(error?.message==="DB_CONTROL_DRAIN_TIMEOUT")log("DB_CONTROL_DRAIN_TIMEOUT_BEFORE_MIGRATION");
+    throw error;
+   }
+   await assertMaintenance();
+   demand(await probeBlocked()===true,"DB_ADAPTER_GATE_PROBE");
+   await assertDrained();await idle();log("DB_WRITER_DRAIN_CONFIRMED");
+  },
   getRecoveryPoint:async()=>{await assertMaintenance();await assertDrained();const result=await d1Read(p+"/time_travel/bookmark",{label:"DB_BOOKMARK"});return {bookmark:validateBookmark(result),checkedAt:new Date().toISOString()};},
   persistRecoveryPoint:async point=>{await assertMaintenance();await assertDrained();demand(!recoverySaved&&point.database===database&&point.base===plan.base&&point.candidate===plan.candidate,"DB_ADAPTER_RECOVERY_CONTEXT");const r=await persistCheckpoint({point,runId,key,repositoryId,gh:(path,o)=>{assertRecoveryRequest({path,method:o.method,body:o.body,candidate:plan.candidate,runId});return recovery(path,o);}});recoverySaved=r.verified===true&&r.durable===true;return r;},
   writeBatch:async r=>{
@@ -165,7 +188,7 @@ export async function createDbAdapter({plan,migrations,history,ledger,database,c
    // Once normal operation resumes, account counts may legitimately change.
    await checkSchema(plan.targetSchemaSha256);await checkLedger(plan.targetVersion);
    demand((await rows("PRAGMA foreign_key_check")).length===0,"DB_ADAPTER_FINAL_FOREIGN_KEYS");
-   await assertDrained();await writerBarrier.open(writerProof);const h=await readHealth();demand(h.dbReleaseTrackingReady===true&&h.dbReleaseTrackingClosed===false,"DB_CONTROL_HEALTH_REOPEN_UNCONFIRMED");
+   await assertDrained();log("DB_CONTROL_REOPEN_START");await writerBarrier.open(writerProof);const h=await readHealth();demand(h.dbReleaseTrackingReady===true&&h.dbReleaseTrackingClosed===false,"DB_CONTROL_HEALTH_REOPEN_UNCONFIRMED");log("DB_CONTROL_REOPEN_CONFIRMED");
   }
  };
 }

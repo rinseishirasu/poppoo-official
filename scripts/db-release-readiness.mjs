@@ -2,7 +2,7 @@
 import {pathToFileURL} from "node:url";
 import {request,git,source,health,normalHealth} from "./release-renewal.mjs";
 import {baselineFromGit,inspectDatabase} from "./db-release-inspect.mjs";
-import {assertControlBinding,createControlClient} from "./db-release-control.mjs";
+import {assertControlBinding,createControlClient,assertOpenAndIdle} from "./db-release-control.mjs";
 import {controlSnapshot,revision} from "./release-automation.mjs";
 const REPO="rinseishirasu/poppoo-official",WP="/workers/scripts/poppoo-member-portal";
 const SHA=/^[a-f0-9]{40}$/,UUID=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/,CFID=/^[a-f0-9]{32}$/;
@@ -11,6 +11,7 @@ export async function verifyReadiness({base,baseline,expectedRevision,database,c
  demand(SHA.test(base||"")&&UUID.test(database||"")&&UUID.test(controlDatabase||"")&&database!==controlDatabase&&/^renewal-hotfix[1-9][0-9]{0,3}$/.test(expectedRevision||""),"DB_READINESS_CONTEXT");
  const control=createControlClient({control:controlDatabase,database,mode:"plan",runId,cf});
  const settings=()=>cf(WP+"/settings",{label:"DB_READY_SETTINGS"});
+ let openEpoch;
  const check=async()=>{
   demand(await ghMain()===base,"DB_READY_MAIN_CHANGED");
   const b=(await settings()).bindings;assertControlBinding(b,controlDatabase,database);
@@ -18,7 +19,7 @@ export async function verifyReadiness({base,baseline,expectedRevision,database,c
   demand(n.PORTAL_PRODUCTION_ENABLED==="true"&&n.PORTAL_MAINTENANCE==="false"&&n.PORTAL_PUBLICATION_ENABLED==="true"&&n.PORTAL_TEST_MODE==="false"&&n.PORTAL_RECOVERY_ENABLED==="false","DB_READY_NORMAL_CONTROLS");
   const h=await readHealth();
   demand(normalHealth(h,n)&&h.hotfixRevision===expectedRevision&&h.dbReleaseGateVersion===1&&h.dbReleaseGateActive===false&&h.dbReleaseTrackingVersion===1&&h.dbReleaseTrackingReady===true&&h.dbReleaseTrackingClosed===false,"DB_READY_TRACKING_HEALTH");
-  const s=await control.status();demand(s.owner===null,"DB_READY_CONTROL_CLOSED");
+  openEpoch=assertOpenAndIdle(await control.status(),openEpoch);
   const [v,d]=await Promise.all([cf(WP+"/versions",{label:"DB_READY_VERSIONS"}),cf(WP+"/deployments",{label:"DB_READY_DEPLOYMENTS"})]);
   const versions=d.deployments?.[0]?.versions;
   demand(versions?.length===1&&versions[0].percentage===100&&UUID.test(versions[0].version_id||"")&&versions[0].version_id===v.items?.[0]?.id,"DB_READY_VERSION_UNCERTAIN");
