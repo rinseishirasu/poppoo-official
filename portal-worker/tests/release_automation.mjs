@@ -183,3 +183,47 @@ test("standard deployment requires a stable baseline and a new version",async()=
  assert.equal(await confirmUpload(x.latest,maintenance),fresh);
  assert.equal(await x.latest(),fresh);
 });
+
+import {resolveReleaseBindings} from "../../scripts/release-automation.mjs";
+import {strictControls} from "../../scripts/db-release-execute.mjs";
+import {bindingList} from "../../scripts/release-renewal.mjs";
+const liveControls={...strictControls,PORTAL_MAINTENANCE:"false",PORTAL_PRODUCTION_ENABLED:"true",PORTAL_PUBLICATION_ENABLED:"true",PORTAL_DISCORD_ENABLED:"true"};
+const bindingsOf=c=>[...Object.entries(c).map(([name,text])=>({name,type:"plain_text",text})),
+ {name:"DB",type:"d1",id:normal},{name:"MEDIA_KV",type:"kv_namespace",namespace_id:"1".repeat(32)},
+ {name:"SECRET",type:"secret_text"},{name:"OTHER",type:"plain_text",text:"unchanged"}];
+const resolveFixture=(stored,active,id=normal)=>resolveReleaseBindings({stored,rollback:normal,readVersion:async requested=>{
+ assert.equal(requested,normal);return {id,resources:{bindings:active}};
+}});
+test("restore only verified live controls in the upload and inherit all other bindings",async()=>{
+ const stored=bindingsOf(strictControls),active=bindingsOf(liveControls);
+ const {bindings,overrides}=await resolveFixture(stored,active);
+ assert.deepEqual(bindings,active);assert.deepEqual(overrides,liveControls);
+ assert.deepEqual(stored,bindingsOf(strictControls));
+ const upload=bindingList(bindings,overrides);
+ assert.equal(upload.filter(x=>x.type==="plain_text").length,6);
+ assert.ok(upload.filter(x=>!Object.hasOwn(liveControls,x.name)).every(x=>x.type==="inherit"));
+ assert.deepEqual((await resolveFixture(active,active)).overrides,{});
+ assert.deepEqual(await resolveReleaseBindings({stored}),{bindings:stored,overrides:{}});
+});
+test("wrong version, unexpected bindings and control drift stop before upload",async()=>{
+ const stored=bindingsOf(strictControls),active=bindingsOf(liveControls);
+ await assert.rejects(resolveFixture(stored,active,fresh),/BINDINGS_UNAVAILABLE/);
+ await assert.rejects(resolveFixture(stored,stored),/DEPLOYED_CONTROLS/);
+ await assert.rejects(resolveFixture(bindingsOf({...strictControls,PORTAL_DISCORD_ENABLED:"true"}),active),/STORED_CONTROLS/);
+ for(const [name,patch] of [["OTHER",{text:"changed"}],["DB",{id:fresh}],["MEDIA_KV",{namespace_id:"0".repeat(32)}],["SECRET",{name:"DIFFERENT"}]]){
+  await assert.rejects(resolveFixture(stored,active.map(b=>b.name===name?{...b,...patch}:b)),/BINDINGS_CHANGED/);
+ }
+ await assert.rejects(resolveFixture(stored,[...active,active[0]]),/DUPLICATE/);
+});
+test("rollback version read is scoped to RR13 and the reviewed worker",()=>{
+ const p={mode:"plan",target:"renewal-hotfix13",service:"cf",path:"/workers/scripts/poppoo-member-portal/versions/"+normal};
+ assert.doesNotThrow(()=>assertRequestPolicy(p));
+ for(const patch of [{target:"renewal-hotfix14"},{path:p.path.replace(normal,fresh)},{method:"PUT"},{path:p.path+"/settings"},{body:{}}]){
+  assert.throws(()=>assertRequestPolicy({...p,...patch}),/FORBIDDEN/);
+ }
+});
+test("compare stored settings before upload, deployed settings after it",async()=>{
+ const {f}=fixture(),checks=[];
+ await executeRelease({...f,checkSettings:async after=>{checks.push(!!after);}});
+ assert.deepEqual(checks,[false,false,true,true,true]);
+});

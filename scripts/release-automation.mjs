@@ -4,6 +4,7 @@ import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {pathToFileURL} from "node:url";
 import {request,health,poll,waitPublished,bindingList,bindingDigest,validateReleaseBindings,signature,schemaSql,normalHealth,ensureNotBusy,multipart,source,git} from "./release-renewal.mjs";
+import {strictControls} from "./db-release-execute.mjs";
 import {baselineFromGit,verifyLedger} from "./db-release-inspect.mjs";
 const REPO="rinseishirasu/poppoo-official",WORKER="poppoo-member-portal",SHA=/^[a-f0-9]{40}$/,UUID=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/,CFID=/^[a-f0-9]{32}$/;
 const HF5_PIN="4f511f72da6e34e55b491addf341aed37ffcac86",HF5_BASE="07e0d9cd988e5a26af3c6ab439db83bef4de868a",HF5_BRANCH="development/renewal-hotfix5-automation";
@@ -70,6 +71,8 @@ export function assertRequestPolicy({mode,service,path,method="GET",body,sha,tar
  demand(["verify","plan","apply"].includes(mode),"RELEASE_API_MODE");
  const worker="/workers/scripts/"+WORKER;
  if(service==="cf"){
+  if(method==="GET"&&body===undefined&&target==="renewal-hotfix13"&&
+   path.startsWith(worker+"/versions/f7fae51b-")&&UUID.test(path.slice((worker+"/versions/").length)))return;
   if(method==="GET"&&([worker+"/settings",worker+"/versions",worker+"/deployments",worker+"/schedules"].includes(path)||/^\/d1\/database\/[a-f0-9-]{36}$/.test(path)||/^\/storage\/kv\/namespaces\/[a-f0-9]{32}$/.test(path))&&body===undefined)return;
   if(method==="POST"&&/^\/d1\/database\/[a-f0-9-]{36}\/query$/.test(path)&&body&&Object.keys(body).length===1&&readSql.has(body.sql))return;
   if(mode==="apply"&&method==="PUT"&&path===worker&&body instanceof FormData)return;
@@ -85,7 +88,7 @@ export function assertRequestPolicy({mode,service,path,method="GET",body,sha,tar
 // Worker uploads and deployments have independent histories. A rollback
 // redeploys an existing version. Only the reviewed RR13 A -> B -> A
 // trajectory qualifies, and only before the code upload.
-export function versionReader({read,release}){
+export function versionReader({read,release,onRollback}){
  let baseline,confirmed;
  const single=d=>{
   const parts=d?.versions;
@@ -118,12 +121,38 @@ export function versionReader({read,release}){
    demand(recent.every(x=>UUID.test(x.id))&&new Set(recent.map(x=>x.id)).size===3&&
     Date.parse(recent[0].created_on)>Date.parse(recent[1].created_on)&&
     Date.parse(recent[1].created_on)>Date.parse(recent[2].created_on),"WORKER_ROLLBACK_ORDER_UNCERTAIN");
-   if(!baseline)console.log("WORKER_ROLLBACK_HISTORY_CONFIRMED");
+   if(!baseline)onRollback?.(active);
   }
   if(!baseline)baseline={stamp,deployment:history[0].id,seen:new Set(items.map(x=>x.id))};
   demand(stamp===baseline.stamp,"WORKER_DEPLOYMENT_DRIFT");
   return active;
  };
+}
+// /settings can describe the newest upload even when an older version
+// serves all traffic. Compare the actual deployed snapshot, including D1,
+// KV, non-control variables and secret binding names, before inheriting.
+export async function resolveReleaseBindings({stored,rollback,readVersion}){
+ const current=controlSnapshot(stored);
+ if(!rollback)return {bindings:stored,overrides:{}};
+ demand(UUID.test(rollback)&&rollback.startsWith("f7fae51b-"),"ROLLBACK_VERSION_INVALID");
+ const detail=await readVersion(rollback);
+ const active=detail?.resources?.bindings;
+ demand(detail?.id===rollback&&Array.isArray(active),"ROLLBACK_BINDINGS_UNAVAILABLE");
+ for(const list of [stored,active]){
+  demand(new Set(list.map(b=>b.name)).size===list.length,"ROLLBACK_DUPLICATE_BINDING");
+ }
+ const deployed=controlSnapshot(active);
+ demand(deployed.PORTAL_MAINTENANCE==="false"&&deployed.PORTAL_PRODUCTION_ENABLED==="true"&&
+  deployed.PORTAL_PUBLICATION_ENABLED==="true"&&deployed.PORTAL_TEST_MODE==="false"&&
+  deployed.PORTAL_RECOVERY_ENABLED==="false"&&["true","false"].includes(deployed.PORTAL_DISCORD_ENABLED),
+  "ROLLBACK_DEPLOYED_CONTROLS_INVALID");
+ // No blanket acceptance of config drift. Only the exact, reviewed
+ // maintenance settings or an exact match are eligible.
+ const same=controls.every(k=>current[k]===deployed[k]);
+ demand(same||controls.every(k=>current[k]===strictControls[k]),"ROLLBACK_STORED_CONTROLS_DRIFT");
+ const bindings=stored.map(b=>controls.includes(b.name)?{...b,text:deployed[b.name]}:b);
+ assertSettingsSame(bindings,active);
+ return {bindings,overrides:same?{}:deployed};
 }
 // Only successful uploads may enter this bounded read-only polling phase.
 // Never repeat the PUT, a failed read or a split/invalid deployment.
@@ -155,15 +184,15 @@ export async function executeRelease({mode,sha,base,release,version,oldCron,main
  log("RELEASE_WORKER_UPLOAD_START",{commit:sha,base});
  await cf(wp,{method:"PUT",body:form,label:"HOTFIX_WORKER_UPLOAD"});
  const deployed=await confirmUpload(latest,version);
- await checkSettings();demand(await cron()===oldCron,"HOTFIX_CRON_CHANGED");
+ await checkSettings(true);demand(await cron()===oldCron,"HOTFIX_CRON_CHANGED");
  await verifyHealth(true);log("RELEASE_WORKER_HEALTH_OK");
  demand(await main()===base&&await candidateHead()===sha&&await latest()===deployed,"HOTFIX_BEFORE_MAIN_CHANGED");
- await checkSettings();await ensureIdle();demand(await cron()===oldCron,"HOTFIX_CRON_CHANGED");
+ await checkSettings(true);await ensureIdle();demand(await cron()===oldCron,"HOTFIX_CRON_CHANGED");
  log("RELEASE_MAIN_FAST_FORWARD_START");
  const pushed=await gh("/git/refs/heads/main",{method:"PATCH",body:{sha,force:false},label:"HOTFIX_MAIN"});
  demand(pushed.object?.sha===sha,"HOTFIX_MAIN_UNCONFIRMED");
  const published=await waitPages();log("RELEASE_PAGES_DEPLOYED",published);
- await checkSettings();await integrity();
+ await checkSettings(true);await integrity();
  demand(await cron()===oldCron&&await latest()===deployed&&await main()===published.head,"HOTFIX_FINAL_STATE_CHANGED");
  await verifyHealth(false);log("RELEASE_SUCCESS");return {status:"applied",published};
 }
@@ -186,7 +215,8 @@ async function run(){
  const call=(service,p,o={})=>{assertRequestPolicy({mode,service,path:p,method:o.method,body:o.body,sha,target:release.target});return service==="cf"?request("https://api.cloudflare.com/client/v4",ct,"/accounts/"+account+p,o):request("https://api.github.com",gt,"/repos/"+REPO+p,o)};
  const cf=(p,o)=>call("cf",p,o),gh=(p,o)=>call("gh",p,o),wp="/workers/scripts/"+WORKER;
  const settings=()=>cf(wp+"/settings",{label:"WORKER_SETTINGS"}),main=async()=>(await gh("/git/ref/heads/main",{label:"MAIN_REF"})).object.sha;
- const latest=versionReader({release,read:()=>Promise.all([
+ let rollback;
+ const latest=versionReader({release,onRollback:id=>{rollback=id;console.log("WORKER_ROLLBACK_HISTORY_CONFIRMED");},read:()=>Promise.all([
   cf(wp+"/versions",{label:"WORKER_VERSIONS"}),cf(wp+"/deployments",{label:"WORKER_DEPLOYMENTS"})
  ])});
  let ci=null;
@@ -202,8 +232,16 @@ async function run(){
  demand(!git("diff","--name-only",BASE,sha,"portal-worker/migrations","portal-worker/install-v1.sql"),"HOTFIX_DB_CHANGE_FORBIDDEN");
  }
  const oldGate=gatePresent(source(BASE,"portal-worker/index.js")),targetGate=gatePresent(source(sha,"portal-worker/index.js"));
- const old=await settings(),b=old.bindings,version=await latest(),h=await health();
- const normal=controlSnapshot(b);demand(normal.PORTAL_MAINTENANCE==="false"&&normal.PORTAL_PRODUCTION_ENABLED==="true"&&normal.PORTAL_PUBLICATION_ENABLED==="true"&&normal.PORTAL_TEST_MODE==="false"&&normal.PORTAL_RECOVERY_ENABLED==="false"&&normalHealth(h,normal)&&gateHealthMatches(h,oldGate)&&trackingHealthMatches(h,b,trackingPresent(source(BASE,"portal-worker/index.js")))&&h.hotfixRevision===release.previous,"HOTFIX_BASE_HEALTH");
+ const old=await settings(),version=await latest();
+ const {bindings:b,overrides}=await resolveReleaseBindings({stored:old.bindings,rollback,
+  readVersion:id=>cf(wp+"/versions/"+id,{label:"READ_ROLLBACK_VERSION"})});
+ if(rollback)console.log(Object.keys(overrides).length?"ROLLBACK_MAINTENANCE_SETTINGS_CONFIRMED":"ROLLBACK_SETTINGS_MATCH");
+ const h=await health(),normal=controlSnapshot(b);
+ demand(normal.PORTAL_MAINTENANCE==="false"&&normal.PORTAL_PRODUCTION_ENABLED==="true"&&normal.PORTAL_PUBLICATION_ENABLED==="true"&&normal.PORTAL_TEST_MODE==="false"&&normal.PORTAL_RECOVERY_ENABLED==="false","HOTFIX_BASE_CONTROLS");
+ demand(normalHealth(h,normal),"HOTFIX_BASE_HEALTH");
+ demand(gateHealthMatches(h,oldGate),"HOTFIX_BASE_GATE");
+ demand(trackingHealthMatches(h,b,trackingPresent(source(BASE,"portal-worker/index.js"))),"HOTFIX_BASE_TRACKING");
+ demand(h.hotfixRevision===release.previous,"HOTFIX_BASE_REVISION");
  demand(b.some(x=>x.name==="PASSWORD_PEPPER"&&x.type==="secret_text")&&b.some(x=>x.name==="GITHUB_PUBLISH_TOKEN"&&x.type==="secret_text"),"HOTFIX_SECRETS_MISSING");
  const db=b.find(x=>x.name==="DB"&&x.type==="d1"),kv=b.find(x=>x.name==="MEDIA_KV"&&x.type==="kv_namespace");
  demand(UUID.test(db?.id||"")&&CFID.test(kv?.namespace_id||""),"HOTFIX_BINDINGS_MISSING");
@@ -214,17 +252,17 @@ async function run(){
  const integrity=()=>verifyCodeOnlySchema({baseline,rows,expectedLedger:ledger});
  await ensureNotBusy(rows);
  const cron=async()=>{const x=(await cf(wp+"/schedules",{label:"CRON_READ"})).schedules;demand(Array.isArray(x)&&x.length>0&&x.every(c=>typeof c.cron==="string"),"HOTFIX_CRON_MISSING");return JSON.stringify(x.map(c=>c.cron).sort())};
- const oldCron=await cron(),planned=bindingList(b);validateReleaseBindings(b,planned);
+ const oldCron=await cron(),planned=bindingList(b,overrides);validateReleaseBindings(b,planned);
  const modules=git("ls-tree","-r","--name-only",sha,"portal-worker").split("\n").filter(p=>/^portal-worker\/(?:index\.js|[a-z0-9-]+\.mjs)$/.test(p));demand(modules.length>=20&&modules.includes("portal-worker/index.js"),"HOTFIX_MODULES_INCOMPLETE");
  demand(/^\d{4}-\d{2}-\d{2}$/.test(old.compatibility_date||""),"HOTFIX_METADATA_INVALID");
  const meta={main_module:"index.js",bindings:planned,compatibility_date:old.compatibility_date,compatibility_flags:old.compatibility_flags||[]};
  for(const k of ["usage_model","limits","placement","observability","logpush","tail_consumers","cache_options"])if(old[k]!==undefined&&old[k]!==null)meta[k]=old[k];
  const form=multipart("metadata",meta);for(const p of modules){const n=p.split("/").pop();form.append(n,new Blob([source(sha,p)],{type:"application/javascript+module"}),n);}
  const journal=join(process.env.RUNNER_TEMP||tmpdir(),"poppoo-release-journal.jsonl");demand(!existsSync(journal),"HOTFIX_PRIOR_ATTEMPT_REVIEW");
- demand(await main()===BASE&&await latest()===version,"RELEASE_PRECHECK_STATE_CHANGED");assertSettingsSame(b,(await settings()).bindings);demand(await cron()===oldCron,"RELEASE_CRON_CHANGED");
+ demand(await main()===BASE&&await latest()===version,"RELEASE_PRECHECK_STATE_CHANGED");assertSettingsSame(old.bindings,(await settings()).bindings);demand(await cron()===oldCron,"RELEASE_CRON_CHANGED");
  console.log(mode==="verify"?"RELEASE_VERIFY_OK":"RELEASE_PRECHECK_OK",JSON.stringify({commit:sha,revision:release.target,ci:ci?.run_number??null,modules:modules.length,schemaVersion:baseline.version,ledger,migrations:0,settingsWrites:0}));
  await executeRelease({mode,sha,base:BASE,release,version,oldCron,main,candidateHead,latest,cron,integrity,gh,cf,wp,form,
-  checkSettings:async()=>assertSettingsSame(b,(await settings()).bindings),
+  checkSettings:async uploaded=>assertSettingsSame(uploaded?b:old.bindings,(await settings()).bindings),
   ensureIdle:()=>ensureNotBusy(rows),
   verifyHealth:async retry=>{const check=async()=>{const n=await health();return normalHealth(n,normal)&&gateHealthMatches(n,targetGate)&&trackingHealthMatches(n,b,trackingPresent(source(sha,"portal-worker/index.js")))&&n.hotfixRevision===release.target};if(retry)await poll(check,"HOTFIX_HEALTH_FAILED");else demand(await check(),"HOTFIX_FINAL_HEALTH_FAILED");},
   createJournal:()=>{const fd=openSync(journal,"wx");closeSync(fd);return (step,detail={})=>{appendFileSync(journal,JSON.stringify({at:new Date().toISOString(),step,...detail})+"\n");console.log(step);};},
