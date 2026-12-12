@@ -13,7 +13,7 @@ export function pilotBindingPlan(bindings){
  require(Array.isArray(bindings)&&bindings.every(x=>typeof x.name==="string")&&new Set(bindings.map(x=>x.name)).size===bindings.length,"PILOT_BINDINGS_INVALID");
  for(const [key,value] of Object.entries(required)){
   const b=entry(bindings,prefix+key);
-  require(b?.type==="plain_text"&&b.text===String(value)||!value&&!b,"PILOT_PREREQUISITE_MISMATCH");
+  require(b?.type==="plain_text"&&b.text===String(value)||!value&&!b,"PILOT_PREREQUISITE_MISMATCH_"+key);
  }
  const target=entry(bindings,prefix+"PILOT_MEMBER_ID");
  require(target?.type==="plain_text"&&target.text===TARGET,"PILOT_TARGET_INVALID");
