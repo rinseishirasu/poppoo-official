@@ -109,9 +109,10 @@ export function assertFailedFourthAttempt(lock,run){
 
 // Read only the exact fourth encrypted settings record; never expose plaintext
 // in logs or accept a caller-supplied decrypted record.
-export async function verifyFourthRecoveryRecord({recovery,repositoryId,key,database,version,bindingHash,cronHash,normal}){
+export async function verifyFourthRecoveryRecord(context){return verifyExactRecoveryRecord(context,failedFourthAttempt);}
+async function verifyExactRecoveryRecord({recovery,repositoryId,key,database,version,bindingHash,cronHash,normal},p){
  const {decryptSettings}=await import("./db-release-recovery.mjs");
- const p=failedFourthAttempt,root="/repos/rinseishirasu/poppoo-release-recovery";
+ const root="/repos/rinseishirasu/poppoo-release-recovery";
  demand(typeof recovery==="function"&&Number.isSafeInteger(repositoryId)&&repositoryId>0&&/^[a-f0-9]{64}$/i.test(key||""),"DB_FIFTH_RECOVERY_CONTEXT");
  const check=async()=>{
   const r=await recovery(root,{method:"GET",label:"DB_FIFTH_RECOVERY_REPO"});
@@ -149,4 +150,13 @@ export async function verifyFifthHistoricalAuthorization({plan,runId,key,reposit
  assertFailedFourthAttempt(await read("/git/ref/"+p.ref.slice(5),{method:"GET",label:"DB_FIFTH_PRIOR_LOCK"}),await read("/actions/runs/"+p.runId,{method:"GET",label:"DB_FIFTH_PRIOR_RUN"}));
  await verifyFourthRecoveryRecord(context);
  return Object.freeze({historicalSettingsAuthenticated:4,applyAuthorized:false,liveWrites:0});
+}
+
+export async function verifyFifthCurrentAuthorization(context){
+ const {plan,runId,gh}=context;
+ await verifyFifthHistoricalAuthorization(context);
+ const lock=await gh("/git/ref/"+fifthAttemptRef.slice(5),{method:"GET",label:"DB_FIFTH_CURRENT_LOCK"});
+ demand(lock?.ref===fifthAttemptRef&&lock.object?.type==="commit"&&lock.object.sha===plan.candidate,"DB_FIFTH_CURRENT_LOCK");
+ await verifyExactRecoveryRecord(context,{base:plan.base,candidate:plan.candidate,runId});
+ return true;
 }
