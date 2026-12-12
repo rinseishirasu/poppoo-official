@@ -43,7 +43,7 @@ export async function activateMemberRoute(env,session,client=emailRoutingClient(
  if(!general&&!pilot&&env.POPPOO_MAIL_ACTIVATION_ENABLED!=="true")throw Error("mail-activation-disabled");
  const state=await memberMailSetupState(env.DB,session);
  if(!state||state.reservation_state!=="reserved"||(!general&&!pilot&&state.address!==state.email.toLowerCase()||firstOnly&&(state.route_id||state.route_state))||state.request_state!=="proof_verified"||!state.provider_destination_id)throw Error("mail-activation-unavailable");
- if(change&&(!state.route_id||state.route_state!=="active"||!await mailRouteAttestationsAvailable(env.DB)||!await hasCurrentMailRouteAttestation(env.DB,session.member_id)))throw Error("mail-general-route-change-unavailable");
+ if(change&&(!state.route_id||!["active","stopped"].includes(state.route_state)||!await mailRouteAttestationsAvailable(env.DB)||state.route_state==="active"&&!await hasCurrentMailRouteAttestation(env.DB,session.member_id)))throw Error("mail-general-route-change-unavailable");
  if(!await claimMemberRouteActivation(env.DB,session,state))throw Error("mail-activation-conflict");
  let writeAttempted=false;
  try{
@@ -59,7 +59,7 @@ export async function activateMemberRoute(env,session,client=emailRoutingClient(
    if(current.id!==state.route_id||!(state.route_state==="stopped"?exactDrop(current,state.address):exactRule(current,state.address,state.active_destination)))throw Error("mail-rule-drift");
   }else if(matching.length)throw Error("mail-rule-conflict");
   const fresh=await memberMailSetupState(env.DB,session);
-  if(!fresh||fresh.request_state!=="activating"||fresh.reservation_state!=="reserved"||fresh.email!==state.email||fresh.request_revision!==state.request_revision||fresh.pending_destination!==state.pending_destination||fresh.provider_destination_id!==state.provider_destination_id||firstOnly&&(fresh.route_id||fresh.route_state)||change&&(fresh.route_id!==state.route_id||fresh.route_revision!==state.route_revision||fresh.route_state!=="active"||fresh.active_destination!==state.active_destination))throw Error("mail-activation-stale");
+  if(!fresh||fresh.request_state!=="activating"||fresh.reservation_state!=="reserved"||fresh.email!==state.email||fresh.request_revision!==state.request_revision||fresh.pending_destination!==state.pending_destination||fresh.provider_destination_id!==state.provider_destination_id||firstOnly&&(fresh.route_id||fresh.route_state)||change&&(fresh.route_id!==state.route_id||fresh.route_revision!==state.route_revision||fresh.route_state!==state.route_state||fresh.active_destination!==state.active_destination))throw Error("mail-activation-stale");
   const proof={memberId:session.member_id,destination:state.pending_destination,verified:true};
   writeAttempted=true;
   const result=state.route_id?await client.updateMemberRule(state.route_id,session.member_id,state.pending_destination,destination,proof):await client.createMemberRule(session.member_id,state.pending_destination,destination,proof);
@@ -86,7 +86,7 @@ export async function reconcileMemberActivation(env,session,client=emailRoutingC
  const state=await memberMailSetupState(env.DB,session);
  if(!state||state.request_state!=="activation_review"||state.reservation_state!=="reserved"||(!general&&!pilot&&state.address!==state.email.toLowerCase())||firstOnly&&(state.route_id||state.route_state)||!state.provider_destination_id)throw Error("mail-recovery-unavailable");
  if((general||pilot)&&(await client.getCatchAll())?.enabled!==false)throw Error("mail-pilot-catch-all-unsafe");
- if(change&&(!state.route_id||state.route_state!=="active"||!await mailRouteAttestationsAvailable(env.DB)||!await hasCurrentMailRouteAttestation(env.DB,session.member_id)))throw Error("mail-general-route-change-unavailable");
+ if(change&&(!state.route_id||!["active","stopped"].includes(state.route_state)||!await mailRouteAttestationsAvailable(env.DB)||state.route_state==="active"&&!await hasCurrentMailRouteAttestation(env.DB,session.member_id)))throw Error("mail-general-route-change-unavailable");
  const destination=await client.getDestination(state.provider_destination_id);
  if(!verifiedDestination(destination,state))throw Error("mail-recovery-unverified");
  const matches=(await client.listRules()).filter(r=>matchesAddress(r,state.address));
