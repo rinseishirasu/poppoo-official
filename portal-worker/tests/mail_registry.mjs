@@ -270,3 +270,44 @@ test("general first-route activation coexists with active pilot and preserves bo
   assert.deepEqual(sql.prepare("SELECT email FROM accounts ORDER BY id").all().map(x=>x.email),["member@example.net","pilot@example.net"]);
  }finally{sql.close();}
 });
+
+
+test("general destination replacement preserves prior attestation until verified provider update and reconciles without replay",async()=>{
+ const {sql,db}=fixture();
+ try{
+  sql.exec(readFileSync(new URL("../migrations/0104_mail_route_attestations.sql",import.meta.url),"utf8"));
+  sql.exec("CREATE TABLE account_links(member_id TEXT); CREATE TABLE member_lifecycle_history(member_id TEXT,state TEXT,revision INTEGER)");
+  await reserveMemberMail(db,"one",[{id:"one",published:true}],100);
+  sql.exec("INSERT INTO accounts(id,email,member_id,role,status,password_hash) VALUES('one','legacy@example.net','one','member','active','fixture')");
+  const member={id:"one",member_id:"one",role:"member",mailGeneral:true,mailGeneralActivation:true};
+  const env={DB:db,POPPOO_MAIL_GENERAL_SETUP_ENABLED:"true",POPPOO_MAIL_GENERAL_ACTIVATION_ENABLED:"true",POPPOO_MAIL_RESERVATION_ENABLED:"true",POPPOO_MAIL_ROUTING_ENABLED:"true",POPPOO_MAIL_LIFECYCLE_ENABLED:"true",POPPOO_MAIL_RECOVERY_ENABLED:"true"};
+  const old="old@example.net",target="new@example.net",ruleId="a".repeat(32),oldId="b".repeat(32),newId="c".repeat(32);
+  let rule=null,writes=0,uncertain=false,verified=true;
+  const client={getCatchAll:async()=>({enabled:false}),listRules:async()=>rule?[rule]:[],getRule:async()=>rule,getDestination:async id=>({id,email:id===oldId?old:target,verified:verified?"2026-01-01T00:00:00Z":null}),createMemberRule:async()=>{writes++;return rule={id:ruleId,name:"POPPŌ member one@poppoo.jp",enabled:true,matchers:[{type:"literal",field:"to",value:"one@poppoo.jp"}],actions:[{type:"forward",value:[old]}]};},updateMemberRule:async(id,memberId,dest)=>{assert.equal(id,ruleId);assert.equal(memberId,"one");assert.equal(dest,target);writes++;rule={...rule,actions:[{type:"forward",value:[dest]}]};if(uncertain)throw Error("lost response");return rule;}};
+  await prepareMemberForwarding(db,member,old,101);
+  let proof=await issueMemberMailProof(db,member,102);
+  assert.equal(await acceptMemberMailProof(db,member,proof.code,103),true);
+  assert.equal(await saveMemberProviderDestination(db,member,1,old,oldId,104),true);
+  await activateMemberRoute(env,member,client);
+  assert.equal(sql.prepare("SELECT route_revision FROM mail_route_attestations").get().route_revision,1);
+  const change={...member,mailGeneralRouteChange:true};
+  await prepareMemberForwarding(db,change,target,110);
+  assert.equal(sql.prepare("SELECT destination FROM mail_member_routes").get().destination,old);
+  assert.equal(sql.prepare("SELECT route_revision FROM mail_route_attestations").get().route_revision,1);
+  proof=await issueMemberMailProof(db,change,111);
+  assert.equal(await acceptMemberMailProof(db,change,proof.code,112),true);
+  assert.equal(await saveMemberProviderDestination(db,change,2,target,newId,113),true);
+  verified=false;
+  await assert.rejects(activateMemberRoute(env,change,client),/rejected/);
+  assert.equal(writes,1);
+  verified=true;uncertain=true;
+  await assert.rejects(activateMemberRoute(env,change,client),/review/);
+  assert.equal(writes,2);
+  assert.equal(sql.prepare("SELECT route_revision FROM mail_route_attestations").get().route_revision,1);
+  assert.equal(await reconcileMemberActivation(env,change,client),true);
+  assert.equal(writes,2);
+  assert.equal(sql.prepare("SELECT destination FROM mail_member_routes").get().destination,target);
+  assert.equal(sql.prepare("SELECT route_revision FROM mail_route_attestations").get().route_revision,2);
+  assert.equal(sql.prepare("SELECT email FROM accounts").get().email,"legacy@example.net");
+ }finally{sql.close();}
+});
