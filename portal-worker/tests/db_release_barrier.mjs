@@ -40,3 +40,50 @@ test("worker binding uses first-primary and fails closed on missing binding",asy
  const c=workerBarrier({withSession(mode){seen.push(mode);return {prepare(sql){return {bind(...params){return {all:async()=>({success:true,results:sql===barrierSql.status?[{epoch:0,owner:null,active:0}]:[]})};}};}};}});
  assert.equal((await c.status()).active,0);assert.equal(await c.admit(id(1),"http"),null);assert.deepEqual(seen,["first-primary","first-primary"]);
 });
+
+function interrupted(fault){
+ const {db}=fixture(),calls=[];
+ const client=workerBarrier({withSession(mode){
+  assert.equal(mode,"first-primary");
+  return {prepare:sql=>({bind:(...params)=>({all:async()=>{
+   calls.push(sql);
+   const first=sql===barrierSql.finish&&calls.filter(s=>s===sql).length===1;
+   if(fault==="permanent"&&sql===barrierSql.finish)throw Error("unavailable");
+   if(first&&fault==="drift")db.prepare("UPDATE release_invocations SET epoch=2 WHERE id=?").run(params[0]);
+   if(first&&fault!=="after")throw Error("disconnect");
+   const results=db.prepare(sql).all(...params);
+   if(first||fault==="admit"&&sql===barrierSql.admit)throw Error("lost response");
+   return {success:true,results};
+  }})})};
+ }});
+ return {db,calls,client};
+}
+for(const kind of ["http","cron"])for(const fault of ["before","after","drift","permanent","admit"]){
+ test(kind+" interruption: "+fault,async()=>{
+  const {db,calls,client}=interrupted(fault);
+  try{
+   db.prepare(barrierSql.admit).all(id(9),"http");
+   let runs=0;
+   const task=trackedInvocation(client,{id:id(1),kind},async()=>++runs);
+   const recovered=["before","after"].includes(fault);
+   if(recovered)assert.deepEqual(await task,{admitted:true,value:1});
+   else await assert.rejects(task);
+   assert.equal(runs,fault==="admit"?0:1);
+   assert.equal(calls.filter(s=>s===barrierSql.admit).length,1);
+   assert.equal(calls.filter(s=>s===barrierSql.finish).length,({before:2,after:1,permanent:2,drift:1,admit:0})[fault]);
+   assert.equal(db.prepare(barrierSql.lookup).all(id(9)).length,1);
+   assert.equal(db.prepare(barrierSql.lookup).all(id(1)).length,recovered?0:1);
+  }finally{db.close();}
+ });
+}
+test("handler rejection waits for deferred work and does not strand the row",async()=>{
+ const {db,a}=fixture();
+ try{
+  let release;
+  const pending=new Promise(r=>{release=r;});
+  const task=trackedInvocation(a,{id:id(1),kind:"http"},defer=>{defer(pending);throw Error("handler");});
+  assert.equal((await a.status()).active,1);
+  release();await assert.rejects(task,/handler/);
+  assert.equal((await a.status()).active,0);
+ }finally{db.close();}
+});
