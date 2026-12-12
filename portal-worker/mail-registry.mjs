@@ -1,4 +1,5 @@
 import {memberMailAddress, forwardingAddress} from "./mail-routing.mjs";
+import {mailRouteAttestationsAvailable} from "./mail-route-attestations.mjs";
 
 // These operations are server-side only. Callers must authenticate the actor and
 // fetch authoritative member records before passing them to this module.
@@ -110,7 +111,14 @@ export async function prepareMemberForwarding(db,session,destination,at=clock())
   if(state.pending_destination===target&&["pending","proof_verified"].includes(state.request_state))return {unchanged:true};
   if(state.ready&&state.active_destination===target)return {unchanged:true};
   if(session.mailGeneral===true){
-    if(state.route_state||state.route_id)throw Error("mail-general-route-change-unavailable");
+    if(state.route_state||state.route_id){
+      if(session.mailGeneralRouteChange!==true||state.route_state!=="active"||!state.route_id||!await mailRouteAttestationsAvailable(db))throw Error("mail-general-route-change-unavailable");
+      if(state.active_destination===target&&state.request_state==="active")return {unchanged:true};
+      const commonGuard=await commonRouteGuard(db);
+      const result=await db.prepare("UPDATE mail_forwarding_requests SET destination=?,provider_destination_id=NULL,proof_hash=NULL,proof_expires_at=NULL,proof_verified_at=NULL,state='pending',revision=revision+1,updated_at=? WHERE member_id=? AND revision=? AND state IN ('active','pending','proof_verified') AND "+generalChangeProofGuard+commonGuard).bind(target,at,session.member_id,state.request_revision,session.id,...(commonGuard?[session.member_id]:[])).run();
+      if(affected(result)!==1)throw Error("mail-general-route-change-unavailable");
+      return {state:"pending"};
+    }
     const result=await db.prepare("INSERT INTO mail_forwarding_requests(member_id,destination,state,revision,updated_at) SELECT ?,?,'pending',1,? WHERE EXISTS(SELECT 1 FROM accounts a JOIN mail_member_addresses r ON r.member_id=a.member_id WHERE a.id=? AND a.member_id=? AND a.role='member' AND a.status='active' AND r.state='reserved' AND r.address=? AND "+generalEligibilitySql+") AND NOT EXISTS(SELECT 1 FROM mail_member_routes WHERE member_id=?) ON CONFLICT(member_id) DO UPDATE SET destination=excluded.destination,provider_destination_id=NULL,proof_hash=NULL,proof_expires_at=NULL,proof_verified_at=NULL,state='pending',revision=mail_forwarding_requests.revision+1,updated_at=excluded.updated_at WHERE mail_forwarding_requests.state IN ('pending','proof_verified','stopped')").bind(session.member_id,target,at,session.id,session.member_id,state.address,session.member_id).run();
     if(affected(result)!==1)throw Error("mail-general-request-unavailable");
     return {state:"pending"};
@@ -133,7 +141,8 @@ const pilotLifecycleGuard=async db=>await db.prepare("SELECT name FROM sqlite_ma
 const pilotClaimGuard=async db=>pilotActivationGuard.replace(/\)$/, (await pilotLifecycleGuard(db))+")");
 const generalEligibilitySql="a.password_hash<>'linked-secondary-disabled-v1' AND NOT EXISTS(SELECT 1 FROM account_links l WHERE l.member_id=a.id) AND NOT EXISTS(SELECT 1 FROM accounts other WHERE other.member_id=a.member_id AND other.role='member' AND other.id<>a.id) AND COALESCE((SELECT h.state FROM member_lifecycle_history h WHERE h.member_id=a.id ORDER BY h.revision DESC LIMIT 1),'active')<>'left'";
 const generalProofGuard=activeAccountGuard.replace("a.email=r.address COLLATE NOCASE","r.address=lower(a.member_id)||'@poppoo.jp' AND "+generalEligibilitySql+" AND NOT EXISTS(SELECT 1 FROM mail_member_routes t WHERE t.member_id=a.member_id)");
-const proofAccountGuard=session=>session?.mailGeneral===true?generalProofGuard:session?.mailPilot===true?activeAccountGuard.replace("a.email=r.address COLLATE NOCASE","r.address=lower(a.member_id)||'@poppoo.jp' AND NOT EXISTS(SELECT 1 FROM mail_member_routes t WHERE t.member_id=a.member_id)"):activeAccountGuard;
+const generalChangeProofGuard=activeAccountGuard.replace("a.email=r.address COLLATE NOCASE","r.address=lower(a.member_id)||'@poppoo.jp' AND "+generalEligibilitySql+" AND EXISTS(SELECT 1 FROM mail_member_routes t JOIN mail_route_attestations x ON x.member_id=t.member_id AND x.provider_rule_id=t.provider_rule_id AND x.route_revision=t.revision WHERE t.member_id=a.member_id AND t.state='active' AND x.proof_verified_at>0)");
+const proofAccountGuard=session=>session?.mailGeneral===true?(session.mailGeneralRouteChange===true?generalChangeProofGuard:generalProofGuard):session?.mailPilot===true?activeAccountGuard.replace("a.email=r.address COLLATE NOCASE","r.address=lower(a.member_id)||'@poppoo.jp' AND NOT EXISTS(SELECT 1 FROM mail_member_routes t WHERE t.member_id=a.member_id)"):activeAccountGuard;
 export async function issueMemberMailProof(db,session,at=clock()){
   const state=await memberMailSetupState(db,session);
   if(!state||state.reservation_state!=="reserved"||(session.mailPilot!==true&&session.mailGeneral!==true&&state.address!==state.email.toLowerCase())||state.request_state!=="pending"||!state.pending_destination)throw Error("mail-proof-unavailable");
