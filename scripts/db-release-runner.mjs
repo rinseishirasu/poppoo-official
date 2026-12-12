@@ -172,15 +172,25 @@ export function makeFourthHistoryRecoveryRead({token,requestJson=request}){
 export function assertFourthIncidentReport(x){
  demand(x?.optimizedMatchesLegacy===true&&x.inventoryComplete===true&&x.uniqueCorrelatedVersion===true&&x.correlatedVersionActive===false&&x.correlatedVersionReferencedByDeployment===false&&x.liveWrites===0,"DB_FOURTH_INCIDENT_NOT_CLEAR");
 }
-export function makePlanTransports({account,token,githubToken,database,base,candidate,branch,reapply=false,detachedProbe=false,historyProbe=false,requestJson=request}){
- demand(CFID.test(account||"")&&token&&githubToken&&UUID.test(database||"")&&SHA.test(base||"")&&SHA.test(candidate||"")&&/^development\/db-release-\d{4}$/.test(branch||""),"DB_PLAN_CREDENTIALS_REQUIRED");
+export function selectPlanCredentials(e,historyProbe=false){
+ const worker=historyProbe?e.DB_WORKER_TOKEN:e.CLOUDFLARE_API_TOKEN;
+ const d1=historyProbe?e.DB_D1_TOKEN:worker,control=historyProbe?e.DB_CONTROL_TOKEN:worker;
+ for(const [name,value] of [["WORKER",worker],["D1",d1],["CONTROL",control],["GITHUB",e.GITHUB_TOKEN]])demand(typeof value==="string"&&value.length>0&&value.trim()===value,"DB_PLAN_"+name+"_CREDENTIAL_REQUIRED");
+ if(historyProbe){
+  demand(typeof e.DB_RECOVERY_TOKEN==="string"&&e.DB_RECOVERY_TOKEN.length>0&&e.DB_RECOVERY_TOKEN.trim()===e.DB_RECOVERY_TOKEN&&new Set([worker,d1,control,e.GITHUB_TOKEN,e.DB_RECOVERY_TOKEN]).size===5,"DB_FOURTH_HISTORY_CREDENTIAL");
+  demand(/^[a-f0-9]{64}$/i.test(e.DB_RECOVERY_KEY||"")&&/^[1-9][0-9]*$/.test(e.DB_RECOVERY_REPOSITORY_ID||"")&&Number.isSafeInteger(Number(e.DB_RECOVERY_REPOSITORY_ID)),"DB_FOURTH_HISTORY_RECOVERY_CONFIG");
+ }
+ return {worker,d1,control,github:e.GITHUB_TOKEN};
+}
+export function makePlanTransports({account,token,d1Token=token,githubToken,database,base,candidate,branch,reapply=false,detachedProbe=false,historyProbe=false,requestJson=request}){
+ demand(CFID.test(account||"")&&token&&d1Token&&githubToken&&UUID.test(database||"")&&SHA.test(base||"")&&SHA.test(candidate||"")&&/^development\/db-release-\d{4}$/.test(branch||""),"DB_PLAN_CREDENTIALS_REQUIRED");
  demand(!detachedProbe||reapply,"DB_DETACHED_PROBE_SCOPE");
  demand(!historyProbe||detachedProbe,"DB_FOURTH_RECOVERY_PROBE_READ_ONLY");
- const cf=(p,o)=>requestJson("https://api.cloudflare.com/client/v4",token,"/accounts/"+account+p,o);
+ const cf=(p,o,credential=token)=>requestJson("https://api.cloudflare.com/client/v4",credential,"/accounts/"+account+p,o);
  const readOnly=o=>demand((o?.method||"GET")==="GET"&&o?.body===undefined,"DB_PLAN_WRITE_FORBIDDEN");
  return {
   worker:(p,o)=>{readOnly(o);demand(["/settings","/versions","/deployments","/schedules"].some(s=>p===WP+s)||(reapply&&reapplyWorkerVersionRead(p))||(detachedProbe&&(detachedProbeWorkerRead(p)||incidentWorkerRead(p)||releaseInventoryRead(p))),"DB_PLAN_WORKER_PATH");return cf(p,o);},
-  d1:(p,o)=>{const target="/d1/database/"+database,method=o?.method||"GET";const fixed=["SELECT role,status,COUNT(*) AS n FROM accounts GROUP BY role,status ORDER BY role,status","SELECT COUNT(*) AS n FROM private_media_objects WHERE state='reserved'"];if(!(method==="POST"&&p===target+"/query"&&o?.body&&Object.keys(o.body).length===1&&fixed.includes(o.body.sql)))assertDbRead({path:p,method,body:o?.body,id:database});demand(p!==WP+"/settings","DB_PLAN_D1_READ_ONLY");return cf(p,o);},
+  d1:(p,o)=>{const target="/d1/database/"+database,method=o?.method||"GET";const fixed=["SELECT role,status,COUNT(*) AS n FROM accounts GROUP BY role,status ORDER BY role,status","SELECT COUNT(*) AS n FROM private_media_objects WHERE state='reserved'"];if(!(method==="POST"&&p===target+"/query"&&o?.body&&Object.keys(o.body).length===1&&fixed.includes(o.body.sql)))assertDbRead({path:p,method,body:o?.body,id:database});demand(p!==WP+"/settings","DB_PLAN_D1_READ_ONLY");return cf(p,o,d1Token);},
   gh:(p,o)=>{readOnly(o);demand(["/git/ref/heads/main","/git/ref/heads/"+branch,"/compare/"+base+"..."+candidate,"/actions/workflows/integrated-check.yml/runs?head_sha="+candidate+"&event=push"].includes(p)||(reapply&&reapplyGithubRead(p))||(detachedProbe&&(detachedProbeGithubRead(p)||incidentGithubRead(p)||p==="/actions/runs/"+thirdAttemptCertificate.runId||p==="/actions/runs/"+fourthAttemptCertificate.runId))||(historyProbe&&p===fourthLockRead)||/^\/actions\/runs\/[1-9][0-9]*\/jobs$/.test(p),"DB_PLAN_GITHUB_PATH");return requestJson("https://api.github.com",githubToken,"/repos/"+REPO+p,o);},
   recovery:()=>{throw Error("DB_PLAN_RECOVERY_WRITE_FORBIDDEN");}
  };
@@ -230,13 +240,14 @@ async function run(){
  demand(UUID.test(database||"")&&UUID.test(controlDatabase||"")&&database!==controlDatabase&&CFID.test(account||""),"DB_RELEASE_TARGET_REQUIRED");
  const reapply=e.DB_RELEASE_MAIL_GENERAL_REAPPLY==="true",detachedProbe=e.DB_RELEASE_MAIL_GENERAL_DETACHED_PROBE==="true";
  const detachedApply=mode==="apply"&&mailGeneral0104,historyProbe=e.DB_RELEASE_MAIL_GENERAL_RECOVERY_PROBE==="true";
- if(historyProbe){assertFourthAttemptGitScope(base,candidate);demand(e.DB_RECOVERY_TOKEN&&e.DB_RECOVERY_TOKEN!==e.GITHUB_TOKEN&&e.DB_RECOVERY_TOKEN!==e.CLOUDFLARE_API_TOKEN,"DB_FOURTH_HISTORY_CREDENTIAL");}
+ if(historyProbe)assertFourthAttemptGitScope(base,candidate);
+ const planCredentials=mode==="plan"?selectPlanCredentials(e,historyProbe):null;
  const rateGuard=detachedApply?createCloudflareRequestGuard():null,requestJson=rateGuard?.requestJson??request;
  if(detachedProbe||detachedApply)demand(git("merge-base",secondMailFailedAttempt.base,base)===secondMailFailedAttempt.base,"DB_DETACHED_BASE_ANCESTRY");
  if(reapply)demand(mailGeneral0104&&git("merge-base",mailGeneralFailedAttempt.base,base)===mailGeneralFailedAttempt.base,"DB_REAPPLY_BASE_ANCESTRY");
  prepared.reapply=reapply;
  const reviewedModules=detachedProbe||detachedApply?loadReviewedModules(base):undefined;
- const readTransport=makePlanTransports({account,reapply,detachedProbe:detachedProbe||detachedApply,token:mode==="plan"?e.CLOUDFLARE_API_TOKEN:e.DB_WORKER_TOKEN,githubToken:mode==="plan"?e.GITHUB_TOKEN:e.RELEASE_GITHUB_TOKEN,database,base,candidate,branch:prepared.branch,requestJson,historyProbe});
+ const readTransport=makePlanTransports({account,reapply,detachedProbe:detachedProbe||detachedApply,token:planCredentials?.worker??e.DB_WORKER_TOKEN,d1Token:planCredentials?.d1??e.DB_D1_TOKEN,githubToken:planCredentials?.github??e.RELEASE_GITHUB_TOKEN,database,base,candidate,branch:prepared.branch,requestJson,historyProbe});
  if(historyProbe)await assertFourthLockUnused(readTransport.gh);
  const ci=await verifyRemoteCandidate(readTransport.gh,prepared),baseline=baselineFromGit(base);
  const inspection=await inspectDatabase({cf:(p,o)=>{if(p===WP+"/settings")return readTransport.worker(p,o);if(mode==="plan")return readTransport.d1(p,o);assertDbRead({path:p,method:o.method,body:o.body,id:database});return requestJson("https://api.cloudflare.com/client/v4",e.DB_D1_TOKEN,"/accounts/"+account+p,o);},baseline,expectedDatabase:database,requireIdle:true,requirePrimary:true});
@@ -264,7 +275,7 @@ async function run(){
   const file=join(e.RUNNER_TEMP,"poppoo-db-release-journal.jsonl");closeSync(openSync(file,"wx"));
   log=(step,detail={})=>{demand(/^DB_[A-Z0-9_]+$/.test(step)&&Object.keys(detail).every(k=>["name","runId"].includes(k)),"DB_RELEASE_LOG_POLICY");appendFileSync(file,JSON.stringify({at:new Date().toISOString(),step,...detail})+"\n");console.log(step);};
  }
- const controlToken=mode==="plan"?e.CLOUDFLARE_API_TOKEN:e.DB_CONTROL_TOKEN;
+ const controlToken=planCredentials?.control??e.DB_CONTROL_TOKEN;
  demand(controlToken&&(mode==="plan"||![e.DB_WORKER_TOKEN,e.DB_D1_TOKEN,e.RELEASE_GITHUB_TOKEN,e.DB_RECOVERY_TOKEN].includes(controlToken)),"DB_CONTROL_TOKEN_REQUIRED");
  if(prepared.restart)demand(inspection.ledger==="absent","DB_RESTART_LEDGER");
  const writerBarrier=(prepared.restart?restartControl:createControlClient)({control:controlDatabase,database,mode,runId:e.GITHUB_RUN_ID,cf:(p,o)=>requestJson("https://api.cloudflare.com/client/v4",controlToken,"/accounts/"+account+p,o)});
