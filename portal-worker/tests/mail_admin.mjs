@@ -236,6 +236,10 @@ test("member login migration preserves identity and credentials and bounds legac
   sql.exec("INSERT INTO account_links VALUES('one')");
   assert.equal(await claimLegacyLoginSession(db,"legacy@example.net",legacy,"f".repeat(64),t),false);
   sql.exec("DELETE FROM account_links WHERE member_id='one'");
+  sql.exec("INSERT INTO member_lifecycle_history VALUES('one','left',1)");
+  assert.equal(await findLegacyLoginAccount(db,"legacy@example.net",t),null);
+  assert.equal(await claimLegacyLoginSession(db,"legacy@example.net",legacy,"1".repeat(64),t),false);
+  sql.exec("DELETE FROM member_lifecycle_history");
   assert.equal(await isReservedLegacyLogin(db,"LEGACY@example.net"),true);
   await assert.rejects(migrateExistingMemberLogin(env,admin,"one",registry,t),/ineligible/);
   sql.exec("UPDATE accounts SET status='suspended' WHERE id='one'");
@@ -247,13 +251,16 @@ test("member login migration preserves identity and credentials and bounds legac
 test("linked migration preserves canonical admin credentials and blocks stale official alias session claims",async()=>{
  const {sql,db,add}=fixture();try{
   sql.exec(migration("0103_mail_login_migrations.sql"));
-  sql.exec("CREATE TABLE account_links(id TEXT,admin_id TEXT,member_id TEXT,revision INTEGER,state TEXT); CREATE VIEW account_links_active AS SELECT * FROM account_links WHERE state='active'");
+  sql.exec("CREATE TABLE account_links(id TEXT,admin_id TEXT,member_id TEXT,revision INTEGER,state TEXT); CREATE VIEW account_links_active AS SELECT * FROM account_links WHERE state='active'; CREATE TABLE member_lifecycle_history(member_id TEXT,state TEXT,revision INTEGER)");
   add("one","legacy@example.net","active","linked-secondary-disabled-v1");
   sql.exec("INSERT INTO accounts(id,email,role,status,password_hash) VALUES('operator','operator@example.net','admin','active','operator-hash'); INSERT INTO account_links VALUES('link1','operator','one',1,'active'); INSERT INTO sessions(token_hash,account_id,expires_at) VALUES('s1','one',9999999999),('s2','operator',9999999999)");
   const admin={id:"admin",role:"admin"},env={DB:db,POPPOO_MAIL_MIGRATION_ENABLED:"true",POPPOO_MAIL_MIGRATION_WRITE_ENABLED:"true",POPPOO_MAIL_LOGIN_ENABLED:"true",POPPOO_MAIL_LINKED_LOGIN_ENABLED:"true"};
   const registry=[{id:"one",published:true}],t=1000000;
   assert.equal(await findLinkedOfficialLogin(db,"one@poppoo.jp"),null);
   await assert.rejects(migrateLinkedMemberLogin(env,{id:"one",role:"member"},"one",registry,t),/disabled/);
+  sql.exec("INSERT INTO member_lifecycle_history VALUES('one','left',1)");
+  await assert.rejects(migrateLinkedMemberLogin(env,admin,"one",registry,t),/conflict/);
+  sql.exec("DELETE FROM member_lifecycle_history");
   await migrateLinkedMemberLogin(env,admin,"one",registry,t);
   assert.equal(sql.prepare("SELECT password_hash FROM accounts WHERE id='one'").get().password_hash,"linked-secondary-disabled-v1");
   assert.equal(sql.prepare("SELECT email FROM accounts WHERE id='operator'").get().email,"operator@example.net");
@@ -267,6 +274,10 @@ test("linked migration preserves canonical admin credentials and blocks stale of
   sql.exec("UPDATE account_links SET revision=2");
   assert.equal(await claimLinkedOfficialSession(db,"one@poppoo.jp",alias,"b".repeat(64),t),false);
   const fresh=await findLinkedOfficialLogin(db,"one@poppoo.jp");
+  sql.exec("INSERT INTO member_lifecycle_history VALUES('one','left',1)");
+  assert.equal(await findLinkedOfficialLogin(db,"one@poppoo.jp"),null);
+  assert.equal(await claimLinkedOfficialSession(db,"one@poppoo.jp",fresh,"2".repeat(64),t),false);
+  sql.exec("DELETE FROM member_lifecycle_history");
   sql.exec("UPDATE accounts SET password_hash='changed-hash' WHERE id='operator'");
   assert.equal(await claimLinkedOfficialSession(db,"one@poppoo.jp",fresh,"c".repeat(64),t),false);
   sql.exec("UPDATE account_links SET state='stopped'");
@@ -276,6 +287,7 @@ test("linked migration preserves canonical admin credentials and blocks stale of
 
 test("withdrawal between provider activation and database commit blocks active state and allows verified stop",async()=>{
  const {sql,db,add}=fixture();try{
+  installCommonProofSchema(sql);
   add("one","one@poppoo.jp");
   const admin={id:"admin",role:"admin"},one={id:"one",role:"member",member_id:"one"};
   const env={DB:db,POPPOO_MAIL_COMMON_ENABLED:"true",POPPOO_MAIL_COMMON_CONSENT_ENABLED:"true",POPPOO_MAIL_COMMON_ROUTING_ENABLED:"true",POPPOO_MAIL_RECOVERY_ENABLED:"true"};
@@ -286,6 +298,7 @@ test("withdrawal between provider activation and database commit blocks active s
   await saveCommonAssignment(db,admin,"info","one",0);
   sql.prepare("INSERT INTO mail_member_routes VALUES('one','member-rule',?,1,'active',100)").run(target);
   sql.prepare("INSERT INTO mail_forwarding_requests(member_id,destination,provider_destination_id,proof_verified_at,state,revision,updated_at) VALUES('one',?,?,100,'active',1,100)").run(target,destId);
+  sql.prepare("INSERT INTO mail_route_attestations VALUES('one','member-rule',1,?,100,100)").run(destId);
   await saveCommonConsent(db,one,"info",1,1,"accepted");
   const batch=db.batch.bind(db);
   let withdraw=true;
