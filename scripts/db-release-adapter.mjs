@@ -278,6 +278,43 @@ export function assertThirdMailAuthorization({plan,runId,database,version,bindin
  demand(proof.firstSettings.version===2,"DB_DETACHED_RECOVERY_VERSION");
  return ref;
 }
+// Fixed read-only acquisition of the two historical and the current encrypted
+// records. Never accept caller-supplied decrypted snapshots in the live wrapper.
+export async function readThirdMailAuthorization({plan,runId,key,repositoryId,gh,recovery}){
+ const ref=thirdMailAttemptRef(plan);
+ demand(/^[a-f0-9]{64}$/i.test(key||"")&&Number.isSafeInteger(repositoryId)&&repositoryId>0&&typeof gh==="function"&&typeof recovery==="function"&&/^[1-9][0-9]{0,19}$/.test(runId||"")&&![mailGeneralFailedAttempt.runId,secondMailFailedAttempt.runId].includes(runId),"DB_DETACHED_AUTH_READ_CONTEXT");
+ const checkRepo=async()=>{
+  const r=await recovery(RECOVERY,{method:"GET",label:"DB_DETACHED_RECOVERY_REPO"});
+  demand(r?.id===repositoryId&&r.full_name==="rinseishirasu/poppoo-release-recovery"&&r.private===true&&r.visibility==="private"&&r.default_branch==="main"&&r.archived===false&&r.disabled===false,"DB_DETACHED_RECOVERY_REPO");
+ };
+ const read=async p=>{
+  const path="settings/"+p.candidate+"/"+p.runId+".json";
+  const file=await recovery(RECOVERY+"/contents/"+path+"?ref=main",{method:"GET",label:"DB_DETACHED_RECOVERY_READ"});
+  demand(file?.type==="file"&&file.path===path&&file.encoding==="base64"&&SHA.test(file.sha||"")&&typeof file.content==="string"&&file.content.length>0&&file.content.length<16000,"DB_DETACHED_RECOVERY_FILE");
+  let envelope;try{envelope=JSON.parse(Buffer.from(file.content,"base64").toString("utf8"));}catch{throw Error("DB_DETACHED_RECOVERY_ENVELOPE");}
+  demand(envelope?.candidate===p.candidate&&envelope.runId===p.runId,"DB_DETACHED_RECOVERY_IDENTITY");
+  const record=decryptSettings(envelope,key);
+  demand(record.candidate===p.candidate&&record.runId===p.runId&&record.base===p.base,"DB_DETACHED_RECOVERY_IDENTITY");
+  return record;
+ };
+ const get=p=>gh(p,{method:"GET",label:"DB_DETACHED_AUTH_READ"});
+ await checkRepo();
+ const firstLock=await get(mailGeneralLockRead),firstRun=await get(mailGeneralRunRead);
+ assertPriorMailAttempt(firstLock,firstRun);
+ const secondLock=await get(secondMailLockRead),secondRun=await get(secondMailRunRead);
+ assertSecondMailAttempt(secondLock,secondRun);
+ const thirdLock=await get("/git/ref/"+ref.slice("refs/".length));
+ demand(thirdLock?.ref===ref&&thirdLock.object?.type==="commit"&&thirdLock.object.sha===plan.candidate,"DB_DETACHED_THIRD_LOCK");
+ const firstSettings=await read(mailGeneralFailedAttempt),secondSettings=await read(secondMailFailedAttempt),currentSettings=await read({...plan,runId});
+ await checkRepo();
+ return {firstLock,firstRun,secondLock,secondRun,thirdLock,firstSettings,secondSettings,currentSettings};
+}
+// Only this wrapper is intended for future live integration. It reacquires
+// authenticated evidence at both POST boundaries; it is not yet connected
+// to the production workflow and cannot lift the runner's apply suspension.
+export function makeAuthenticatedDetachedMaintenanceWrite({key,repositoryId,gh,recovery,...args}){
+ return makeDetachedMaintenanceWrite({...args,readAuthorization:()=>readThirdMailAuthorization({plan:args.plan,runId:args.runId,key,repositoryId,gh,recovery})});
+}
 // Explicit JSON HTTP boundary for the new API. No automatic retries and no
 // response messages or payloads in logs. The only POST routes are the exact
 // version-create (deploy=false) and 100% deployment of the returned version.

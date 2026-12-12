@@ -1,7 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {createHash} from "node:crypto";
-import {assertRecoveryRequest,makeTransports,sameControls,confirmGateTransition,mailGeneralFailedAttempt,releaseAttemptRef,assertPriorMailAttempt,selectWorkerVersion,assertMailRollbackSettings,resolveMailRollbackBindings,reapplyWorkerVersionRead,workerErrorCodes,requestWorkerMutation,planPinnedMaintenanceBindings,prepareDetachedMaintenance,makeDetachedMaintenanceTrial,secondMailFailedAttempt,assertSecondMailAttempt,verifyDetachedReadOnly,detachedProbeWorkerRead,detachedProbeGithubRead,thirdMailAttemptRef,assertThirdMailAuthorization,makeDetachedMaintenanceWrite} from "../../scripts/db-release-adapter.mjs";
+import {encryptSettings} from "../../scripts/db-release-recovery.mjs";
+import {assertRecoveryRequest,makeTransports,sameControls,confirmGateTransition,mailGeneralFailedAttempt,releaseAttemptRef,assertPriorMailAttempt,selectWorkerVersion,assertMailRollbackSettings,resolveMailRollbackBindings,reapplyWorkerVersionRead,workerErrorCodes,requestWorkerMutation,planPinnedMaintenanceBindings,prepareDetachedMaintenance,makeDetachedMaintenanceTrial,secondMailFailedAttempt,assertSecondMailAttempt,verifyDetachedReadOnly,detachedProbeWorkerRead,detachedProbeGithubRead,thirdMailAttemptRef,assertThirdMailAuthorization,makeDetachedMaintenanceWrite,readThirdMailAuthorization,makeAuthenticatedDetachedMaintenanceWrite} from "../../scripts/db-release-adapter.mjs";
 const candidate="b".repeat(40),runId="123",root="/repos/rinseishirasu/poppoo-release-recovery",url=root+"/contents/checkpoints/"+candidate+"/"+runId+".json";
 const env={version:1,algorithm:"AES-256-GCM",candidate,runId,nonce:"1".repeat(24),tag:"2".repeat(32),ciphertext:"YWJj"};
 const body={branch:"main",message:"Store encrypted D1 recovery checkpoint",content:Buffer.from(JSON.stringify(env)).toString("base64")};
@@ -281,5 +282,35 @@ test("DR05 exact HTTP create and deploy require current authorization twice; no 
    await assert.rejects(run(),expected[0],fault);assert.deepEqual(calls,expected[1],fault);
   }
   await assert.rejects(run(),/ALREADY_ATTEMPTED/);
+ }
+});
+
+test("DR05 authorization reader authenticates only exact private recovery files and immutable attempt refs",async()=>{
+ const {ctx}=thirdFixture(),key="7".repeat(64),repositoryId=1234;
+ const records=[ctx.proof.firstSettings,ctx.proof.secondSettings,ctx.proof.currentSettings].map(r=>({...r,checkedAt:"2026-12-12T11:00:00.000Z"}));
+ const files=new Map(records.map(r=>{
+  const path="settings/"+r.candidate+"/"+r.runId+".json";
+  return [root+"/contents/"+path+"?ref=main",{type:"file",path,encoding:"base64",sha:"a".repeat(40),content:Buffer.from(JSON.stringify(encryptSettings(r,r.runId,key))).toString("base64")}];
+ }));
+ const refs=new Map([["/git/ref/tags/poppoo-db-release-attempt/0104",ctx.proof.firstLock],["/actions/runs/"+mailGeneralFailedAttempt.runId,ctx.proof.firstRun],["/git/ref/tags/poppoo-db-release-attempt/0104-hf22-r2",ctx.proof.secondLock],["/actions/runs/"+secondMailFailedAttempt.runId,ctx.proof.secondRun],["/git/ref/tags/poppoo-db-release-attempt/0104-hf22-r3",ctx.proof.thirdLock]]);
+ for(const fault of ["","public","bad-id","bad-file","swapped","bad-cipher","wrong-key","bad-lock"]){
+  const calls=[];
+  const gh=async(p,o)=>{assert.equal(o.method,"GET");assert.equal(o.body,undefined);calls.push(p);assert.ok(refs.has(p));return fault==="bad-lock"&&p.endsWith("-r3")?null:refs.get(p);};
+  const recovery=async(p,o)=>{
+   assert.equal(o.method,"GET");assert.equal(o.body,undefined);calls.push(p);
+   if(p===root)return {id:fault==="bad-id"?999:repositoryId,full_name:"rinseishirasu/poppoo-release-recovery",private:fault!=="public",visibility:"private",default_branch:"main",archived:false,disabled:false};
+   assert.ok(files.has(p));const f=files.get(p);
+   if(fault==="bad-file")return {...f,path:"wrong"};
+   if(fault==="swapped")return {...f,content:[...files.values()].find(x=>x.path!==f.path).content};
+   if(fault==="bad-cipher"){const e=JSON.parse(Buffer.from(f.content,"base64"));e.tag="0".repeat(32);return {...f,content:Buffer.from(JSON.stringify(e)).toString("base64")};}
+   return f;
+  };
+  const args={plan:ctx.plan,runId:ctx.runId,key:fault==="wrong-key"?"8".repeat(64):key,repositoryId,gh,recovery};
+  if(!fault){
+   const proof=await readThirdMailAuthorization(args);
+   assert.equal(assertThirdMailAuthorization({...ctx,proof}),thirdMailAttemptRef(ctx.plan));
+   assert.equal(calls.length,10);assert.equal(calls.filter(x=>x===root).length,2);
+   assert.equal(typeof makeAuthenticatedDetachedMaintenanceWrite,"function");
+  }else await assert.rejects(readThirdMailAuthorization(args),/DB_DETACHED_|RECOVERY_SETTINGS_AUTHENTICATION_FAILED/,fault);
  }
 });
