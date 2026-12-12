@@ -1,0 +1,26 @@
+# POPPŌ MAIL GENERAL RELEASE
+
+## GR01 — pilot closure, 2026-12-12 (JST)
+- Production verification run 48944771473: success, PILOT_VERIFY_OK, HOTFIX21, schema 0103, dedicated target and general setup/login/activation disabled at verification.
+- Operator reported all six portal activation and external receipt checks passed. This is operator acceptance evidence, not an independent provider audit.
+- Temporary workflow removed in 0608d455537f3d29ef41d2a34e49169c32688196; Pages runs 48945598594 and 48945596710 succeeded.
+- Lifecycle and pilot activation flags were manually enabled; do not repeat the configuration change. Preserve the existing active pilot route.
+
+## Stages and exit gates
+| Stage | Exit gate |
+| --- | --- |
+| GR02 inventory | Read-only counts of eligible active accounts, reserved addresses, missing/conflicting IDs, linked accounts, pending and active routes; reconcile with authoritative member registry and provider inventory, no private destinations in logs. |
+| GR03 member setup | Review all HTTP gates, lifecycle and activation races; prove unverified users cannot activate, preserve existing pilot, keep login/migration/common/recovery disabled. Separate setup and activation approval gates. |
+| GR04 guide | Explain existing login, proof, provider verification, forwarding activation, receipt test, troubleshooting and support; never request passwords or codes from members. |
+| GR05 common addresses | Explicit recipient assignment, consent, withdrawal and suspension coordination, provider inventory and catch-all verification; no unapproved mailbox disclosure. |
+| GR06 recovery | Verify current verified route, expiry, replay resistance, session revocation and live delivery; linked/admin recovery stays administrator-mediated. |
+| GR07 login migration | Verify canonical login, ready route, support/recovery and collision checks before any migration writes. |
+| GR08 legacy IDs | Preserve normal-member grace period and permanent reservation; verify fallback before migration. |
+| GR09 linked accounts | Separate explicit migration, preserve admin primary credential and role isolation. |
+| GR10 release | Integrated CI, production read-only preflight, scoped rollout, live acceptance and documented rollback. |
+
+## Constraints
+Existing MEMBER ID remains manually assigned; official address is derived from MEMBER ID, never activity name. No new paid service. No direct dashboard flag changes from development. Production gates remain unchanged until their relevant exit criteria pass. The historical domain-mail-cutover.md restrictions remain applicable where not explicitly superseded by verified pilot evidence. Disabling a feature flag does not undo a provider route or migrated login; preserve ledger and compatible login paths. Do not automatically retry uncertain external writes.
+
+## Status
+GR01 complete; GR02–GR10 pending. No production modifications in this branch.
