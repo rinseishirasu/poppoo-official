@@ -2,6 +2,9 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {createHash} from "node:crypto";
 import {encryptSettings} from "../../scripts/db-release-recovery.mjs";
+import {executeIntegratedRelease} from "../../scripts/db-release-controller.mjs";
+import {schemaSql,signature} from "../../scripts/release-renewal.mjs";
+import {strictControls} from "../../scripts/db-release-execute.mjs";
 import {assertRecoveryRequest,makeTransports,sameControls,confirmGateTransition,mailGeneralFailedAttempt,releaseAttemptRef,assertPriorMailAttempt,selectWorkerVersion,assertMailRollbackSettings,resolveMailRollbackBindings,reapplyWorkerVersionRead,workerErrorCodes,requestWorkerMutation,planPinnedMaintenanceBindings,prepareDetachedMaintenance,makeDetachedMaintenanceTrial,secondMailFailedAttempt,assertSecondMailAttempt,verifyDetachedReadOnly,detachedProbeWorkerRead,detachedProbeGithubRead,thirdMailAttemptRef,assertThirdMailAuthorization,makeDetachedMaintenanceWrite,readThirdMailAuthorization,makeAuthenticatedDetachedMaintenanceWrite,assertHistoricalMailAuthorization,createDbAdapter,prepareDetachedFollowup,makeDetachedFollowupTrial,makeDetachedFollowupWrite,makeThirdAttemptTransports} from "../../scripts/db-release-adapter.mjs";
 const candidate="b".repeat(40),runId="123",root="/repos/rinseishirasu/poppoo-release-recovery",url=root+"/contents/checkpoints/"+candidate+"/"+runId+".json";
 const env={version:1,algorithm:"AES-256-GCM",candidate,runId,nonce:"1".repeat(24),tag:"2".repeat(32),ciphertext:"YWJj"};
@@ -421,4 +424,112 @@ test("DR06 third transport denies legacy writes, early migration, publication an
  await assert.rejects(x.followupDetached({phase:"candidate"}),/FOLLOWUP_STAGE/);
  assert.throws(()=>x.d1(p+"/query",{method:"POST",body:{batch:[{sql}]}}),/BATCH_STAGE/);
  assert.deepEqual(calls,["/repos/rinseishirasu/poppoo-official/git/refs"]);
+});
+
+function fullThirdFixture(fault=""){
+ const f=thirdFixture(),{ctx}=f,database=ctx.database,controlDatabase="bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb",key="7".repeat(64),repositoryId=1234;
+ const hash=x=>createHash("sha256").update(x).digest("hex"),sql="CREATE TABLE rehearsal_fixture (id INTEGER PRIMARY KEY);",digest=hash(sql),name="0104_fixture.sql";
+ const targetRows=[{type:"table",name:"rehearsal_fixture",tbl_name:"rehearsal_fixture",sql:sql.slice(0,-1)}];
+ const plan={...ctx.plan,baselineSchemaSha256:hash(signature([])),targetSchemaSha256:hash(signature(targetRows)),steps:[{version:104,name,sha256:digest,schemaSha256:hash(signature(targetRows))}]};
+ const migration={version:104,name,path:"portal-worker/migrations/"+name,sql,digest};
+ const history=Array.from({length:103},(_,i)=>({version:i+1}));
+ const source=Array.from({length:20},(_,i)=>({path:"portal-worker/"+(i===0?"index.js":"module-"+i+".mjs"),content:i===0?'export default {}; const h={hotfixRevision:"renewal-hotfix21",dbReleaseGateVersion:1};':"export default "+i+";"}));
+ const modules=source.map(m=>({...m,content:m.content.replace("renewal-hotfix21","renewal-hotfix22")}));
+ const encode=ms=>ms.map(m=>({name:m.path.split("/").pop(),content_type:"application/javascript+module",content_base64:Buffer.from(m.content).toString("base64")}));
+ const reviewedModules=encode(source),prepared={plan,migrations:[migration],history,modules,branch:"development/db-release-0104",baseRevision:"renewal-hotfix21",targetRevision:"renewal-hotfix22",reapply:true};
+ const baseline=[...f.args.legacyDetail.resources.bindings,{name:"RELEASE_CONTROL_DB",type:"d1",id:controlDatabase}],strict=baseline.map(b=>Object.hasOwn(strictControls,b.name)?{...b,text:strictControls[b.name]}:b);
+ const bindingHash=hash(JSON.stringify(baseline.filter(b=>!Object.hasOwn(strictControls,b.name)).map(b=>[b.name,b.type,b.type==="d1"?b.id:b.type==="kv_namespace"?b.namespace_id:b.type==="plain_text"?b.text:null]).sort((a,b)=>a[0].localeCompare(b[0]))));
+ const files=new Map(),refs=new Map(),runs=new Map(),calls=[],logs=[],initial=ctx.version;
+ for(const [p,lock,run] of [[mailGeneralFailedAttempt,ctx.proof.firstLock,ctx.proof.firstRun],[secondMailFailedAttempt,ctx.proof.secondLock,ctx.proof.secondRun]]){
+  refs.set("/git/ref/"+p.ref.slice(5),lock);runs.set("/actions/runs/"+p.runId,run);
+  const path="settings/"+p.candidate+"/"+p.runId+".json";
+  const record={...ctx.proof.firstSettings,base:p.base,candidate:p.candidate,runId:p.runId,bindingDigest:bindingHash,checkedAt:"2026-12-12T11:00:00.000Z"};
+  files.set(root+"/contents/"+path,{path,type:"file",sha:"a".repeat(40),encoding:"base64",content:Buffer.from(JSON.stringify(encryptSettings(record,p.runId,key))).toString("base64")});
+ }
+ const versions=new Map([[initial,{...f.args.betaDetail,id:initial,bindings:baseline,modules:reviewedModules}]]);
+ const uid=n=>String(n).padStart(8,"0")+"-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
+ let active=initial,deployment=uid(100),main=plan.base,closed=false,migrated=false,created=0,deployed=0;
+ const getWorker=p=>{
+  if(p.endsWith("/settings"))return {bindings:strict};
+  if(p.endsWith("/versions"))return {items:[...versions.keys()].reverse().map(id=>({id}))};
+  if(p.endsWith("/deployments"))return {deployments:[{id:deployment,versions:[{version_id:active,percentage:100}]}]};
+  if(p.endsWith("/schedules"))return {schedules:[{cron:"0 * * * *"}]};
+  const id=p.split("/").pop().split("?")[0],d=versions.get(id);assert.ok(d,p);
+  return p.includes("?include=modules")?structuredClone(d):{id,resources:{bindings:d.bindings}};
+ };
+ const response=result=>new Response(JSON.stringify({success:true,result}));
+ const send=async(url,opt)=>{
+  const p=url.split("/accounts/"+"a".repeat(32))[1];assert.ok(p);
+  if(opt.method==="GET")return response(getWorker(p));
+  const body=JSON.parse(opt.body);assert.equal(opt.method,"POST");
+  if(p.endsWith("/versions?deploy=false")){
+   created++;calls.push("create"+created);assert.equal(body.deploy,false);
+   if(fault==="create"+created)throw Error("injected");
+   const id=uid(created),bindings=body.bindings.map(b=>{if(b.type!=="inherit")return b;assert.equal(b.version_id,active);return versions.get(active).bindings.find(x=>x.name===b.name);});
+   versions.set(id,{...body,id,bindings});delete versions.get(id).deploy;
+   if(fault==="readback"+created)versions.get(id).modules=versions.get(id).modules.slice(1);
+   return response({id});
+  }
+  assert.equal(p,"/workers/scripts/poppoo-member-portal/deployments");
+  deployed++;calls.push("deploy"+deployed);if(fault==="deploy"+deployed)throw Error("injected");
+  assert.deepEqual(body,{strategy:"percentage",versions:[{version_id:uid(created),percentage:100}]});
+  active=uid(created);deployment=uid(100+deployed);return response({id:deployment});
+ };
+ const requestJson=async(origin,token,p,o={})=>{
+  if(token==="worker"){assert.equal(o.method??"GET","GET");return getWorker(p.split("/accounts/"+"a".repeat(32))[1]);}
+  if(token==="git"){
+   p=p.slice("/repos/rinseishirasu/poppoo-official".length);
+   if(p==="/git/ref/heads/main")return {object:{sha:main}};
+   if(p==="/git/ref/heads/"+prepared.branch)return {object:{sha:plan.candidate}};
+   if(p==="/git/refs"){calls.push("lock");assert.equal(o.method,"POST");assert.deepEqual(o.body,{ref:thirdMailAttemptRef(plan),sha:plan.candidate});const lock={ref:o.body.ref,object:{type:"commit",sha:plan.candidate}};refs.set("/git/ref/"+o.body.ref.slice(5),lock);return lock;}
+   if(p==="/git/refs/heads/main"){calls.push("publish");assert.equal(deployed,2);assert.equal(closed,true);main=o.body.sha;return {object:{sha:main}};}
+   if(refs.has(p))return refs.get(p);if(runs.has(p))return runs.get(p);
+   if(p.includes("/workflows/426837622/runs?")){if(fault==="pages")throw Error("INJECTED_PAGES");return {workflow_runs:[{id:123,workflow_id:426837622,name:"Deploy static site to GitHub Pages",head_sha:plan.candidate,head_branch:"main",event:"push",status:"completed",conclusion:"success"}]};}
+   if(p==="/actions/runs/123/jobs")return {jobs:[{name:"deploy",status:"completed",conclusion:"success",steps:[{name:"Deploy",status:"completed",conclusion:"success"}]}]};
+  }
+  if(token==="recovery"){
+   if(p===root)return {id:repositoryId,full_name:"rinseishirasu/poppoo-release-recovery",private:true,visibility:"private",default_branch:"main",archived:false,disabled:false};
+   const filePath=p.split("?")[0];
+   if(o.method==="PUT"){
+    assert.ok(!files.has(filePath));const name=p.includes("/settings/")?"settings":"checkpoint";calls.push(name);if(fault===name)throw Error("INJECTED_"+name);
+    const path=p.slice((root+"/contents/").length),file={type:"file",path,sha:"b".repeat(40),encoding:"base64",content:o.body.content};files.set(filePath,file);return {content:file,commit:{sha:"a".repeat(40)}};
+   }
+   assert.ok(files.has(filePath),p);return files.get(filePath);
+  }
+  if(token==="d1"){
+   const dp="/accounts/"+"a".repeat(32)+"/d1/database/"+database;
+   if(p===dp)return {uuid:database,name:"poppoo-member-portal",version:"production"};
+   if(p===dp+"/time_travel/bookmark"){calls.push("bookmark");assert.equal(closed,true);return {bookmark:"00000085-0000024c-00004c6d-8e61117bf38d7adb71b934ebbf891683"};}
+   assert.equal(p,dp+"/query");
+   if(o.body.batch){calls.push("ddl");assert.equal(closed,true);assert.equal(deployed,1);if(fault==="ddl")throw Error("INJECTED_DDL");migrated=true;return o.body.batch.map(()=>({success:true}));}
+   const q=o.body.sql;let rows;
+   if(q===schemaSql)rows=migrated?targetRows:[];
+   else if(q.startsWith("SELECT name FROM sqlite_master")||q==="PRAGMA foreign_key_check")rows=[];
+   else if(q.startsWith("SELECT COUNT(*)"))rows=[{n:0}];
+   else if(q.startsWith("SELECT role,status"))rows=[{role:"admin",status:"active",n:1}];
+   else if(q.startsWith("SELECT stopped"))rows=[{stopped:1}];
+   else assert.fail(q);
+   return [{success:true,results:rows,meta:{served_by_primary:true}}];
+  }
+  assert.fail("unexpected path "+p);
+ };
+ const barrier={status:async()=>({owner:closed?ctx.runId:null,epoch:1,active:0}),close:async owner=>{calls.push("close");assert.equal(deployed,1);assert.equal(owner,ctx.runId);closed=true;return {owner,epoch:1};},verify:async proof=>{assert.equal(closed,true);assert.equal(proof.owner,ctx.runId);return {...proof,closed:true,active:0};},open:async()=>{calls.push("open");assert.equal(deployed,3);closed=false;}};
+ const readHealth=async()=>{const b=versions.get(active).bindings,maintenance=b.find(x=>x.name==="PORTAL_MAINTENANCE").text==="true";return {ok:true,revision:"renewal-update-rc1",hotfixRevision:deployed>=2?"renewal-hotfix22":"renewal-hotfix21",schemaReady:true,featureConfigurationValid:true,productionEnabled:!maintenance,publicationEnabled:!maintenance,maintenanceEnabled:maintenance,scheduledPublicationEnabled:true,auditDiffSchemaReady:true,passwordKdfConfigValid:true,discordEnabled:!maintenance,dbReleaseGateVersion:1,dbReleaseGateActive:maintenance,dbReleaseTrackingVersion:1,dbReleaseTrackingReady:true,dbReleaseTrackingClosed:closed};};
+ const transport=makeThirdAttemptTransports({account:"a".repeat(32),workerToken:"worker",d1Token:"d1",githubToken:"git",recoveryToken:"recovery",prepared,database,runId:ctx.runId,ledger:"absent",key,repositoryId,reviewedModules,send,requestJson});
+ const execute=async()=>{const io=await createDbAdapter({...prepared,detachedApply:true,reviewedModules,ledger:"absent",database,controlDatabase,runId:ctx.runId,key,repositoryId,transport,readHealth,probeBlocked:async()=>{assert.equal((await readHealth()).maintenanceEnabled,true);return true;},writerBarrier:barrier,log:n=>logs.push(n)});return executeIntegratedRelease({mode:"apply",enabled:true,paused:true,prepared,ledger:"absent",database,io});};
+ return {execute,calls,logs,readHealth};
+}
+test("DR06 complete third-attempt controller, adapter and HTTP rehearsal runs in exact order",async()=>{
+ const f=fullThirdFixture();assert.equal((await f.execute()).status,"applied");
+ assert.deepEqual(f.calls,["lock","settings","create1","deploy1","close","bookmark","checkpoint","ddl","create2","deploy2","publish","create3","deploy3","open"]);
+ assert.equal(f.logs.at(-1),"DB_INTEGRATED_RELEASE_SUCCESS");assert.equal((await f.readHealth()).productionEnabled,true);assert.equal((await f.readHealth()).dbReleaseTrackingClosed,false);
+});
+test("DR06 complete third-attempt rehearsal stops at every injected mutation failure without retry",async()=>{
+ const order=["lock","settings","create1","deploy1","close","bookmark","checkpoint","ddl","create2","deploy2","publish","create3","deploy3","open"];
+ for(const fault of ["settings","create1","readback1","deploy1","checkpoint","ddl","create2","readback2","deploy2","pages","create3","readback3","deploy3"]){
+  const f=fullThirdFixture(fault);await assert.rejects(f.execute(),undefined,fault);
+  const last=fault==="pages"?"publish":fault.startsWith("readback")?fault.replace("readback","create"):fault;
+  assert.deepEqual(f.calls,order.slice(0,order.indexOf(last)+1),fault);
+  assert.ok(!f.logs.includes("DB_INTEGRATED_RELEASE_SUCCESS"),fault);
+ }
 });
