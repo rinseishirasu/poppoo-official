@@ -49,14 +49,22 @@ test("migration inventory separates legacy, linked, inactive, conflicting and of
  }finally{sql.close();}
 });
 
+function installCommonProofSchema(sql){
+ sql.exec(migration("0104_mail_route_attestations.sql"));
+ sql.exec("CREATE TABLE account_links(member_id TEXT); CREATE TABLE member_lifecycle_history(member_id TEXT,state TEXT,revision INTEGER)");
+}
+
 test("consent migration additive and consent bound to assigned active account and verified route revision",async()=>{
  assert.equal(classifyAdditive(migration("0100_mail_common_consent.sql")).length,3);
  const {sql,db,add}=fixture();try{
+  installCommonProofSchema(sql);
   add("one","one@poppoo.jp");add("two","two@poppoo.jp");
   const admin={id:"admin",role:"admin"},one={id:"one",role:"member",member_id:"one"},two={id:"two",role:"member",member_id:"two"};
   await saveCommonAssignment(db,admin,"info","one",0);
   await assert.rejects(saveCommonConsent(db,one,"info",1,1,"accepted"),/conflict/);
   sql.exec("INSERT INTO mail_member_routes VALUES('one','rule-1','private@example.net',1,'active',100); INSERT INTO mail_forwarding_requests(member_id,destination,provider_destination_id,proof_verified_at,state,revision,updated_at) VALUES('one','private@example.net','provider-1',100,'active',1,100)");
+  await assert.rejects(saveCommonConsent(db,one,"info",1,1,"accepted"),/conflict/);
+  sql.exec("INSERT INTO mail_route_attestations VALUES('one','rule-1',1,'provider-1',100,100)");
   assert.deepEqual(await memberCommonConsentOverview(db,one),[{local_part:"info",revision:1,route_revision:1,decision:"pending"}]);
   assert.deepEqual(await memberCommonConsentOverview(db,two),[]);
   await assert.rejects(saveCommonConsent(db,two,"info",1,1,"accepted"),/conflict/);
@@ -70,6 +78,8 @@ test("consent migration additive and consent bound to assigned active account an
   sql.exec("UPDATE mail_member_routes SET revision=2; UPDATE mail_forwarding_requests SET revision=2");
   assert.equal((await memberCommonConsentOverview(db,one))[0].decision,"pending");
   await assert.rejects(saveCommonConsent(db,one,"info",1,1,"accepted"),/conflict/);
+  await assert.rejects(saveCommonConsent(db,one,"info",1,2,"accepted"),/conflict/);
+  sql.exec("UPDATE mail_route_attestations SET route_revision=2");
   await saveCommonConsent(db,one,"info",1,2,"accepted");
   await saveCommonAssignment(db,admin,"info","two",1);
   assert.deepEqual(await memberCommonConsentOverview(db,one),[]);
@@ -81,6 +91,7 @@ test("consent migration additive and consent bound to assigned active account an
 test("common routing requires consent, verifies external writes, and stops only owned rules",async()=>{
  assert.equal(classifyAdditive(migration("0101_mail_common_routes.sql")).length,3);
  const {sql,db,add}=fixture();try{
+  installCommonProofSchema(sql);
   add("one","one@poppoo.jp");
   const admin={id:"admin",role:"admin"},one={id:"one",role:"member",member_id:"one"};
   const env={DB:db,POPPOO_MAIL_COMMON_ENABLED:"true",POPPOO_MAIL_COMMON_CONSENT_ENABLED:"true",POPPOO_MAIL_COMMON_ROUTING_ENABLED:"true"};
@@ -91,9 +102,14 @@ test("common routing requires consent, verifies external writes, and stops only 
   await saveCommonAssignment(db,admin,"info","one",0);
   sql.prepare("INSERT INTO mail_member_routes VALUES('one','member-rule',?,1,'active',100)").run(target);
   sql.prepare("INSERT INTO mail_forwarding_requests(member_id,destination,provider_destination_id,proof_verified_at,state,revision,updated_at) VALUES('one',?,?,100,'active',1,100)").run(target,destId);
+  sql.prepare("INSERT INTO mail_route_attestations VALUES('one','member-rule',1,?,100,100)").run(destId);
   await assert.rejects(activateCommonRoute(env,admin,"info",client),/claim-conflict/);
   assert.equal(writes,0);
   await saveCommonConsent(db,one,"info",1,1,"accepted");
+  sql.exec("UPDATE mail_route_attestations SET route_revision=2");
+  await assert.rejects(activateCommonRoute(env,admin,"info",client),/claim-conflict/);
+  assert.equal(writes,0);
+  sql.exec("UPDATE mail_route_attestations SET route_revision=1");
   await activateCommonRoute(env,admin,"info",client);
   assert.equal(sql.prepare("SELECT state FROM mail_common_routes").get().state,"active");
   await assert.rejects(activateCommonRoute(env,admin,"info",client),/stop-required/);
@@ -108,6 +124,7 @@ test("common routing requires consent, verifies external writes, and stops only 
 
 test("withdrawal and uncertain stop are scoped to the recipient and recovered by read-back only",async()=>{
  const {sql,db,add}=fixture();try{
+  installCommonProofSchema(sql);
   add("one","one@poppoo.jp");add("two","two@poppoo.jp");
   const admin={id:"admin",role:"admin"},one={id:"one",role:"member",member_id:"one"},two={id:"two",role:"member",member_id:"two"};
   const env={DB:db,POPPOO_MAIL_COMMON_ENABLED:"true",POPPOO_MAIL_COMMON_CONSENT_ENABLED:"true",POPPOO_MAIL_COMMON_ROUTING_ENABLED:"true",POPPOO_MAIL_RECOVERY_ENABLED:"true"};
@@ -118,6 +135,7 @@ test("withdrawal and uncertain stop are scoped to the recipient and recovered by
   await saveCommonAssignment(db,admin,"info","one",0);
   sql.prepare("INSERT INTO mail_member_routes VALUES('one','member-rule',?,1,'active',100)").run(target);
   sql.prepare("INSERT INTO mail_forwarding_requests(member_id,destination,provider_destination_id,proof_verified_at,state,revision,updated_at) VALUES('one',?,?,100,'active',1,100)").run(target,destId);
+  sql.prepare("INSERT INTO mail_route_attestations VALUES('one','member-rule',1,?,100,100)").run(destId);
   await saveCommonConsent(db,one,"info",1,1,"accepted");
   await activateCommonRoute(env,admin,"info",client);
   await assert.rejects(saveCommonAssignment(db,admin,"info","two",1,100,true),/conflict/);
