@@ -123,9 +123,11 @@ export async function syncMailLifecycle(env,registry,client=emailRoutingClient(e
 
 async function commitStoppedRoute(db,row,expected){
  const at=now();
+ const attest=await db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='mail_route_attestations'").first();
  const result=await db.batch([
   db.prepare("UPDATE mail_forwarding_requests SET state='stopped',proof_hash=NULL,proof_expires_at=NULL,proof_verified_at=NULL,provider_destination_id=NULL,updated_at=? WHERE member_id=? AND state NOT IN ('activating','activation_review') AND EXISTS(SELECT 1 FROM mail_member_routes t WHERE t.member_id=mail_forwarding_requests.member_id AND t.provider_rule_id=? AND t.revision=? AND t.state=?)").bind(at,row.member_id,row.provider_rule_id,row.revision,expected),
-  db.prepare("UPDATE mail_member_routes SET state='stopped',updated_at=? WHERE member_id=? AND provider_rule_id=? AND revision=? AND state=? AND NOT EXISTS(SELECT 1 FROM mail_forwarding_requests q WHERE q.member_id=mail_member_routes.member_id AND q.state IN ('activating','activation_review'))").bind(at,row.member_id,row.provider_rule_id,row.revision,expected)
+  db.prepare("UPDATE mail_member_routes SET state='stopped',updated_at=? WHERE member_id=? AND provider_rule_id=? AND revision=? AND state=? AND NOT EXISTS(SELECT 1 FROM mail_forwarding_requests q WHERE q.member_id=mail_member_routes.member_id AND q.state IN ('activating','activation_review'))").bind(at,row.member_id,row.provider_rule_id,row.revision,expected),
+  ...(attest?[db.prepare("DELETE FROM mail_route_attestations WHERE member_id=? AND provider_rule_id=? AND route_revision=? AND EXISTS(SELECT 1 FROM mail_member_routes t WHERE t.member_id=mail_route_attestations.member_id AND t.provider_rule_id=mail_route_attestations.provider_rule_id AND t.revision=mail_route_attestations.route_revision AND t.state='stopped')").bind(row.member_id,row.provider_rule_id,row.revision)]:[])
  ]);
  if(affected(result[1])!==1)throw Error("mail-stop-commit-failed");
 }
