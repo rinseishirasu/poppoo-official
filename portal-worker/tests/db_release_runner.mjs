@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {assertMailGeneralDormant,assertDomainMailDormant,validateDbInvocation,verifyRemoteCandidate,makePlanTransports,validateApplyCredentials,selectApplyTransport,thirdAttemptCertificate,assertThirdAttemptGitScope,verifyThirdPlanEvidence,fourthAttemptCertificate,verifyFourthPlanEvidence,createCloudflareRequestGuard,makeFourthHistoryRecoveryRead,assertFourthIncidentReport,assertFourthAttemptGitScope,assertFourthLockUnused} from "../../scripts/db-release-runner.mjs";
+import {assertMailGeneralDormant,assertDomainMailDormant,validateDbInvocation,verifyRemoteCandidate,makePlanTransports,validateApplyCredentials,selectApplyTransport,thirdAttemptCertificate,assertThirdAttemptGitScope,verifyThirdPlanEvidence,fourthAttemptCertificate,verifyFourthPlanEvidence,createCloudflareRequestGuard,makeFourthHistoryRecoveryRead,assertFourthIncidentReport,assertFourthAttemptGitScope,assertFourthLockUnused,selectPlanCredentials} from "../../scripts/db-release-runner.mjs";
 const base="a".repeat(40),candidate="b".repeat(40),branch="development/db-release-0097";
 const env={GITHUB_ACTIONS:"true",GITHUB_EVENT_NAME:"workflow_dispatch",GITHUB_REPOSITORY:"rinseishirasu/poppoo-official",GITHUB_REF:"refs/heads/main",GITHUB_ACTOR:"rinseishirasu",GITHUB_TRIGGERING_ACTOR:"rinseishirasu",GITHUB_RUN_ATTEMPT:"1",GITHUB_SHA:base,DB_RELEASE_ENABLED:"true"};
 test("trusted plan invocation, apply hard-disabled even with authorization",()=>{
@@ -227,4 +227,18 @@ test("DR10E unused fourth lock needs exact 404 and rejects any existing ref or u
  assert.equal(await assertFourthLockUnused(makePlanTransports({...args,historyProbe:true}).gh),true);
  const e={...env,DB_RELEASE_MAIL_GENERAL_0104:"true",DB_RELEASE_MAIL_GENERAL_REAPPLY:"true",DB_RELEASE_MAIL_GENERAL_DETACHED_PROBE:"true",DB_RELEASE_MAIL_GENERAL_RECOVERY_PROBE:"true"};
  assert.throws(()=>validateDbInvocation(e,{candidate,mode:"plan",paused:"true"}),/RECOVERY_PROBE_READ_ONLY/);
+});
+
+test("DR10E protected recovery PLAN uses dedicated credentials without generic token",async()=>{
+ const e={DB_WORKER_TOKEN:"w",DB_D1_TOKEN:"d",DB_CONTROL_TOKEN:"c",GITHUB_TOKEN:"g",DB_RECOVERY_TOKEN:"r",DB_RECOVERY_KEY:"7".repeat(64),DB_RECOVERY_REPOSITORY_ID:"1234"};
+ assert.deepEqual(selectPlanCredentials(e,true),{worker:"w",d1:"d",control:"c",github:"g"});
+ assert.deepEqual(selectPlanCredentials({...e,CLOUDFLARE_API_TOKEN:"generic"}),{worker:"generic",d1:"generic",control:"generic",github:"g"});
+ for(const k of ["DB_WORKER_TOKEN","DB_D1_TOKEN","DB_CONTROL_TOKEN","GITHUB_TOKEN","DB_RECOVERY_TOKEN","DB_RECOVERY_KEY","DB_RECOVERY_REPOSITORY_ID"])assert.throws(()=>selectPlanCredentials({...e,[k]:""},true),/CREDENTIAL|CONFIG/);
+ assert.throws(()=>selectPlanCredentials({...e,DB_D1_TOKEN:"w"},true),/HISTORY_CREDENTIAL/);
+ const calls=[],database="aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",x=makePlanTransports({account:"a".repeat(32),token:"w",d1Token:"d",githubToken:"g",database,base,candidate,branch,reapply:true,detachedProbe:true,historyProbe:true,requestJson:async(...args)=>{calls.push(args);return {};}});
+ await x.worker("/workers/scripts/poppoo-member-portal/settings",{});await x.d1("/d1/database/"+database,{});
+ assert.deepEqual(calls.map(x=>x[1]),["w","d"]);
+ assert.throws(()=>x.worker("/workers/scripts/poppoo-member-portal/settings",{method:"PATCH",body:{}}),/WRITE_FORBIDDEN/);
+ assert.throws(()=>x.d1("/d1/database/"+database+"/query",{method:"POST",body:{sql:"DROP TABLE accounts"}}));
+ assert.equal(calls.length,2);
 });

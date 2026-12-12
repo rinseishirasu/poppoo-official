@@ -104,7 +104,10 @@ jobs:
           DB_RECOVERY_KEY: ${{ inputs.mail_general_recovery_probe && secrets.DB_RECOVERY_KEY || '' }}
           DB_RECOVERY_REPOSITORY_ID: ${{ inputs.mail_general_recovery_probe && secrets.DB_RECOVERY_REPOSITORY_ID || '' }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_API_TOKEN: ${{ !inputs.mail_general_recovery_probe && secrets.CLOUDFLARE_API_TOKEN || '' }}
+          DB_WORKER_TOKEN: ${{ inputs.mail_general_recovery_probe && secrets.DB_WORKER_TOKEN || '' }}
+          DB_D1_TOKEN: ${{ inputs.mail_general_recovery_probe && secrets.DB_D1_TOKEN || '' }}
+          DB_CONTROL_TOKEN: ${{ inputs.mail_general_recovery_probe && secrets.DB_CONTROL_TOKEN || '' }}
           POPPOO_D1_DATABASE_ID: ${{ secrets.POPPOO_D1_DATABASE_ID }}
           POPPOO_RELEASE_CONTROL_DB_ID: ${{ secrets.POPPOO_RELEASE_CONTROL_DB_ID }}
           GITHUB_TOKEN: ${{ github.token }}
