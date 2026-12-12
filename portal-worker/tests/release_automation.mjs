@@ -125,3 +125,105 @@ test("configured control DB requires healthy open tracking during code release",
  for(const b of [[db,{...control,id:db.id}],[db,{...control,type:"plain_text"}],[db,control,control]])assert.equal(trackingHealthMatches(h,b,true),false);
  assert.equal(trackingHealthMatches(h,[db,control],false),false);
 });
+
+import {versionReader,confirmUpload} from "../../scripts/release-automation.mjs";
+const vid=n=>n+"-1234-4321-9876-123456789abc";
+const normal=vid("f7fae51b"),maintenance=vid("3feb645a"),fresh=vid("c1234567");
+function historyFixture(){
+ const release={previous:"renewal-hotfix11",target:"renewal-hotfix13"};
+ const deploy=(version_id,n)=>({id:vid(String(n).repeat(8)),created_on:"2026-12-12T00:0"+n+":00.000Z",versions:[{version_id,percentage:100}]});
+ const items=[{id:maintenance},{id:normal}];
+ const deployments=[deploy(normal,3),deploy(maintenance,2),deploy(normal,1)];
+ let reads=0;
+ const latest=versionReader({release,read:async()=>{reads++;return [{items},{deployments}];}});
+ return {latest,deployments,items,release,deploy,reads:()=>reads};
+}
+test("reviewed rollback: stable preflight, propagation, verified new version and later drift",async()=>{
+ const x=historyFixture();
+ assert.equal(await x.latest(),normal);assert.equal(await x.latest(),normal);
+ let waits=0;
+ assert.equal(await confirmUpload(x.latest,normal,async()=>{
+  if(++waits===1)x.items.unshift({id:fresh});
+  else x.deployments.unshift(x.deploy(fresh,4));
+ }),fresh);
+ assert.equal(waits,2);assert.equal(await x.latest(),fresh);
+ x.deployments[0].id=vid("11111111");
+ await assert.rejects(x.latest(),/DRIFT/);
+});
+test("reject split, unfamiliar rollback, wrong scope, missing history or ambiguous order",async()=>{
+ for(const change of [
+  x=>x.deployments[0].versions.push({version_id:fresh,percentage:0}),
+  x=>x.deployments[0].versions[0].percentage=50,
+  x=>x.items[0].id=fresh,x=>x.items.pop(),x=>x.deployments.pop(),
+  x=>x.deployments[2].versions[0].version_id=fresh,
+  x=>x.deployments[0].created_on=x.deployments[1].created_on,
+  x=>x.deployments[0].id=x.deployments[1].id,
+  x=>x.release.previous="renewal-hotfix10",x=>x.release.target="renewal-hotfix14"
+ ]){
+  const x=historyFixture();change(x);await assert.rejects(x.latest(),/WORKER_/);
+ }
+});
+test("rollback cannot accept an earlier maintenance version or an unrelated pre-upload change",async()=>{
+ const x=historyFixture();await x.latest();x.deployments.unshift(x.deploy(maintenance,4));
+ await assert.rejects(x.latest(),/DRIFT/);
+ await assert.rejects(confirmUpload(x.latest,normal),/NOT_NEW/);
+});
+test("bounded read checks never retry failures or touch a split deployment",async()=>{
+ const x=historyFixture();await x.latest();
+ await assert.rejects(confirmUpload(x.latest,normal,async()=>{}),/PROPAGATING/);
+ assert.equal(x.reads(),14);
+ x.deployments[0].versions[0].percentage=99;
+ await assert.rejects(confirmUpload(x.latest,normal),/UNCERTAIN/);assert.equal(x.reads(),15);
+ let n=0;await assert.rejects(confirmUpload(async()=>{n++;throw Error("network");},normal),/network/);assert.equal(n,1);
+});
+test("standard deployment requires a stable baseline and a new version",async()=>{
+ const x=historyFixture();x.deployments.shift();x.release.target="renewal-hotfix19";
+ assert.equal(await x.latest(),maintenance);
+ x.items.unshift({id:fresh});x.deployments.unshift(x.deploy(fresh,3));
+ assert.equal(await confirmUpload(x.latest,maintenance),fresh);
+ assert.equal(await x.latest(),fresh);
+});
+
+import {resolveReleaseBindings} from "../../scripts/release-automation.mjs";
+import {strictControls} from "../../scripts/db-release-execute.mjs";
+import {bindingList} from "../../scripts/release-renewal.mjs";
+const liveControls={...strictControls,PORTAL_MAINTENANCE:"false",PORTAL_PRODUCTION_ENABLED:"true",PORTAL_PUBLICATION_ENABLED:"true",PORTAL_DISCORD_ENABLED:"true"};
+const bindingsOf=c=>[...Object.entries(c).map(([name,text])=>({name,type:"plain_text",text})),
+ {name:"DB",type:"d1",id:normal},{name:"MEDIA_KV",type:"kv_namespace",namespace_id:"1".repeat(32)},
+ {name:"SECRET",type:"secret_text"},{name:"OTHER",type:"plain_text",text:"unchanged"}];
+const resolveFixture=(stored,active,id=normal)=>resolveReleaseBindings({stored,rollback:normal,readVersion:async requested=>{
+ assert.equal(requested,normal);return {id,resources:{bindings:active}};
+}});
+test("restore only verified live controls in the upload and inherit all other bindings",async()=>{
+ const stored=bindingsOf(strictControls),active=bindingsOf(liveControls);
+ const {bindings,overrides}=await resolveFixture(stored,active);
+ assert.deepEqual(bindings,active);assert.deepEqual(overrides,liveControls);
+ assert.deepEqual(stored,bindingsOf(strictControls));
+ const upload=bindingList(bindings,overrides);
+ assert.equal(upload.filter(x=>x.type==="plain_text").length,6);
+ assert.ok(upload.filter(x=>!Object.hasOwn(liveControls,x.name)).every(x=>x.type==="inherit"));
+ assert.deepEqual((await resolveFixture(active,active)).overrides,{});
+ assert.deepEqual(await resolveReleaseBindings({stored}),{bindings:stored,overrides:{}});
+});
+test("wrong version, unexpected bindings and control drift stop before upload",async()=>{
+ const stored=bindingsOf(strictControls),active=bindingsOf(liveControls);
+ await assert.rejects(resolveFixture(stored,active,fresh),/BINDINGS_UNAVAILABLE/);
+ await assert.rejects(resolveFixture(stored,stored),/DEPLOYED_CONTROLS/);
+ await assert.rejects(resolveFixture(bindingsOf({...strictControls,PORTAL_DISCORD_ENABLED:"true"}),active),/STORED_CONTROLS/);
+ for(const [name,patch] of [["OTHER",{text:"changed"}],["DB",{id:fresh}],["MEDIA_KV",{namespace_id:"0".repeat(32)}],["SECRET",{name:"DIFFERENT"}]]){
+  await assert.rejects(resolveFixture(stored,active.map(b=>b.name===name?{...b,...patch}:b)),/BINDINGS_CHANGED/);
+ }
+ await assert.rejects(resolveFixture(stored,[...active,active[0]]),/DUPLICATE/);
+});
+test("rollback version read is scoped to RR13 and the reviewed worker",()=>{
+ const p={mode:"plan",target:"renewal-hotfix13",service:"cf",path:"/workers/scripts/poppoo-member-portal/versions/"+normal};
+ assert.doesNotThrow(()=>assertRequestPolicy(p));
+ for(const patch of [{target:"renewal-hotfix14"},{path:p.path.replace(normal,fresh)},{method:"PUT"},{path:p.path+"/settings"},{body:{}}]){
+  assert.throws(()=>assertRequestPolicy({...p,...patch}),/FORBIDDEN/);
+ }
+});
+test("compare stored settings before upload, deployed settings after it",async()=>{
+ const {f}=fixture(),checks=[];
+ await executeRelease({...f,checkSettings:async after=>{checks.push(!!after);}});
+ assert.deepEqual(checks,[false,false,true,true,true]);
+});

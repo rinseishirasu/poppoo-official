@@ -75,3 +75,23 @@ test("configured but broken binding fails closed; unconfigured mode remains comp
  assert.equal((await x.worker.fetch(request("/admin"),{RELEASE_CONTROL_DB:null},{})).status,503);
  await x.worker.scheduled({}, {RELEASE_CONTROL_DB:null}, {});assert.ok(!x.calls.includes("route")&&!x.calls.includes("news"));
 });
+
+test("HTTP lifetime registered before admission covers background work and cleanup",async()=>{
+ const x=build(),b=controlFixture(),tasks=[];
+ let release,done=false;
+ const pending=new Promise(r=>{release=r;});
+ const ctx={waitUntil(task){assert.equal(b.calls.length,0);tasks.push(task.then(()=>{done=true;}));}};
+ const response=x.worker.fetch(request("/profile/save","POST"),{RELEASE_CONTROL_DB:b.binding,notify:true,pending},ctx);
+ assert.equal(tasks.length,1);
+ await new Promise(r=>setImmediate(r));
+ assert.equal(b.active.size,1);assert.equal(done,false);
+ b.close();release();
+ await Promise.all(tasks);
+ assert.equal(b.active.size,0);assert.equal((await response).status,303);
+ assert.equal(x.calls.filter(c=>c==="route").length,1);
+});
+test("failed lifetime registration cannot start an orphaned handler",async()=>{
+ const x=build(),b=controlFixture();
+ const r=await x.worker.fetch(request("/"),{RELEASE_CONTROL_DB:b.binding},{waitUntil(){throw Error("closed context");}});
+ assert.equal(r.status,503);assert.deepEqual(b.calls,[]);assert.ok(!x.calls.includes("route"));
+});
