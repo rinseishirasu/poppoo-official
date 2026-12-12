@@ -6,7 +6,7 @@ const uuid="11111111-1111-4111-8111-111111111111",other="22222222-2222-4222-8222
 const fixture=()=>[
  ...Object.entries({MAINTENANCE:false,PRODUCTION_ENABLED:true,PUBLICATION_ENABLED:true,TEST_MODE:false,RECOVERY_ENABLED:false,DISCORD_ENABLED:true}).map(([k,v])=>plain("PORTAL_"+k,String(v))),
  ...Object.entries({PILOT_ENABLED:true,RESERVATION_ENABLED:true,LIFECYCLE_ENABLED:true,ROUTING_ENABLED:true,SETUP_ENABLED:false,LOGIN_ENABLED:false,ACTIVATION_ENABLED:false}).map(([k,v])=>plain("POPPOO_MAIL_"+k,String(v))),
- plain("POPPOO_MAIL_PILOT_MEMBER_ID","pilot-test"),plain(FLAG,"false"),
+ plain("POPPOO_MAIL_PILOT_MEMBER_ID","rinsei_shirasu"),plain(FLAG,"false"),
  {name:"POPPOO_MAIL_SENDER",type:"send_email",allowed_sender_addresses:["noreply@poppoo.jp"]},
  {name:"PASSWORD_PEPPER",type:"secret_text"},{name:"DB",type:"d1",id:uuid},{name:"DB_RELEASE_TRACKING",type:"d1",id:other}
 ];
@@ -40,3 +40,5 @@ test("reject active and newest mismatch",async()=>{
 test("reject unpinned main before write",async()=>{
  let writes=0;await assert.rejects(()=>executePilotConfiguration({mode:"apply",baseline:{main:"bad"},upload:()=>writes++}),/PILOT_MAIN_MISMATCH/);assert.equal(writes,0);
 });
+
+test("reject a different valid member ID",()=>{const b=fixture();b.find(x=>x.name==="POPPOO_MAIL_PILOT_MEMBER_ID").text="another_member";assert.throws(()=>pilotBindingPlan(b),/PILOT_TARGET_INVALID/);});
