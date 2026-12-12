@@ -229,7 +229,8 @@ const secondMailLockRead="/git/ref/tags/poppoo-db-release-attempt/0104-hf22-r2",
 export const detachedProbeGithubRead=p=>[secondMailLockRead,secondMailRunRead].includes(p);
 const betaWP="/workers/workers/poppoo-member-portal";
 export function detachedProbeWorkerRead(p){
- const prefix=betaWP+"/versions/",id=p.startsWith(prefix)?p.slice(prefix.length):"";
+ const prefix=betaWP+"/versions/",suffix="?include=modules";
+ const id=p.startsWith(prefix)&&p.endsWith(suffix)?p.slice(prefix.length,-suffix.length):"";
  return UUID.test(id)&&id.startsWith(mailGeneralFailedAttempt.rollbackPrefix);
 }
 export function assertSecondMailAttempt(lock,run){
@@ -248,7 +249,7 @@ export async function verifyDetachedReadOnly({worker,gh,readHealth,reviewedModul
  const before=await read(),version=before.version;
  const stored=await worker(WP+"/settings",{label:"DB_DETACHED_SETTINGS"});
  const legacyDetail=await worker(WP+"/versions/"+version,{label:"DB_DETACHED_LEGACY"});
- const betaDetail=await worker(betaWP+"/versions/"+version,{label:"DB_DETACHED_BETA_READ"});
+ const betaDetail=await worker(betaWP+"/versions/"+version+"?include=modules",{label:"DB_DETACHED_BETA_READ"});
  const p=prepareDetachedMaintenance({stored:stored.bindings,legacyDetail,betaDetail,reviewedModules,version});
  const h=await readHealth();
  demand(normalHealth(h,p.normal)&&h.hotfixRevision==="renewal-hotfix21"&&h.dbReleaseGateVersion===1&&h.dbReleaseGateActive===false&&h.dbReleaseTrackingReady===true&&h.dbReleaseTrackingClosed===false,"DB_DETACHED_HEALTH");
