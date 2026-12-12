@@ -70,3 +70,25 @@ export async function inspectFifthReadOnly({gh,controlContext}){
  await assertFifthLockUnused(read);
  return Object.freeze({status:"read-only-verified",dr12Verified:true,priorLockPresent:true,fifthLockUnused:true,retained,applyAuthorized:false,liveWrites:0});
 }
+
+// DR14-G4: offline contract for an atomic create-only r5 lock. No retry,
+// delete, update, or fallback. The live wrapper remains hard-frozen.
+export function createFifthLockAcquirer({candidate,gh}){
+ const descriptor=Object.freeze(fifthLockDescriptor(candidate));
+ demand(typeof gh==="function","DB_FIFTH_LOCK_CONTEXT");
+ let attempted=false;
+ return async()=>{
+  demand(!attempted,"DB_FIFTH_LOCK_ATTEMPTED");
+  attempted=true;
+  await assertFifthLockUnused(gh);
+  const r=await gh("/git/refs",{method:"POST",body:{...descriptor},label:"DB_FIFTH_LOCK_CREATE"});
+  demand(r?.ref===descriptor.ref&&r.object?.type==="commit"&&r.object.sha===descriptor.sha,"DB_FIFTH_LOCK_UNCONFIRMED");
+  const actual=await gh("/git/ref/"+descriptor.ref.slice(5),{method:"GET",label:"DB_FIFTH_LOCK_CONFIRM"});
+  demand(actual?.ref===descriptor.ref&&actual.object?.type==="commit"&&actual.object.sha===descriptor.sha,"DB_FIFTH_LOCK_UNCONFIRMED");
+  return Object.freeze({...descriptor});
+ };
+}
+export function createLiveFifthLockAcquirer(context){
+ assertFifthApplyFrozen();
+ return createFifthLockAcquirer(context);
+}
