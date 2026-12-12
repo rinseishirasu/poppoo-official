@@ -749,7 +749,7 @@ export function makeThirdAttemptTransports({account,workerToken,d1Token,githubTo
 }
 // API-shaped adapter. Caller must verify trusted workflow, green exact SHA and scope
 // before construction. No direct invocation from a workflow in this phase.
-export async function createDbAdapter({restart=false,reapply=false,detachedApply=false,fourth=false,reviewedModules,plan,migrations,history,ledger,database,controlDatabase,branch,baseRevision,targetRevision,modules,runId,key,repositoryId,transport,readHealth,probeBlocked,writerBarrier,drainOptions,log}){
+export async function createDbAdapter({restart=false,reapply=false,detachedApply=false,fourth=false,retainedControl=false,reviewedModules,plan,migrations,history,ledger,database,controlDatabase,branch,baseRevision,targetRevision,modules,runId,key,repositoryId,transport,readHealth,probeBlocked,writerBarrier,drainOptions,log}){
  demand(UUID.test(database||"")&&/^development\/db-release-[0-9]{4}$/.test(branch||"")&&branch==="development/db-release-"+String(plan.targetVersion).padStart(4,"0")&&/^renewal-hotfix[1-9][0-9]{0,3}$/.test(baseRevision||""),"DB_ADAPTER_CONTEXT");
  if(reapply){assertReapplyScope(plan,restart);demand(baseRevision==="renewal-hotfix21"&&targetRevision==="renewal-hotfix22","DB_REAPPLY_REVISION");}
  const batches=approvedBatches(plan,migrations,ledger),p="/d1/database/"+database;
@@ -839,7 +839,14 @@ export async function createDbAdapter({restart=false,reapply=false,detachedApply
  const checkSchema=async schema=>demand(digest(signature(await rows(schemaSql)))===schema,"DB_ADAPTER_SCHEMA_CHANGED");
  const assertMaintenance=async()=>{demand(maintenance&&locked&&!exitAttempted,"DB_ADAPTER_MAINTENANCE_REQUIRED");await checkRemote(strictControls);await checkHealth(true);};
  let writerProof=null;
- const assertDrained=async()=>{demand(writerProof&&writerBarrier,"DB_ADAPTER_WRITER_PROOF_REQUIRED");const h=await readHealth();demand(h?.dbReleaseTrackingVersion===1&&h.dbReleaseTrackingReady===true&&h.dbReleaseTrackingClosed===true,"DB_ADAPTER_CONTROL_HEALTH_MISMATCH");const p=await writerBarrier.verify(writerProof);demand(p?.closed===true&&(restart?p.active===8&&p.retained===8&&p.epoch===2:p.active===0)&&p.owner===runId&&p.epoch===writerProof.epoch,"DB_ADAPTER_WRITER_PROOF_INVALID");};
+ demand(!retainedControl||(!restart&&plan.baselineVersion>=103),"DB_RETAINED_ADAPTER_CONTEXT");
+ const assertControlOpen=async()=>{
+  const s=await writerBarrier.status();
+  demand(s.owner===null,"DB_REAPPLY_CONTROL_CLOSED");
+  if(retainedControl)demand(s.retained===8&&Number.isSafeInteger(s.active)&&s.active>=0&&s.totalActive===s.active+8&&Number.isSafeInteger(s.epoch)&&s.epoch>=2,"DB_RETAINED_ADAPTER_PREFLIGHT");
+  return s;
+ };
+ const assertDrained=async()=>{demand(writerProof&&writerBarrier,"DB_ADAPTER_WRITER_PROOF_REQUIRED");const h=await readHealth();demand(h?.dbReleaseTrackingVersion===1&&h.dbReleaseTrackingReady===true&&h.dbReleaseTrackingClosed===true,"DB_ADAPTER_CONTROL_HEALTH_MISMATCH");const p=await writerBarrier.verify(writerProof);demand(p?.closed===true&&(restart?p.active===8&&p.retained===8&&p.epoch===2:retainedControl?p.active===0&&p.retained===8&&p.totalActive===8:p.active===0)&&p.owner===runId&&p.epoch===writerProof.epoch,"DB_ADAPTER_WRITER_PROOF_INVALID");};
  const completeDb=async()=>{demand(next===batches.length&&recoverySaved,"DB_ADAPTER_MIGRATIONS_INCOMPLETE");await checkSchema(plan.targetSchemaSha256);await checkLedger(plan.targetVersion);await integrity();};
  const candidateMaintenance=async()=>{demand(uploadAttempted&&activeRevision===targetRevision,"DB_ADAPTER_CANDIDATE_REQUIRED");await assertMaintenance();await assertDrained();await completeDb();};
  const targetModules=()=>modules.map(m=>({name:m.path.split("/").pop(),content_type:moduleType,content_base64:Buffer.from(m.content,"utf8").toString("base64")}));
@@ -872,9 +879,9 @@ export async function createDbAdapter({restart=false,reapply=false,detachedApply
  return {
   log,
   assertState:async x=>{demand(x.ledger===ledger&&x.version===plan.baselineVersion+next&&x.schema===(next?batches[next-1].schemaSha256:plan.baselineSchemaSha256),"DB_ADAPTER_STAGE_INVALID");await checkRemote(x.phase==="maintenance"?strictControls:initial);await checkSchema(x.schema);await checkLedger(x.version);await integrity();},
-  assertStrictGateDeployed:async()=>{await checkHealth(restart);demand(writerBarrier&&typeof writerBarrier.status==="function","DB_CONTROL_NOT_PROVISIONED");const s=await writerBarrier.status(),h=await readHealth();demand(s.owner===null&&h.dbReleaseTrackingClosed===false,"DB_CONTROL_ALREADY_CLOSED");await verifyReapply(Boolean(key));},
+  assertStrictGateDeployed:async()=>{await checkHealth(restart);demand(writerBarrier&&typeof writerBarrier.status==="function","DB_CONTROL_NOT_PROVISIONED");const s=await assertControlOpen(),h=await readHealth();demand(s.owner===null&&h.dbReleaseTrackingClosed===false,"DB_CONTROL_ALREADY_CLOSED");await verifyReapply(Boolean(key));},
   assertIdle:idle,
-  acquireLock:async x=>{demand(!locked&&x.base===plan.base&&x.candidate===plan.candidate&&x.target===plan.targetVersion,"DB_ADAPTER_LOCK_CONTEXT");if(restart)await writerBarrier.status();if(reapply){await checkRemote(normal);await checkHealth(false);await verifyReapply(true);const s=await writerBarrier.status();demand(s.owner===null,"DB_REAPPLY_CONTROL_CLOSED");}const ref=detachedApply?(fourth?fourthMailAttemptRef:thirdMailAttemptRef)(plan):releaseAttemptRef(plan,restart,reapply),r=await gh("/git/refs",{method:"POST",body:{ref,sha:plan.candidate},label:"DB_ATTEMPT_LOCK"});demand(r.ref===ref&&r.object?.sha===plan.candidate,"DB_ADAPTER_LOCK_UNCONFIRMED");locked=true;},
+  acquireLock:async x=>{demand(!locked&&x.base===plan.base&&x.candidate===plan.candidate&&x.target===plan.targetVersion,"DB_ADAPTER_LOCK_CONTEXT");if(restart)await writerBarrier.status();if(reapply){await checkRemote(normal);await checkHealth(false);await verifyReapply(true);await assertControlOpen();}const ref=detachedApply?(fourth?fourthMailAttemptRef:thirdMailAttemptRef)(plan):releaseAttemptRef(plan,restart,reapply),r=await gh("/git/refs",{method:"POST",body:{ref,sha:plan.candidate},label:"DB_ATTEMPT_LOCK"});demand(r.ref===ref&&r.object?.sha===plan.candidate,"DB_ADAPTER_LOCK_UNCONFIRMED");locked=true;},
   enterMaintenance:async controls=>{
    demand(locked&&!entered&&sameControls(controls,strictControls)&&writerBarrier&&["close","verify","open"].every(k=>typeof writerBarrier[k]==="function"),"DB_ADAPTER_ENTER_FORBIDDEN");entered=true;
    if(restart){
@@ -906,7 +913,7 @@ export async function createDbAdapter({restart=false,reapply=false,detachedApply
    await confirmGate(true);await checkRemote(strictControls);await checkHealth(true);maintenance=true;
   },
   assertMaintenance,
-  drainWriters:async()=>{await assertMaintenance();demand(!writerProof,"DB_ADAPTER_WRITER_PROOF_ALREADY_SET");writerProof=await writerBarrier.close(runId);demand(writerProof?.owner===runId&&Number.isSafeInteger(writerProof.epoch)&&writerProof.epoch>0,"DB_ADAPTER_WRITER_LOCK_INVALID");if(restart)await writerBarrier.verify(writerProof);else await waitForDrain({barrier:writerBarrier,proof:writerProof,...drainOptions});await assertMaintenance();demand(await probeBlocked()===true,"DB_ADAPTER_GATE_PROBE");await assertDrained();await idle();log(restart?"DB_EXACT_EIGHT_RETAINED":"DB_WRITER_DRAIN_CONFIRMED");},
+  drainWriters:async()=>{await assertMaintenance();demand(!writerProof,"DB_ADAPTER_WRITER_PROOF_ALREADY_SET");writerProof=await writerBarrier.close(runId);demand(writerProof?.owner===runId&&Number.isSafeInteger(writerProof.epoch)&&writerProof.epoch>0,"DB_ADAPTER_WRITER_LOCK_INVALID");if(restart)await writerBarrier.verify(writerProof);else await waitForDrain({barrier:writerBarrier,proof:writerProof,...drainOptions});await assertMaintenance();demand(await probeBlocked()===true,"DB_ADAPTER_GATE_PROBE");await assertDrained();await idle();log(restart||retainedControl?"DB_EXACT_EIGHT_RETAINED":"DB_WRITER_DRAIN_CONFIRMED");},
   getRecoveryPoint:async()=>{await assertMaintenance();await assertDrained();const result=await d1Read(p+"/time_travel/bookmark",{label:"DB_BOOKMARK"});return {bookmark:validateBookmark(result),checkedAt:new Date().toISOString()};},
   persistRecoveryPoint:async point=>{await assertMaintenance();await assertDrained();demand(!recoverySaved&&point.database===database&&point.base===plan.base&&point.candidate===plan.candidate,"DB_ADAPTER_RECOVERY_CONTEXT");const r=await persistCheckpoint({point,runId,key,repositoryId,gh:(path,o)=>{assertRecoveryRequest({path,method:o.method,body:o.body,candidate:plan.candidate,runId});return recovery(path,o);}});recoverySaved=r.verified===true&&r.durable===true;return r;},
   writeBatch:async r=>{

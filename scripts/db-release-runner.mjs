@@ -6,7 +6,7 @@ import {request,git,health,source} from "./release-renewal.mjs";
 import {prepareDbRelease,executeIntegratedRelease} from "./db-release-controller.mjs";
 import {baselineFromGit,inspectDatabase,assertDbRead} from "./db-release-inspect.mjs";
 import {restartControl} from "./db-release-restart.mjs";
-import {createControlClient} from "./db-release-control.mjs";
+import {createControlClient,createRetainedEightControl} from "./db-release-control.mjs";
 import {createDbAdapter,makeTransports,reapplyGithubRead,mailGeneralFailedAttempt,reapplyWorkerVersionRead,detachedProbeWorkerRead,detachedProbeGithubRead,verifyDetachedReadOnly,secondMailFailedAttempt,makeThirdAttemptTransports,incidentWorkerRead,releaseInventoryRead,incidentGithubRead,inspectThirdAttemptReadOnly,thirdMailFailedAttempt} from "./db-release-adapter.mjs";
 import {verifyRecoveryAccess} from "./db-release-recovery.mjs";
 const REPO="rinseishirasu/poppoo-official",WP="/workers/scripts/poppoo-member-portal",HEALTH_ORIGIN="https://poppoo-member-portal.rinsei-shirasu.workers.dev";
@@ -307,8 +307,10 @@ async function run(){
  const controlToken=planCredentials?.control??e.DB_CONTROL_TOKEN;
  demand(controlToken&&(mode==="plan"||![e.DB_WORKER_TOKEN,e.DB_D1_TOKEN,e.RELEASE_GITHUB_TOKEN,e.DB_RECOVERY_TOKEN].includes(controlToken)),"DB_CONTROL_TOKEN_REQUIRED");
  if(prepared.restart)demand(inspection.ledger==="absent","DB_RESTART_LEDGER");
- const writerBarrier=(prepared.restart?restartControl:createControlClient)({control:controlDatabase,database,mode,runId:e.GITHUB_RUN_ID,cf:(p,o)=>requestJson("https://api.cloudflare.com/client/v4",controlToken,"/accounts/"+account+p,o)});
- const io=await createDbAdapter({...prepared,detachedApply,fourth:detachedApply,reviewedModules,ledger:inspection.ledger,database,controlDatabase,runId:e.GITHUB_RUN_ID,...adapterRecoveryCredentials(e,mode),transport,readHealth:health,probeBlocked,writerBarrier,log});
+ const retainedControl=mailGeneral0104;
+ const writerBarrier=(prepared.restart?restartControl:retainedControl?createRetainedEightControl:createControlClient)({control:controlDatabase,database,mode,runId:e.GITHUB_RUN_ID,cf:(p,o)=>requestJson("https://api.cloudflare.com/client/v4",controlToken,"/accounts/"+account+p,o)});
+ if(retainedControl){const s=await writerBarrier.status();demand(s.owner===null&&s.retained===8&&s.totalActive===s.active+8,"DB_RETAINED_PREFLIGHT");console.log("DB_RETAINED_PREFLIGHT_OK",JSON.stringify({epoch:s.epoch,retained:s.retained,active:s.active}));}
+ const io=await createDbAdapter({...prepared,retainedControl,detachedApply,fourth:detachedApply,reviewedModules,ledger:inspection.ledger,database,controlDatabase,runId:e.GITHUB_RUN_ID,...adapterRecoveryCredentials(e,mode),transport,readHealth:health,probeBlocked,writerBarrier,log});
  if(prepared.restart){await writerBarrier.status();console.log("DB_RESTART_EXACT_EIGHT_CONFIRMED");}
  const result=await executeIntegratedRelease({mode,enabled:e.DB_RELEASE_ENABLED==="true",paused:paused==="true",prepared,ledger:inspection.ledger,database,io});
  if(detachedProbe){

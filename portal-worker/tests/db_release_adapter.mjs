@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {createHash} from "node:crypto";
 import {DatabaseSync} from "node:sqlite";
 import {createCloudflareRequestGuard} from "../../scripts/db-release-runner.mjs";
-import {createControlClient} from "../../scripts/db-release-control.mjs";
+import {createControlClient,createPinnedRetainedControl,retainedFingerprint,retainedControlSql} from "../../scripts/db-release-control.mjs";
 import {barrierSchema,barrierSql} from "../db-release-barrier.mjs";
 import {encryptSettings} from "../../scripts/db-release-recovery.mjs";
 import {executeIntegratedRelease} from "../../scripts/db-release-controller.mjs";
@@ -430,7 +430,7 @@ test("DR06 third transport denies legacy writes, early migration, publication an
  assert.deepEqual(calls,["/repos/rinseishirasu/poppoo-official/git/refs"]);
 });
 
-function fullThirdFixture(fault="",inventorySize=1,fourth=false,paced=false){
+function fullThirdFixture(fault="",inventorySize=1,fourth=false,paced=false,retained=false){
  const f=thirdFixture(),{ctx}=f,database=ctx.database,controlDatabase="bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb",key="7".repeat(64),repositoryId=1234;
  const hash=x=>createHash("sha256").update(x).digest("hex"),sql="CREATE TABLE rehearsal_fixture (id INTEGER PRIMARY KEY);",digest=hash(sql),name="0104_fixture.sql";
  const targetRows=[{type:"table",name:"rehearsal_fixture",tbl_name:"rehearsal_fixture",sql:sql.slice(0,-1)}];
@@ -471,12 +471,14 @@ function fullThirdFixture(fault="",inventorySize=1,fourth=false,paced=false){
  const controlDb=paced?new DatabaseSync(":memory:"):null;
  if(controlDb)for(const sql of barrierSchema)controlDb.exec(sql);
  // DR11: reproduce the incident with synthetic retained epoch 0/1 tokens.
- if(fault==="retained-eight"){
+ if(fault==="retained-eight"||retained){
   assert.ok(controlDb);
   controlDb.exec("UPDATE release_barrier SET epoch=2 WHERE singleton=1");
   const insert=controlDb.prepare("INSERT INTO release_invocations(id,epoch,kind) VALUES(?,?,?)");
   for(let i=0;i<8;i++)insert.run(uid(9000+i),i===7?1:0,i===0?"cron":"http");
  }
+ const retainedPin=retained?retainedFingerprint(controlDb.prepare(retainedControlSql.status).get().items):null;
+ if(retained&&fault==="retained-drift")controlDb.exec("UPDATE release_invocations SET id='swapped' WHERE id=(SELECT id FROM release_invocations LIMIT 1)");
  const response=result=>new Response(JSON.stringify({success:true,result}));
  const send=async(url,opt)=>{
   const p=url.split("/accounts/"+"a".repeat(32))[1];assert.ok(p);
@@ -523,9 +525,9 @@ function fullThirdFixture(fault="",inventorySize=1,fourth=false,paced=false){
    const dp="/accounts/"+"a".repeat(32)+"/d1/database/"+controlDatabase;
    if(p===dp){assert.equal(o.method??"GET","GET");return {uuid:controlDatabase,name:"poppoo-release-control",version:"production"};}
    assert.equal(p,dp+"/query");assert.equal(o.method,"POST");const {sql,params=[]}=o.body;
-   assert.ok([schemaSql,barrierSql.status,barrierSql.close,barrierSql.open].includes(sql));
-   if(sql===barrierSql.close){calls.push("close");assert.equal(deployed,1);if(fault==="rate-close")throw Error("DB_CONTROL_QUERY_HTTP_429");}
-   if(sql===barrierSql.open){calls.push("open");assert.equal(deployed,3);}
+   assert.ok([schemaSql,barrierSql.status,barrierSql.close,barrierSql.open,...(retained?Object.values(retainedControlSql):[])].includes(sql));
+   if(sql===barrierSql.close||sql===retainedControlSql.close){calls.push("close");assert.equal(deployed,1);if(fault==="rate-close")throw Error("DB_CONTROL_QUERY_HTTP_429");}
+   if(sql===barrierSql.open||sql===retainedControlSql.open){calls.push("open");assert.equal(deployed,3);}
    const rows=controlDb.prepare(sql).all(...params);closed=controlDb.prepare("SELECT owner FROM release_barrier").get().owner!==null;
    return [{success:true,results:rows,meta:{served_by_primary:true}}];
   }
@@ -551,9 +553,9 @@ function fullThirdFixture(fault="",inventorySize=1,fourth=false,paced=false){
  const readHealth=async()=>{metrics.health++;const b=versions.get(active).bindings,maintenance=b.find(x=>x.name==="PORTAL_MAINTENANCE").text==="true";return {ok:true,revision:"renewal-update-rc1",hotfixRevision:deployed>=2?"renewal-hotfix22":"renewal-hotfix21",schemaReady:true,featureConfigurationValid:true,productionEnabled:!maintenance,publicationEnabled:!maintenance,maintenanceEnabled:maintenance,scheduledPublicationEnabled:true,auditDiffSchemaReady:true,passwordKdfConfigValid:true,discordEnabled:!maintenance,dbReleaseGateVersion:1,dbReleaseGateActive:maintenance,dbReleaseTrackingVersion:1,dbReleaseTrackingReady:true,dbReleaseTrackingClosed:closed};};
  let virtualTime=0;const starts=[];
  const guard=paced?createCloudflareRequestGuard({now:()=>virtualTime,sleep:async ms=>{virtualTime+=ms;},requestJson:async(...args)=>{if(args[0]==="https://api.cloudflare.com/client/v4")starts.push(virtualTime);return requestJson(...args);},send:async(...args)=>{starts.push(virtualTime);return send(...args);}}):null;
- const barrier=paced?createControlClient({control:controlDatabase,database,mode:"apply",runId:ctx.runId,cf:(p,o)=>guard.requestJson("https://api.cloudflare.com/client/v4","control","/accounts/"+"a".repeat(32)+p,o)}):mockBarrier;
+ const barrier=paced?(retained?createPinnedRetainedControl:createControlClient)({control:controlDatabase,database,mode:"apply",runId:ctx.runId,cf:(p,o)=>guard.requestJson("https://api.cloudflare.com/client/v4","control","/accounts/"+"a".repeat(32)+p,o)},retainedPin):mockBarrier;
  const transport=makeThirdAttemptTransports({account:"a".repeat(32),workerToken:"worker",d1Token:"d1",githubToken:"git",recoveryToken:"recovery",prepared,database,runId:ctx.runId,ledger:"absent",key,repositoryId,reviewedModules,send:guard?.send??send,requestJson:guard?.requestJson??requestJson,fourth});
- const execute=async()=>{const io=await createDbAdapter({...prepared,detachedApply:true,fourth,reviewedModules,ledger:"absent",database,controlDatabase,runId:ctx.runId,key,repositoryId,transport,readHealth,probeBlocked:async()=>{assert.equal((await readHealth()).maintenanceEnabled,true);return true;},writerBarrier:barrier,drainOptions:fault==="retained-eight"?{maxChecks:3,intervalMs:0,sleep:async()=>{}}:undefined,log:n=>logs.push(n)});return executeIntegratedRelease({mode:"apply",enabled:true,paused:true,prepared,ledger:"absent",database,io});};
+ const execute=async()=>{const io=await createDbAdapter({...prepared,detachedApply:true,fourth,retainedControl:retained,reviewedModules,ledger:"absent",database,controlDatabase,runId:ctx.runId,key,repositoryId,transport,readHealth,probeBlocked:async()=>{assert.equal((await readHealth()).maintenanceEnabled,true);return true;},writerBarrier:barrier,drainOptions:fault==="retained-eight"?{maxChecks:3,intervalMs:0,sleep:async()=>{}}:undefined,log:n=>logs.push(n)});return executeIntegratedRelease({mode:"apply",enabled:true,paused:true,prepared,ledger:"absent",database,io});};
  return {execute,calls,logs,readHealth,metrics,starts,guard,controlState:()=>controlDb.prepare(barrierSql.status).get(),retainedRows:()=>controlDb.prepare("SELECT id,epoch,kind FROM release_invocations ORDER BY id").all(),dispose:()=>controlDb?.close()};
 }
 test("DR06 complete third-attempt controller, adapter and HTTP rehearsal runs in exact order",async()=>{
@@ -726,5 +728,27 @@ test("DR11 run 25 regression: exact retained-eight shape stops before bookmark o
   assert.deepEqual(f.retainedRows(),before);
   assert.equal((await f.readHealth()).maintenanceEnabled,true);
   assert.ok(f.logs.includes("DB_RELEASE_STOP_MAINTENANCE_REVIEW_REQUIRED"));
+ }finally{f.dispose();}
+});
+
+test("DR12 integrated retained control completes frozen migration while preserving eight rows",async()=>{
+ const f=fullThirdFixture("",146,true,true,true);
+ try{
+  const before=f.retainedRows();assert.equal(before.length,8);
+  assert.equal((await f.execute()).status,"applied");
+  assert.deepEqual(f.calls,["lock","settings","create1","deploy1","close","bookmark","checkpoint","ddl","create2","deploy2","publish","create3","deploy3","open"]);
+  assert.deepEqual(f.retainedRows(),before);
+  assert.deepEqual({...f.controlState()},{epoch:3,owner:null,active:8});
+  assert.ok(f.logs.includes("DB_EXACT_EIGHT_RETAINED"));
+  assert.equal((await f.readHealth()).dbReleaseTrackingClosed,false);
+ }finally{f.dispose();}
+});
+test("DR12 retained drift stops before lock, maintenance or any business write",async()=>{
+ const f=fullThirdFixture("retained-drift",146,true,true,true);
+ try{
+  await assert.rejects(f.execute(),/DB_RETAINED_/);
+  assert.deepEqual(f.calls,[]);
+  assert.equal((await f.readHealth()).maintenanceEnabled,false);
+  assert.equal(f.controlState().owner,null);
  }finally{f.dispose();}
 });
