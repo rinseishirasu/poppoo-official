@@ -57,6 +57,7 @@ export async function inspectFifthReadOnly({gh,controlContext}){
  const {inspectFifthRetainedEight}=await import("./db-release-control.mjs");
  demand(typeof gh==="function"&&typeof controlContext?.cf==="function","DB_FIFTH_PREFLIGHT_CONTEXT");
  const allowed=new Set([fourthConsumedRef,fifthAttemptRef].map(ref=>"/git/ref/"+ref.slice(5)));
+ allowed.add("/actions/runs/"+failedFourthAttempt.runId);
  for(const pin of dr12Evidence.runs){allowed.add("/actions/runs/"+pin.id);allowed.add("/actions/runs/"+pin.id+"/jobs");}
  const read=async(p,o)=>{
   demand(allowed.has(p)&&o?.method==="GET"&&o.body===undefined,"DB_FIFTH_PREFLIGHT_GITHUB_READ_ONLY");
@@ -64,7 +65,7 @@ export async function inspectFifthReadOnly({gh,controlContext}){
  };
  await verifyDr12Evidence(read);
  const old=await read("/git/ref/"+fourthConsumedRef.slice(5),{method:"GET",label:"DB_FIFTH_PRIOR_LOCK"});
- demand(old?.ref===fourthConsumedRef&&old.object?.type==="commit"&&sha.test(old.object.sha||""),"DB_FIFTH_PRIOR_LOCK_UNCONFIRMED");
+ assertFailedFourthAttempt(old,await read("/actions/runs/"+failedFourthAttempt.runId,{method:"GET",label:"DB_FIFTH_PRIOR_RUN"}));
  await assertFifthLockUnused(read);
  const retained=await inspectFifthRetainedEight(controlContext);
  await assertFifthLockUnused(read);
@@ -91,4 +92,17 @@ export function createFifthLockAcquirer({candidate,gh}){
 export function createLiveFifthLockAcquirer(context){
  assertFifthApplyFrozen();
  return createFifthLockAcquirer(context);
+}
+
+ // DR14-G4: fixed identity from production run 25 and its approved commit.
+export const failedFourthAttempt=Object.freeze({
+ runId:"48992782094",runNumber:25,workflowId:448232137,
+ base:"a810a5a85a8eb060badc85b3642a998f6e208e28",
+ candidate:"31408e077b72f3b04503891f4dbd49f25efc82d2",ref:fourthConsumedRef
+});
+export function assertFailedFourthAttempt(lock,run){
+ const p=failedFourthAttempt;
+ demand(lock?.ref===p.ref&&lock.object?.type==="commit"&&lock.object.sha===p.candidate,"DB_FIFTH_PRIOR_LOCK_UNCONFIRMED");
+ demand(run?.id===Number(p.runId)&&run.run_number===p.runNumber&&run.workflow_id===p.workflowId&&run.head_sha===p.base&&run.head_branch==="main"&&run.event==="workflow_dispatch"&&run.run_attempt===1&&run.status==="completed"&&run.conclusion==="failure","DB_FIFTH_PRIOR_RUN_UNCONFIRMED");
+ return true;
 }
