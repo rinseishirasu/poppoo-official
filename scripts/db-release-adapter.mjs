@@ -219,6 +219,59 @@ export function makeDetachedMaintenanceTrial({stored,legacyDetail,betaDetail,rev
   return {version:id,deployment:after.deployment};
  };
 }
+// DR06: later transitions use the exact currently deployed version as the
+// inheritance source, never "latest". Keep code and metadata proof independent
+// of the six controls. The old normal controls are recovered from the snapshot.
+export function prepareDetachedFollowup({phase,version,detail,baseline,normal,sourceModules,targetModules}){
+ demand(["candidate","exit"].includes(phase)&&UUID.test(version||"")&&detail?.id===version&&normalControls(normal)&&sameControls(normal,normal),"DB_DETACHED_FOLLOWUP_CONTEXT");
+ const sourceProof=moduleProof(sourceModules),proof=moduleProof(targetModules);
+ demand(same(moduleProof(detail.modules),sourceProof),"DB_DETACHED_FOLLOWUP_SOURCE");
+ if(phase==="exit")demand(same(sourceProof,proof),"DB_DETACHED_EXIT_CODE_CHANGE");
+ else demand(!same(sourceProof,proof),"DB_DETACHED_CANDIDATE_CODE_UNCHANGED");
+ checkDetachedBindings(detail.bindings,baseline,strictControls);
+ const controls=phase==="candidate"?strictControls:normal,metadata=versionMetadata(detail);
+ const bindings=bindingList(detail.bindings,controls).map(b=>b.type==="inherit"?{...b,version_id:version}:b);
+ validateReleaseBindings(detail.bindings,bindings);
+ demand(bindings.length===baseline.length&&bindings.every(b=>b.type==="inherit"?b.version_id===version:Object.hasOwn(strictControls,b.name)&&b.type==="plain_text"&&b.text===controls[b.name]),"DB_DETACHED_FOLLOWUP_BINDINGS");
+ return {body:{...metadata,bindings,modules:targetModules.map(m=>({name:m.name,content_type:m.content_type,content_base64:m.content_base64}))},sourceProof,proof,metadata,controls};
+}
+// Offline/injected transition. The caller must bind its authorization checks to
+// the exact lock, writer barrier, schema, recovery checkpoint and Pages stage.
+// No write transport is enabled by this primitive.
+export function makeDetachedFollowupTrial({phase,version,detail,baseline,normal,sourceModules,targetModules,io}){
+ const p=prepareDetachedFollowup({phase,version,detail,baseline,normal,sourceModules,targetModules});
+ const original=structuredClone(baseline);
+ demand(["readLive","readVersion","createVersion","deployVersion","readHealth","matchesBefore","matchesAfter","authorize"].every(k=>typeof io?.[k]==="function"),"DB_DETACHED_FOLLOWUP_IO");
+ let used=false;
+ const checkSource=async()=>{const source=await io.readVersion(version);demand(source?.id===version&&same(moduleProof(source.modules),p.sourceProof)&&equalCanonical(versionMetadata(source),p.metadata),"DB_DETACHED_FOLLOWUP_SOURCE_DRIFT");checkDetachedBindings(source.bindings,original,strictControls);};
+ return async()=>{
+  demand(!used,"DB_DETACHED_ALREADY_ATTEMPTED");used=true;
+  const before=deployedIdentity(await io.readLive());
+  demand(before.version===version&&io.matchesBefore(await io.readHealth())===true,"DB_DETACHED_FOLLOWUP_BASELINE");
+  await checkSource();
+  await io.authorize({phase,step:"create",version});
+  demand(io.matchesBefore(await io.readHealth())===true&&same(deployedIdentity(await io.readLive()),before),"DB_DETACHED_FOLLOWUP_PRECREATE_DRIFT");
+  const created=await io.createVersion(structuredClone(p.body),{deploy:false}),id=created?.id;
+  demand(UUID.test(id||"")&&!before.versionIds.includes(id),"DB_DETACHED_NEW_VERSION");
+  const expectedVersions=[...before.versionIds,id].sort(),detached=deployedIdentity(await io.readLive());
+  demand(detached.deployment===before.deployment&&detached.version===version&&same(detached.versionIds,expectedVersions),"DB_DETACHED_UNEXPECTED_DEPLOYMENT");
+  const checkNew=async()=>{const read=await io.readVersion(id);demand(read?.id===id&&same(moduleProof(read.modules),p.proof)&&equalCanonical(versionMetadata(read),p.metadata),"DB_DETACHED_FOLLOWUP_READBACK_DRIFT");checkDetachedBindings(read.bindings,original,p.controls);};
+  await checkNew();
+  await io.authorize({phase,step:"deploy",version,newVersion:id});
+  await checkSource();await checkNew();
+  demand(io.matchesBefore(await io.readHealth())===true&&same(deployedIdentity(await io.readLive()),detached),"DB_DETACHED_FOLLOWUP_PREDEPLOY_DRIFT");
+  const deployed=await io.deployVersion({strategy:"percentage",versions:[{version_id:id,percentage:100}]});
+  demand(UUID.test(deployed?.id||"")&&deployed.id!==before.deployment,"DB_DETACHED_DEPLOY_RESPONSE");
+  const after=deployedIdentity(await io.readLive());
+  demand(after.deployment===deployed.id&&after.version===id&&same(after.versionIds,expectedVersions),"DB_DETACHED_DEPLOY_UNCONFIRMED");
+  // Distinguish revisions for the strict -> strict candidate switch, and
+  // controls for the strict -> normal exit. Reject any third health state.
+  await confirmGateTransition({readHealth:io.readHealth,matches:(h,to)=>to?io.matchesAfter(h):io.matchesBefore(h),fromStrict:false,toStrict:true,sleep:io.sleep});
+  await checkNew();
+  demand(same(deployedIdentity(await io.readLive()),after),"DB_DETACHED_FINAL_DRIFT");
+  return {version:id,deployment:after.deployment};
+ };
+}
 // DR04 read-only compatibility probe after the reviewed HTTP 400 stop.
 // The consumed second lock is evidence, never deleted or reused.
 export const secondMailFailedAttempt=Object.freeze({

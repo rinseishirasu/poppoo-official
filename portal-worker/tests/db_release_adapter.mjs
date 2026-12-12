@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {createHash} from "node:crypto";
 import {encryptSettings} from "../../scripts/db-release-recovery.mjs";
-import {assertRecoveryRequest,makeTransports,sameControls,confirmGateTransition,mailGeneralFailedAttempt,releaseAttemptRef,assertPriorMailAttempt,selectWorkerVersion,assertMailRollbackSettings,resolveMailRollbackBindings,reapplyWorkerVersionRead,workerErrorCodes,requestWorkerMutation,planPinnedMaintenanceBindings,prepareDetachedMaintenance,makeDetachedMaintenanceTrial,secondMailFailedAttempt,assertSecondMailAttempt,verifyDetachedReadOnly,detachedProbeWorkerRead,detachedProbeGithubRead,thirdMailAttemptRef,assertThirdMailAuthorization,makeDetachedMaintenanceWrite,readThirdMailAuthorization,makeAuthenticatedDetachedMaintenanceWrite,assertHistoricalMailAuthorization,createDbAdapter} from "../../scripts/db-release-adapter.mjs";
+import {assertRecoveryRequest,makeTransports,sameControls,confirmGateTransition,mailGeneralFailedAttempt,releaseAttemptRef,assertPriorMailAttempt,selectWorkerVersion,assertMailRollbackSettings,resolveMailRollbackBindings,reapplyWorkerVersionRead,workerErrorCodes,requestWorkerMutation,planPinnedMaintenanceBindings,prepareDetachedMaintenance,makeDetachedMaintenanceTrial,secondMailFailedAttempt,assertSecondMailAttempt,verifyDetachedReadOnly,detachedProbeWorkerRead,detachedProbeGithubRead,thirdMailAttemptRef,assertThirdMailAuthorization,makeDetachedMaintenanceWrite,readThirdMailAuthorization,makeAuthenticatedDetachedMaintenanceWrite,assertHistoricalMailAuthorization,createDbAdapter,prepareDetachedFollowup,makeDetachedFollowupTrial} from "../../scripts/db-release-adapter.mjs";
 const candidate="b".repeat(40),runId="123",root="/repos/rinseishirasu/poppoo-release-recovery",url=root+"/contents/checkpoints/"+candidate+"/"+runId+".json";
 const env={version:1,algorithm:"AES-256-GCM",candidate,runId,nonce:"1".repeat(24),tag:"2".repeat(32),ciphertext:"YWJj"};
 const body={branch:"main",message:"Store encrypted D1 recovery checkpoint",content:Buffer.from(JSON.stringify(env)).toString("base64")};
@@ -330,4 +330,46 @@ test("DR06 partial third-attempt adapter never creates production transport or u
  const migration={version:104,name,path:"portal-worker/migrations/"+name,sql,digest:sha256};
  const history=Array.from({length:103},(_,i)=>({version:i+1}));
  await assert.rejects(createDbAdapter({detachedApply:true,reapply:true,plan,migrations:[migration],history,ledger:"absent",database:ctx.database,branch:prepared.branch,baseRevision:"renewal-hotfix21",targetRevision:"renewal-hotfix22",transport:{},key:"7".repeat(64),repositoryId:1}),/DETACHED_ADAPTER_CONTEXT/);
+});
+
+function followupFixture(phase,fault=""){
+ const {args}=detachedFixture(),version="22222222-aaaa-aaaa-aaaa-aaaaaaaaaaaa",id="33333333-aaaa-aaaa-aaaa-aaaaaaaaaaaa",oldDeployment="44444444-aaaa-aaaa-aaaa-aaaaaaaaaaaa",newDeployment="55555555-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
+ const baseline=args.legacyDetail.resources.bindings,normal=Object.fromEntries(baseline.filter(b=>b.name.startsWith("PORTAL_")&&b.name!=="POPPOO_MAIL_SENDER").map(b=>[b.name,b.text]));
+ const sourceModules=args.reviewedModules,targetModules=phase==="exit"?sourceModules:[{...sourceModules[0],content_base64:Buffer.from("export default {fetch(){}}").toString("base64")}];
+ const detail={...args.betaDetail,id:version,bindings:args.stored,modules:sourceModules};
+ const calls=[];let versionIds=[version],deployment={id:oldDeployment,versions:[{version_id:version,percentage:100}]},switched=false;
+ const io={
+  readLive:async()=>structuredClone({versionIds,deployment}),readHealth:async()=>({stage:switched?fault==="bad-health"?"other":"after":"before"}),matchesBefore:h=>h.stage==="before",matchesAfter:h=>h.stage==="after",sleep:async()=>{},
+  readVersion:async v=>{
+   if(v===version)return structuredClone(detail);
+   const d={...detail,id,bindings:phase==="exit"?baseline:args.stored,modules:targetModules};
+   if(fault==="readback")d.modules=[{...targetModules[0],content_base64:"YWJj"}];
+   if(fault==="binding")d.bindings=d.bindings.filter(b=>b.name!=="SECRET");
+   return structuredClone(d);
+  },
+  authorize:async ({step})=>{calls.push("auth-"+step);if(fault==="auth-"+step)throw Error("AUTH");if(fault==="drift"&&step==="deploy")versionIds.push("66666666-aaaa-aaaa-aaaa-aaaaaaaaaaaa");},
+  createVersion:async(body,opt)=>{calls.push("create");assert.deepEqual(opt,{deploy:false});assert.equal(body.bindings.filter(b=>b.type==="inherit").every(b=>b.version_id===version),true);assert.deepEqual(body.modules,targetModules);versionIds.push(id);if(fault==="implicit")deployment={id:newDeployment,versions:[{version_id:id,percentage:100}]};return {id};},
+  deployVersion:async body=>{calls.push("deploy");assert.deepEqual(body,{strategy:"percentage",versions:[{version_id:id,percentage:100}]});if(fault==="deploy")throw Error("DEPLOY");deployment={id:newDeployment,versions:body.versions};switched=true;return {id:newDeployment};}
+ };
+ return {args:{phase,version,detail,baseline,normal,sourceModules,targetModules,io},calls,id,newDeployment};
+}
+test("DR06 candidate and exit transitions inherit from current exact version and verify code, controls and health",async()=>{
+ for(const phase of ["candidate","exit"]){
+  const f=followupFixture(phase),p=prepareDetachedFollowup(f.args),run=makeDetachedFollowupTrial(f.args);
+  assert.equal(p.controls.PORTAL_MAINTENANCE,phase==="candidate"?"true":"false");
+  assert.deepEqual(await run(),{version:f.id,deployment:f.newDeployment});
+  assert.deepEqual(f.calls,["auth-create","create","auth-deploy","deploy"]);
+  await assert.rejects(run(),/ALREADY_ATTEMPTED/);
+ }
+});
+test("DR06 later transition fails closed on authorization, readback, live state or health mismatch",async()=>{
+ for(const phase of ["candidate","exit"])for(const [fault,error,expected] of [
+  ["auth-create",/AUTH/,["auth-create"]],["implicit",/UNEXPECTED_DEPLOYMENT/,["auth-create","create"]],["readback",/READBACK_DRIFT/,["auth-create","create"]],["binding",/BINDING_DRIFT/,["auth-create","create"]],["auth-deploy",/AUTH/,["auth-create","create","auth-deploy"]],["drift",/PREDEPLOY_DRIFT/,["auth-create","create","auth-deploy"]],["deploy",/DEPLOY/,["auth-create","create","auth-deploy","deploy"]],["bad-health",/GATE_HEALTH/,["auth-create","create","auth-deploy","deploy"]]
+ ]){
+  const f=followupFixture(phase,fault),run=makeDetachedFollowupTrial(f.args);
+  await assert.rejects(run(),error,phase+":"+fault);assert.deepEqual(f.calls,expected);
+  await assert.rejects(run(),/ALREADY_ATTEMPTED/);
+ }
+ const f=followupFixture("exit");
+ assert.throws(()=>prepareDetachedFollowup({...f.args,targetModules:[{...f.args.targetModules[0],content_base64:"YWJj"}]}),/EXIT_CODE_CHANGE/);
 });
