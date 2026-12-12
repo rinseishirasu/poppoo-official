@@ -3,6 +3,7 @@ import {bindingList,validateReleaseBindings,isPortalSender} from "./release-rene
 import {assertSettingsSame,controlSnapshot,gateHealthMatches,trackingHealthMatches,versionReader,confirmUpload} from "./release-automation.mjs";
 import {normalHealth} from "./release-renewal.mjs";
 export const PIN="1a5ff16eb6f4f4304133185f74b219c2a97308c5";
+export const TARGET="rinsei_shirasu";
 export const FLAG="POPPOO_MAIL_PILOT_ACTIVATION_ENABLED";
 const require=(v,code)=>{if(!v)throw Error(code);};
 const prefix="POPPOO_MAIL_";
@@ -15,7 +16,7 @@ export function pilotBindingPlan(bindings){
   require(b?.type==="plain_text"&&b.text===String(value)||!value&&!b,"PILOT_PREREQUISITE_MISMATCH");
  }
  const target=entry(bindings,prefix+"PILOT_MEMBER_ID");
- require(target?.type==="plain_text"&&/^[A-Za-z0-9_-]{1,64}$/.test(target.text),"PILOT_TARGET_INVALID");
+ require(target?.type==="plain_text"&&target.text===TARGET,"PILOT_TARGET_INVALID");
  const previous=entry(bindings,FLAG);
  require(!previous||previous.type==="plain_text"&&previous.text==="false","PILOT_ALREADY_ENABLED_OR_INVALID");
  require(isPortalSender(entry(bindings,prefix+"SENDER")),"PILOT_SENDER_SCOPE");
