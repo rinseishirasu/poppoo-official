@@ -42,3 +42,19 @@ test("reject unpinned main before write",async()=>{
 });
 
 test("reject a different valid member ID",()=>{const b=fixture();b.find(x=>x.name==="POPPOO_MAIL_PILOT_MEMBER_ID").text="another_member";assert.throws(()=>pilotBindingPlan(b),/PILOT_TARGET_INVALID/);});
+
+import {validatePilotInvocation,assertPilotApi} from "../../scripts/mail-pilot-config.mjs";
+const env={GITHUB_ACTIONS:"true",GITHUB_EVENT_NAME:"workflow_dispatch",GITHUB_REPOSITORY:"rinseishirasu/poppoo-official",GITHUB_REF:"refs/heads/development/mail-pilot-activation-config",GITHUB_ACTOR:"rinseishirasu",GITHUB_TRIGGERING_ACTOR:"rinseishirasu",GITHUB_RUN_ATTEMPT:"1",RELEASE_ENABLED:"true"};
+test("owner-only invocation and paused writers",()=>{
+ validatePilotInvocation(env,"plan","false");validatePilotInvocation(env,"apply","true");
+ assert.throws(()=>validatePilotInvocation(env,"apply","false"));
+ for(const [k,v] of [["GITHUB_ACTOR","other"],["GITHUB_RUN_ATTEMPT","2"],["GITHUB_EVENT_NAME","push"],["GITHUB_REF","refs/heads/main"]])assert.throws(()=>validatePilotInvocation({...env,[k]:v},"plan","true"));
+});
+test("plan forbids writes and arbitrary SQL",()=>{
+ const p="/workers/scripts/poppoo-member-portal";assertPilotApi("plan","cf",p+"/settings");
+ assert.throws(()=>assertPilotApi("plan","cf",p,"PUT",new FormData()));
+ assert.throws(()=>assertPilotApi("plan","gh","/git/refs","POST",{ref:"refs/tags/poppoo-mail-pilot-activation-attempt",sha:PIN}));
+ assert.throws(()=>assertPilotApi("apply","cf","/d1/database/"+uuid+"/query","POST",{sql:"DELETE FROM accounts"}));
+ assert.throws(()=>assertPilotApi("apply","cf",p+"/settings","PATCH",{}));
+ assert.throws(()=>assertPilotApi("apply","gh","/git/refs/heads/main","PATCH",{sha:PIN}));
+});
