@@ -134,6 +134,87 @@ export function planPinnedMaintenanceBindings(stored,detail,version){
  demand(planned.length===resolved.bindings.length&&planned.every(b=>b.type==="inherit"?b.version_id===version:Object.hasOwn(strictControls,b.name)&&b.type==="plain_text"&&b.text===strictControls[b.name]),"DB_PINNED_BINDING_PLAN");
  return planned;
 }
+// DR03 isolated transaction. No production transport is wired to these
+// callbacks. The beta API has top-level bindings/modules, unlike legacy detail.
+const moduleType="application/javascript+module";
+const metadataKeys=["main_module","compatibility_date","compatibility_flags","limits","placement","usage_model","cache_options"];
+const canonical=x=>Array.isArray(x)?x.map(canonical):x&&typeof x==="object"?Object.fromEntries(Object.keys(x).sort().map(k=>[k,canonical(x[k])])):x;
+const equalCanonical=(a,b)=>same(canonical(a),canonical(b));
+function moduleProof(modules){
+ demand(Array.isArray(modules)&&modules.length>0&&modules.length<=100,"DB_DETACHED_MODULES");
+ const rows=modules.map(m=>{
+  demand(m&&/^(?:index\.js|[a-z0-9-]+\.mjs)$/.test(m.name)&&m.content_type===moduleType&&typeof m.content_base64==="string"&&m.content_base64.length<=16000000,"DB_DETACHED_MODULE_SHAPE");
+  const bytes=Buffer.from(m.content_base64,"base64");
+  demand(bytes.length>0&&bytes.toString("base64")===m.content_base64,"DB_DETACHED_MODULE_ENCODING");
+  const sha=digest(bytes);
+  demand(m.content_sha256===undefined||m.content_sha256===sha,"DB_DETACHED_MODULE_DIGEST");
+  return [m.name,sha];
+ }).sort((a,b)=>a[0].localeCompare(b[0]));
+ demand(new Set(rows.map(r=>r[0])).size===rows.length&&rows.some(r=>r[0]==="index.js"),"DB_DETACHED_MODULE_INVENTORY");
+ return rows;
+}
+function versionMetadata(v){
+ demand(v?.main_module==="index.js"&&/^\d{4}-\d{2}-\d{2}$/.test(v.compatibility_date||"")&&Array.isArray(v.compatibility_flags??[])&&(v.compatibility_flags??[]).every(x=>typeof x==="string"),"DB_DETACHED_METADATA");
+ // No assets, DO migrations, containers or exports reconciliation in this
+ // profile. Unknown nonempty configuration must be reviewed, not copied.
+ const allowed=new Set([...metadataKeys,"id","bindings","env","modules","annotations","author_email","author_id","created_on","number","source","startup_time_ms","urls"]);
+ demand(Object.keys(v).every(k=>allowed.has(k)||v[k]==null||(Array.isArray(v[k])&&v[k].length===0)),"DB_DETACHED_UNREVIEWED_METADATA");
+ const out=Object.fromEntries(metadataKeys.filter(k=>v[k]!=null).map(k=>[k,structuredClone(v[k])]));
+ out.compatibility_flags=[...(out.compatibility_flags??[])].sort();
+ return out;
+}
+function checkDetachedBindings(actual,baseline,controls){
+ demand(Array.isArray(actual)&&actual.length===baseline.length&&new Set(actual.map(b=>b.name)).size===actual.length&&sameControls(controlSnapshot(actual),controls)&&frozenBindings(actual)===frozenBindings(baseline)&&bindingDigest(actual)===bindingDigest(baseline)&&actual.filter(b=>b.type==="send_email"||b.name==="POPPOO_MAIL_SENDER").length===1&&actual.some(isPortalSender),"DB_DETACHED_BINDING_DRIFT");
+}
+function deployedIdentity(live){
+ const d=live?.deployment,a=d?.versions;
+ demand(UUID.test(d?.id||"")&&a?.length===1&&a[0].percentage===100&&UUID.test(a[0].version_id||"")&&Array.isArray(live.versionIds)&&live.versionIds.every(x=>UUID.test(x))&&new Set(live.versionIds).size===live.versionIds.length&&live.versionIds.includes(a[0].version_id),"DB_DETACHED_DEPLOYMENT_STATE");
+ return {deployment:d.id,version:a[0].version_id,versionIds:[...live.versionIds].sort()};
+}
+export function prepareDetachedMaintenance({stored,legacyDetail,betaDetail,reviewedModules,version}){
+ const resolved=resolveMailRollbackBindings(stored,legacyDetail,version);
+ demand(betaDetail?.id===version,"DB_DETACHED_SOURCE_VERSION");
+ const normal=controlSnapshot(resolved.bindings);
+ checkDetachedBindings(betaDetail.bindings,resolved.bindings,normal);
+ const proof=moduleProof(reviewedModules),actual=moduleProof(betaDetail.modules);
+ demand(same(proof,actual),"DB_DETACHED_SOURCE_CODE_DRIFT");
+ const metadata=versionMetadata(betaDetail),bindings=planPinnedMaintenanceBindings(stored,legacyDetail,version);
+ const body={...metadata,bindings,modules:reviewedModules.map(m=>({name:m.name,content_type:m.content_type,content_base64:m.content_base64}))};
+ return {body,proof,metadata,normal,baseline:structuredClone(resolved.bindings)};
+}
+// One-shot simulated version creation and deployment. All writes are explicit
+// callbacks, no default network implementation and no automatic rollback/retry.
+export function makeDetachedMaintenanceTrial({stored,legacyDetail,betaDetail,reviewedModules,version,io}){
+ const p=prepareDetachedMaintenance({stored,legacyDetail,betaDetail,reviewedModules,version});
+ demand(["readLive","readVersion","createVersion","deployVersion","readHealth","matchesHealth"].every(k=>typeof io?.[k]==="function"),"DB_DETACHED_IO");
+ let used=false;
+ return async()=>{
+  demand(!used,"DB_DETACHED_ALREADY_ATTEMPTED");used=true;
+  const before=deployedIdentity(await io.readLive());
+  demand(before.version===version&&io.matchesHealth(await io.readHealth(),false)===true,"DB_DETACHED_BASELINE");
+  const source=await io.readVersion(version);
+  demand(source?.id===version&&same(moduleProof(source.modules),p.proof)&&equalCanonical(versionMetadata(source),p.metadata),"DB_DETACHED_SOURCE_DRIFT");
+  checkDetachedBindings(source.bindings,p.baseline,p.normal);
+  demand(same(deployedIdentity(await io.readLive()),before),"DB_DETACHED_PRECREATE_DRIFT");
+  const created=await io.createVersion(structuredClone(p.body),{deploy:false});
+  const id=created?.id;
+  demand(UUID.test(id||"")&&!before.versionIds.includes(id),"DB_DETACHED_NEW_VERSION");
+  const expectedVersions=[...before.versionIds,id].sort();
+  const detached=deployedIdentity(await io.readLive());
+  demand(detached.deployment===before.deployment&&detached.version===version&&same(detached.versionIds,expectedVersions),"DB_DETACHED_UNEXPECTED_DEPLOYMENT");
+  const detail=await io.readVersion(id);
+  demand(detail?.id===id&&same(moduleProof(detail.modules),p.proof)&&equalCanonical(versionMetadata(detail),p.metadata),"DB_DETACHED_READBACK_DRIFT");
+  checkDetachedBindings(detail.bindings,p.baseline,strictControls);
+  demand(io.matchesHealth(await io.readHealth(),false)===true&&same(deployedIdentity(await io.readLive()),detached),"DB_DETACHED_PREDEPLOY_DRIFT");
+  const deployed=await io.deployVersion({strategy:"percentage",versions:[{version_id:id,percentage:100}]});
+  demand(UUID.test(deployed?.id||"")&&deployed.id!==before.deployment,"DB_DETACHED_DEPLOY_RESPONSE");
+  const after=deployedIdentity(await io.readLive());
+  demand(after.deployment===deployed.id&&after.version===id&&same(after.versionIds,expectedVersions),"DB_DETACHED_DEPLOY_UNCONFIRMED");
+  await confirmGateTransition({readHealth:io.readHealth,matches:io.matchesHealth,fromStrict:false,toStrict:true,sleep:io.sleep});
+  demand(same(deployedIdentity(await io.readLive()),after),"DB_DETACHED_FINAL_DRIFT");
+  return {version:id,deployment:after.deployment};
+ };
+}
 export function assertRecoveryRequest({path,method="GET",body,candidate,runId}){
  demand(SHA.test(candidate||"")&&/^[1-9][0-9]{0,19}$/.test(runId||""),"DB_RECOVERY_CONTEXT");
  const urls=["checkpoints","settings"].map(k=>RECOVERY+"/contents/"+k+"/"+candidate+"/"+runId+".json");
