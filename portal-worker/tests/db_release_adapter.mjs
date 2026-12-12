@@ -385,7 +385,7 @@ test("DR06 follow-up HTTP boundary permits only exact detached create and confir
     assert.equal(opt.body,undefined);
     if(path.endsWith("/versions"))return reply({items:(await io.readLive()).versionIds.map(id=>({id}))});
     if(path.endsWith("/deployments"))return reply({deployments:[(await io.readLive()).deployment]});
-    assert.match(path,/^\\/workers\\/workers\\/poppoo-member-portal\\/versions\\/[a-f0-9-]+\\?include=modules$/);
+    const versionId=path.split("/").pop().split("?")[0];assert.ok(/^[a-f0-9-]+$/.test(versionId));assert.equal(path,"/workers/workers/poppoo-member-portal/versions/"+versionId+"?include=modules");
     return reply(await io.readVersion(path.split("/").pop().split("?")[0]));
    }
    assert.equal(opt.method,"POST");const body=JSON.parse(opt.body);calls.push(path);
