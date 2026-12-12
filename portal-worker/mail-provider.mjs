@@ -5,7 +5,7 @@ import {memberMailSetupState,saveMemberProviderDestination,claimMemberRouteActiv
 // Registration is separate from route activation and cannot release onboarding.
 export async function checkMemberProviderDestination(env,session,client=emailRoutingClient(env)){
  const state=await memberMailSetupState(env.DB,session);
- if(!state||state.request_state!=="proof_verified"||state.reservation_state!=="reserved"||state.address!==state.email.toLowerCase()||!state.pending_destination)throw Error("mail-provider-unavailable");
+ if(!state||state.request_state!=="proof_verified"||state.reservation_state!=="reserved"||(session.mailPilot!==true&&state.address!==state.email.toLowerCase())||!state.pending_destination)throw Error("mail-provider-unavailable");
  const target=state.pending_destination;
  let row;
  if(state.provider_destination_id)row=await client.getDestination(state.provider_destination_id);
@@ -31,6 +31,7 @@ const exactDrop=(rule,address)=>rule?.enabled===true&&rule.name==="POPPŌ member
 const verifiedDestination=(row,state)=>row?.id===state.provider_destination_id&&row.email===state.pending_destination&&typeof row.verified==="string"&&Number.isFinite(Date.parse(row.verified));
 
 export async function activateMemberRoute(env,session,client=emailRoutingClient(env)){
+ if(session?.mailPilot===true)throw Error("mail-pilot-activation-disabled");
  if(env.POPPOO_MAIL_ACTIVATION_ENABLED!=="true")throw Error("mail-activation-disabled");
  const state=await memberMailSetupState(env.DB,session);
  if(!state||state.reservation_state!=="reserved"||state.address!==state.email.toLowerCase()||state.request_state!=="proof_verified"||!state.provider_destination_id)throw Error("mail-activation-unavailable");
@@ -68,6 +69,7 @@ export async function activateMemberRoute(env,session,client=emailRoutingClient(
 // Recovery is read-only at the provider. Adopt only an exact, verified result
 // of an earlier write that definitively entered review; never replay writes.
 export async function reconcileMemberActivation(env,session,client=emailRoutingClient(env)){
+ if(session?.mailPilot===true)throw Error("mail-pilot-activation-disabled");
  if(env.POPPOO_MAIL_RECOVERY_ENABLED!=="true")throw Error("mail-recovery-disabled");
  const state=await memberMailSetupState(env.DB,session);
  if(!state||state.request_state!=="activation_review"||state.reservation_state!=="reserved"||state.address!==state.email.toLowerCase()||!state.provider_destination_id)throw Error("mail-recovery-unavailable");
