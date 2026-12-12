@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {createHash} from "node:crypto";
 import {encryptSettings} from "../../scripts/db-release-recovery.mjs";
-import {assertRecoveryRequest,makeTransports,sameControls,confirmGateTransition,mailGeneralFailedAttempt,releaseAttemptRef,assertPriorMailAttempt,selectWorkerVersion,assertMailRollbackSettings,resolveMailRollbackBindings,reapplyWorkerVersionRead,workerErrorCodes,requestWorkerMutation,planPinnedMaintenanceBindings,prepareDetachedMaintenance,makeDetachedMaintenanceTrial,secondMailFailedAttempt,assertSecondMailAttempt,verifyDetachedReadOnly,detachedProbeWorkerRead,detachedProbeGithubRead,thirdMailAttemptRef,assertThirdMailAuthorization,makeDetachedMaintenanceWrite,readThirdMailAuthorization,makeAuthenticatedDetachedMaintenanceWrite} from "../../scripts/db-release-adapter.mjs";
+import {assertRecoveryRequest,makeTransports,sameControls,confirmGateTransition,mailGeneralFailedAttempt,releaseAttemptRef,assertPriorMailAttempt,selectWorkerVersion,assertMailRollbackSettings,resolveMailRollbackBindings,reapplyWorkerVersionRead,workerErrorCodes,requestWorkerMutation,planPinnedMaintenanceBindings,prepareDetachedMaintenance,makeDetachedMaintenanceTrial,secondMailFailedAttempt,assertSecondMailAttempt,verifyDetachedReadOnly,detachedProbeWorkerRead,detachedProbeGithubRead,thirdMailAttemptRef,assertThirdMailAuthorization,makeDetachedMaintenanceWrite,readThirdMailAuthorization,makeAuthenticatedDetachedMaintenanceWrite,assertHistoricalMailAuthorization,createDbAdapter} from "../../scripts/db-release-adapter.mjs";
 const candidate="b".repeat(40),runId="123",root="/repos/rinseishirasu/poppoo-release-recovery",url=root+"/contents/checkpoints/"+candidate+"/"+runId+".json";
 const env={version:1,algorithm:"AES-256-GCM",candidate,runId,nonce:"1".repeat(24),tag:"2".repeat(32),ciphertext:"YWJj"};
 const body={branch:"main",message:"Store encrypted D1 recovery checkpoint",content:Buffer.from(JSON.stringify(env)).toString("base64")};
@@ -313,4 +313,21 @@ test("DR05 authorization reader authenticates only exact private recovery files 
    assert.equal(typeof makeAuthenticatedDetachedMaintenanceWrite,"function");
   }else await assert.rejects(readThirdMailAuthorization(args),/DB_DETACHED_|RECOVERY_SETTINGS_AUTHENTICATION_FAILED/,fault);
  }
+});
+
+test("DR05 historical evidence can be checked before consuming a third lock",()=>{
+ const {ctx}=thirdFixture(),{thirdLock,currentSettings,...proof}=ctx.proof;
+ assert.equal(assertHistoricalMailAuthorization({...ctx,proof}),thirdMailAttemptRef(ctx.plan));
+ assert.throws(()=>assertHistoricalMailAuthorization({...ctx,proof:{...proof,secondSettings:{...proof.secondSettings,base:"0".repeat(40)}}}),/RECOVERY_DRIFT/);
+ assert.throws(()=>assertThirdMailAuthorization({...ctx,proof}),/THIRD_LOCK/);
+});
+test("DR06 partial third-attempt adapter never creates production transport or uses legacy PATCH",async()=>{
+ const {ctx}=thirdFixture(),prepared={plan:ctx.plan,branch:"development/db-release-0104",reapply:true,detachedApply:true};
+ for(const detachedApply of [false,true])assert.throws(()=>makeTransports({prepared:{...prepared,detachedApply}}),/0104_TRANSPORT_SUSPENDED/);
+ // A caller cannot accidentally use the old adapter for a detached profile.
+ const sql="CREATE TABLE rehearsal_fixture (id INTEGER PRIMARY KEY);",sha256=createHash("sha256").update(sql).digest("hex"),schema="c".repeat(64),name="0104_fixture.sql";
+ const plan={...ctx.plan,baselineSchemaSha256:schema,targetSchemaSha256:schema,steps:[{version:104,name,sha256,schemaSha256:schema}]};
+ const migration={version:104,name,path:"portal-worker/migrations/"+name,sql,digest:sha256};
+ const history=Array.from({length:103},(_,i)=>({version:i+1}));
+ await assert.rejects(createDbAdapter({detachedApply:true,reapply:true,plan,migrations:[migration],history,ledger:"absent",database:ctx.database,branch:prepared.branch,baseRevision:"renewal-hotfix21",targetRevision:"renewal-hotfix22",transport:{},key:"7".repeat(64),repositoryId:1}),/DETACHED_ADAPTER_CONTEXT/);
 });
