@@ -1,4 +1,5 @@
 import test from "node:test";
+import {activateMemberRoute,reconcileMemberActivation} from "../mail-provider.mjs";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
 import {DatabaseSync} from "node:sqlite";
@@ -188,6 +189,39 @@ test("pilot first-route claim is exclusive and commits without changing legacy c
   assert.equal(result.route_state,"active");assert.equal(result.request_state,"active");
   assert.equal(result.ready,false); // never releases normal official-login gate
   assert.equal(await claimMemberRouteActivation(db,pilot,result),false);
+  assert.equal(sql.prepare("SELECT email FROM accounts").get().email,"legacy@example.net");
+ }finally{sql.close();}
+});
+
+test("pilot uncertain external write is never replayed; only exact verified rule can be adopted",async()=>{
+ const {sql,db}=fixture();
+ try{
+  await reserveMemberMail(db,"Pilot_1",[{id:"Pilot_1"}],100);
+  sql.prepare("INSERT INTO accounts(id,email,member_id,role,status,password_hash) VALUES(?,?,?,'member','active','fixture')").run("pilot","legacy@example.net","Pilot_1");
+  const pilot={id:"pilot",member_id:"Pilot_1",role:"member",mailPilot:true,mailPilotActivation:true};
+  const env={DB:db,POPPOO_MAIL_PILOT_ENABLED:"true",POPPOO_MAIL_PILOT_MEMBER_ID:"Pilot_1",POPPOO_MAIL_PILOT_ACTIVATION_ENABLED:"true",POPPOO_MAIL_LIFECYCLE_ENABLED:"true",POPPOO_MAIL_RESERVATION_ENABLED:"true",POPPOO_MAIL_ROUTING_ENABLED:"true",POPPOO_MAIL_RECOVERY_ENABLED:"true"};
+  await prepareMemberForwarding(db,pilot,"private@example.net",101);
+  const proof=await issueMemberMailProof(db,pilot,102);
+  assert.equal(await acceptMemberMailProof(db,pilot,proof.code,103),true);
+  assert.equal(await saveMemberProviderDestination(db,pilot,1,"private@example.net","a".repeat(32),104),true);
+  const destination={id:"a".repeat(32),email:"private@example.net",verified:"2026-12-12T00:00:00Z"};
+  const rule={id:"b".repeat(32),enabled:true,name:"POPPŌ member pilot_1@poppoo.jp",source:"api",matchers:[{type:"literal",field:"to",value:"pilot_1@poppoo.jp"}],actions:[{type:"forward",value:["private@example.net"]}]};
+  let rules=[],writes=0,catchAll=false;
+  const client={getDestination:async()=>destination,getCatchAll:async()=>({enabled:catchAll}),listRules:async()=>rules,getRule:async()=>rules[0],createMemberRule:async()=>{writes++;rules=[rule];throw Error("response lost");}};
+  await assert.rejects(activateMemberRoute(env,pilot,client),/review/);
+  assert.equal(writes,1);
+  assert.equal((await memberMailSetupState(db,pilot)).request_state,"activation_review");
+  await assert.rejects(activateMemberRoute(env,pilot,client),/unavailable/);
+  await assert.rejects(reconcileMemberActivation(env,{...pilot,mailPilotActivation:false},client),/disabled/);
+  rules=[];await assert.rejects(reconcileMemberActivation(env,pilot,client),/conflict/);
+  rules=[{...rule,actions:[{type:"forward",value:["different@example.net"]}]}];
+  await assert.rejects(reconcileMemberActivation(env,pilot,client),/conflict/);
+  rules=[rule,rule];await assert.rejects(reconcileMemberActivation(env,pilot,client),/conflict/);
+  rules=[rule];catchAll=true;await assert.rejects(reconcileMemberActivation(env,pilot,client),/catch-all/);
+  catchAll=false;
+  assert.equal(await reconcileMemberActivation(env,pilot,client),true);
+  assert.equal(writes,1);
+  assert.equal((await memberMailSetupState(db,pilot)).route_state,"active");
   assert.equal(sql.prepare("SELECT email FROM accounts").get().email,"legacy@example.net");
  }finally{sql.close();}
 });
