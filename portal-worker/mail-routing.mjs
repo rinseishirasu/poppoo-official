@@ -74,11 +74,12 @@ export function emailRoutingClient(env, transport=workerFetch) {
   async function request(method,path,body,withMeta=false){
     let response, data;
     try{
-      response=await transport(base+path,{method,redirect:"error",
+      response=await transport(base+path,{method,redirect:"manual",
         headers:{Authorization:"Bearer "+token,Accept:"application/json",...(body?{"Content-Type":"application/json"}:{})},
         ...(body?{body:JSON.stringify(body)}:{})});
+      if(response.status>=300&&response.status<400)throw new Error("routing-redirect-rejected");
       data=await response.json();
-    }catch{throw new Error("routing-transport-failed");}
+    }catch(error){if(error?.message==="routing-redirect-rejected")throw error;throw new Error("routing-transport-failed");}
     if (!response.ok || data?.success!==true || !data.result || typeof data.result!=="object")
       throw new Error("routing-provider-rejected");
     return withMeta?data:data.result;
@@ -160,7 +161,8 @@ export async function diagnoseMailRouting(env, transport=workerFetch) {
   const base="https://api.cloudflare.com/client/v4";
   async function probe(path,kind){
     try {
-      const response=await transport(base+path,{method:"GET",redirect:"error",headers:{Authorization:"Bearer "+env.POPPOO_MAIL_CF_TOKEN,Accept:"application/json"}});
+      const response=await transport(base+path,{method:"GET",redirect:"manual",headers:{Authorization:"Bearer "+env.POPPOO_MAIL_CF_TOKEN,Accept:"application/json"}});
+      if(response.status>=300&&response.status<400)return "redirect-rejected";
       if(response.status===401||response.status===403)return "permission-denied";
       if(!response.ok)return "http-error";
       let data;try{data=await response.json();}catch{return "invalid-response";}
