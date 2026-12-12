@@ -198,9 +198,10 @@
     "profileFormat": 2,
     "isManagement": true,
     "managementSortOrder": "2",
-    "memberDisplayOrder": "",
+    "memberDisplayOrder": "2",
     "hideNewMemberBadge": false,
-    "isRetired": false
+    "isRetired": false,
+    "nameEn": ""
   },
   {
     "id": "yu_zi_n_pecorino",
