@@ -327,3 +327,45 @@ test("general destination replacement preserves prior attestation until verified
   assert.equal(sql.prepare("SELECT email FROM accounts").get().email,"legacy@example.net");
  }finally{sql.close();}
 });
+
+test("linked general enrollment requires a live exact member-mode grant and preserves canonical credentials",async()=>{
+ const {sql,db}=fixture();
+ try{
+  sql.exec(readFileSync(new URL("../migrations/0104_mail_route_attestations.sql",import.meta.url),"utf8"));
+  sql.exec("CREATE TABLE account_links(id TEXT,admin_id TEXT,member_id TEXT,revision INTEGER,state TEXT); CREATE VIEW account_links_active AS SELECT * FROM account_links WHERE state='active'; CREATE TABLE account_link_session_grants(token_hash TEXT,link_id TEXT,link_revision INTEGER,expires_at INTEGER); CREATE TABLE member_lifecycle_history(member_id TEXT,state TEXT,revision INTEGER)");
+  const hash="a".repeat(64),other="b".repeat(64),expires=Math.floor(Date.now()/1000)+3600;
+  sql.exec("INSERT INTO accounts(id,email,member_id,role,status,password_hash) VALUES('one','legacy@example.net','one','member','active','linked-secondary-disabled-v1'); INSERT INTO accounts(id,email,role,status,password_hash) VALUES('operator','operator@example.net','admin','active','operator-hash'); INSERT INTO account_links VALUES('l','operator','one',1,'active')");
+  sql.prepare("INSERT INTO sessions(token_hash,account_id,expires_at) VALUES(?,'one',?)").run(hash,expires);
+  sql.prepare("INSERT INTO account_link_session_grants VALUES(?,'l',1,?)").run(hash,expires);
+  const members=[{id:"one",published:true}];await reserveMemberMail(db,"one",members,100);
+  const {generalMailEligibility}=await import("../mail-general-access.mjs");
+  const env={DB:db,POPPOO_MAIL_GENERAL_SETUP_ENABLED:"true",POPPOO_MAIL_GENERAL_ACTIVATION_ENABLED:"true",POPPOO_MAIL_RESERVATION_ENABLED:"true",POPPOO_MAIL_ROUTING_ENABLED:"true",POPPOO_MAIL_LIFECYCLE_ENABLED:"true",PORTAL_ACCOUNT_LINK_ENABLED:"true",PORTAL_ACCOUNT_LINK_AUTH_ENABLED:"true"};
+  const actor={id:"one",member_id:"one",role:"member",mailContextHash:hash};
+  assert.equal(await generalMailEligibility(env,actor,members),null);
+  env.POPPOO_MAIL_LINKED_SETUP_ENABLED="true";
+  assert.equal(await generalMailEligibility(env,{...actor,role:"admin"},members),null);
+  assert.equal(await generalMailEligibility(env,{...actor,mailContextHash:other},members),null);
+  assert.equal((await generalMailEligibility(env,actor,members)).linked,true);
+  const scoped={...actor,mailGeneral:true,mailGeneralActivation:true,mailLinkedSetup:true};
+  await assert.rejects(prepareMemberForwarding(db,{...scoped,mailLinkedSetup:false},"private@example.net"),/unavailable/);
+  await prepareMemberForwarding(db,scoped,"private@example.net",101);
+  const proof=await issueMemberMailProof(db,scoped,102);
+  sql.exec("UPDATE account_links SET revision=2");
+  assert.equal(await acceptMemberMailProof(db,scoped,proof.code,103),false);
+  sql.exec("UPDATE account_links SET revision=1");
+  assert.equal(await acceptMemberMailProof(db,scoped,proof.code,103),true);
+  const id="c".repeat(32),destId="d".repeat(32),target="private@example.net";
+  assert.equal(await saveMemberProviderDestination(db,scoped,1,target,destId,104),true);
+  let rule=null,writes=0;
+  const client={getCatchAll:async()=>({enabled:false}),listRules:async()=>rule?[rule]:[],getRule:async()=>rule,getDestination:async()=>({id:destId,email:target,verified:"2026-01-01T00:00:00Z"}),createMemberRule:async()=>{writes++;return rule={id,name:"POPPŌ member one@poppoo.jp",enabled:true,matchers:[{type:"literal",field:"to",value:"one@poppoo.jp"}],actions:[{type:"forward",value:[target]}]};}};
+  await assert.rejects(activateMemberRoute({...env,POPPOO_MAIL_LINKED_SETUP_ENABLED:"false"},scoped,client),/disabled/);
+  await activateMemberRoute(env,scoped,client);
+  assert.equal(writes,1);
+  assert.equal(sql.prepare("SELECT route_revision FROM mail_route_attestations").get().route_revision,1);
+  assert.equal(sql.prepare("SELECT password_hash FROM accounts WHERE id='operator'").get().password_hash,"operator-hash");
+  assert.equal(sql.prepare("SELECT password_hash FROM accounts WHERE id='one'").get().password_hash,"linked-secondary-disabled-v1");
+  assert.equal(sql.prepare("SELECT count(*) n FROM sessions WHERE account_id='operator'").get().n,0);
+  sql.exec("DELETE FROM sessions");
+  assert.equal(await memberMailSetupState(db,scoped),null);
+ }finally{sql.close();}
+});

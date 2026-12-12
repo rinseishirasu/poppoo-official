@@ -1,4 +1,4 @@
-import {generalMailSetupEnabled,generalMailActivationEnabled} from "./mail-general-access.mjs";
+import {generalMailSessionEnabled,generalMailActivationEnabled} from "./mail-general-access.mjs";
 import {hasCurrentMailRouteAttestation,mailRouteAttestationsAvailable} from "./mail-route-attestations.mjs";
 import {emailRoutingClient} from "./mail-routing.mjs";
 import {memberMailSetupState,saveMemberProviderDestination,claimMemberRouteActivation,releaseMemberRouteClaim,finishMemberRouteActivation} from "./mail-registry.mjs";
@@ -6,7 +6,7 @@ import {memberMailSetupState,saveMemberProviderDestination,claimMemberRouteActiv
 // The caller is the authenticated member, not an arbitrary submitted recipient.
 // Registration is separate from route activation and cannot release onboarding.
 export async function checkMemberProviderDestination(env,session,client=emailRoutingClient(env)){
- if(session?.mailGeneral===true&&!generalMailSetupEnabled(env))throw Error("mail-general-disabled");
+ if(session?.mailGeneral===true&&!generalMailSessionEnabled(env,session))throw Error("mail-general-disabled");
  const state=await memberMailSetupState(env.DB,session);
  if(!state||state.request_state!=="proof_verified"||state.reservation_state!=="reserved"||(session.mailPilot!==true&&session.mailGeneral!==true&&state.address!==state.email.toLowerCase())||!state.pending_destination)throw Error("mail-provider-unavailable");
  const target=state.pending_destination;
@@ -53,7 +53,7 @@ export async function verifyCurrentMemberDelivery(env,state,client){
 const pilotWriteEnabled=(env,session)=>session?.mailPilot===true&&session.mailPilotActivation===true&&session.role==="member"&&env.POPPOO_MAIL_PILOT_ENABLED==="true"&&env.POPPOO_MAIL_PILOT_MEMBER_ID===session.member_id&&env.POPPOO_MAIL_PILOT_ACTIVATION_ENABLED==="true"&&env.POPPOO_MAIL_LIFECYCLE_ENABLED==="true"&&env.POPPOO_MAIL_RESERVATION_ENABLED==="true"&&env.POPPOO_MAIL_ROUTING_ENABLED==="true"&&env.POPPOO_MAIL_SETUP_ENABLED!=="true"&&env.POPPOO_MAIL_LOGIN_ENABLED!=="true";
 export async function activateMemberRoute(env,session,client=emailRoutingClient(env)){
  const general=session?.mailGeneral===true,pilot=session?.mailPilot===true,change=general&&session.mailGeneralRouteChange===true, firstOnly=pilot||general&&!change;
- if(general&&(!generalMailActivationEnabled(env)||session.mailGeneralActivation!==true||pilot))throw Error("mail-general-activation-disabled");
+ if(general&&(!generalMailSessionEnabled(env,session)||!generalMailActivationEnabled(env)||session.mailGeneralActivation!==true||pilot))throw Error("mail-general-activation-disabled");
  if(pilot&&!pilotWriteEnabled(env,session))throw Error("mail-pilot-activation-disabled");
  if(!general&&!pilot&&env.POPPOO_MAIL_ACTIVATION_ENABLED!=="true")throw Error("mail-activation-disabled");
  const state=await memberMailSetupState(env.DB,session);
@@ -95,7 +95,7 @@ export async function activateMemberRoute(env,session,client=emailRoutingClient(
 // of an earlier write that definitively entered review; never replay writes.
 export async function reconcileMemberActivation(env,session,client=emailRoutingClient(env)){
  const general=session?.mailGeneral===true,pilot=session?.mailPilot===true,change=general&&session.mailGeneralRouteChange===true, firstOnly=pilot||general&&!change;
- if(general&&(!generalMailActivationEnabled(env)||session.mailGeneralActivation!==true||pilot))throw Error("mail-general-activation-disabled");
+ if(general&&(!generalMailSessionEnabled(env,session)||!generalMailActivationEnabled(env)||session.mailGeneralActivation!==true||pilot))throw Error("mail-general-activation-disabled");
  if(pilot&&!pilotWriteEnabled(env,session))throw Error("mail-pilot-activation-disabled");
  if(env.POPPOO_MAIL_RECOVERY_ENABLED!=="true")throw Error("mail-recovery-disabled");
  const state=await memberMailSetupState(env.DB,session);

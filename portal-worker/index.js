@@ -127,6 +127,10 @@ export async function readSession(db,token){
  if(!/^[a-f0-9]{64}$/.test(token||""))return null;
  return db.prepare("SELECT a.id,a.member_id,a.role FROM sessions s JOIN accounts a ON a.id=s.account_id WHERE s.token_hash=? AND s.expires_at>? AND a.status='active' AND (a.role<>'admin' OR s.created_at>datetime('now','-1 hour'))").bind(await digest(token),Math.floor(Date.now()/1000)).first();
 }
+async function readMailSession(db,token){
+ const session=await readSession(db,token);
+ return session?{...session,mailContextHash:await digest(token)}:null;
+}
 export async function revokeSession(db,token){
  if(/^[a-f0-9]{64}$/.test(token||""))await db.prepare("DELETE FROM sessions WHERE token_hash=?").bind(await digest(token)).run();
 }
@@ -6527,7 +6531,7 @@ async function mailScopedSession(env,session){
   const {data}=await githubDataset(env,"talents");
   const actor=await generalMailEligibility(env,session,data);
   if(!actor)return pilot;
-  const scoped={...session,mailGeneral:true,mailGeneralActivation:generalMailActivationEnabled(env)};
+  const scoped={...session,mailGeneral:true,mailLinkedSetup:actor.linked===true,mailGeneralActivation:generalMailActivationEnabled(env)};
   if(env.POPPOO_MAIL_GENERAL_ROUTE_CHANGE_ENABLED==="true"&&scoped.mailGeneralActivation){
    const {memberMailSetupState}=await import("./mail-registry.mjs");
    const {mailRouteAttestationsAvailable,hasCurrentMailRouteAttestation}=await import("./mail-route-attestations.mjs");
@@ -6730,7 +6734,7 @@ async function handleRequest(request,env){
  if(env.PORTAL_MAINTENANCE==="true"&&!(request.method==="GET"&&["/","/admin","/admin/accounts","/admin/reviews","/admin/operations","/admin/audit","/admin/diagnostics","/admin/system-monitor","/admin/recovery-center","/admin/incidents","/admin/config-history","/account","/admin/events","/admin/projects/recovery","/admin/news-reservations"].includes(path))&&!(request.method==="POST"&&["/login","/logout","/admin/incidents","/admin/config-history","/admin/reconcile","/admin/collab-reconcile","/admin/events/reconcile","/admin/events/master-reconcile","/admin/events/master-recover","/admin/projects/recovery","/admin/news-reservations"].includes(path)))return json({error:"Maintenance mode"},503);
  // Server-side onboarding gate, not just a hidden navigation link.
  // Enable only after verification and routing activation are available.
- if(request.method==="GET"&&path==="/account/mail"&&!mailSetupEnabled(env))return await memberMailSetupPage(env,await readSession(db,cookie(request)));
+ if(request.method==="GET"&&path==="/account/mail"&&!mailSetupEnabled(env))return await memberMailSetupPage(env,await readMailSession(db,cookie(request)));
  if(mailSetupEnabled(env)){
   const session=await readSession(db,cookie(request));
   if(path==="/account/mail"&&request.method==="GET")return await memberMailSetupPage(env,session);
@@ -6797,7 +6801,7 @@ async function handleRequest(request,env){
  if(!personalDiscordConfigured(env)||!session||session.role!=="member"||!memberModeEnabled(env))return json({error:"Forbidden"},403);
  return await memberDiscordPage(env,session);
  }
- if(request.method==="GET"&&path==="/account"){const session=await readSession(db,cookie(request));if(!session)return redirect("/");if(session.role!=="admin"&&(!memberModeEnabled(env)||env.PORTAL_MAINTENANCE==="true"))return json({error:"Forbidden"},403);return await accountPage(env,session);}
+ if(request.method==="GET"&&path==="/account"){const session=await readMailSession(db,cookie(request));if(!session)return redirect("/");if(session.role!=="admin"&&(!memberModeEnabled(env)||env.PORTAL_MAINTENANCE==="true"))return json({error:"Forbidden"},403);return await accountPage(env,session);}
  if(request.method==="GET"&&["/messages","/admin/messages","/admin/activity-report","/messages/updates","/admin/messages/updates","/admin/tasks","/admin/dossier"].includes(path)){
  const session=await readSession(db,cookie(request));const admin=path.startsWith("/admin/");if(!session||session.role!==(admin?"admin":"member")||(!admin&&!memberModeEnabled(env)))return json({error:"Forbidden"},403);
  return path==="/admin/activity-report"?await activityReport(env,url):path==="/admin/tasks"?await tasksPage(env,url):path==="/admin/dossier"?await memberDossier(env,url):path.endsWith("/updates")?await messageUpdates(env,session,url):await messagesPage(env,session,url);
@@ -6931,7 +6935,7 @@ async function handleRequest(request,env){
   }
   return json({error:"Invalid action"},400);
  }
- if(path==="/account/mail")return await memberMailSetupSubmit(env,await readSession(db,cookie(request)),form);
+ if(path==="/account/mail")return await memberMailSetupSubmit(env,await readMailSession(db,cookie(request)),form);
  if(["/lifecycle/detail","/admin/lifecycle/detail"].includes(path))return await saveLifecycleDetail(env,await readSession(db,cookie(request)),request,form,path.startsWith("/admin/"));
  if(path==="/management/goals")return mutateManagementGoals(env,await readSession(db,cookie(request)),form);
  if(path==="/management/followups")return await saveManagementFollowup(env,await readSession(db,cookie(request)),request,form);
