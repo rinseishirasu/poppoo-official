@@ -118,3 +118,17 @@ test("unconfirmed legacy route is not exempt from lifecycle stop",async()=>{
   assert.equal(f.writes(),1);
  }finally{f.sql.close();}
 });
+
+test("linked recipient remains active only while canonical link remains available",async()=>{
+ const f=fixture();try{
+  f.sql.exec("CREATE TABLE account_links(member_id TEXT,state TEXT); CREATE VIEW account_links_active AS SELECT * FROM account_links WHERE state='active'; UPDATE accounts SET password_hash='linked-secondary-disabled-v1'; INSERT INTO account_links VALUES('one','active')");
+  const registry=[{id:"one",published:true}];
+  assert.deepEqual(await syncMailLifecycle(f.env,registry,f.client),{stopped:0,review:0});
+  assert.equal(f.writes(),0);
+  f.sql.exec("UPDATE account_links SET state='blocked'");
+  assert.deepEqual(await syncMailLifecycle(f.env,registry,f.client),{stopped:1,review:0});
+  assert.equal(f.writes(),1);
+  assert.equal(f.sql.prepare("SELECT state FROM mail_member_routes").get().state,"stopped");
+  assert.equal(f.sql.prepare("SELECT state FROM mail_member_addresses").get().state,"reserved");
+ }finally{f.sql.close();}
+});

@@ -19,7 +19,9 @@ export async function loadMailLifecycleRows(db){
  const lifecycle=life?",(SELECT h.state FROM member_lifecycle_history h WHERE h.member_id=a.id ORDER BY h.revision DESC LIMIT 1) AS lifecycle_state":"";
  const attest=await db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='mail_route_attestations'").first();
  const attestation=attest?",CASE WHEN EXISTS(SELECT 1 FROM mail_route_attestations x WHERE x.member_id=t.member_id AND x.provider_rule_id=t.provider_rule_id AND x.route_revision=t.revision AND x.proof_verified_at>0) THEN 1 ELSE 0 END AS current_attestation":"";
- const result=await db.prepare("SELECT r.member_id,r.address,r.state AS reservation_state,a.status AS account_status,a.email AS account_email,t.provider_rule_id,t.destination,t.revision,t.state AS route_state,q.state AS request_state,CASE WHEN q.state='active' AND q.revision=t.revision AND q.destination=t.destination AND q.proof_verified_at IS NOT NULL AND q.provider_destination_id IS NOT NULL THEN 1 ELSE 0 END AS confirmed_legacy_route"+attestation+lifecycle+" FROM mail_member_addresses r LEFT JOIN accounts a ON a.member_id=r.member_id AND a.role='member' LEFT JOIN mail_member_routes t ON t.member_id=r.member_id LEFT JOIN mail_forwarding_requests q ON q.member_id=r.member_id ORDER BY r.member_id").all();
+ const links=await db.prepare("SELECT name FROM sqlite_master WHERE type='view' AND name='account_links_active'").first();
+ const linked=links?",CASE WHEN a.password_hash='linked-secondary-disabled-v1' AND NOT EXISTS(SELECT 1 FROM account_links_active l WHERE l.member_id=a.id) THEN 1 ELSE 0 END AS linked_unavailable":"";
+ const result=await db.prepare("SELECT r.member_id,r.address,r.state AS reservation_state,a.status AS account_status,a.email AS account_email,t.provider_rule_id,t.destination,t.revision,t.state AS route_state,q.state AS request_state,CASE WHEN q.state='active' AND q.revision=t.revision AND q.destination=t.destination AND q.proof_verified_at IS NOT NULL AND q.provider_destination_id IS NOT NULL THEN 1 ELSE 0 END AS confirmed_legacy_route"+attestation+lifecycle+linked+" FROM mail_member_addresses r LEFT JOIN accounts a ON a.member_id=r.member_id AND a.role='member' LEFT JOIN mail_member_routes t ON t.member_id=r.member_id LEFT JOIN mail_forwarding_requests q ON q.member_id=r.member_id ORDER BY r.member_id").all();
  return result.results||[];
 }
 export function lifecycleDecision(row,registry,pilot=""){
@@ -30,7 +32,7 @@ export function lifecycleDecision(row,registry,pilot=""){
  if(row.reservation_state==="retired"||row.lifecycle_state==="left"||registered&&entries[0].isRetired===true)return "retire";
  // An absent registry entry could be a deletion or bad data; do not silently
  // classify it as retirement. A known inactive account still requires stopping.
- if(row.account_status!=="active"&&row.provider_rule_id)return "stop";
+ if((row.account_status!=="active"||row.linked_unavailable===1)&&row.provider_rule_id)return "stop";
  if(!registered)return "review";
  if(row.account_status==="active"&&String(row.account_email).toLowerCase()!==row.address&&row.provider_rule_id&&row.member_id!==pilot){
   // Persisted, member-bound proof and matching route revision are required.
