@@ -470,6 +470,13 @@ function fullThirdFixture(fault="",inventorySize=1,fourth=false,paced=false){
  };
  const controlDb=paced?new DatabaseSync(":memory:"):null;
  if(controlDb)for(const sql of barrierSchema)controlDb.exec(sql);
+ // DR11: reproduce the incident with synthetic retained epoch 0/1 tokens.
+ if(fault==="retained-eight"){
+  assert.ok(controlDb);
+  controlDb.exec("UPDATE release_barrier SET epoch=2 WHERE singleton=1");
+  const insert=controlDb.prepare("INSERT INTO release_invocations(id,epoch,kind) VALUES(?,?,?)");
+  for(let i=0;i<8;i++)insert.run(uid(9000+i),i===7?1:0,i===0?"cron":"http");
+ }
  const response=result=>new Response(JSON.stringify({success:true,result}));
  const send=async(url,opt)=>{
   const p=url.split("/accounts/"+"a".repeat(32))[1];assert.ok(p);
@@ -546,8 +553,8 @@ function fullThirdFixture(fault="",inventorySize=1,fourth=false,paced=false){
  const guard=paced?createCloudflareRequestGuard({now:()=>virtualTime,sleep:async ms=>{virtualTime+=ms;},requestJson:async(...args)=>{if(args[0]==="https://api.cloudflare.com/client/v4")starts.push(virtualTime);return requestJson(...args);},send:async(...args)=>{starts.push(virtualTime);return send(...args);}}):null;
  const barrier=paced?createControlClient({control:controlDatabase,database,mode:"apply",runId:ctx.runId,cf:(p,o)=>guard.requestJson("https://api.cloudflare.com/client/v4","control","/accounts/"+"a".repeat(32)+p,o)}):mockBarrier;
  const transport=makeThirdAttemptTransports({account:"a".repeat(32),workerToken:"worker",d1Token:"d1",githubToken:"git",recoveryToken:"recovery",prepared,database,runId:ctx.runId,ledger:"absent",key,repositoryId,reviewedModules,send:guard?.send??send,requestJson:guard?.requestJson??requestJson,fourth});
- const execute=async()=>{const io=await createDbAdapter({...prepared,detachedApply:true,fourth,reviewedModules,ledger:"absent",database,controlDatabase,runId:ctx.runId,key,repositoryId,transport,readHealth,probeBlocked:async()=>{assert.equal((await readHealth()).maintenanceEnabled,true);return true;},writerBarrier:barrier,log:n=>logs.push(n)});return executeIntegratedRelease({mode:"apply",enabled:true,paused:true,prepared,ledger:"absent",database,io});};
- return {execute,calls,logs,readHealth,metrics,starts,guard,dispose:()=>controlDb?.close()};
+ const execute=async()=>{const io=await createDbAdapter({...prepared,detachedApply:true,fourth,reviewedModules,ledger:"absent",database,controlDatabase,runId:ctx.runId,key,repositoryId,transport,readHealth,probeBlocked:async()=>{assert.equal((await readHealth()).maintenanceEnabled,true);return true;},writerBarrier:barrier,drainOptions:fault==="retained-eight"?{maxChecks:3,intervalMs:0,sleep:async()=>{}}:undefined,log:n=>logs.push(n)});return executeIntegratedRelease({mode:"apply",enabled:true,paused:true,prepared,ledger:"absent",database,io});};
+ return {execute,calls,logs,readHealth,metrics,starts,guard,controlState:()=>controlDb.prepare(barrierSql.status).get(),retainedRows:()=>controlDb.prepare("SELECT id,epoch,kind FROM release_invocations ORDER BY id").all(),dispose:()=>controlDb?.close()};
 }
 test("DR06 complete third-attempt controller, adapter and HTTP rehearsal runs in exact order",async()=>{
  const f=fullThirdFixture();assert.equal((await f.execute()).status,"applied");
@@ -704,4 +711,20 @@ test("DR10D paced fourth route halts at 429 before or during maintenance without
    assert.equal(f.guard.metrics().requests,count);
   }finally{f.dispose();}
  }
+});
+
+test("DR11 run 25 regression: exact retained-eight shape stops before bookmark or DDL",async()=>{
+ const f=fullThirdFixture("retained-eight",146,true,true);
+ try{
+  const before=f.retainedRows();assert.equal(before.length,8);
+  assert.deepEqual({...f.controlState()},{epoch:2,owner:null,active:8});
+  await assert.rejects(f.execute(),/DB_CONTROL_DRAIN_TIMEOUT/);
+  assert.deepEqual(f.calls,["lock","settings","create1","deploy1","close"]);
+  assert.equal(f.controlState().epoch,3);
+  assert.notEqual(f.controlState().owner,null);
+  assert.equal(f.controlState().active,8);
+  assert.deepEqual(f.retainedRows(),before);
+  assert.equal((await f.readHealth()).maintenanceEnabled,true);
+  assert.ok(f.logs.includes("DB_RELEASE_STOP_MAINTENANCE_REVIEW_REQUIRED"));
+ }finally{f.dispose();}
 });
