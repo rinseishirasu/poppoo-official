@@ -96,7 +96,8 @@ def stamp(root):
     marker = 'import("./streaming.mjs")'
     if page_js.count(marker) != 1:
         raise ValueError("Streaming module import inventory changed")
-    page_js = page_js.replace(marker, 'import("./streaming.mjs?v=' + version + '")')
+    module_path = versioned_path(root, "assets/js/streaming.mjs", version)
+    page_js = page_js.replace(marker, 'import("./' + Path(module_path).name + '")')
     updates = {site: js, pages: page_js}
     count = 0
     for page in sorted(root.glob("*.html")):
