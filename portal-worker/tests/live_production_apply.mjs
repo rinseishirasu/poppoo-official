@@ -240,7 +240,7 @@ async function coordinatorFixture(t,fault=""){
  const repo="/repos/rinseishirasu/poppoo-release-recovery",uid=n=>String(n).padStart(8,"0")+"-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
  const requestJson=async(host,token,path,o={})=>{
   const method=o.method||"GET";
-  if(path===repo)return {id:repositoryId,full_name:"rinseishirasu/poppoo-release-recovery",private:true,visibility:"private",default_branch:"main",archived:false,disabled:false};
+  if(path===repo)return {id:repositoryId,full_name:"rinseishirasu/poppoo-release-recovery",private:true,visibility:"private",default_branch:"main",archived:false,disabled:false,permissions:{push:true}};
   if(path.startsWith(repo+"/contents/")){
    const relative=path.slice((repo+"/contents/").length).split("?")[0];
    if(method==="PUT"){
@@ -308,7 +308,7 @@ test("LIVE API coordinator preserves all eight retained rows and executes one co
  await assert.rejects(f.run(),/ALREADY_ATTEMPTED/);
 });
 for(const fault of ["checkpoint","migration","pages"])test("LIVE API coordinator holds barrier and stops on "+fault,async t=>{
- const f=await coordinatorFixture(t,fault);await assert.rejects(f.run());
+ const f=await coordinatorFixture(t,fault);await assert.rejects(f.run(),new RegExp(fault+" fault"));
  assert.ok(!f.calls.includes("open"));assert.equal(f.db.prepare("SELECT owner FROM release_barrier").get().owner,"123");
  const before=[...f.calls];await assert.rejects(f.run(),/ALREADY_ATTEMPTED/);assert.deepEqual(f.calls,before);
  if(fault==="checkpoint")assert.ok(!f.calls.some(x=>x.startsWith("sql:")));
