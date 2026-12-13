@@ -31,15 +31,42 @@ async function parseMutation(request,url,h,upload){
  if(!csrf||typeof submitted!=="string"||!/^[a-f0-9]{64}$/.test(submitted)||!await h.equalSecret(csrf,submitted))return h.json({error:"CSRF check failed"},403);
  return form;
 }
-async function memberPage(env,session,h){
+async function memberPage(env,session,h,selected=""){
  const rows=(await env.DB.prepare("SELECT id,state,size_bytes,expires_at,revision,COALESCE(profile_slot,'header') AS slot FROM media_requests WHERE owner_id=? AND kind IN ('header','icon','lookbook') ORDER BY (state IN ('reserved','submitted','processing')) DESC,created_at DESC,id LIMIT 50").bind(session.id).all()).results;
  const old=(await env.DB.prepare("SELECT slot FROM avatar_requests WHERE account_id=?").bind(session.id).all()).results;
  const active=new Set([...old.map(r=>r.slot),...rows.filter(r=>["reserved","submitted","processing"].includes(r.state)).map(r=>r.slot)]);
  const members=await h.publishedMembers(env),matches=members.filter(m=>m.id===session.member_id&&m.published===true&&m.isRetired!==true);
  const member=matches.length===1?matches[0]:null;
- const options=Object.entries(profileSlots).filter(([slot])=>{if(active.has(slot)||!member)return false;try{profileSlotSnapshot(member,slot);return true}catch{return false}}).map(([slot,label])=>'<option value="'+h.esc(slot)+'">'+h.esc(label)+'（最大'+(slot==="icon"?2:5)+'MiB）</option>').join("");
- const items=rows.map(r=>'<article><strong>'+h.esc(slotLabel(r.slot))+' / '+h.esc(labels[r.state]||r.state)+'</strong><p>'+h.esc(Math.ceil(r.size_bytes/1024))+' KiB / '+h.esc(formatDate(r.expires_at))+'</p>'+((r.state==="submitted"||r.state==="processing")&&r.expires_at>Math.floor(Date.now()/1000)?'<img loading="lazy" class="avatar-preview" src="/media/image?id='+encodeURIComponent(r.id)+'" alt="提出画像">':"")+(r.state==="submitted"?'<form method="post" action="/media/withdraw">'+hidden(h.esc,"id",r.id)+hidden(h.esc,"revision",r.revision)+'<button>取り下げる</button></form>':"")+'</article>').join("");
- return h.page("avatars","",200,'<p><a href="/avatars">現在の公開画像・旧申請へ戻る</a></p><h2>プロフィール画像申請'+(h.mediaGit?"":"（テスト）")+'</h2><p class="portal-notice">非公開KVへ一時保存。PNG/JPG/WebP、アイコン2MiB、ヘッダー・LOOKBOOK 5MiB以下、縦横2048px以内。ヘッダー推奨1600×600。選択した画像を端末内で自動確認し、必要に応じて寸法とメタデータを調整します。確認後に申請してください。30日間保管。LOOKBOOKの差し替え時は現在の衣装名・説明文を引き継ぎます。'+(h.mediaGit?"運営承認後に公開します。":"現在は公開処理を行いません。")+'</p>'+(old.length?'<p>旧D1申請のある枠は審査・取り下げ完了まで新規申請できません。</p>':"")+(options?'<form method="post" action="/media/upload" enctype="multipart/form-data" data-media-intake="true"><label>申請枠<select name="slot" required><option value="">選択してください</option>'+options+'</select></label><label>画像<input type="file" name="image" accept="image/png,image/jpeg,image/webp" required></label><button type="button" data-compress>端末内で画像を圧縮する</button><p data-compress-status role="status"></p><img class="avatar-preview" data-local-preview hidden alt="選択画像のプレビュー"><label><input type="checkbox" name="rights" value="yes" required>掲載許諾・権利・選択した画像枠（LOOKBOOKの説明文引継ぎを含む）を確認しました</label><button>非公開で申請する</button></form>':'<p>現在申請可能な枠がありません。旧申請・公開画像の状態を確認してください。</p>')+'<h2>申請履歴</h2>'+(items||"<p>申請はありません。</p>"));
+ const available=new Set();
+ const gallery=[];
+ if(member){
+  for(const [slot,label] of Object.entries(profileSlots)){
+   let snapshot;
+   try{snapshot=profileSlotSnapshot(member,slot)}catch{continue}
+   const src=snapshot.paths[slot.startsWith("avatar")?Number(slot.slice(-1))-1:0];
+   const pending=active.has(slot);
+   if(!pending)available.add(slot);
+   const image=src?'<img src="https://rinseishirasu.github.io/poppoo-official/'+h.esc(src)+'" loading="lazy" referrerpolicy="no-referrer" alt="'+h.esc(label)+'">':'<p>未登録</p>';
+   const action=pending?'<span class="portal-tag">申請中</span>':'<a data-pf-slot="'+slot+'" href="/media?slot='+slot+'#pf-upload">'+(src?"差し替える":"画像を選ぶ")+'</a>';
+   gallery.push('<div class="pf-photo" data-slot="'+slot+'"><strong>'+h.esc(label)+'</strong>'+image+action+'</div>');
+  }
+ }
+ const options=[...available].map(slot=>'<option value="'+slot+'"'+(slot===selected?" selected":"")+'>'+h.esc(slotLabel(slot))+'（最大'+(slot==="icon"?2:5)+'MiB）</option>').join("");
+ const items=rows.map(r=>{
+  const visible=["submitted","processing"].includes(r.state)&&r.expires_at>Math.floor(Date.now()/1000);
+  const preview=visible?'<img loading="lazy" class="avatar-preview" src="/media/image?id='+encodeURIComponent(r.id)+'" alt="提出画像">':"";
+  const cancel=r.state==="submitted"?'<details class="pf-withdraw"><summary>申請を取り下げる</summary><form method="post" action="/media/withdraw">'+hidden(h.esc,"id",r.id)+hidden(h.esc,"revision",r.revision)+'<button>取り下げる</button></form></details>':"";
+  const retry=available.has(r.slot)&&["rejected","expired","abandoned","withdrawn"].includes(r.state)?'<a class="pf-retry" data-pf-slot="'+r.slot+'" href="/media?slot='+r.slot+'#pf-upload">同じ枠で再申請</a>':"";
+  return '<article><span class="portal-tag">'+h.esc(labels[r.state]||r.state)+'</span> <strong>'+h.esc(slotLabel(r.slot))+'</strong><p>'+h.esc(Math.ceil(r.size_bytes/1024))+' KiB</p>'+(visible?'<small>一時保存期限 '+h.esc(formatDate(r.expires_at))+'</small>':"")+preview+cancel+retry+'</article>';
+ }).join("");
+ const nav='<nav class="sc-nav" aria-label="画像管理の操作"><a href="#pf-upload">画像を提出</a><a href="#pf-history">申請履歴</a><a href="/profile#pf-lookbook">衣装名・説明を編集</a><a href="/profile">プロフィール編集</a></nav>';
+ const legacy='<a href="/avatars?legacy=1#pf-legacy">旧申請・審査履歴'+(old.length?"（審査待ち "+old.length+"件）":"")+'</a>';
+ const info='<p>PNG・JPEG・WebP、縦横2048px以内。アイコンは2MiB、ヘッダー・LOOKBOOKは5MiBまで。ヘッダー推奨1600×600。</p><details><summary>提出前の確認事項</summary><p>画像選択後、端末内で画像を確認し、必要に応じてサイズとメタデータを調整します。提出画像は非公開で30日間一時保存します。LOOKBOOKは差し替え前の衣装名・説明文を引き継ぎます。</p></details>';
+ const upload=options?'<form method="post" action="/media/upload" enctype="multipart/form-data" data-media-intake="true"><label>申請枠<select name="slot" required><option value="">選択してください</option>'+options+'</select></label><label>画像<input type="file" name="image" accept="image/png,image/jpeg,image/webp" required></label><button type="button" data-compress>端末内で画像を圧縮する</button><p data-compress-status role="status"></p><img class="avatar-preview" data-local-preview hidden alt="選択画像のプレビュー"><label><input type="checkbox" name="rights" value="yes" required>掲載許諾・権利・選択した画像枠（LOOKBOOKの説明文引継ぎを含む）を確認しました</label><button>非公開で申請する</button></form>':'<p>現在申請可能な枠がありません。旧申請・公開画像の状態を確認してください。</p>';
+ const current='<section><h2>公開中の画像</h2><p>差し替えたい枠を選ぶと、提出フォームに反映されます。</p><div class="pf-pictures">'+gallery.join("")+'</div>'+(gallery.length?"":"<p>表示できる画像枠がありません。</p>")+'<p>'+legacy+'</p></section>';
+ const panel='<section class="pf-upload" id="pf-upload"><h2>プロフィール画像申請'+(h.mediaGit?"":"（テスト）")+'</h2><p>'+(h.mediaGit?"運営承認後に公開します。":"現在は公開処理を行いません。")+'</p>'+info+upload+'</section>';
+ const history='<section id="pf-history"><h2>申請履歴 <small>最新50件</small></h2><p><a href="/media-center">画像の状態・履歴を検索</a></p><div class="pf-ledger">'+(items||"<p>申請はありません。</p>")+'</div></section>';
+ return h.page("avatars","",200,'<div class="pf-work">'+nav+(old.length?'<p class="pf-note">旧申請の審査中は同じ枠に申請できません。'+legacy+'</p>':"")+'<div class="pf-columns pf-media">'+current+panel+'</div>'+history+'</div>');
 }
 async function reviewerPage(env,h){
  const rows=(await env.DB.prepare("SELECT r.id,r.state,r.size_bytes,r.expires_at,r.revision,COALESCE(r.profile_slot,'header') AS slot,COALESCE(r.profile_member_id,a.member_id) AS member_id,a.member_id AS current_member_id,a.status AS account_status FROM media_requests r LEFT JOIN accounts a ON a.id=r.owner_id WHERE r.kind IN ('header','icon','lookbook') AND r.state IN ('submitted','processing') ORDER BY r.created_at,r.id LIMIT 100").all()).results;
@@ -116,7 +143,7 @@ export async function handleMediaIntake(request,env,url,session,h){
  // Defense in depth. Worker must derive session from current authenticated request.
  if(!session||session.role!==(admin?"admin":"member"))return h.json({error:"Forbidden"},403);
  if(request.method==="GET"){
-  if(p==="/media")return memberPage(env,session,h);
+  if(p==="/media")return memberPage(env,session,h,url.searchParams.get("slot"));
   if(p==="/admin/media")return reviewerPage(env,h);
   if(p==="/media/compress.js")return mediaCompressionResponse(h.imageMime);
   if(p==="/media/image"||p==="/admin/media/image"){
