@@ -89,9 +89,9 @@ export function createFifthLockAcquirer({candidate,gh}){
   return Object.freeze({...descriptor});
  };
 }
-export function createLiveFifthLockAcquirer(context){
- assertFifthApplyFrozen();
- return createFifthLockAcquirer(context);
+// No standalone live lock route: only the guarded adapter transport may acquire r5.
+export function createLiveFifthLockAcquirer(){
+ throw Error("DB_FIFTH_APPLY_FROZEN");
 }
 
  // DR14-G4: fixed identity from production run 25 and its approved commit.
