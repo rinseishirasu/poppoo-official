@@ -3,6 +3,7 @@
 import {assertInvocation,assertGreen} from "./live-production-plan.mjs";
 import {livePlanCertificate as planCertificate,verifyLivePlanCertificate,assertLiveApplyFrozen} from "./live-apply-certificate.mjs";
 import {planFromGit} from "./db-release-plan.mjs";
+import {createCloudflareRequestGuard} from "./db-release-runner.mjs";
 import {approvedBatches,assertExactBatch,assertBatchResults,executeMigrations,strictControls} from "./db-release-execute.mjs";
 import {assertRecoveryRequest,readReleaseInventory,releaseInventoryRead,makeLiveDetachedMaintenanceTrial,makeDetachedFollowupTrial} from "./db-release-adapter.mjs";
 import {assertDbRead,validateBookmark} from "./db-release-inspect.mjs";
@@ -53,6 +54,11 @@ export async function prepareLiveAdmission({base,candidate,read,readGit=git,make
  const jobs=(await read("/actions/runs/"+ci.id+"/jobs")).jobs;
  assertGreen(ci,jobs,candidate);
  demand(jobs.some(j=>j.name==="test"&&j.steps?.some(s=>s.name==="LIVE APPLY credential-free transition safety tests"&&s.conclusion==="success")),"LIVE_ADMISSION_FINAL_TEST");
+ const safetyRuns=await read("/actions/workflows/production-live-apply.yml/runs?head_sha="+candidate+"&event=push");
+ const safety=safetyRuns.workflow_runs?.find(r=>r.head_sha===candidate&&r.head_branch===branch&&r.event==="push"&&r.run_attempt===1&&r.status==="completed"&&r.conclusion==="success");
+ demand(Number.isSafeInteger(safety?.id)&&safety.id>0,"LIVE_ADMISSION_SAFETY_CI");
+ const sj=(await read("/actions/runs/"+safety.id+"/jobs")).jobs;
+ demand(sj?.some(j=>j.name==="admission-test"&&j.status==="completed"&&j.conclusion==="success"&&j.steps?.some(s=>s.name==="LIVE admission safety tests"&&s.conclusion==="success")),"LIVE_ADMISSION_SAFETY_JOB");
  const plan=makePlan(base,candidate);
  demand(plan.baselineVersion===104&&plan.targetVersion===111&&plan.steps.length===7&&plan.liveWrites===0,"LIVE_ADMISSION_SCHEMA");
  await refs();
@@ -61,10 +67,12 @@ export async function prepareLiveAdmission({base,candidate,read,readGit=git,make
 async function run(){
  const e=process.env,[candidate,mode,...extra]=process.argv.slice(2),base=e.GITHUB_SHA;
  assertInvocation(e,candidate);
- demand(mode==="admission"&&!extra.length,"LIVE_ADMISSION_ONLY");
+ demand(["admission","preflight"].includes(mode)&&!extra.length,"LIVE_ADMISSION_ONLY");
  demand(git("rev-parse","HEAD")===base&&!git("status","--porcelain","--untracked-files=no")&&e.GITHUB_TOKEN,"LIVE_ADMISSION_CHECKOUT");
  const read=p=>request("https://api.github.com",e.GITHUB_TOKEN,"/repos/rinseishirasu/poppoo-official"+p,{label:"LIVE_ADMISSION_READ"});
- console.log("LIVE_ADMISSION_OK",JSON.stringify(await prepareLiveAdmission({base,candidate,read})));
+ const admission=await prepareLiveAdmission({base,candidate,read});
+ console.log("LIVE_ADMISSION_OK",JSON.stringify(admission));
+ if(mode==="preflight")console.log("LIVE_PREFLIGHT_OK",JSON.stringify(await prepareTrustedLiveExecution({e,base,candidate,admission})));
 }
 export function applyProduction(){assertLiveApplyFrozen();}
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href)run().catch(e=>{console.error("LIVE_ADMISSION_STOP",/^LIVE_[A-Z_]+$|^DB_[A-Z_]+$/.test(e.message)?e.message:"REVIEW_REQUIRED");process.exitCode=1;});
@@ -134,7 +142,7 @@ export function createLiveWriteBoundary({plan,migrations,ledger,database,runId,i
 
 // Actual API connector for the read-only preflight. Credentials are supplied
 // only by a trusted caller; no write methods or arbitrary URL are exposed.
-export function createLiveReadTransports({account,database,controlDatabase,workerToken,d1Token,githubToken,requestJson=request}){
+export function createLiveReadTransports({account,database,controlDatabase,workerToken,d1Token,controlToken=d1Token,githubToken,requestJson=request}){
  const uuid=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
  demand(/^[a-f0-9]{32}$/.test(account||"")&&uuid.test(database||"")&&uuid.test(controlDatabase||"")&&database!==controlDatabase&&[workerToken,d1Token,githubToken].every(t=>typeof t==="string"&&t.length>0)&&typeof requestJson==="function","LIVE_READ_CONTEXT");
  const wp="/workers/scripts/poppoo-member-portal",beta="/workers/workers/poppoo-member-portal";
@@ -153,7 +161,7 @@ export function createLiveReadTransports({account,database,controlDatabase,worke
  };
  return Object.freeze({
   db:(path,o={})=>{if(!(path==="/d1/database/"+database+"/query"&&o.method==="POST"&&Object.keys(o.body||{}).join(",")==="sql"&&[liveCountsSql,liveReservedSql].includes(o.body.sql)))assertDbRead({path,method:o.method,body:o.body,id:database});return cf(path===wp+"/settings"?workerToken:d1Token,path,o);},
-  control:(path,o={})=>{assertControlRead(path,o,controlDatabase);return cf(d1Token,path,o);},
+  control:(path,o={})=>{assertControlRead(path,o,controlDatabase);return cf(controlToken,path,o);},
   workerSnapshot:async()=>{
    const before=await inventory();
    const settings=await get(wp+"/settings"),legacy=await get(wp+"/versions/"+before.active),detail=await get(beta+"/versions/"+before.active+"?include=modules"),cron=await get(wp+"/schedules");
@@ -273,7 +281,7 @@ export function createLiveWorkerApi({account,workerToken,authorize,readHealth,re
 // barrier into one one-shot coordinator. The CLI intentionally remains frozen:
 // the caller's live-state proof and the exact bootstrap still require review.
 export function createLiveReleaseCoordinator({connection,plan,migrations,ledger,runId,key,repositoryId,checks,requestJson=request}){
- const {account,database,controlDatabase,workerToken,d1Token,githubToken,recoveryToken}=connection;
+ const {account,database,controlDatabase,workerToken,d1Token,controlToken=d1Token,githubToken,recoveryToken}=connection;
  const pinnedPlan=structuredClone(plan),pending=structuredClone(migrations);
  demand(["assertState","assertStrictGateDeployed","assertIdle","assertIntegrity","normalSettings","workerInput","readHealth","waitPages","assertFinalHealth"].every(k=>typeof checks?.[k]==="function"),"LIVE_COORDINATOR_CHECKS");
  const read=createLiveReadTransports({...connection,requestJson});
@@ -282,7 +290,7 @@ export function createLiveReleaseCoordinator({connection,plan,migrations,ledger,
   if(path===controlPath&&o.method==="POST"&&[retainedControlSql.close,retainedControlSql.open].includes(o.body?.sql)){
    const p=o.body.params;
    demand(Object.keys(o.body).sort().join(",")==="params,sql"&&Array.isArray(p)&&p.length===3&&(o.body.sql===retainedControlSql.close?p[0]===runId:p[1]===runId),"LIVE_COORDINATOR_CONTROL_SCOPE");
-   return requestJson("https://api.cloudflare.com/client/v4",d1Token,"/accounts/"+account+path,o);
+   return requestJson("https://api.cloudflare.com/client/v4",controlToken,"/accounts/"+account+path,o);
   }
   return read.control(path,o);
  }});
@@ -496,4 +504,31 @@ export async function prepareLiveStateChecks({connection,plan,readHealth=health,
  };
  await checks.assertState({phase:"normal",schema:plan.baselineSchemaSha256,version:104,ledger:"absent"});await checks.assertIdle();
  return Object.freeze(checks);
+}
+
+// Trusted workflow connection: credential validation and live read-only
+// preflight. APPLY remains deliberately disabled until exact main bootstrap
+// and the complete current candidate are certified.
+export function liveConnection(e){
+ const tokens=[e.DB_WORKER_TOKEN,e.DB_D1_TOKEN,e.DB_CONTROL_TOKEN,e.RELEASE_GITHUB_TOKEN,e.DB_RECOVERY_TOKEN];
+ demand(tokens.every(t=>typeof t==="string"&&t.length>0&&t.trim()===t)&&new Set(tokens).size===5,"LIVE_CREDENTIALS_SEPARATE");
+ demand(/^[a-f0-9]{64}$/i.test(e.DB_RECOVERY_KEY||"")&&/^[1-9][0-9]*$/.test(e.DB_RECOVERY_REPOSITORY_ID||"")&&Number.isSafeInteger(Number(e.DB_RECOVERY_REPOSITORY_ID)),"LIVE_CREDENTIALS_RECOVERY");
+ return {account:e.CLOUDFLARE_ACCOUNT_ID,database:e.POPPOO_D1_DATABASE_ID,controlDatabase:e.POPPOO_RELEASE_CONTROL_DB_ID,workerToken:tokens[0],d1Token:tokens[1],controlToken:tokens[2],githubToken:tokens[3],recoveryToken:tokens[4]};
+}
+export async function prepareTrustedLiveExecution({e,base,candidate,admission,requestJson=createCloudflareRequestGuard().requestJson}){
+ assertInvocation(e,candidate);
+ demand(e.GITHUB_SHA===base&&admission?.base===base&&admission.candidate===candidate&&admission.applyAuthorized===false,"LIVE_TRUSTED_ADMISSION");
+ const connection=liveConnection(e),plan=planFromGit(base,candidate);
+ const read=createLiveReadTransports({...connection,requestJson});
+ const control=createRetainedEightControl({control:connection.controlDatabase,database:connection.database,mode:"plan",runId:e.GITHUB_RUN_ID,cf:read.control});
+ const before=await control.status();
+ demand(before.owner===null&&before.retained===8,"LIVE_TRUSTED_CONTROL");
+ await prepareLiveStateChecks({connection,plan,requestJson});
+ await verifyRecoveryAccess({key:e.DB_RECOVERY_KEY,repositoryId:Number(e.DB_RECOVERY_REPOSITORY_ID),gh:(p,o)=>{
+  demand(p==="/repos/rinseishirasu/poppoo-release-recovery"&&o.method==="GET"&&o.body===undefined,"LIVE_TRUSTED_RECOVERY_READ");
+  return requestJson("https://api.github.com",connection.recoveryToken,p,o);
+ }});
+ const after=await control.status(),refs=await read.githubRefs();
+ demand(after.owner===null&&after.retained===8&&after.epoch===before.epoch&&refs.main===base&&refs.candidate===candidate,"LIVE_TRUSTED_DRIFT");
+ return {base,candidate,baseline:104,target:111,retained:8,liveWrites:0,applyAuthorized:false};
 }
