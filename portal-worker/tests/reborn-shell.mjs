@@ -8,8 +8,8 @@ import {handleMediaIntake} from "../media-intake.mjs";
 import {mediaCenterPage} from "../media-center.mjs";
 import {streamingControlContent} from "../streaming-session-ui.mjs";
 const source=readFileSync(new URL("../index.js",import.meta.url),"utf8");
-const exportsForTests="\nexport {page,unifiedSearchLink,PORTAL_NAV,STAFF_NAV,MANAGER_NAV,handleRequest,mxPortalsPage,REBORN_SWITCH_SCRIPT,loginDestination,startForm,saveStart,BOOKMARKS,portalLogin,memberDashboard,streamingReturn,schedulePage,recurringSchedulePage,applySoloDuration,soloDuration,profilePage,profileRevisionV4,profileEditableFields,avatarPage,esc,json,activityPage,applicationsPage,eventsPage,saveEvent,eventMasterKey,COLLAB_PREFIX,noticesPage,messagesPage,communicationCenterPage,markCommunicationSeen,mutateMessages,accountPage,managerCenterPage,managementDetailPage,managementContactPage,managementFollowupsPage,handoverPage,monthlyPlanPage,staffPortalPage,departmentWorkPage,staffSupportDesk,staffMeetingsPage,oxStaffHub,adminOverview,businessNavigationPage,reviewPage};";
-const {page,unifiedSearchLink,PORTAL_NAV,STAFF_NAV,MANAGER_NAV,handleRequest,mxPortalsPage,REBORN_SWITCH_SCRIPT,loginDestination,startForm,saveStart,BOOKMARKS,portalLogin,memberDashboard,streamingReturn,schedulePage,recurringSchedulePage,applySoloDuration,soloDuration,profilePage,profileRevisionV4,profileEditableFields,avatarPage,esc,json,activityPage,applicationsPage,eventsPage,saveEvent,eventMasterKey,COLLAB_PREFIX,noticesPage,messagesPage,communicationCenterPage,markCommunicationSeen,mutateMessages,accountPage,managerCenterPage,managementDetailPage,managementContactPage,managementFollowupsPage,handoverPage,monthlyPlanPage,staffPortalPage,departmentWorkPage,staffSupportDesk,staffMeetingsPage,oxStaffHub,adminOverview,businessNavigationPage,reviewPage}=await import(
+const exportsForTests="\nexport {page,unifiedSearchLink,PORTAL_NAV,STAFF_NAV,MANAGER_NAV,handleRequest,mxPortalsPage,REBORN_SWITCH_SCRIPT,loginDestination,startForm,saveStart,BOOKMARKS,portalLogin,memberDashboard,streamingReturn,schedulePage,recurringSchedulePage,applySoloDuration,soloDuration,profilePage,profileRevisionV4,profileEditableFields,avatarPage,esc,json,activityPage,applicationsPage,eventsPage,saveEvent,eventMasterKey,COLLAB_PREFIX,noticesPage,messagesPage,communicationCenterPage,markCommunicationSeen,mutateMessages,accountPage,managerCenterPage,managementDetailPage,managementContactPage,managementFollowupsPage,handoverPage,monthlyPlanPage,staffPortalPage,departmentWorkPage,staffSupportDesk,staffMeetingsPage,oxStaffHub,adminOverview,businessNavigationPage,reviewPage,adminPage,memberDossier,activityReport};";
+const {page,unifiedSearchLink,PORTAL_NAV,STAFF_NAV,MANAGER_NAV,handleRequest,mxPortalsPage,REBORN_SWITCH_SCRIPT,loginDestination,startForm,saveStart,BOOKMARKS,portalLogin,memberDashboard,streamingReturn,schedulePage,recurringSchedulePage,applySoloDuration,soloDuration,profilePage,profileRevisionV4,profileEditableFields,avatarPage,esc,json,activityPage,applicationsPage,eventsPage,saveEvent,eventMasterKey,COLLAB_PREFIX,noticesPage,messagesPage,communicationCenterPage,markCommunicationSeen,mutateMessages,accountPage,managerCenterPage,managementDetailPage,managementContactPage,managementFollowupsPage,handoverPage,monthlyPlanPage,staffPortalPage,departmentWorkPage,staffSupportDesk,staffMeetingsPage,oxStaffHub,adminOverview,businessNavigationPage,reviewPage,adminPage,memberDossier,activityReport}=await import(
  "data:text/javascript;base64,"+Buffer.from(source.replace(/import\("\.\/((?:member-home|streaming-[a-z-]+)\.mjs)"\)/g,(_,name)=>'import("'+new URL("../"+name,import.meta.url).href+'")')+exportsForTests).toString("base64")
 );
 const env={PORTAL_PRODUCTION_ENABLED:"true",PORTAL_UNIFIED_SEARCH_ENABLED:"true",PASSWORD_PEPPER:"0".repeat(64)};
@@ -1636,6 +1636,70 @@ if(process.env.REBORN_BROWSER==="1"){
  for(const width of [320,390,600,720,981,1440]){
  await tab.setViewportSize({width,height:800});
  assert.ok(await tab.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),"admin overflow "+kind+" "+width);
+ }
+ }
+ }finally{await browser.close()}
+ });
+}
+
+async function adminPeopleFixture({kind="accounts",query="",system=false,many=false,offline=false}={}){
+ const uid=n=>"10000000-0000-4000-8000-"+String(n).padStart(12,"0");
+ const rows=[
+ {id:uid(1),member_id:"alice",email:"alice@example.invalid",role:"member",status:"active",archived:0},
+ {id:uid(2),member_id:"bob",email:"bob@example.invalid",role:"member",status:"invited",archived:0},
+ {id:uid(3),member_id:"charlie",email:"charlie@example.invalid",role:"member",status:"suspended",archived:0},
+ {id:uid(4),member_id:"archive",email:"archive@example.invalid",role:"member",status:"suspended",archived:1},
+ {id:uid(5),member_id:null,email:"staff@example.invalid",role:"admin",status:"active",archived:0}
+ ];
+ if(many)for(let i=10;i<65;i++)rows.push({id:uid(i),member_id:"extra"+i,email:"extra"+i+"@example.invalid",role:"member",status:"active",archived:0});
+ const members=[{id:"alice",name:"Alice <test>",published:true},{id:"bob",name:"Bob",published:true},{id:"charlie",name:"Charlie",published:true},{id:"new",name:"未発行メンバー",published:true}];
+ const DB={prepare(sql){
+ const all=async()=>{
+ if(sql.includes("LEFT JOIN account_deletions"))return {results:rows};
+ if(sql.startsWith("SELECT id,member_id,status FROM accounts"))return {results:rows.filter(r=>r.role==="member")};
+ if(sql.startsWith("SELECT a.member_id,a.status,"))return {results:rows.filter(r=>r.role==="member").map(r=>({...r,activities:0,profile_pending:0,image_pending:0,app_pending:0}))};
+ return {results:[]};
+ };
+ const first=async(...args)=>sql.startsWith("SELECT id,member_id,status,created_at FROM accounts")?rows.find(r=>r.id===args[0]&&r.role==="member")??null:{last_login:null};
+ return {all,first,bind(...args){return {all,first:()=>first(...args)}}};
+ }};
+ const saved=globalThis.fetch;
+ try{
+ globalThis.fetch=async input=>{if(offline)throw Error("offline");return Response.json(String(input).includes("schedule.json")?[]:members)};
+ const url=new URL("https://portal.invalid/admin/"+kind+"?"+query.replaceAll("ALICE_ID",uid(1)));
+ if(kind==="accounts")return await adminPage(DB,"",200,true,"",system,false,url);
+ if(kind==="activity-report")return await activityReport({...env,DB},url);
+ return await memberDossier({...env,DB},url);
+ }finally{globalThis.fetch=saved}
+}
+test("7-C accounts filter names and status, retain paging, and restrict archived controls",async()=>{
+ const r=await adminPeopleFixture({query:"q="+encodeURIComponent("ＡＬＩＣＥ")+"&state=active"});assert.equal(r.status,200);const html=await r.text();
+ assert.match(html,/Alice &lt;test&gt;/);assert.match(html,/該当 1件/);assert.doesNotMatch(html,/bob@example\.invalid|archive@example\.invalid|削除済み（履歴保持）/);
+ assert.match(html,/href="\/admin\/dossier\?member=/);
+ const stopped=await (await adminPeopleFixture({query:"state=suspended",system:true})).text();assert.match(stopped,/charlie@example\.invalid/);assert.match(stopped,/削除済み（履歴保持）/);assert.match(stopped,/href="\/admin\/account-delete\?id=/);
+ const page=await (await adminPeopleFixture({query:"role=member&state=active",many:true})).text();assert.match(page,/該当 56件/);assert.match(page,/state=active&amp;role=member&amp;offset=50/);
+ const second=await (await adminPeopleFixture({query:"role=member&state=active&offset=50",many:true})).text();assert.match(second,/前の50件/);assert.doesNotMatch(second,/alice@example\.invalid/);
+ for(const query of ["role=bad","state=bad","q=a&q=b","offset=1e2"])assert.equal((await adminPeopleFixture({query})).status,400);
+ assert.match(await (await adminPeopleFixture({query:"q=alice",offline:true})).text(),/公開メンバー情報を取得できません/);
+});
+test("7-C dossier and activity report link account workspaces without changing private history rules",async()=>{
+ const r=await adminPeopleFixture({kind:"dossier",query:"q=alice"});assert.equal(r.status,200);const html=await r.text();
+ assert.match(html,/Alice &lt;test&gt;/);assert.doesNotMatch(html,/>Bob<|未発行メンバー/);assert.match(html,/該当 1件/);
+ const unregistered=await (await adminPeopleFixture({kind:"dossier",query:"q=new"})).text();assert.match(unregistered,/未発行メンバー/);
+ const detail=await (await adminPeopleFixture({kind:"dossier",query:"member=ALICE_ID"})).text();assert.match(detail,/href="\/admin\/accounts\?q=/);assert.match(detail,/非公開の活動メモ本文はカルテに表示しません/);
+ const report=await (await adminPeopleFixture({kind:"activity-report",query:"month=2026-12"})).text();assert.match(report,/href="\/admin\/dossier\?q=alice"/);
+ assert.equal((await adminPeopleFixture({kind:"dossier",query:"member=ALICE_ID&member=ALICE_ID"})).status,400);
+ assert.equal((await adminPeopleFixture({kind:"activity-report",query:"month=2026-12&month=2026-11"})).status,400);
+});
+if(process.env.REBORN_BROWSER==="1"){
+ test("7-C account, dossier and activity workspaces fit mobile and desktop",async()=>{
+ const {chromium}=await import("playwright"),browser=await chromium.launch();
+ try{const tab=await browser.newPage();
+ for(const [kind,query] of [["accounts",""],["dossier",""],["dossier","member=ALICE_ID"],["activity-report","month=2026-12"]]){
+ const r=await adminPeopleFixture({kind,query});assert.equal(r.status,200);await tab.setContent(await r.text());
+ for(const width of [320,390,600,720,981,1440]){
+ await tab.setViewportSize({width,height:800});
+ assert.ok(await tab.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),"people overflow "+kind+" "+width);
  }
  }
  }finally{await browser.close()}
