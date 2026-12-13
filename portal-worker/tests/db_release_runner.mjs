@@ -311,3 +311,47 @@ test("DR14-G3 fifth probe is exclusive, trusted and read only",()=>{
 
 // Keep fifth tests in the existing trusted CI entrypoint; preserve frozen workflow blob.
 import "./db_release_fifth.mjs";
+
+import {verifyFifthRunnerCertification} from "../../scripts/db-release-runner.mjs";
+import {fifthPlanEvidence} from "../../scripts/db-release-fifth.mjs";
+test("DR16-A05 runner certification only reads pinned PLAN metadata; never grants apply",async()=>{
+ const p=fifthPlanEvidence,calls=[];
+ const prepared={reapply:true,restart:false,plan:{base:p.base,candidate:p.candidate,baselineVersion:103,targetVersion:104}};
+ const readGit=(cmd,...a)=>cmd==="merge-base"?a[0]:a[0]==="--name-only"?"":"exact";
+ const gh=async(path,o)=>{
+  calls.push(path);assert.equal(o.method,"GET");assert.equal(o.body,undefined);
+  const pin=p.runs.find(x=>path==="/actions/runs/"+x.id||path==="/actions/runs/"+x.id+"/jobs");assert.ok(pin);
+  if(path.endsWith("/jobs"))return {total_count:1,jobs:[{id:pin.job,run_id:pin.id,name:"release",status:"completed",conclusion:"success",steps:[["Trusted release tests without credentials","success"],["Read-only plan","success"],["Apply frozen candidate (explicitly enabled only)","skipped"],["Retain non-secret DB attempt journal","skipped"]].map(([name,conclusion])=>({name,conclusion,status:"completed"}))}]};
+  return {id:pin.id,run_number:pin.number,workflow_id:p.workflowId,name:"POPPOO production DB release",head_sha:p.base,head_branch:"main",event:"workflow_dispatch",run_attempt:1,status:"completed",conclusion:"success",actor:{login:"rinseishirasu"},triggering_actor:{login:"rinseishirasu"}};
+ };
+ const result=await verifyFifthRunnerCertification({prepared,gh,readGit});
+ assert.equal(result.verifiedRuns,2);assert.equal(result.applyAuthorized,false);assert.equal(result.liveWrites,0);assert.equal(calls.length,4);
+ for(const patch of [{reapply:false},{restart:true},{plan:{...prepared.plan,baselineVersion:102}},{plan:{...prepared.plan,targetVersion:105}}]){
+  await assert.rejects(verifyFifthRunnerCertification({prepared:{...prepared,...patch},gh,readGit}),/DB_FIFTH_RUNNER_CERT_SCOPE/);
+ }
+ assert.equal(calls.length,4);
+ const e={...env,GITHUB_SHA:p.base,DB_RELEASE_MAIL_GENERAL_0104:"true",DB_RELEASE_MAIL_GENERAL_REAPPLY:"true",DB_RELEASE_MAIL_GENERAL_FIFTH_APPLY:"true"};
+ assert.throws(()=>validateDbInvocation(e,{candidate:p.candidate,mode:"apply",paused:"true",thirdCertified:true,fourthCertified:true,fifthCertified:result}),/DB_FIFTH_APPLY_FROZEN/);
+ assert.throws(()=>selectApplyTransport({prepared,e}),/DB_FIFTH_APPLY_FROZEN/);
+});
+
+import {createFifthPrelockRegistry} from "../../scripts/db-release-runner.mjs";
+test("DR16-A06 one-use proof rejects forgery, cross-registry, cross-run and candidate drift",()=>{
+ const p=fifthPlanEvidence,prepared={plan:{base:p.base,candidate:p.candidate}},runId="123456789";
+ const registry=createFifthPrelockRegistry(),other=createFifthPrelockRegistry(),proof=registry.issue(prepared,runId);
+ const input={prepared,runId,proof};
+ assert.ok(Object.isFrozen(proof));
+ for(const patch of [{proof:undefined},{proof:{...proof}},{proof:other.issue(prepared,runId)},{prepared:{...prepared}},{runId:"987654321"}]){
+  assert.throws(()=>registry.consume({...input,...patch}),/DB_FIFTH_PRELOCK_PROOF/);
+ }
+ prepared.plan.candidate="e".repeat(40);
+ assert.throws(()=>registry.consume(input),/DB_FIFTH_PRELOCK_PROOF/);
+ prepared.plan.candidate=p.candidate;
+ prepared.plan.base="f".repeat(40);
+ assert.throws(()=>registry.consume(input),/DB_FIFTH_PRELOCK_PROOF/);
+ prepared.plan.base=p.base;
+ assert.doesNotThrow(()=>registry.consume(input));
+ assert.throws(()=>registry.consume(input),/DB_FIFTH_PRELOCK_PROOF/);
+ for(const bad of ["","0","-1","abc"])assert.throws(()=>registry.issue(prepared,bad),/DB_FIFTH_PRELOCK_CONTEXT/);
+ assert.throws(()=>registry.issue({plan:{base:p.base,candidate:p.base}},runId),/DB_FIFTH_PRELOCK_CONTEXT/);
+});

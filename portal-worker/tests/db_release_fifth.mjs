@@ -141,3 +141,44 @@ test("DR14-G4 verifies four exact historical records and rejects every missing o
  for(let i=0;i<4;i++)for(const fault of ["lock","rerun","missing","drift","cipher"])await assert.rejects(verifyFifthHistoricalAuthorization(make(fault,i).ctx));
  for(const p of prior)await assert.rejects(verifyFifthHistoricalAuthorization({...f.ctx,runId:p.runId}),/HISTORY_SCOPE/);
 });
+
+import {fifthPlanEvidence,verifyFifthPlanEvidence} from "../../scripts/db-release-fifth.mjs";
+test("DR16-A03 verifies two pinned read-only runs and rejects altered evidence",async()=>{
+ const p=fifthPlanEvidence,calls=[];
+ const fixture=(fault="",index=0)=>async(url,o)=>{
+  assert.equal(o.method,"GET");assert.equal(o.body,undefined);calls.push(url);
+  const i=p.runs.findIndex(pin=>url==="/actions/runs/"+pin.id||url==="/actions/runs/"+pin.id+"/jobs");assert.ok(i>=0);
+  const pin=p.runs[i],f=i===index?fault:"";
+  if(url.endsWith("/jobs")){
+   const steps=[["Trusted release tests without credentials","success"],["Read-only plan","success"],["Apply frozen candidate (explicitly enabled only)","skipped"],["Retain non-secret DB attempt journal","skipped"]].map(([name,conclusion])=>({name,conclusion,status:"completed"}));
+   if(f==="apply")steps[2].conclusion="success";
+   if(f==="plan")steps[1].conclusion="skipped";
+   if(f==="duplicate")steps.push({...steps[1]});
+   if(f==="missing")steps.pop();
+   return {total_count:f==="count"?2:1,jobs:[{id:f==="job"?1:pin.job,run_id:pin.id,name:"release",status:"completed",conclusion:"success",steps}]};
+  }
+  return {id:pin.id,run_number:pin.number,workflow_id:f==="workflow"?1:p.workflowId,name:"POPPOO production DB release",head_sha:f==="base"?candidate:p.base,head_branch:"main",event:"workflow_dispatch",run_attempt:f==="rerun"?2:1,status:"completed",conclusion:f==="failure"?"failure":"success",actor:{login:f==="actor"?"other":"rinseishirasu"},triggering_actor:{login:f==="trigger"?"other":"rinseishirasu"}};
+ };
+ assert.deepEqual(await verifyFifthPlanEvidence(fixture()),{verifiedRuns:2,base:p.base,candidate:p.candidate,applyAuthorized:false,liveWrites:0});
+ assert.equal(calls.length,4);
+ for(let i=0;i<2;i++)for(const fault of ["apply","plan","duplicate","missing","count","job","workflow","base","rerun","failure","actor","trigger"])await assert.rejects(verifyFifthPlanEvidence(fixture(fault,i)),/DB_FIFTH_PLAN_EVIDENCE_/);
+ assert.throws(assertFifthApplyFrozen,/DB_FIFTH_APPLY_FROZEN/);
+});
+
+import {assertFifthCertificationScope,inspectFifthCertification} from "../../scripts/db-release-fifth.mjs";
+test("DR16-A04 certification permits only controller descendants with identical application delta",async()=>{
+ const p=fifthPlanEvidence,base="c".repeat(40),candidate="d".repeat(40);
+ const fixture=(fault="")=>(...args)=>{
+  const [cmd,...a]=args;
+  if(cmd==="merge-base")return fault==="ancestry"&&a[0]===p.candidate?"e".repeat(40):a[0];
+  if(cmd==="diff"&&a[0]==="--name-only")return fault==="extra"?"data/talents.json":"scripts/db-release-fifth.mjs\nportal-worker/tests/db_release_fifth.mjs";
+  if(cmd==="diff"&&a[0]==="--raw")return fault==="delta"&&a.includes(candidate)?"changed":"exact";
+  throw Error("unexpected git read");
+ };
+ assert.equal(assertFifthCertificationScope(base,candidate,fixture()),true);
+ for(const [fault,code] of [["ancestry","ANCESTRY"],["extra","BASE_DRIFT"],["delta","DELTA"]])assert.throws(()=>assertFifthCertificationScope(base,candidate,fixture(fault)),new RegExp("DB_FIFTH_CERT_"+code));
+ assert.throws(()=>assertFifthCertificationScope(base,base,fixture()),/DB_FIFTH_CERT_SCOPE/);
+ let calls=0;
+ await assert.rejects(inspectFifthCertification({base,candidate,readGit:fixture("delta"),gh:async()=>{calls++;}}),/DB_FIFTH_CERT_DELTA/);
+ assert.equal(calls,0);
+});
