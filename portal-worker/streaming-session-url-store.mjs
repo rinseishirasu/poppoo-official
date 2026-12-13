@@ -10,7 +10,7 @@ export async function changeStreamingUrl(db,session,input,now=Date.now()){
  const q="INSERT INTO streaming_session_urls(member_id,schedule_id,revision,account_id,request_id,session_revision,recorded_at,url) SELECT h.member_id,h.schedule_id,?, ?, ?,h.revision,?,? FROM streaming_session_history h WHERE h.member_id=? AND h.schedule_id=? AND h.revision=? AND "+latest+" AND h.state='started' AND h.recorded_at<=? AND h.expires_at>? AND "+guard+" AND COALESCE((SELECT MAX(u.revision) FROM streaming_session_urls u WHERE u.member_id=h.member_id AND u.schedule_id=h.schedule_id),0)=? ON CONFLICT DO NOTHING RETURNING revision,url";
  const result=await db.prepare(q).bind(input.expectedRevision+1,session.id,input.requestId,now,url,session.member_id,input.scheduleId,input.sessionRevision,now,now,session.id,session.member_id,input.expectedRevision).all();
  if(result.results?.length!==1)throw Error("URL command unavailable or conflict");
- return result.results[0];
+ const row=result.results[0];return {revision:row.revision,url:row.url};
 }
 export async function readStreamingUrl(db,session,scheduleId,now=Date.now()){
  if(!owner(session)||!key(scheduleId)||!Number.isSafeInteger(now)||now<0)throw Error("Invalid URL query");
