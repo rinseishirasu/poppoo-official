@@ -6958,6 +6958,7 @@ async function departmentUpdatesPage(env,session,url){
 async function departmentWorkPage(env,session,url){
  if(!workEnabled(env)||!session)return json({error:"Forbidden"},403);
  const db=env.DB;
+ if(["department","kind","item","closed","offset","owner","due"].some(k=>url.searchParams.getAll(k).length>1))return json({error:"Invalid filter"},400);
  const scopes=(await db.prepare(`SELECT x.department_id,x.kind,d.name FROM department_work_access x
   JOIN organization_departments d ON d.id=x.department_id WHERE x.account_id=? ORDER BY d.sort_order,d.name,x.kind`).bind(session.id).all()).results;
  if(!scopes.length)return json({error:"Forbidden"},403);
@@ -6965,18 +6966,20 @@ async function departmentWorkPage(env,session,url){
  const scope=scopes.find(s=>s.department_id===department&&s.kind===kind);
  if(!scope)return json({error:"Not found"},404);
  if(url.searchParams.has("item"))return departmentNotesPage(db,session,url,scope);
- const closed=url.searchParams.get("closed")??"0",rawOffset=url.searchParams.get("offset")??"0";
- if(!["0","1"].includes(closed)||!/^\d{1,7}$/.test(rawOffset))return json({error:"Invalid filter"},400);
+ const closed=url.searchParams.get("closed")??"0",rawOffset=url.searchParams.get("offset")??"0",ownerFilter=url.searchParams.get("owner")??"all",due=url.searchParams.get("due")??"all",today=jstDate();
+ if(!["all","mine","unassigned"].includes(ownerFilter)||!["all","overdue","soon","none"].includes(due)||!["0","1"].includes(closed)||!/^\d{1,7}$/.test(rawOffset))return json({error:"Invalid filter"},400);
  const offset=Number(rawOffset);
- const [owners,items]=await db.batch([
+ const where=" WHERE x.account_id=? AND w.department_id=? AND w.kind=? AND (w.state IN ('done','cancelled','closed','declined'))=? AND (?='all' OR (?='mine' AND w.assignee_id=?) OR (?='unassigned' AND (w.assignee_id IS NULL OR w.assignee_id=''))) AND (?='all' OR (?='overdue' AND w.due_date<>'' AND w.due_date<?) OR (?='soon' AND w.due_date BETWEEN ? AND date(?,'+3 days')) OR (?='none' AND w.due_date=''))",args=[session.id,department,kind,Number(closed),ownerFilter,ownerFilter,session.id,ownerFilter,due,due,today,due,today,today,due];
+ const [owners,items,counts]=await db.batch([
   db.prepare(`SELECT x.account_id,COALESCE(p.display_name,a.member_id,'運営メンバー') AS label
    FROM department_work_access x JOIN accounts a ON a.id=x.account_id LEFT JOIN administrator_authority p ON p.account_id=x.account_id
    JOIN department_work_access me ON me.department_id=x.department_id AND me.kind=x.kind
    WHERE me.account_id=? AND x.department_id=? AND x.kind=? ORDER BY label,x.account_id`).bind(session.id,department,kind),
   db.prepare(`SELECT w.* FROM department_work_items w JOIN department_work_access x ON x.department_id=w.department_id AND x.kind=w.kind
-   WHERE x.account_id=? AND w.department_id=? AND w.kind=? AND (w.state IN ('done','cancelled','closed','declined'))=?
-   ORDER BY w.due_date='',w.due_date,w.updated_at DESC,w.id LIMIT 26 OFFSET ?`).bind(session.id,department,kind,Number(closed),offset)
+   `+where+` ORDER BY w.due_date='',w.due_date,w.updated_at DESC,w.id LIMIT 26 OFFSET ?`).bind(...args,offset),
+  db.prepare("SELECT COUNT(*) AS n FROM department_work_items w JOIN department_work_access x ON x.department_id=w.department_id AND x.kind=w.kind"+where).bind(...args)
  ]);
+ if(!await db.prepare("SELECT 1 FROM department_work_access WHERE account_id=? AND department_id=? AND kind=?").bind(session.id,department,kind).first())return json({error:"Forbidden"},403);
  const base=workPath(department,kind),nav=scopes.map(s=>'<a href="'+esc(workPath(s.department_id,s.kind))+'">'+esc(s.name+"・"+workKinds[s.kind])+'</a>').join("　");
  const current={id:crypto.randomUUID(),department_id:department,kind,revision:0,state:kind==="task"?"open":"inquiry",due_date:""};
  const cards=items.results.slice(0,25).map(w=>{
@@ -6986,11 +6989,13 @@ async function departmentWorkPage(env,session,url){
    +'<p>'+esc(workStates[kind][w.state])+' ／ '+esc(ownerName)+(w.due_date?' ／ 期限 '+esc(w.due_date):"")+'</p>'
    +(w.next_action?'<p>次の対応：'+esc(w.next_action)+'</p>':"")+'<p><a href="'+esc(base+"&item="+w.id)+'">引継ぎメモ</a></p><details><summary>編集</summary>'+departmentItemForm(w,owners.results)+'</details></article>';
  }).join("");
- const pageLink=(n,label)=>'<a href="'+esc(base+"&closed="+closed+"&offset="+n)+'">'+label+'</a>';
- const content='<p><a href="/staff">STAFF PORTALへ戻る</a></p>'+(kind==="partnership"&&partnershipCenterEnabled(env)?'<p><a href="/staff/partners?department='+encodeURIComponent(department)+'">外部事務所・提携先管理</a></p>':"")+'<nav aria-label="部署と業務">'+nav+'</nav><h2>'+esc(scope.name+"・"+workKinds[kind])+'</h2>'
+ const filterBase=base+"&closed="+closed+"&owner="+ownerFilter+"&due="+due;
+ const pageLink=(n,label)=>'<a href="'+esc(filterBase+"&offset="+n)+'">'+label+'</a>';
+ const filters='<form method="get" action="/staff/work">'+hInput("department",department)+hInput("kind",kind)+'<label>進捗<select name="closed">'+[["0","進行中"],["1","終了分"]].map(([v,l])=>taskOption(v,l,closed)).join("")+'</select></label><label>担当<select name="owner">'+[["all","すべて"],["mine","自分の担当"],["unassigned","未割当"]].map(([v,l])=>taskOption(v,l,ownerFilter)).join("")+'</select></label><label>期限<select name="due">'+[["all","すべて"],["overdue","期限超過"],["soon","本日から3日後まで"],["none","未設定"]].map(([v,l])=>taskOption(v,l,due)).join("")+'</select></label><button>絞り込む</button> <a href="'+esc(base)+'">条件を解除</a></form>';
+ const content='<div class="rb-staff-home rb-support-work"><div class="rb-manager-detail-actions"><a href="/staff">STAFF PORTALへ戻る</a><a href="/staff/hub/work#ox-staff-assigned">自分の担当業務</a></div>'+(kind==="partnership"&&partnershipCenterEnabled(env)?'<p><a href="/staff/partners?department='+encodeURIComponent(department)+'">外部事務所・提携先管理</a></p>':"")+'<div class="portal-hero"><small>WORK CENTER</small><h2>'+esc(scope.name+"・"+workKinds[kind])+'</h2></div><nav class="rb-manager-detail-actions" aria-label="部署と業務">'+nav+'</nav><section class="rb-staff-panel">'+filters+'<p>該当 '+esc(counts.results[0]?.n??"取得不可")+'件</p></section>'
   +'<details><summary>'+workKinds[kind]+'を登録</summary>'+departmentItemForm(current,owners.results)+'</details><p><a href="'+esc(base)+'">進行中</a>　<a href="'+esc(base+"&closed=1")+'">終了分</a></p>'
-  +(cards||'<p>該当する'+workKinds[kind]+'はありません。</p>')+'<p>'+(offset?pageLink(Math.max(0,offset-25),"前の25件")+"　":"")+(items.results.length>25?pageLink(offset+25,"次の25件"):"")+'</p>';
- return page("departmentWork","",200,content,session.role);
+  +(cards||'<p>該当する'+workKinds[kind]+'はありません。</p>')+'<p>'+(offset?pageLink(Math.max(0,offset-25),"前の25件")+"　":"")+(items.results.length>25?pageLink(offset+25,"次の25件"):"")+'</p></div>';
+ return page("departmentWork","",200,content,session.role,"staff",unifiedSearchLink(env,"staff"));
 }
 
 async function saveDepartmentWork(env,session,request,form,note=false){
