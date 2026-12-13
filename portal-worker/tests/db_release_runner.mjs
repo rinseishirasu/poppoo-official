@@ -282,10 +282,11 @@ test("DR10F explicit fourth-only authorization requires pinned scope, first disp
  assert.throws(()=>selectApplyTransport({prepared:{plan:{base:c.base,candidate:c.candidate,targetVersion:104},reapply:true},e:{...e,GITHUB_SHA:c.base}}),/APPLY_SUSPENDED/);
 });
 
-test("DR14-F fifth request cannot fall through to any existing runner path while frozen",()=>{
- const e={...env,DB_RELEASE_MAIL_GENERAL_0104:"true",DB_RELEASE_MAIL_GENERAL_REAPPLY:"true",DB_RELEASE_MAIL_GENERAL_FIFTH_APPLY:"true"};
+test("DR14-F fifth request cannot fall through to any existing runner path",()=>{
+ const e={...env,GITHUB_RUN_ID:"123456789",DB_RELEASE_MAIL_GENERAL_0104:"true",DB_RELEASE_MAIL_GENERAL_REAPPLY:"true",DB_RELEASE_MAIL_GENERAL_FIFTH_APPLY:"true"};
  const args={candidate,mode:"apply",paused:"true",thirdCertified:true,fourthCertified:true};
- assert.throws(()=>validateDbInvocation(e,args),/DB_FIFTH_APPLY_FROZEN/);
+ if(fifthApplyCertified)assert.doesNotThrow(()=>validateDbInvocation(e,args));
+ else assert.throws(()=>validateDbInvocation(e,args),/DB_FIFTH_APPLY_FROZEN/);
  for(const patch of [{GITHUB_RUN_ATTEMPT:"2"},{GITHUB_EVENT_NAME:"push"},{GITHUB_REF:"refs/heads/dev"},{DB_RELEASE_MAIL_GENERAL_FIFTH_APPLY:"yes"},{DB_RELEASE_MAIL_GENERAL_FOURTH_APPLY:"true"},{DB_RELEASE_DOMAIN_MAIL_APPLY:"true"},{DB_RELEASE_MAIL_GENERAL_DETACHED_PROBE:"true"}]){
   assert.throws(()=>validateDbInvocation({...e,...patch},args),/DB_FIFTH_/);
  }
@@ -313,7 +314,7 @@ test("DR14-G3 fifth probe is exclusive, trusted and read only",()=>{
 import "./db_release_fifth.mjs";
 
 import {verifyFifthRunnerCertification} from "../../scripts/db-release-runner.mjs";
-import {fifthPlanEvidence,fifthIntegratedPlanEvidence} from "../../scripts/db-release-fifth.mjs";
+import {fifthPlanEvidence,fifthIntegratedPlanEvidence,fifthApplyCertified} from "../../scripts/db-release-fifth.mjs";
 test("DR16-A05 runner certification only reads pinned PLAN metadata; never grants apply",async()=>{
  const p=fifthIntegratedPlanEvidence,calls=[];
  const prepared={reapply:true,restart:false,plan:{base:p.base,candidate:p.candidate,baselineVersion:103,targetVersion:104}};
@@ -346,9 +347,16 @@ test("DR16-A05 runner certification only reads pinned PLAN metadata; never grant
    return data;
   }}),/DB_FIFTH_PLAN_EVIDENCE_/);
  }
- const e={...env,GITHUB_SHA:p.base,DB_RELEASE_MAIL_GENERAL_0104:"true",DB_RELEASE_MAIL_GENERAL_REAPPLY:"true",DB_RELEASE_MAIL_GENERAL_FIFTH_APPLY:"true"};
- assert.throws(()=>validateDbInvocation(e,{candidate:p.candidate,mode:"apply",paused:"true",thirdCertified:true,fourthCertified:true,fifthCertified:result}),/DB_FIFTH_APPLY_FROZEN/);
- assert.throws(()=>selectApplyTransport({prepared,e}),/DB_FIFTH_APPLY_FROZEN/);
+ const e={...env,GITHUB_SHA:p.base,GITHUB_RUN_ID:"123456789",DB_RELEASE_MAIL_GENERAL_0104:"true",DB_RELEASE_MAIL_GENERAL_REAPPLY:"true",DB_RELEASE_MAIL_GENERAL_FIFTH_APPLY:"true",DB_WORKER_TOKEN:"fixture-worker",DB_D1_TOKEN:"fixture-d1",DB_CONTROL_TOKEN:"fixture-control",RELEASE_GITHUB_TOKEN:"fixture-gh",DB_RECOVERY_TOKEN:"fixture-recovery",DB_RECOVERY_KEY:"a".repeat(64),DB_RECOVERY_REPOSITORY_ID:"123"};
+ const args={candidate:p.candidate,mode:"apply",paused:"true",thirdCertified:true,fourthCertified:true};
+ if(fifthApplyCertified)assert.doesNotThrow(()=>validateDbInvocation(e,args));
+ else assert.throws(()=>validateDbInvocation(e,args),/DB_FIFTH_APPLY_FROZEN/);
+ let networkCalls=0;
+ const rateGuard={send:async()=>{networkCalls++;throw Error("UNEXPECTED_NETWORK");},requestJson:async()=>{networkCalls++;throw Error("UNEXPECTED_NETWORK");}};
+ for(const proof of [undefined,result,{base:p.base,candidate:p.candidate,runId:e.GITHUB_RUN_ID}]){
+  assert.throws(()=>selectApplyTransport({prepared,e,rateGuard,proof}),fifthApplyCertified?/DB_FIFTH_PRELOCK_PROOF/:/DB_FIFTH_APPLY_FROZEN/);
+ }
+ assert.equal(networkCalls,0);
 });
 
 import {createFifthPrelockRegistry} from "../../scripts/db-release-runner.mjs";
@@ -381,5 +389,6 @@ test("DR16-B03 fifth admission is exclusive and trusted even before compiled fre
  }
  assert.throws(()=>assertFifthAdmission(e,{...args,mode:"plan"}),/DB_FIFTH_PROFILE/);
  assert.throws(()=>assertFifthAdmission(e,{...args,paused:"false"}),/DB_FIFTH_PROFILE/);
- assert.throws(()=>validateDbInvocation(e,args),/DB_FIFTH_APPLY_FROZEN/);
+ if(fifthApplyCertified)assert.doesNotThrow(()=>validateDbInvocation(e,args));
+ else assert.throws(()=>validateDbInvocation(e,args),/DB_FIFTH_APPLY_FROZEN/);
 });
