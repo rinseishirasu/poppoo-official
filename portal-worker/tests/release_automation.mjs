@@ -256,7 +256,7 @@ test("Reborn protected tree equality rejects additions removals and blob or mode
 test("Reborn dual CI rejects unrelated jobs attempts workflow paths and incomplete checks",()=>{
  const sha="a".repeat(40);
  const bundle=(id,path,names)=>({run:{id,path,head_sha:sha,head_branch:REBORN_BRANCH,event:"push",status:"completed",conclusion:"success",run_attempt:1},jobs:names.map(name=>({name,run_id:id,run_attempt:1,head_sha:sha,status:"completed",conclusion:"success"}))});
- const portal=bundle(1,".github/workflows/portal-reborn-check.yml",["shell"]),integrated=bundle(2,".github/workflows/integrated-check.yml",["test","public-browser","cache-build","mobile-media"]);
+ const portal=bundle(1,".github/workflows/portal-reborn-check.yml",["shell"]),integrated=bundle(2,".github/workflows/integrated-check.yml",["test","public-browser","cache-build","mobile-media","chromium-media","public-browser-render","change-scope"]);
  assert.doesNotThrow(()=>verifyRebornRunPair({sha,portal,integrated}));
  for(const patch of [{run:{...integrated.run,path:portal.run.path}},{jobs:integrated.jobs.slice(1)},{jobs:integrated.jobs.map(j=>({...j,run_id:1}))},{jobs:integrated.jobs.map(j=>({...j,run_attempt:2}))},{jobs:integrated.jobs.map(j=>({...j,head_sha:"b".repeat(40)}))},{jobs:[...integrated.jobs,integrated.jobs[0]]}])assert.throws(()=>verifyRebornRunPair({sha,portal,integrated:{...integrated,...patch}}),/REBORN_CI_/);
 });
@@ -267,4 +267,25 @@ test("Reborn newest exact run must succeed, no fallback to older green run",()=>
  assert.equal(selectRebornRun([run],sha,path).id,1);
  assert.throws(()=>selectRebornRun([run,{...run,id:2,run_number:2,status:"in_progress",conclusion:null}],sha,path),/NOT_GREEN/);
  assert.throws(()=>selectRebornRun([{...run,path:"other"}],sha,path),/NOT_GREEN/);
+});
+
+import {spawnSync,execFileSync} from "node:child_process";
+import {mkdtempSync,mkdirSync,writeFileSync,rmSync} from "node:fs";
+import {tmpdir} from "node:os";
+import {join,dirname} from "node:path";
+import {fileURLToPath} from "node:url";
+test("Reborn direct CLI initializes its exact scope before preflight; no credentials or network",()=>{
+ const cwd=mkdtempSync(join(tmpdir(),"poppoo-reborn-cli-"));
+ const git=(...args)=>execFileSync("git",args,{cwd,encoding:"utf8",stdio:["ignore","pipe","pipe"]}).trim();
+ const write=(p,v)=>{const f=join(cwd,p);mkdirSync(dirname(f),{recursive:true});writeFileSync(f,v);};
+ try{
+  git("init","-q");git("config","user.name","fixture");git("config","user.email","fixture@example.invalid");git("config","commit.gpgsign","false");
+  for(const p of ["data/schedule.json","portal-worker/install-v1.sql","portal-worker/wrangler.toml","portal-worker/migrations/0111_fixture.sql",".github/workflows/integrated-check.yml",".github/workflows/portal-reborn-check.yml"])write(p,"fixture");
+  write("portal-worker/index.js",idx(23));git("add",".");git("commit","-qm","baseline");const base=git("rev-parse","HEAD");
+  for(const p of REBORN_PATHS)write(p,p==="portal-worker/index.js"?idx(24):"candidate");
+  git("add",".");git("commit","-qm","candidate");const sha=git("rev-parse","HEAD");git("checkout","--detach",base);
+  const env={...process.env,RELEASE_PROFILE:"reborn",GITHUB_SHA:base,GITHUB_ACTIONS:"true",GITHUB_EVENT_NAME:"workflow_dispatch",GITHUB_REPOSITORY:"rinseishirasu/poppoo-official",GITHUB_REF:"refs/heads/main",GITHUB_ACTOR:"rinseishirasu",GITHUB_TRIGGERING_ACTOR:"rinseishirasu",GITHUB_RUN_ATTEMPT:"1",RELEASE_ENABLED:"false",CLOUDFLARE_ACCOUNT_ID:"",CLOUDFLARE_API_TOKEN:"",RELEASE_GITHUB_TOKEN:""};
+  const r=spawnSync(process.execPath,["--experimental-sqlite",fileURLToPath(new URL("../../scripts/release-automation.mjs",import.meta.url)),sha,"plan","false"],{cwd,env,encoding:"utf8",timeout:15000});
+  assert.equal(r.status,1,r.stderr);assert.match(r.stderr,/RELEASE_STOP: LOCAL_CREDENTIALS_REQUIRED/);
+ }finally{rmSync(cwd,{recursive:true,force:true});}
 });
