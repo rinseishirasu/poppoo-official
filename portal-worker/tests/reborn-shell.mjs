@@ -1966,3 +1966,48 @@ test("8-D chooser fails closed on registry errors without exposing account data"
   }else assert.ok(response.status>=400&&response.status<600);
  }
 });
+
+
+if(process.env.REBORN_BROWSER==="1"){
+ test("8-E cross-portal real workspace navigation and accessibility smoke matrix",async()=>{
+  const {chromium}=await import("playwright"),browser=await chromium.launch();
+  try{
+   const tab=await browser.newPage();
+   const workspaces=[
+    ["member",async()=>await homeFixture()],
+    ["member",async()=>await homeFixture({screen:"schedule"})],
+    ["member",async()=>await profileFixture({state:"draft"})],
+    ["manager",async()=>await managerFixture()],
+    ["staff",async()=>await staffRebornFixture()],
+    ["admin",async()=>await adminRebornFixture({system:true})],
+    ["admin",async()=>await adminTasksFixture({system:true})],
+    ["admin",async()=>await cmsRebornFixture("media")]
+   ];
+   for(const [context,render] of workspaces){
+    const result=await render();
+    if(result instanceof Response)assert.equal(result.status,200,context);
+    const html=result instanceof Response?await result.text():result;
+    assert.equal(typeof html,"string",context);
+    await tab.setContent(html);
+    for(const width of [390,1440]){
+     await tab.setViewportSize({width,height:900});
+     for(const theme of ["light","dark"]){
+      await tab.evaluate(theme=>document.documentElement.dataset.rbTheme=theme,theme);
+      const state=await tab.evaluate(()=>({
+       context:document.querySelector("[data-reborn]")?.getAttribute("data-reborn")||document.documentElement.dataset.reborn,
+       main:document.querySelectorAll("#portal-main").length,
+       title:document.querySelectorAll("#portal-page-title").length,
+       skip:!!document.querySelector('a[href="#portal-main"]'),
+       overflow:document.documentElement.scrollWidth>innerWidth,
+       unsafe:[...document.querySelectorAll('form[method="post"]')].filter(f=>!f.querySelector('input[name="csrf"]')).map(f=>f.getAttribute("action"))
+      }));
+      assert.equal(state.context,context);
+      assert.equal(state.main,1);assert.equal(state.title,1);assert.ok(state.skip);
+      assert.equal(state.overflow,false,context+" "+width+" "+theme);
+      assert.deepEqual(state.unsafe,[],context);
+     }
+    }
+   }
+  }finally{await browser.close()}
+ });
+}
