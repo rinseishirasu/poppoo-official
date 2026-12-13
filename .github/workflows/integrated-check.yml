@@ -93,6 +93,9 @@ jobs:
       - run: node --check scripts/release-hotfix3.mjs
       - run: node --experimental-sqlite portal-worker/tests/hotfix3_runner.mjs
       - run: node --experimental-sqlite --test portal-worker/tests/release_automation.mjs
+      - name: LIVE production PLAN credential-free safety tests
+        if: ${{ hashFiles('portal-worker/tests/live_production_plan.mjs') != '' }}
+        run: node --experimental-sqlite --test portal-worker/tests/live_production_plan.mjs
       - run: node --experimental-sqlite --test portal-worker/tests/db_release_plan.mjs
       - run: node --experimental-sqlite --test portal-worker/tests/db_release_inspect.mjs
       - run: node --experimental-sqlite --test portal-worker/tests/db_release_execute.mjs
