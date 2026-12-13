@@ -104,11 +104,12 @@ export function createLiveWriteBoundary({plan,migrations,ledger,database,runId,i
   });},
   writeBatch:r=>{demandStage("migration");demand(next<batches.length,"LIVE_WRITE_BATCH_LIMIT");
    const batch=batches[next];
-   assertExactBatch({database,...r,approved:batch});
+   demand(r&&Object.keys(r).length===3&&["path","method","body"].every(k=>Object.hasOwn(r,k)),"LIVE_WRITE_BATCH_SHAPE");
+   assertExactBatch({database,path:r.path,method:r.method,body:r.body,approved:batch});
    return once(async()=>{
     await io.assertBoundary("migration-before",batch.version-1);
     next++;
-    const result=await io.d1(r.path,{method:r.method,body:r.body,label:"LIVE_APPROVED_MIGRATION"});
+    const result=await io.d1("/d1/database/"+database+"/query",{method:"POST",body:structuredClone(batch.body),label:"LIVE_APPROVED_MIGRATION"});
     assertBatchResults(result,batch);
     await io.assertBoundary("migration-after",batch.version);
     if(next===batches.length)stage="migrated";
