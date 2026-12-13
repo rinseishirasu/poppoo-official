@@ -18,8 +18,23 @@ export async function changeStreamingSession(db,session,schedule,input,now=Date.
  // Optimistic revision and account eligibility checked in the same SQL write.
  // A start cannot replace an active start or revive a terminated occurrence.
  // An end may suppress an estimate even before a manual start.
- const result=await db.prepare("INSERT INTO streaming_session_history(member_id,schedule_id,revision,account_id,request_id,state,recorded_at,expires_at) SELECT ?,?,?,?,?,?,?,? WHERE "+guard+" AND COALESCE((SELECT MAX(revision) FROM streaming_session_history WHERE member_id=? AND schedule_id=?),0)=? AND (?='ended' OR (?='started' AND ?=0)) AND NOT EXISTS(SELECT 1 FROM streaming_session_history WHERE member_id=? AND schedule_id=? AND state='ended') ON CONFLICT DO NOTHING RETURNING revision,state,recorded_at,expires_at").bind(session.member_id,schedule.id,expectedRevision+1,session.id,requestId,state,now,expiresAt,session.id,session.member_id,session.member_id,schedule.id,expectedRevision,state,state,expectedRevision,session.member_id,schedule.id).all();
+ const result=await db.prepare("INSERT INTO streaming_session_history(member_id,schedule_id,revision,account_id,request_id,state,recorded_at,expires_at) SELECT ?,?,?,?,?,?,?,? WHERE "+guard+" AND COALESCE((SELECT MAX(revision) FROM streaming_session_history WHERE member_id=? AND schedule_id=?),0)=? AND (?='ended' OR (?='started' AND ?=0)) AND (?='ended' OR NOT EXISTS(SELECT 1 FROM streaming_session_history h WHERE h.member_id=? AND h.state='started' AND h.expires_at>? AND h.revision=(SELECT MAX(x.revision) FROM streaming_session_history x WHERE x.member_id=h.member_id AND x.schedule_id=h.schedule_id))) AND NOT EXISTS(SELECT 1 FROM streaming_session_history WHERE member_id=? AND schedule_id=? AND state='ended') ON CONFLICT DO NOTHING RETURNING revision,state,recorded_at,expires_at").bind(session.member_id,schedule.id,expectedRevision+1,session.id,requestId,state,now,expiresAt,session.id,session.member_id,session.member_id,schedule.id,expectedRevision,state,state,expectedRevision,state,session.member_id,now,session.member_id,schedule.id).all();
  if(result.results?.length!==1)throw Error("Streaming command unavailable or conflict");
  const row=result.results[0];
  return {memberId:session.member_id,scheduleId:schedule.id,revision:row.revision,state:row.state,recordedAt:row.recorded_at,expiresAt:row.expires_at};
+}
+
+// Reserved internal identifiers cannot be supplied by a scheduled-start caller.
+// The HTTP adapter must establish current membership/publication eligibility.
+export async function startAdHocStreaming(db,session,requestId,now=Date.now()){
+ if(!owner(session)||!key(requestId))throw Error("Invalid ad hoc command");
+ const schedule={id:"adhoc-"+crypto.randomUUID(),memberId:session.member_id,published:true};
+ return changeStreamingSession(db,session,schedule,{state:"started",requestId,expectedRevision:0},now);
+}
+export async function readActiveStreamingSession(db,session,now=Date.now()){
+ if(!owner(session)||!Number.isSafeInteger(now))throw Error("Invalid session query");
+ const result=await db.prepare("SELECT h.schedule_id,h.revision,h.state,h.recorded_at,h.expires_at FROM streaming_session_history h WHERE h.member_id=? AND h.state='started' AND h.expires_at>? AND h.recorded_at<=? AND h.revision=(SELECT MAX(x.revision) FROM streaming_session_history x WHERE x.member_id=h.member_id AND x.schedule_id=h.schedule_id) AND "+guard+" LIMIT 2").bind(session.member_id,now,now,session.id,session.member_id).all();
+ if(result.results.length>1)throw Error("Conflicting active sessions");
+ const row=result.results[0];
+ return row?{memberId:session.member_id,scheduleId:row.schedule_id,revision:row.revision,state:row.state,recordedAt:row.recorded_at,expiresAt:row.expires_at}:null;
 }

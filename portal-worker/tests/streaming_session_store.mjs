@@ -55,3 +55,24 @@ test("extension bounds and absolute 24h ceiling",async t=>{
  for(let i=0;i<6;i++)await command(db,a,schedule,{state:"extend",requestId:"x"+i,expectedRevision:i+1,minutes:120},now+1000+i);
  await assert.rejects(command(db,a,schedule,{state:"extend",requestId:"over",expectedRevision:7,minutes:15},now+2000),/conflict/);
 });
+
+import {startAdHocStreaming,readActiveStreamingSession} from "../streaming-session-store.mjs";
+test("ad hoc and scheduled starts share an atomic member-wide active guard",async t=>{
+ const {db}=setup(t);const live=await startAdHocStreaming(db,a,"adhoc1",now);
+ assert.match(live.scheduleId,/^adhoc-/);
+ assert.deepEqual(await readActiveStreamingSession(db,a,now),live);
+ assert.equal(await readActiveStreamingSession(db,b,now),null);
+ await assert.rejects(startAdHocStreaming(db,a,"adhoc2",now),/conflict/);
+ await assert.rejects(command(db,a,schedule,start,now),/conflict/);
+ const synthetic={id:live.scheduleId,memberId:a.member_id,published:true};
+ await command(db,a,synthetic,{...end,expectedRevision:1},now+1000);
+ assert.equal(await readActiveStreamingSession(db,a,now+1000),null);
+ await command(db,a,schedule,start,now+2000);
+ await assert.rejects(startAdHocStreaming(db,a,"adhoc3",now+2000),/conflict/);
+});
+test("expired ad hoc session does not block a new start",async t=>{
+ const {db}=setup(t);const first=await startAdHocStreaming(db,a,"first",now);
+ const second=await startAdHocStreaming(db,a,"second",first.expiresAt);
+ assert.notEqual(first.scheduleId,second.scheduleId);
+ assert.deepEqual(await readActiveStreamingSession(db,a,first.expiresAt),second);
+});
