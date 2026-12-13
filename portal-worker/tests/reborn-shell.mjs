@@ -1332,7 +1332,7 @@ async function supportWorkFixture({kind="cases",actor="manager",view="all",chang
  db.prepare("INSERT INTO member_plan_current_shares VALUES(?,?,?,?,?,?,?,?)").run(member,"2026-12",manager,"primary",5,"共有計画 <test> "+"X".repeat(250),12,1);
  const DB={prepare(q){const stmt=db.prepare(q);return {bind(...args){return {async first(){if(changed&&q.startsWith("SELECT 1 FROM management_active_assignments"))return null;if(changed&&kind!=="cases"&&q.startsWith("SELECT member_id,manager_id,slot,revision")&&++scopeReads>1)return null;return stmt.get(...args)||null},async all(){return {results:stmt.all(...args)}}}}}}};
  let scopeReads=0;
- const e={...env,DB,PORTAL_MANAGEMENT_ENABLED:"true",...(features?{PORTAL_MANAGEMENT_FOLLOWUPS_ENABLED:"true",PORTAL_HANDOVER_ENABLED:"true",PORTAL_MONTHLY_PLAN_ENABLED:"true"}:{})};
+ const e={...env,DB,PORTAL_MANAGEMENT_ENABLED:"true",...(features?{PORTAL_MANAGEMENT_FOLLOWUPS_ENABLED:"true",PORTAL_HANDOVER_ENABLED:"true",PORTAL_MEMBER_SUPPORT_ENABLED:"true",PORTAL_MONTHLY_PLAN_ENABLED:"true"}:{})};
  const query="member="+member+"&manager="+manager+"&slot=primary&view="+view+extra;
  if(kind==="plan")return await monthlyPlanPage(e,{id,role:"member"},new URL("https://portal.invalid/manager/plan?member="+member+"&slot=primary&month=2026-12"+extra),true);
  return await (kind==="cases"?managementFollowupsPage:handoverPage)(e,{id,role:"member"},new URL("https://portal.invalid/management/"+(kind==="cases"?"followups":"handover")+"?"+query));
