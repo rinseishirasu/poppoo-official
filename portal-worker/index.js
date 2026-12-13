@@ -318,6 +318,35 @@ const REBORN_THEMES={
 };
 // The chooser and /portals share one authorization-aware list. Fetch only on
 // demand and keep the ordinary HTML link usable with JS disabled or offline.
+// Opt in only read-only disclosures. Leave the native summary intact without JS.
+const REBORN_PREVIEW_SCRIPT=`(()=>{
+ if(!window.HTMLDialogElement||!HTMLDialogElement.prototype.showModal)return;
+ for(const box of document.querySelectorAll("main details[data-rb-preview]")){
+  const opener=box.querySelector("summary");
+  if(!opener||box.querySelector("form,input,select,textarea,button"))continue;
+  opener.setAttribute("aria-haspopup","dialog");
+  opener.addEventListener("click",event=>{
+   if(box.open)return;
+   const panel=document.createElement("dialog"),top=document.createElement("header");
+   const title=document.createElement("h2"),close=document.createElement("button");
+   panel.className="rb-dialog";
+   panel.setAttribute("aria-label",opener.textContent);
+   title.textContent=opener.textContent;
+   close.type="button";close.textContent="閉じる";close.autofocus=true;
+   top.append(title,close);panel.append(top);
+   document.body.append(panel);
+   try{panel.showModal()}catch{panel.remove();return}
+   event.preventDefault();
+   while(opener.nextSibling)panel.append(opener.nextSibling);
+   close.onclick=()=>panel.close();
+   panel.onclose=()=>{
+    while(top.nextSibling)box.append(top.nextSibling);
+    panel.remove();
+    opener.focus({preventScroll:true});
+   };
+  });
+ }
+})();`;
 const REBORN_SWITCH_SCRIPT=`(()=>{
  const root=document.querySelector(".portal-header .rb-switch");
  if(!root)return;
@@ -380,6 +409,41 @@ function rebornHeader(context,name,logout,search){
 function rebornStyle(context){
  const [accent,tint]=REBORN_THEMES[context];
  return `
+/* Reborn 2-C: shared work area, independent of auth pages and navigation */
+[data-reborn] main fieldset{min-inline-size:0;border:1px solid var(--line);border-radius:12px;padding:12px;margin:16px 0}
+[data-reborn] main legend{font-weight:700;padding:0 6px}
+[data-reborn] main :where(input,textarea,select):not([type=hidden]){
+ border-color:#8295ab;min-width:0;max-width:100%;font-size:1rem
+}
+[data-reborn] main :is(input,textarea,select):focus{border-color:var(--blue)}
+[data-reborn] main :is(input,textarea,select):disabled{background:#eef2f6;color:#526171;opacity:1}
+[data-reborn] main :is(input,textarea,select):is(:user-invalid,[aria-invalid=true]){border:2px solid #a32d29}
+[data-reborn] main label:has(>input:is([type=checkbox],[type=radio])){display:flex;align-items:center;gap:10px;min-height:44px;cursor:pointer}
+[data-reborn] main input:is([type=checkbox],[type=radio]){width:22px;height:22px;min-height:22px;flex:none;accent-color:var(--blue);margin:0;padding:0}
+[data-reborn] main button{min-height:46px;line-height:1.45;overflow-wrap:anywhere}
+[data-reborn] main button:enabled:active{box-shadow:inset 0 0 0 2px currentColor}
+[data-reborn] main button:disabled{background:#e5e9ee;color:#526171;border-color:#a8b3bf;cursor:not-allowed}
+[data-reborn] main form[action="/schedule/live/end"] button:enabled{color:#932524;border-color:#bf655e;background:#fff5f4}
+[data-reborn] main :is(article,.portal-tile,.portal-metric,details){border-radius:14px;min-width:0;overflow-wrap:anywhere}
+[data-reborn] main :is(article,.portal-tile){box-shadow:0 2px 7px #162c4b08}
+[data-reborn] main :is(a.portal-tile,a.portal-metric,.overview-shortcut):hover{border-color:var(--blue);background:var(--soft);color:var(--ink)}
+[data-reborn] main summary{min-height:44px;padding:8px 2px;line-height:1.6;color:var(--blue)}
+[data-reborn] main details[open]{background:var(--paper);border-color:var(--blue)}
+[data-reborn] main table{width:100%;font-size:.9375rem;font-variant-numeric:tabular-nums}
+[data-reborn] main :is(th,td){padding:12px 10px;text-align:start}
+[data-reborn] main thead th{background:var(--soft);color:var(--ink)}
+[data-reborn] main tbody tr:nth-child(even){background:#f6f8fb}
+[data-reborn] main tbody tr:focus-within{background:var(--soft)}
+[data-reborn] main :is(.portal-status,.portal-notice){border-radius:12px;overflow-wrap:anywhere;line-height:1.65;padding:14px 16px}
+[data-reborn] #portal-feedback{border-inline-start:5px solid var(--blue)}
+[data-reborn] #portal-feedback.is-error{border-inline-start-color:#a32d29}
+[data-reborn] .rb-dialog{width:min(620px,94vw);max-height:85vh;max-height:85dvh;overflow:auto;overscroll-behavior:contain;border:none;border-radius:18px;padding:0 20px 20px;color:var(--ink);background:var(--paper);overflow-wrap:anywhere}
+.rb-dialog::backdrop{background:#101e39a8}
+.rb-dialog header{position:sticky;top:0;background:var(--paper);display:flex;align-items:center;gap:10px;justify-content:space-between;border-bottom:1px solid var(--line);padding:12px 0}
+.rb-dialog h2{margin:0;font-size:1.05rem}
+.rb-dialog button{width:auto;flex:none}
+.rb-dialog img{max-width:100%;height:auto}
+html:has(.rb-dialog[open]){overflow:hidden}
 body[data-reborn]{
  --blue:${accent};--soft:${tint};--ink:#152c4b;--muted:#526683;--line:#dbe4ef;
  --rb-gap:clamp(12px,2vw,24px);--rb-radius:16px;
@@ -493,7 +557,7 @@ function page(mode,message="",status=200,content="",role="",context="",search=""
  const heading='<div class="portal-page-heading"><small aria-hidden="true">'+esc(mode.toUpperCase())+'</small><h1 id="portal-page-title">'+esc(title)+'</h1></div>';
  const notice=message?'<p id="portal-feedback" class="portal-status'+(status>=400?' is-error':'')+'" role="'+(status>=400?'alert':'status')+'">'+esc(message)+'</p>':"";
  const body=header+'<div class="'+(auth?'portal-auth':'portal-shell')+'">'+nav+'<main id="portal-main" tabindex="-1" aria-labelledby="portal-page-title"'+(message?' aria-describedby="portal-feedback"':'')+'>'+(mxMember?mxBreadcrumb(mode,title):oxContext?oxBreadcrumb(oxContext,mode,title):'')+heading+notice+form+'</main></div><footer class="portal-footer">架空事務所 ぽっぽー / POPPŌ CREATOR COMMUNITY</footer>'+(mxMember?mxBottomNav(mode):oxContext?oxBottomNav(oxContext,mode):"");
- return new Response('<!doctype html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1'+((mxMember||oxContext)?',viewport-fit=cover':'')+'"><meta name="robots" content="noindex,nofollow"><meta name="theme-color" content="'+(surface?REBORN_THEMES[surface][0]:"#142f56")+'"><title>'+esc(title)+' | POPPŌ '+portalName+'</title><style nonce="'+nonce+'">'+PORTAL_STYLE+(mxMember?MX_STYLE:oxContext?OX_STYLE:"")+PORTAL_HUB_STYLE+(surface?rebornStyle(surface):"")+'</style></head><body'+(mxMember?' class="mx-member"':oxContext?' class="ox-operations" data-ox-context="'+oxContext+'"':'')+(surface?' data-reborn="'+surface+'"':'')+'>'+body.replace(/(<form\b[^>]*\bmethod="post"[^>]*>)/g,'$1<input type="hidden" name="csrf" value="'+csrf+'">')+(surface?'<script nonce="'+nonce+'">'+REBORN_SWITCH_SCRIPT+'</script>':"")+((mode==="messages"||mode==="adminMessages")?'<script nonce="'+nonce+'">'+CHAT_SCRIPT+'</script>':"")+(mediaForm?'<script nonce="'+nonce+'" src="/media/compress.js"></script>':"")+((mode==="home"||quickPrefs)?'<script nonce="'+nonce+'">'+MX_QUICK_SCRIPT+'</script>':"")+'</body></html>',{status,headers:{"Content-Type":"text/html; charset=utf-8","Cache-Control":"no-store","X-Robots-Tag":"noindex, nofollow","X-Content-Type-Options":"nosniff","Set-Cookie":"__Host-poppoo_csrf="+csrf+"; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=900","Referrer-Policy":"same-origin","Content-Security-Policy":"default-src 'none'; img-src 'self' https://rinseishirasu.github.io"+(mediaForm?" blob: data:":"")+"; style-src 'nonce-"+nonce+"'; "+((mode==="messages"||mode==="adminMessages"||mode==="home"||quickPrefs||mediaForm||surface)?"script-src 'nonce-"+nonce+"'; connect-src 'self'; ":"")+"form-action 'self'; frame-ancestors 'none'; base-uri 'none'"}});
+ return new Response('<!doctype html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1'+((mxMember||oxContext)?',viewport-fit=cover':'')+'"><meta name="robots" content="noindex,nofollow"><meta name="theme-color" content="'+(surface?REBORN_THEMES[surface][0]:"#142f56")+'"><title>'+esc(title)+' | POPPŌ '+portalName+'</title><style nonce="'+nonce+'">'+PORTAL_STYLE+(mxMember?MX_STYLE:oxContext?OX_STYLE:"")+PORTAL_HUB_STYLE+(surface?rebornStyle(surface):"")+'</style></head><body'+(mxMember?' class="mx-member"':oxContext?' class="ox-operations" data-ox-context="'+oxContext+'"':'')+(surface?' data-reborn="'+surface+'"':'')+'>'+body.replace(/(<form\b[^>]*\bmethod="post"[^>]*>)/g,'$1<input type="hidden" name="csrf" value="'+csrf+'">')+(surface?'<script nonce="'+nonce+'">'+REBORN_SWITCH_SCRIPT+'</script>':"")+(surface&&content.includes("data-rb-preview")?'<script nonce="'+nonce+'">'+REBORN_PREVIEW_SCRIPT+'</script>':"")+((mode==="messages"||mode==="adminMessages")?'<script nonce="'+nonce+'">'+CHAT_SCRIPT+'</script>':"")+(mediaForm?'<script nonce="'+nonce+'" src="/media/compress.js"></script>':"")+((mode==="home"||quickPrefs)?'<script nonce="'+nonce+'">'+MX_QUICK_SCRIPT+'</script>':"")+'</body></html>',{status,headers:{"Content-Type":"text/html; charset=utf-8","Cache-Control":"no-store","X-Robots-Tag":"noindex, nofollow","X-Content-Type-Options":"nosniff","Set-Cookie":"__Host-poppoo_csrf="+csrf+"; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=900","Referrer-Policy":"same-origin","Content-Security-Policy":"default-src 'none'; img-src 'self' https://rinseishirasu.github.io"+(mediaForm?" blob: data:":"")+"; style-src 'nonce-"+nonce+"'; "+((mode==="messages"||mode==="adminMessages"||mode==="home"||quickPrefs||mediaForm||surface)?"script-src 'nonce-"+nonce+"'; connect-src 'self'; ":"")+"form-action 'self'; frame-ancestors 'none'; base-uri 'none'"}});
 }
 const esc=value=>String(value??"").replace(/[&<>"']/g,ch=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[ch]));
 async function publishedMembers(env){
@@ -972,7 +1036,7 @@ async function profilePage(env,session,message="",status=200){
  const patch=JSON.parse(row.patch_json);
  const record=publicationRecordPatch(patch);
  const details=record?recordPatchDetail(record):profileHistoryFields.filter(([k])=>Object.hasOwn(patch,k)).map(([k,label])=>'<p><strong>'+esc(label)+'</strong></p><pre>'+esc(profilePatchText(k,patch[k]))+'</pre>').join("")+(Object.hasOwn(patch,"links")?'<h3>公式リンク</h3>'+profileLinksDetail(patch.links):"")+(Object.hasOwn(patch,"lookbook")?'<h3>LOOKBOOK（衣装情報）</h3>'+lookbookDetail(patch.lookbook?.entries):"")+(Object.hasOwn(patch,"workChange")?workPatchDetail(member,patch.workChange):"");
- return '<article><strong>'+esc(profileStatus[row.status]||row.status)+'</strong> <small>'+esc(displayJst(row.updated_at))+'</small><details><summary>変更内容を見る</summary>'+details+'</details>'+(['draft','pending'].includes(row.status)?'<p><a href="/profile/preview?id='+encodeURIComponent(row.id)+'">非公開プレビュー</a></p>':"")+(row.review_note?'<p>運営コメント：'+esc(row.review_note)+'</p>':"")+(["draft","pending","returned"].includes(row.status)?'<form method="post" action="/profile/withdraw"><input type="hidden" name="id" value="'+esc(row.id)+'"><button>この申請を取り下げる</button></form>':"")+'</article>';
+ return '<article><strong>'+esc(profileStatus[row.status]||row.status)+'</strong> <small>'+esc(displayJst(row.updated_at))+'</small><details data-rb-preview><summary>変更内容を見る</summary>'+details+'</details>'+(['draft','pending'].includes(row.status)?'<p><a href="/profile/preview?id='+encodeURIComponent(row.id)+'">非公開プレビュー</a></p>':"")+(row.review_note?'<p>運営コメント：'+esc(row.review_note)+'</p>':"")+(["draft","pending","returned"].includes(row.status)?'<form method="post" action="/profile/withdraw"><input type="hidden" name="id" value="'+esc(row.id)+'"><button>この申請を取り下げる</button></form>':"")+'</article>';
  }).join(""):"<p>申請履歴はまだありません。</p>";
  return page("profile",message,status,'<p><a href="/">ダッシュボードに戻る</a></p><div class="portal-hero"><small>PROFILE REQUEST</small><h2>'+esc(member.name)+'</h2><p>プロフィールの変更内容を運営へ申請します。</p></div><p class="portal-notice">活動名（日本語等の主表記）・期生・役職・ぽっぽー加入日・公開設定・ボイス音源は運営管理です。英字表記は申請できます。画像は画像管理、活動実績・その他の記念日は活動記録から申請できます。ボイスの文字起こしは音源掲載済みの場合に編集できます。個人情報を入力しないでください。</p><h2 id="mx-profile-editor">プロフィール編集</h2>'+editor+'<h2 id="mx-profile-history">申請履歴（最新30件）</h2>'+history);
 }
@@ -3127,7 +3191,7 @@ async function supportDelegationPanel(db,row){
  const info='<h3>部署担当者への個別委任</h3><p>現在：'+esc(active?active.department_name+" / "+grant.mode:"委任なし・失効")+'</p><p>指定した担当者だけに相談本文を共有します。区分や所属部署だけでは閲覧権限は付与されません。</p>';
  const form=candidates.length?'<form method="post" action="/admin/member-support/delegate">'+h+'<label>担当者・役職<select name="target">'+candidates.map(e=>'<option value="'+esc(e.account_id+"|"+e.position_id+"|"+e.appointment_revision+"|"+e.route_revision)+'">'+esc(e.department_name+" / "+e.title+" / "+e.member_id)+'</option>').join("")+'</select></label><label>権限<select name="mode"><option value="read">閲覧のみ</option><option value="reply">閲覧・返信</option></select></label>'+(timed?'<label>委任期間<select name="duration"><option value="1">1日</option><option value="3">3日</option><option value="7">7日</option><option value="14">14日</option><option value="30">30日</option></select></label>':"")+'<button>委任を保存</button></form>':"";
  const revoke=grant&&grant.mode!=="off"?'<form method="post" action="/admin/member-support/delegate">'+h+hInput("mode","off")+'<button>委任解除</button></form>':"";
- return info+expiryText+form+revoke+(timed?'<details><summary>委任変更履歴（最新50件）</summary>'+history.map(h=>'<p>Rev '+esc(h.revision)+' / '+esc(h.mode)+' / '+esc(h.expires_at?displayJst(new Date(h.expires_at*1000).toISOString().replace("T"," ").slice(0,19)):"期限なし")+' / '+esc(displayJst(h.created_at))+'</p>').join("")+'</details>':"");
+ return info+expiryText+form+revoke+(timed?'<details data-rb-preview><summary>委任変更履歴（最新50件）</summary>'+history.map(h=>'<p>Rev '+esc(h.revision)+' / '+esc(h.mode)+' / '+esc(h.expires_at?displayJst(new Date(h.expires_at*1000).toISOString().replace("T"," ").slice(0,19)):"期限なし")+' / '+esc(displayJst(h.created_at))+'</p>').join("")+'</details>':"");
 }
 const delegationExpiryEnabled=env=>supportDelegationEnabled(env)&&env.PORTAL_DELEGATION_EXPIRY_ENABLED==="true";
 async function saveSupportDelegation(env,session,request,form){
@@ -3971,7 +4035,7 @@ async function operationsPage(env){
  const db=env.DB;
  const [n,a]=await Promise.all([db.prepare(communicationEnabled(env)?"SELECT n.id,n.title,n.body,n.created_at,COALESCE(m.window_published,n.published) AS published,m.priority,m.pinned,m.starts_at,m.ends_at,COALESCE(m.revision,0) AS revision,(SELECT COUNT(*) FROM accounts WHERE role=\'member\' AND status=\'active\') AS recipient_count,(SELECT COUNT(*) FROM notice_reads r JOIN accounts a ON a.id=r.account_id WHERE r.notice_id=n.id AND a.role=\'member\' AND a.status=\'active\') AS read_count FROM portal_notices n LEFT JOIN notice_metadata m ON m.notice_id=n.id ORDER BY n.created_at DESC,n.id DESC LIMIT 100":"SELECT id,title,body,published,created_at FROM portal_notices ORDER BY created_at DESC,id DESC LIMIT 100").all(),db.prepare("SELECT a.id,a.kind,a.body,a.status,a.review_note,a.created_at,m.member_id,j.state AS job_state,j.commit_sha FROM member_applications a JOIN accounts m ON m.id=a.account_id LEFT JOIN collab_publication_jobs j ON j.request_id=a.id ORDER BY (a.status='pending') DESC,a.created_at DESC,a.id DESC LIMIT 100").all()]);
  const readDetails=communicationEnabled(env)?(await db.prepare("SELECT n.id AS notice_id,a.member_id,r.read_at FROM (SELECT id FROM portal_notices ORDER BY created_at DESC,id DESC LIMIT 100) n CROSS JOIN accounts a LEFT JOIN notice_reads r ON r.notice_id=n.id AND r.account_id=a.id WHERE a.role='member' AND a.status='active' ORDER BY a.member_id").all()).results:[];
- const notices=n.results.map(row=>'<article><strong>'+esc(row.title)+'</strong><p>'+(row.published?"掲載中":"非掲載")+'</p><pre>'+esc(row.body)+'</pre>'+(communicationEnabled(env)?'<form method="post" action="/admin/notice-metadata">'+hInput('id',row.id)+hInput('revision',row.revision)+inputField('title','件名',150,row.title)+textField('body','本文',2000,row.body)+noticeFields(row)+'<label>掲載する<input type="checkbox" name="published" value="1"'+(row.published?' checked':'')+'></label><button>内容・掲載設定を保存</button></form><p>既読 '+esc(row.read_count)+' / '+esc(row.recipient_count)+'（現在の有効メンバー）</p><details><summary>メンバー別既読状況</summary>'+readDetails.filter(x=>x.notice_id===row.id).map(x=>'<p>'+esc(x.member_id)+'：'+(x.read_at?'既読 '+esc(displayJst(x.read_at)):'未読')+'</p>').join("")+'</details>'+noticeDeleteForm('global',row):'')+(communicationEnabled(env)?'':'<form method="post" action="/admin/notice-toggle">'+hInput("id",row.id)+hInput("expected",row.published)+'<button>'+(row.published?"掲載を停止":"再掲載")+'</button></form>')+'</article>').join("");
+ const notices=n.results.map(row=>'<article><strong>'+esc(row.title)+'</strong><p>'+(row.published?"掲載中":"非掲載")+'</p><pre>'+esc(row.body)+'</pre>'+(communicationEnabled(env)?'<form method="post" action="/admin/notice-metadata">'+hInput('id',row.id)+hInput('revision',row.revision)+inputField('title','件名',150,row.title)+textField('body','本文',2000,row.body)+noticeFields(row)+'<label>掲載する<input type="checkbox" name="published" value="1"'+(row.published?' checked':'')+'></label><button>内容・掲載設定を保存</button></form><p>既読 '+esc(row.read_count)+' / '+esc(row.recipient_count)+'（現在の有効メンバー）</p><details data-rb-preview><summary>メンバー別既読状況</summary>'+readDetails.filter(x=>x.notice_id===row.id).map(x=>'<p>'+esc(x.member_id)+'：'+(x.read_at?'既読 '+esc(displayJst(x.read_at)):'未読')+'</p>').join("")+'</details>'+noticeDeleteForm('global',row):'')+(communicationEnabled(env)?'':'<form method="post" action="/admin/notice-toggle">'+hInput("id",row.id)+hInput("expected",row.published)+'<button>'+(row.published?"掲載を停止":"再掲載")+'</button></form>')+'</article>').join("");
  const requests=a.results.map(row=>'<article><strong>'+esc(row.member_id)+' / '+esc(applicationLabel(row))+'</strong><p>'+esc(collabStatus(row))+'</p><pre>'+esc(applicationBody(row))+'</pre>'+(row.review_note?'<p>運営コメント：'+esc(row.review_note)+'</p>':"")+collabReviewActions(env,row)+'</article>').join("");
  return page("operations","",200,adminBack+(staffNoticesEnabled(env)?'<p><a href="/admin/staff-notices">部署・役職別運営連絡（システム管理者）</a></p>':"")+(officialProjectsEnabled(env)?'<p><a href="/admin/projects">公式企画管理（システム管理者）</a></p>':"")+(memberVoiceEnabled(env)?'<p><a href="/admin/member-voice">メンバー意見・改善提案管理</a></p>':"")+(achievementBadgesEnabled(env)?'<p><a href="/admin/achievements">活動実績・記念バッジ管理</a></p>':"")+(memberSupportEnabled(env)?'<p><a href="/admin/member-support/requests">活動支援・相談管理</a></p><p><a href="/admin/member-support/resources">活動支援資料管理</a></p>':"")+(collabBoardEnabled(env)?'<p><a href="/admin/collab-board">コラボ募集管理</a></p>':"")+(surveyEnabled(env)?'<p><a href="/admin/surveys">アンケート管理</a></p>':"")+(communicationEnabled(env)?await targetedAdminPanel(db):"")+'<h2 id="ox-notice-new">メンバー向けお知らせ</h2><form method="post" action="/admin/notice-create">'+inputField("title","件名",150)+textField("body","本文",2000)+(communicationEnabled(env)?noticeFields()+'<label>直ちに掲載する<input type="checkbox" name="published" value="1"></label>':'')+'<button>'+(communicationEnabled(env)?'お知らせを登録':'メンバー向けに掲載')+'</button></form><h2>お知らせ一覧</h2>'+(notices||"<p>ありません。</p>")+'<h2 id="ox-applications">メンバーからの申請</h2>'+(requests||"<p>ありません。</p>"));
 }
@@ -4651,7 +4715,7 @@ async function configHistoryPage(env,session){
  const cards=rows.slice(0,50).map((r,i)=>{
  const flags=JSON.parse(r.flags_json),prior=i===rows.length-1?null:JSON.parse(rows[i+1].flags_json);
  const differences=prior?Object.keys(flags).filter(key=>flags[key]!==prior[key]):[];
- return '<article><h3>'+esc(r.release_revision)+' / '+esc(displayJst(r.created_at))+'</h3><pre>'+esc(r.note)+'</pre><p>前回記録との差分：'+(prior?(differences.map(key=>esc(key)+" "+(flags[key]?"ON":"OFF")).join("、")||"なし"):"比較対象なし")+'</p><details><summary>記録時の機能フラグ</summary>'+Object.entries(flags).map(([key,value])=>'<p>'+esc(key)+'：'+(value?"ON":"OFF")+'</p>').join("")+'</details></article>';
+ return '<article><h3>'+esc(r.release_revision)+' / '+esc(displayJst(r.created_at))+'</h3><pre>'+esc(r.note)+'</pre><p>前回記録との差分：'+(prior?(differences.map(key=>esc(key)+" "+(flags[key]?"ON":"OFF")).join("、")||"なし"):"比較対象なし")+'</p><details data-rb-preview><summary>記録時の機能フラグ</summary>'+Object.entries(flags).map(([key,value])=>'<p>'+esc(key)+'：'+(value?"ON":"OFF")+'</p>').join("")+'</details></article>';
  }).join("");
  const changed=rows.length?Object.entries(current).filter(([key,value])=>JSON.parse(rows[0].flags_json)[key]!==value).map(([key,value])=>esc(key)+" "+(value?"ON":"OFF")).join("、"):"未記録";
  return page("admin","",200,adminBack+'<p><a href="/admin/system-monitor">システム監視へ戻る</a></p><h2>システム設定変更履歴</h2><p>管理者による確認時点の記録です。自動監査ではありません。秘密情報や環境変数の生値は保存しません。</p><p>現在と直近記録の差分：'+(changed||"なし")+'</p><form method="post" action="/admin/config-history">'+textField("note","記録理由・変更内容（秘密情報を記載しない）",500)+'<button>現在の設定を記録</button></form><h3>最新50件</h3>'+cards,session.role);
