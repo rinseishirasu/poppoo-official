@@ -1008,3 +1008,61 @@ test("known failed message insert keeps escaped draft and the original idempoten
   assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM direct_messages").get().n,4);
  }finally{globalThis.fetch=saved;sql.close()}
 });
+
+if(process.env.REBORN_BROWSER==="1"){
+ test("contact screens fit all widths, and a lost response leaves the draft and idempotency key intact",async()=>{
+  const {chromium}=await import("playwright"),browser=await chromium.launch();
+  const fixture=contactFixture(),saved=globalThis.fetch;
+  try{
+   const id="30000000-0000-4000-8000-000000000001";
+   fixture.sql.prepare("UPDATE accounts SET id=? WHERE id='account1'").run(id);
+   fixture.sql.prepare("UPDATE direct_messages SET member_account_id=? WHERE member_account_id='account1'").run(id);
+   const member={...fixture.session,id},admin={id:"admin",role:"admin"};
+   globalThis.fetch=async()=>Response.json([{id:"member1",name:"Member One",published:true}]);
+   const make=async(path)=>{
+    const u=new URL("https://portal.invalid"+path);
+    if(u.pathname==="/notices")return noticesPage(fixture.gateway.DB,member,true,u.searchParams,true);
+    if(u.pathname==="/communication-center")return communicationCenterPage(fixture.gateway,member,u.searchParams);
+    return messagesPage(fixture.gateway,u.pathname.startsWith("/admin/")?admin:member,u);
+   };
+   const tab=await browser.newPage();
+   let posts=0,posted=[];
+   await tab.route("https://portal.invalid/**",async route=>{
+    const req=route.request(),u=new URL(req.url());
+    if(req.method()==="POST"){
+     posts++;posted.push(new URLSearchParams(req.postData()).get("id"));
+     return route.abort("failed");
+    }
+    if(u.pathname.endsWith("/updates"))return route.fulfill({json:{version:"changed"}});
+    const r=await make(u.pathname+u.search);
+    return route.fulfill({status:r.status,contentType:"text/html; charset=utf-8",headers:{"Content-Security-Policy":r.headers.get("Content-Security-Policy")},body:await r.text()});
+   });
+   for(const path of ["/notices?view=priority","/communication-center?view=unread","/messages?view=unread","/admin/messages?member="+id]){
+    await tab.goto("https://portal.invalid"+path);
+    for(const width of [320,390,720,980,981,1440]){
+     await tab.setViewportSize({width,height:800});
+     assert.ok(await tab.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),path+" overflow "+width);
+     if(path.startsWith("/admin/messages")){
+      const panels=await tab.locator(".rb-contact-layout>aside,.rb-contact-layout>div").evaluateAll(nodes=>nodes.map(n=>n.getBoundingClientRect().toJSON()));
+      assert.equal(panels.length,2);
+      assert.ok(width>=981?panels[1].x>=panels[0].right-1:panels[1].y>=panels[0].bottom-1,"inbox layout "+width);
+     }
+    }
+   }
+   await tab.goto("https://portal.invalid/messages");
+   await tab.setViewportSize({width:320,height:780});
+   const form=tab.locator("form[data-chat-compose]"),input=form.locator("textarea");
+   const key=await form.locator('[name="id"]').inputValue();
+   await input.fill("通信切断でも保持する");
+   await form.locator("button").click();
+   await form.locator("[data-chat-status]").filter({hasText:"通信に失敗しました"}).waitFor();
+   assert.equal(await input.inputValue(),"通信切断でも保持する");
+   assert.equal(await form.locator('[name="id"]').inputValue(),key);
+   assert.ok(await form.locator("button").isEnabled());
+   await form.locator("button").click();
+   await form.locator("[data-chat-status]").filter({hasText:"通信に失敗しました"}).waitFor();
+   assert.equal(posts,2);assert.deepEqual(posted,[key,key]);
+   await input.fill("");
+  }finally{globalThis.fetch=saved;fixture.sql.close();await browser.close()}
+ });
+}
