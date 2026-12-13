@@ -192,5 +192,17 @@
     "recurrenceRuleRevision": 1,
     "id": "c49b3b52-fa28-4632-ad75-bc7fa3d0454e",
     "recurrenceAuthorityEpoch": 0
+  },
+  {
+    "date": "2026-12-13",
+    "time": "23:30",
+    "title": "【夜枠】爆速雑談Part.2【～24:00】",
+    "platform": "REALITY",
+    "url": "",
+    "id": "9ad6594d-bee8-43d8-a71a-2b15168e20b3",
+    "memberId": "rinsei_shirasu",
+    "talent": "白栖 凜生",
+    "published": true,
+    "scheduleSource": "member"
   }
 ]
