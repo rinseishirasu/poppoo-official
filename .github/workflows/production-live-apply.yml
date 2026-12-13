@@ -17,11 +17,6 @@ on:
   push:
     branches:
       - development/streaming-experience-update
-    paths:
-      - scripts/live-production-apply.mjs
-      - scripts/live-apply-certificate.mjs
-      - portal-worker/tests/live_production_apply.mjs
-      - .github/workflows/production-live-apply.yml
 permissions:
   contents: read
   actions: read
