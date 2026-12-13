@@ -33,6 +33,7 @@ jobs:
       - run: node --check assets/js/admin.js
       - run: node scripts/check-admin-update.mjs
       - run: node scripts/check-renewal-cms.mjs
+      - run: node --experimental-sqlite --test portal-worker/tests/release_automation.mjs
       - run: node portal-worker/tests/regression.mjs
       - run: node --test portal-worker/tests/streaming_session_command_ui.mjs portal-worker/tests/reborn-shell.mjs
       - run: npm install --no-save --package-lock=false --ignore-scripts playwright@1.56.1

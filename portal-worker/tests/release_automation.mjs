@@ -227,3 +227,21 @@ test("compare stored settings before upload, deployed settings after it",async()
  await executeRelease({...f,checkSettings:async after=>{checks.push(!!after);}});
  assert.deepEqual(checks,[false,false,true,true,true]);
 });
+
+
+import {verifyRebornCandidate,verifyRebornCI,REBORN_PATHS,REBORN_BRANCH} from "../../scripts/release-automation.mjs";
+test("Reborn exact scope is isolated from HOTFIX and rejects public data and migration changes",()=>{
+ const files=REBORN_PATHS.map(p=>change(p));
+ assert.equal(verifyRebornCandidate(files,idx(23),idx(24)).branch,REBORN_BRANCH);
+ assert.throws(()=>verifyCandidate(files,idx(23),idx(24)),/SCOPE/);
+ for(const p of ["data/schedule.json","portal-worker/migrations/0112_x.sql","scripts/release-automation.mjs",".github/workflows/production-code-release.yml"])
+ assert.throws(()=>verifyRebornCandidate([...files.slice(0,-1),change(p)],idx(23),idx(24)),/SCOPE/);
+ assert.throws(()=>verifyRebornCandidate(files.slice(1),idx(23),idx(24)),/SCOPE/);
+ assert.throws(()=>verifyRebornCandidate(files,idx(23),idx(25)),/REVISION/);
+});
+test("Reborn CI requires exact SHA, branch, push, completed success and shell job",()=>{
+ const sha="a".repeat(40),run={head_sha:sha,head_branch:REBORN_BRANCH,event:"push",status:"completed",conclusion:"success"},jobs=[{name:"shell",conclusion:"success"}];
+ assert.doesNotThrow(()=>verifyRebornCI([run],jobs,sha));
+ for(const patch of [{head_sha:"b".repeat(40)},{head_branch:"main"},{event:"workflow_dispatch"},{status:"in_progress"},{conclusion:"cancelled"}])assert.throws(()=>verifyRebornCI([{...run,...patch}],jobs,sha),/NOT_GREEN/);
+ assert.throws(()=>verifyRebornCI([run],[],sha),/JOBS/);
+});
