@@ -2153,10 +2153,10 @@ async function recurringPublicationSnapshot(env){
  const store=await import("./streaming-recurring-store.mjs"),exceptions=await import("./streaming-recurring-exceptions.mjs");
  if(!await store.recurringRulesSchemaReady(env.DB)||!await exceptions.recurringExceptionsSchemaReady(env.DB))throw Error("Recurring schema unavailable");
  const head=await gitHead(env),[s,t]=await Promise.all([githubDataset(env,"schedule",head.sha),githubDataset(env,"talents",head.sha)]);
- const active=await env.DB.prepare("SELECT DISTINCT a.id,a.member_id,a.role FROM accounts a JOIN streaming_recurring_rules r ON r.account_id=a.id AND r.member_id=a.member_id WHERE a.role='member' AND a.status='active' AND COALESCE((SELECT state FROM member_lifecycle_history WHERE member_id=a.id ORDER BY revision DESC LIMIT 1),'active')='active' ORDER BY a.member_id,a.id LIMIT 201").all();
- if(active.results.length>200)throw Error("Recurring owner inventory requires review");
+ const {readRecurringEligibleOwners}=await import("./streaming-recurring-publication.mjs");
+ const active=await readRecurringEligibleOwners(env.DB);
  const owners=[];
- for(const session of active.results){
+ for(const session of active){
   const matches=t.data.filter(x=>x?.id===session.member_id);
   if(matches.length!==1||matches[0].published!==true||matches[0].isRetired===true)continue;
   const rules=await store.listRecurringRules(env.DB,session);

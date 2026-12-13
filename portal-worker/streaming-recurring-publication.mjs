@@ -42,3 +42,16 @@ export async function publishRecurringBatch(io,now=Date.now()){
  catch{return {status:"uncertain",count:0};}
  return {status:"published",count:rows.length};
 }
+
+// The lifecycle history is keyed by account ID, not the public member ID.
+// Read current authority each time; leave all recurrence rules/history intact.
+export async function readRecurringEligibleOwners(db){
+ const result=await db.prepare("SELECT DISTINCT a.id,a.member_id,a.role FROM accounts a JOIN streaming_recurring_rules r ON r.account_id=a.id AND r.member_id=a.member_id WHERE a.role='member' AND a.status='active' AND COALESCE((SELECT state FROM member_lifecycle_history WHERE member_id=a.id ORDER BY revision DESC LIMIT 1),'active')='active' ORDER BY a.member_id,a.id LIMIT 201").all();
+ if(!Array.isArray(result?.results)||result.results.length>200)throw Error("Recurring owner inventory requires review");
+ const seen=new Set();
+ for(const owner of result.results){
+  if(!eligibleId(owner.member_id)||seen.has(owner.member_id))throw Error("Recurring owner conflict");
+  seen.add(owner.member_id);
+ }
+ return result.results;
+}
