@@ -185,6 +185,28 @@ test("switcher only fetches on open, ignores stale replies and recovers from fai
   assert.match(elements["[role=status]"].textContent,/ポータル一覧/);
  }
 });
+const components=cards+
+ '<form method="post" action="/profile/save"><fieldset><legend>プロフィール</legend>'+
+ '<label>活動名<input required name="name"></label><label><input type="checkbox">確認しました</label>'+
+ '<button disabled>保存</button></fieldset></form>'+
+ '<details data-rb-preview><summary>変更内容を見る</summary><p>自己紹介の変更</p></details>'+
+ '<details><summary>編集</summary><textarea></textarea></details>'+
+ '<table><thead><tr><th>月</th><th>活動記録</th><th>活動日数</th></tr></thead><tbody><tr><td>12月</td><td>15</td><td>8</td></tr></tbody></table>';
+test("component styles are scoped, disclosures keep native content, alerts preserve escaping",async()=>{
+ for(const [,mode,role] of surfaces){
+  const response=page(mode,"名前を確認 <test>",400,components,role);
+  const html=await response.text();
+  assert.match(html,/role="alert">名前を確認 &lt;test&gt;/);
+  assert.match(html,/aria-describedby="portal-feedback"/);
+  assert.match(html,/data-rb-preview><summary>変更内容を見る<\/summary><p>自己紹介の変更/);
+  assert.match(html,/panel\.showModal/);
+  assert.match(html,/action="\/profile\/save"><input type="hidden" name="csrf"/);
+  for(const [,nonce] of html.matchAll(/<script nonce="([^"]+)"/g))
+   assert.ok(response.headers.get("Content-Security-Policy").includes("'nonce-"+nonce+"'"));
+ }
+ assert.doesNotMatch(await page("login").text(),/rb-dialog/);
+ assert.doesNotMatch(await fixture(surfaces[1]).text(),/panel\.showModal/);
+});
 if(process.env.REBORN_BROWSER==="1"){
  test("responsive navigation works across both width boundaries",async()=>{
   const {chromium}=await import("playwright");
@@ -248,6 +270,27 @@ if(process.env.REBORN_BROWSER==="1"){
       assert.ok(await tab.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
       await tab.locator(".portal-menu-toggle summary").click();
      }
+    }
+   }
+   for(const surface of surfaces){
+    await tab.setContent(await fixture(surface,components).text());
+    for(const width of [320,768,1440]){
+     await tab.setViewportSize({width,height:720});
+     assert.ok(await tab.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+     const trigger=tab.locator("[data-rb-preview] summary");
+     await tab.locator('input[name="name"]').fill("編集途中");
+     await trigger.focus();
+     await tab.keyboard.press("Enter");
+     await tab.locator("dialog[open] p").waitFor({timeout:3000});
+     assert.equal(await tab.locator("dialog p").textContent(),"自己紹介の変更");
+     if(width===320)await tab.keyboard.press("Escape");
+     else await tab.locator("dialog button").click();
+     await tab.locator("dialog").waitFor({state:"detached",timeout:3000});
+     assert.ok(await trigger.evaluate(el=>document.activeElement===el));
+     assert.equal(await tab.locator("[data-rb-preview] p").count(),1);
+     assert.equal(await tab.locator('input[name="name"]').inputValue(),"編集途中");
+     assert.ok(await tab.locator("fieldset button").isDisabled());
+     assert.ok(await tab.locator("fieldset button").evaluate(el=>el.offsetHeight>=44));
     }
    }
    await tab.setViewportSize({width:320,height:640});
