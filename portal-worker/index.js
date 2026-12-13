@@ -3674,17 +3674,34 @@ async function saveSupportDelegation(env,session,request,form){
  return oneAffected(await q.all())?redirect("/admin/member-support/requests?id="+id):json({error:"Delegation changed or unavailable"},409);
 }
 async function staffSupportDesk(env,session,url){
- if(!supportDelegationEnabled(env)||!session||!await staffIdentity(env.DB,session))return json({error:"Forbidden"},403);
- const db=env.DB,id=url.searchParams.get("id"),base="/staff/support-desk";
- if(id!==null&&!safeId(id))return json({error:"Invalid ticket"},400);
- const rows=(await db.prepare("SELECT r.id,r.title,r.state,r.revision,x.mode,x.revision AS grant_revision,x.department_name FROM support_desk_delegate_access x JOIN member_support_requests r ON r.id=x.request_id WHERE x.account_id=? AND (? IS NULL OR r.id=?) ORDER BY r.updated_at DESC,r.id LIMIT 100").bind(session.id,id,id).all()).results;
- const back='<p><a href="/staff">STAFF PORTALへ戻る</a>　<a href="'+base+'">担当問い合わせ一覧</a></p>';
- if(id===null)return page("oxStaffSupport","",200,back+'<h2>担当問い合わせ</h2>'+ (rows.map(r=>'<article><a href="'+base+'?id='+encodeURIComponent(r.id)+'">'+esc(r.title)+'</a><p>'+esc(r.department_name)+' / '+esc(supportStates[r.state])+'</p></article>').join("")||"<p>担当案件はありません。</p>"),session.role);
- const row=rows[0];if(!row)return json({error:"Not found"},404);
+ if(!supportDelegationEnabled(env)||!session)return json({error:"Forbidden"},403);
+ const db=env.DB,identity=await staffIdentity(db,session);
+ if(!identity)return json({error:"Forbidden"},403);
+ const id=url.searchParams.get("id"),base="/staff/support-desk",view=url.searchParams.get("view")??"active",mode=url.searchParams.get("mode")??"all",raw=url.searchParams.get("offset")??"0";
+ if(["id","view","mode","offset"].some(k=>url.searchParams.getAll(k).length>1)||(id!==null&&!safeId(id))||!["all","active",...Object.keys(supportStates)].includes(view)||!["all","reply","read"].includes(mode)||!/^\d{1,6}$/.test(raw))return json({error:"Invalid ticket filter"},400);
+ const offset=Number(raw),back='<div class="rb-manager-detail-actions"><a href="/staff">STAFF PORTALへ戻る</a><a href="/staff/hub/work">担当業務</a><a href="'+base+'">担当問い合わせ一覧</a></div>';
+ const scope=" FROM support_desk_delegate_access x JOIN member_support_requests r ON r.id=x.request_id WHERE x.account_id=?";
+ const columns="SELECT r.id,r.title,r.state,r.revision,r.updated_at,x.mode,x.revision AS grant_revision,x.department_name";
+ const stillStaff=async()=>{const latest=await staffIdentity(db,session);return latest&&latest.revision===identity.revision};
+ if(id===null){
+ const where=scope+" AND (?='all' OR x.mode=?)",args=[session.id,mode,mode];
+ const counts=(await db.prepare("SELECT r.state,COUNT(*) AS n"+where+" GROUP BY r.state").bind(...args).all()).results;
+ const rows=(await db.prepare(columns+where+" AND (?='all' OR (?='active' AND r.state IN ('open','in_progress','waiting_member')) OR r.state=?) ORDER BY CASE WHEN r.state='open' AND x.mode='reply' THEN 0 WHEN r.state='in_progress' AND x.mode='reply' THEN 1 WHEN r.state='waiting_member' THEN 2 ELSE 3 END,r.updated_at DESC,r.id LIMIT 51 OFFSET ?").bind(...args,view,view,view,offset).all()).results;
+ if(!await stillStaff())return json({error:"Forbidden"},403);
+ const map=new Map(counts.map(c=>[c.state,Number(c.n)])),total=counts.reduce((n,c)=>n+Number(c.n),0),active=["open","in_progress","waiting_member"].reduce((n,v)=>n+(map.get(v)||0),0);
+ const tabs='<nav class="rb-manager-detail-actions" aria-label="問い合わせ状態">'+["active","all",...Object.keys(supportStates)].map(v=>'<a href="'+esc(base+"?view="+v+"&mode="+mode)+'"'+(v===view?' aria-current="page"':'')+'>'+esc(v==="all"?"すべて":v==="active"?"未終了":supportStates[v])+' '+(v==="all"?total:v==="active"?active:map.get(v)||0)+'件</a>').join("")+'</nav>';
+ const filter='<form method="get" action="'+base+'">'+hInput("view",view)+'<label>委任権限<select name="mode">'+[["all","すべて"],["reply","返信可能"],["read","閲覧のみ"]].map(([v,l])=>taskOption(v,l,mode)).join("")+'</select></label><button>絞り込む</button></form>';
+ const pageBase=base+"?view="+view+"&mode="+mode,pager=(offset?'<a href="'+esc(pageBase+"&offset="+Math.max(0,offset-50))+'">前の50件</a>　':"")+(rows.length>50&&offset<=999949?'<a href="'+esc(pageBase+"&offset="+(offset+50))+'">次の50件</a>':"");
+ const cards=rows.slice(0,50).map(r=>'<article><small>'+esc(supportStates[r.state])+' / '+(r.mode==="reply"?"返信可能":"閲覧のみ")+'</small><h3><a href="'+esc(base+"?id="+encodeURIComponent(r.id))+'">'+esc(r.title)+'</a></h3><p>'+esc(r.department_name)+'</p><small>更新：'+esc(displayJst(r.updated_at))+'</small></article>').join("");
+ return page("oxStaffSupport","",200,'<div class="rb-staff-home rb-support-work">'+back+'<div class="portal-hero"><small>SUPPORT DESK</small><h2>担当問い合わせ</h2><p>個別に委任された案件のみ表示します。</p></div><section class="rb-staff-panel">'+tabs+filter+'</section><section class="rb-staff-panel"><h2>問い合わせ一覧</h2>'+(cards||"<p>該当する担当案件はありません。</p>")+'<p>'+pager+'</p></section></div>',session.role,"staff",unifiedSearchLink(env,"staff"));
+ }
+ const row=await db.prepare(columns+scope+" AND r.id=? LIMIT 1").bind(session.id,id).first();
+ if(!row)return json({error:"Not found"},404);
  const messages=(await db.prepare("SELECT m.body,m.created_at,CASE WHEN m.sender_id=r.account_id THEN 'メンバー' ELSE '運営' END AS label FROM member_support_request_messages m JOIN member_support_requests r ON r.id=m.request_id WHERE m.request_id=? AND EXISTS(SELECT 1 FROM support_desk_delegate_access x WHERE x.request_id=r.id AND x.account_id=? AND x.revision=?) ORDER BY m.created_at DESC,m.id DESC LIMIT 200").bind(id,session.id,row.grant_revision).all()).results.reverse();
  if(!await db.prepare("SELECT 1 FROM support_desk_delegate_access WHERE request_id=? AND account_id=? AND revision=?").bind(id,session.id,row.grant_revision).first())return json({error:"Not found"},404);
+ if(!await stillStaff())return json({error:"Forbidden"},403);
  const reply=row.mode==="reply"?'<form method="post" action="'+base+'">'+hInput("id",id)+hInput("revision",row.revision)+hInput("grant_revision",row.grant_revision)+textField("body","返信",4000)+'<button>返信する</button></form>':"<p>閲覧のみ</p>";
- return page("oxStaffSupport","",200,back+'<h2>'+esc(row.title)+'</h2><p>'+esc(row.department_name)+' / '+esc(supportStates[row.state])+'</p>'+messages.map(x=>'<article><strong>'+esc(x.label)+'</strong><small>'+esc(displayJst(x.created_at))+'</small><pre>'+esc(x.body)+'</pre></article>').join("")+reply,session.role);
+ return page("oxStaffSupport","",200,'<div class="rb-staff-home rb-support-work">'+back+'<div class="portal-hero"><small>SUPPORT DESK</small><h2>'+esc(row.title)+'</h2><p>'+esc(row.department_name)+' / '+esc(supportStates[row.state])+' / '+(row.mode==="reply"?"返信可能":"閲覧のみ")+'</p></div><section class="rb-staff-panel"><h2>対応履歴（最新200件）</h2>'+(messages.map(x=>'<article><strong>'+esc(x.label)+'</strong><small>'+esc(displayJst(x.created_at))+'</small><pre>'+esc(x.body)+'</pre></article>').join("")||"<p>対応履歴はありません。</p>")+'</section><section class="rb-staff-panel"><h2>返信・対応</h2>'+reply+'</section></div>',session.role,"staff",unifiedSearchLink(env,"staff"));
 }
 async function replyStaffSupport(env,session,request,form){
  if(!supportDelegationEnabled(env)||!session)return json({error:"Forbidden"},403);
