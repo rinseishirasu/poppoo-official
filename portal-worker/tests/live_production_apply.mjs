@@ -389,3 +389,28 @@ test("LIVE state verification rejects cron, account-count and gate drift",async(
  f=stateFixture();c=await f.init();await c.transitionConfirmed("maintenance",f.move("maintenance"));f.close();f.setGate();
  await assert.rejects(c.assertState({...s(f),phase:"maintenance"}),/GATE_PROBE/);
 });
+
+import {assertLiveApplyInvocation,verifyLivePreflightCertificate,livePreflightCertificate,liveConnection} from "../../scripts/live-production-apply.mjs";
+test("LIVE production APPLY requires trusted main, owner, first attempt, release enablement and exact typed approval",()=>{
+ const e={GITHUB_ACTIONS:"true",GITHUB_EVENT_NAME:"workflow_dispatch",GITHUB_REPOSITORY:"rinseishirasu/poppoo-official",GITHUB_REF:"refs/heads/main",GITHUB_ACTOR:"rinseishirasu",GITHUB_TRIGGERING_ACTOR:"rinseishirasu",GITHUB_RUN_ATTEMPT:"1",GITHUB_SHA:base,GITHUB_WORKFLOW_REF:"rinseishirasu/poppoo-official/.github/workflows/production-live-apply.yml@refs/heads/main",DB_RELEASE_ENABLED:"true",LIVE_APPLY_CONFIRMATION:"APPLY LIVE 0111"};
+ assert.doesNotThrow(()=>assertLiveApplyInvocation(e,candidate));
+ for(const [k,v] of Object.entries({GITHUB_ACTIONS:"false",GITHUB_EVENT_NAME:"push",GITHUB_REPOSITORY:"other/repo",GITHUB_REF:"refs/heads/development/streaming-experience-update",GITHUB_ACTOR:"other",GITHUB_TRIGGERING_ACTOR:"other",GITHUB_RUN_ATTEMPT:"2",GITHUB_SHA:candidate,GITHUB_WORKFLOW_REF:"other/workflow",DB_RELEASE_ENABLED:"false",LIVE_APPLY_CONFIRMATION:"apply"})){
+  assert.throws(()=>assertLiveApplyInvocation({...e,[k]:v},candidate));
+ }
+});
+test("LIVE production preflight certificate pins exact completed first attempt, scope and successful test steps",async()=>{
+ const p=livePreflightCertificate,r={id:p.runId,run_number:p.number,head_sha:p.base,head_branch:"main",path:".github/workflows/production-live-apply.yml",event:"workflow_dispatch",run_attempt:1,status:"completed",conclusion:"success"};
+ const j={id:p.jobId,name:"admission",status:"completed",conclusion:"success",steps:["LIVE admission safety tests","LIVE full production read-only preflight"].map(name=>({name,status:"completed",conclusion:"success"}))};
+ const read=(run=r,job=j)=>async path=>{assert.ok(path==="/actions/runs/"+p.runId||path==="/actions/runs/"+p.runId+"/jobs");return path.endsWith("/jobs")?{jobs:[job]}:run;};
+ const g=(cmd,...args)=>cmd==="merge-base"?args[0]:"";
+ assert.equal(await verifyLivePreflightCertificate(read(),base,candidate,g),true);
+ for(const patch of [{run_attempt:2},{conclusion:"failure"},{head_sha:base},{event:"push"},{status:"in_progress"}])await assert.rejects(verifyLivePreflightCertificate(read({...r,...patch}),base,candidate,g),/PREFLIGHT_RUN/);
+ await assert.rejects(verifyLivePreflightCertificate(read(r,{...j,steps:j.steps.slice(0,1)}),base,candidate,g),/PREFLIGHT_JOB/);
+ await assert.rejects(verifyLivePreflightCertificate(read(),base,candidate,(cmd,...args)=>cmd==="merge-base"?args[0]:"portal-worker/index.js"),/PREFLIGHT_DRIFT/);
+ await assert.rejects(verifyLivePreflightCertificate(read(),base,candidate,()=>""),/PREFLIGHT_ANCESTRY/);
+});
+test("LIVE trusted execution requires five distinct credentials and a valid recovery key and repository ID",()=>{
+ const e={DB_WORKER_TOKEN:"worker",DB_D1_TOKEN:"database",DB_CONTROL_TOKEN:"control",RELEASE_GITHUB_TOKEN:"github",DB_RECOVERY_TOKEN:"recovery",DB_RECOVERY_KEY:"a".repeat(64),DB_RECOVERY_REPOSITORY_ID:"123"};
+ assert.equal(liveConnection(e).controlToken,"control");
+ for(const patch of [{DB_CONTROL_TOKEN:"database"},{DB_WORKER_TOKEN:""},{DB_RECOVERY_TOKEN:" recovery"},{DB_RECOVERY_KEY:"abc"},{DB_RECOVERY_REPOSITORY_ID:"0"}])assert.throws(()=>liveConnection({...e,...patch}));
+});
