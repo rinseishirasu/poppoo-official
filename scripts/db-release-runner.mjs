@@ -300,17 +300,21 @@ async function run(){
  if(e.DB_RELEASE_MAIL_GENERAL_FIFTH_PROBE==="true"){
   const prepared=prepareDbRelease(base,candidate,{mailGeneral0104:true});
   demand(prepared.plan.targetVersion===104&&!prepared.restart,"DB_FIFTH_PROBE_SCOPE");
+  prepared.reapply=true;
   const database=e.POPPOO_D1_DATABASE_ID,control=e.POPPOO_RELEASE_CONTROL_DB_ID,account=e.CLOUDFLARE_ACCOUNT_ID;
   demand(UUID.test(database||"")&&UUID.test(control||"")&&database!==control&&CFID.test(account||""),"DB_RELEASE_TARGET_REQUIRED");
-  const credentials=selectPlanCredentials(e);
-  const remote=makePlanTransports({account,token:credentials.worker,d1Token:credentials.d1,githubToken:credentials.github,database,base,candidate,branch:prepared.branch,reapply:true});
-  await verifyRemoteCandidate(remote.gh,prepared);
-  const result=await inspectFifthReadOnly({
-   gh:(p,o)=>request("https://api.github.com",credentials.github,"/repos/"+REPO+p,o),
-   controlContext:{control,database,runId:e.GITHUB_RUN_ID,cf:(p,o)=>request("https://api.cloudflare.com/client/v4",credentials.control,"/accounts/"+account+p,o)}
-  });
-  await verifyRemoteCandidate(remote.gh,prepared);
-  console.log("DB_FIFTH_READ_ONLY_OK",JSON.stringify({commit:candidate,...result}));
+  const credentials=selectPlanCredentials(e,true);
+  const guard=createCloudflareRequestGuard(),requestJson=guard.requestJson;
+  const remote=makePlanTransports({account,token:credentials.worker,d1Token:credentials.d1,githubToken:credentials.github,database,base,candidate,branch:prepared.branch,reapply:true,detachedProbe:true,historyProbe:true,requestJson});
+  const gh=(p,o)=>requestJson("https://api.github.com",credentials.github,"/repos/"+REPO+p,o);
+  const controlContext={control,database,runId:e.GITHUB_RUN_ID,cf:(p,o)=>requestJson("https://api.cloudflare.com/client/v4",credentials.control,"/accounts/"+account+p,o)};
+  const history={plan:prepared.plan,runId:e.GITHUB_RUN_ID,database,controlDatabase:control,key:e.DB_RECOVERY_KEY,repositoryId:Number(e.DB_RECOVERY_REPOSITORY_ID),recovery:makeFourthHistoryRecoveryRead({token:e.DB_RECOVERY_TOKEN,fifth:true,requestJson})};
+  const baseline=baselineFromGit(base);
+  const inspection=await inspectDatabase({cf:(p,o)=>p===WP+"/settings"?remote.worker(p,o):remote.d1(p,o),baseline,expectedDatabase:database,requireIdle:true,requirePrimary:true});
+  demand(inspection.version===103,"DB_RELEASE_BASELINE_CHANGED");
+  assertMailGeneralDormant(await remote.worker(WP+"/settings",{label:"DB_MAIL_GENERAL_SETTINGS"}));
+  const result=await verifyFifthPreapply({prepared,readTransport:remote,gh,controlContext,history,reviewedModules:loadReviewedModules(base),readHealth:health});
+  console.log("DB_FIFTH_READ_ONLY_OK",JSON.stringify({commit:candidate,baseline:inspection.version,...result}));
   return;
  }
  const domainMailPlanOnly=mode==="plan"&&e.DB_RELEASE_DOMAIN_MAIL_PLAN==="true";
