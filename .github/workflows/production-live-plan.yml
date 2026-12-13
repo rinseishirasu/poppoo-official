@@ -1,0 +1,40 @@
+name: POPPOO LIVE production read-only PLAN
+on:
+  workflow_dispatch:
+    inputs:
+      approved_commit:
+        description: "Exact green LIVE candidate SHA"
+        required: true
+        type: string
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: poppoo-production-release
+  cancel-in-progress: false
+jobs:
+  plan:
+    if: github.ref == 'refs/heads/main' && github.actor == 'rinseishirasu' && github.triggering_actor == github.actor && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment: production-release-plan
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: "22"
+      - name: Credential-free trusted PLAN tests
+        run: node --experimental-sqlite --test portal-worker/tests/live_production_plan.mjs
+      - name: LIVE production read-only PLAN
+        env:
+          APPROVED_COMMIT: ${{ inputs.approved_commit }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          POPPOO_D1_DATABASE_ID: ${{ secrets.POPPOO_D1_DATABASE_ID }}
+          POPPOO_RELEASE_CONTROL_DB_ID: ${{ secrets.POPPOO_RELEASE_CONTROL_DB_ID }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node --experimental-sqlite scripts/live-production-plan.mjs "$APPROVED_COMMIT"
