@@ -6,7 +6,7 @@ export function streamingControlContent({active,candidates,revision,requestId,no
  let body="";
  if(active){
   const fields={id:active.scheduleId,expectedRevision:active.revision,revision};
-  body='<p role="status"><strong>Now Streaming（本人申告）</strong></p><p>状態の有効期限：'+esc(new Date(active.expiresAt).toLocaleString("ja-JP",{timeZone:"Asia/Tokyo"}))+' JST</p>'+form("extend",fields,"配信状態を延長する",'<label>延長時間<select name="minutes"><option value="30">30分</option><option value="60">1時間</option><option value="120">2時間</option></select></label>')+form("end",fields,"配信を終了する",'<label><input type="checkbox" required>配信終了を確認しました</label>');
+  body='<p role="status"><strong>Now Streaming（本人申告）</strong></p><p>状態の有効期限：'+esc(new Date(active.expiresAt).toLocaleString("ja-JP",{timeZone:"Asia/Tokyo"}))+' JST</p>'+form("extend",fields,"配信状態を延長する",'<label>延長時間<select name="minutes"><option value="30">30分</option><option value="60">1時間</option><option value="120">2時間</option></select></label>')+form("end",fields,"配信を終了する",'<label><input type="checkbox" name="confirm" value="yes" required>配信終了を確認しました</label>');
  }else{
   body='<p>本人申告による配信中の記録はありません。</p>'+candidates.map(s=>'<article><strong>'+esc(s.date+" "+s.time+" "+s.title)+'</strong>'+form("start",{id:s.id,expectedRevision:0,revision},"配信を開始する")+'</article>').join("")+form("adhoc",{},"ゲリラ配信を開始する");
  }

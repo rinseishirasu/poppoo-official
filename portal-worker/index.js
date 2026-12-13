@@ -2184,6 +2184,8 @@ async function runRecurringSchedulePublication(env){
 async function mutateStreamingSession(env,session,form,path){
  if(env.POPPOO_STREAMING_SESSION_ENABLED!=="true")return json({error:"Not found"},404);
  if(!await recurringScheduleAccess(env,session))return json({error:"Forbidden"},403);
+ const {validateStreamingCommandForm}=await import("./streaming-session-command.mjs");
+ if(!validateStreamingCommandForm(form,path))return json({error:"Invalid command or missing confirmation"},400);
  const store=await import("./streaming-session-store.mjs");
  if(path==="/schedule/live/adhoc"){
   if(form.getAll("requestId").length!==1)return json({error:"Invalid command"},400);
