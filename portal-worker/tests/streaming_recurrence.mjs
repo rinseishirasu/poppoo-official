@@ -1,0 +1,15 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {normalizeRecurringRule,planRecurringSchedules} from "../streaming-recurrence.mjs";
+const id="11111111-1111-4111-8111-111111111111",member={id:"member-a",name:"Member A",eligible:true};
+const rule={id,memberId:member.id,weekdays:[0,1],startTime:"23:30",durationMinutes:90,title:"定時配信",enabled:true,revision:1,validFrom:"2026-12-13",validUntil:null};
+const now=Date.parse("2026-12-13T12:00:00+09:00");
+const plan=(o={})=>planRecurringSchedules({rules:[rule],existing:[],exceptions:[],member,now,...o});
+test("14 JST calendar days, Sunday and Monday, crossing midnight",()=>{const p=plan();assert.deepEqual(p.create.map(x=>x.date),["2026-12-13","2026-12-14","2026-12-20","2026-12-21"]);assert.equal(p.create[0].endDate,"2026-12-14");assert.equal(p.create[0].endTime,"01:00");assert.equal(p.create[0].url,"");});
+test("repeated planning does not duplicate occurrences or overwrite records",()=>{const first=plan().create;const p=plan({existing:first,rules:[{...rule,revision:2,title:"Updated"}]});assert.equal(p.create.length,0);assert.equal(p.skipped.length,4);assert.equal(first[0].title,"定時配信");});
+test("manual and collaboration schedule conflicts; other members unaffected",()=>{const p=plan({existing:[{published:true,memberId:member.id,date:"2026-12-13",time:"23:30"},{published:true,memberIds:[member.id,"other"],date:"2026-12-15",time:"00:15"},{published:true,memberId:"other",date:"2026-12-20",time:"23:30"}]});assert.deepEqual(p.create.map(x=>x.date),["2026-12-20","2026-12-21"]);});
+test("exception, past start, end of validity and disabled rule",()=>{assert.equal(plan({exceptions:[{ruleId:id,date:"2026-12-13"}]}).create.length,3);assert.equal(plan({now:Date.parse("2026-12-13T23:31:00+09:00")}).create.length,3);assert.equal(plan({rules:[{...rule,validUntil:"2026-12-13"}]}).create.length,1);assert.equal(plan({rules:[{...rule,enabled:false}]}).create.length,0);});
+test("paused, unknown or retired eligibility fails closed",()=>{for(const eligible of [false,undefined,null])assert.equal(plan({member:{...member,eligible}}).create.length,0);});
+test("reject invalid date, weekdays, duration, ownership and duplicate rules",()=>{for(const patch of [{validFrom:"2026-02-30"},{weekdays:[1,1]},{durationMinutes:0},{durationMinutes:1441},{startTime:"24:00"},{title:"\ninvalid"}])assert.throws(()=>normalizeRecurringRule({...rule,...patch}));assert.throws(()=>plan({rules:[{...rule,memberId:"other"}]}));assert.throws(()=>plan({rules:[rule,rule]}));});
+test("year rollover and known interval overlap",()=>{const p=plan({now:Date.parse("2026-12-31T12:00:00+09:00"),rules:[{...rule,weekdays:[4]}]});assert.equal(p.create[0].endDate,"2027-01-01");const q=plan({existing:[{published:true,memberId:member.id,date:"2026-12-13",time:"22:00",endDate:"2026-12-14",endTime:"00:30"}]});assert.equal(q.create.length,3);});
+test("two rules cannot generate overlapping instances",()=>{const r={...rule,id:"22222222-2222-4222-8222-222222222222",startTime:"23:45"};const p=plan({rules:[rule,r]});assert.equal(p.create.length,4);assert.equal(p.skipped.length,4);});
