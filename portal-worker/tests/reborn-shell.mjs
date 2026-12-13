@@ -8,8 +8,8 @@ import {handleMediaIntake} from "../media-intake.mjs";
 import {mediaCenterPage} from "../media-center.mjs";
 import {streamingControlContent} from "../streaming-session-ui.mjs";
 const source=readFileSync(new URL("../index.js",import.meta.url),"utf8");
-const exportsForTests="\nexport {page,unifiedSearchLink,PORTAL_NAV,STAFF_NAV,MANAGER_NAV,handleRequest,mxPortalsPage,REBORN_SWITCH_SCRIPT,loginDestination,startForm,saveStart,BOOKMARKS,portalLogin,memberDashboard,streamingReturn,schedulePage,recurringSchedulePage,applySoloDuration,soloDuration,profilePage,profileRevisionV4,profileEditableFields,avatarPage,esc,json,activityPage,applicationsPage,eventsPage,saveEvent,eventMasterKey,COLLAB_PREFIX,noticesPage,messagesPage,communicationCenterPage,markCommunicationSeen};";
-const {page,unifiedSearchLink,PORTAL_NAV,STAFF_NAV,MANAGER_NAV,handleRequest,mxPortalsPage,REBORN_SWITCH_SCRIPT,loginDestination,startForm,saveStart,BOOKMARKS,portalLogin,memberDashboard,streamingReturn,schedulePage,recurringSchedulePage,applySoloDuration,soloDuration,profilePage,profileRevisionV4,profileEditableFields,avatarPage,esc,json,activityPage,applicationsPage,eventsPage,saveEvent,eventMasterKey,COLLAB_PREFIX,noticesPage,messagesPage,communicationCenterPage,markCommunicationSeen}=await import(
+const exportsForTests="\nexport {page,unifiedSearchLink,PORTAL_NAV,STAFF_NAV,MANAGER_NAV,handleRequest,mxPortalsPage,REBORN_SWITCH_SCRIPT,loginDestination,startForm,saveStart,BOOKMARKS,portalLogin,memberDashboard,streamingReturn,schedulePage,recurringSchedulePage,applySoloDuration,soloDuration,profilePage,profileRevisionV4,profileEditableFields,avatarPage,esc,json,activityPage,applicationsPage,eventsPage,saveEvent,eventMasterKey,COLLAB_PREFIX,noticesPage,messagesPage,communicationCenterPage,markCommunicationSeen,mutateMessages};";
+const {page,unifiedSearchLink,PORTAL_NAV,STAFF_NAV,MANAGER_NAV,handleRequest,mxPortalsPage,REBORN_SWITCH_SCRIPT,loginDestination,startForm,saveStart,BOOKMARKS,portalLogin,memberDashboard,streamingReturn,schedulePage,recurringSchedulePage,applySoloDuration,soloDuration,profilePage,profileRevisionV4,profileEditableFields,avatarPage,esc,json,activityPage,applicationsPage,eventsPage,saveEvent,eventMasterKey,COLLAB_PREFIX,noticesPage,messagesPage,communicationCenterPage,markCommunicationSeen,mutateMessages}=await import(
  "data:text/javascript;base64,"+Buffer.from(source.replace(/import\("\.\/((?:member-home|streaming-[a-z-]+)\.mjs)"\)/g,(_,name)=>'import("'+new URL("../"+name,import.meta.url).href+'")')+exportsForTests).toString("base64")
 );
 const env={PORTAL_PRODUCTION_ENABLED:"true",PORTAL_UNIFIED_SEARCH_ENABLED:"true",PASSWORD_PEPPER:"0".repeat(64)};
@@ -968,8 +968,43 @@ test("notification acknowledgement does not mark a notice body read",async()=>{
   const html=await result.text();
   assert.match(html,/notices\?focus=10000000-0000-4000-8000-000000000001&amp;kind=global#mx-notice-global-10000000-0000-4000-8000-000000000001/);
   assert.match(html,/action="\/communication-center\/read"><input type="hidden" name="csrf"/);
-  assert.equal((await markCommunicationSeen(gateway,session,new URLSearchParams({key:"global:10000000-0000-4000-8000-000000000001"}))).status,303);
+  assert.equal((await markCommunicationSeen(gateway,session,new URLSearchParams({key:"global:10000000-0000-4000-8000-000000000001:1"}))).status,303);
   assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM notice_reads").get().n,1);
   assert.match(await (await notices("view=priority")).text(),/重要本文/);
  }finally{sql.close()}
+});
+
+test("admin inbox filters unread member conversations and preserves shared-read scope",async()=>{
+ const {sql,gateway}=contactFixture();
+ const saved=globalThis.fetch;
+ try{
+  const id="30000000-0000-4000-8000-000000000001";
+  sql.prepare("UPDATE accounts SET id=? WHERE id='account1'").run(id);
+  sql.prepare("UPDATE direct_messages SET member_account_id=? WHERE member_account_id='account1'").run(id);
+  globalThis.fetch=async()=>Response.json([{id:"member1",name:"Member One",published:true}]);
+  const admin={id:"admin",role:"admin"},open=q=>messagesPage(gateway,admin,new URL("https://portal.invalid/admin/messages?"+q));
+  const inbox=await (await open("inbox=unread")).text();
+  assert.match(inbox,/Member One/);assert.doesNotMatch(inbox,/outside/);
+  const thread=await (await open("member="+id+"&view=unread&inbox=unread")).text();
+  assert.match(thread,/本人送信/);assert.doesNotMatch(thread,/既読受信|他人メッセージ/);
+  assert.match(thread,/action="\/admin\/messages\/read"/);
+  assert.match(thread,/id="mx-message-inbox"/);
+ }finally{globalThis.fetch=saved;sql.close()}
+});
+test("known failed message insert keeps escaped draft and the original idempotency key",async()=>{
+ const {sql,gateway,session}=contactFixture();
+ const saved=globalThis.fetch;
+ try{
+  const id="40000000-0000-4000-8000-000000000001",owner="30000000-0000-4000-8000-000000000001";
+  const db={prepare(q){if(q.startsWith("INSERT INTO direct_messages"))return {bind(){return this},async all(){return {success:true,results:[]}}};return gateway.DB.prepare(q)}};
+  sql.prepare("UPDATE accounts SET id=? WHERE id='account1'").run(owner);
+  globalThis.fetch=async()=>Response.json([]);
+  const form=new URLSearchParams({member:owner,id,body:"未送信 <test>",keepDraft:"yes"});
+  const result=await mutateMessages({...gateway,DB:db},{...session,id:owner},form,"/messages/send");
+  assert.equal(result.status,409);
+  const html=await result.text();
+  assert.match(html,/未送信 &lt;test&gt;/);
+  assert.ok(html.includes('name="id" value="'+id+'"'));
+  assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM direct_messages").get().n,4);
+ }finally{globalThis.fetch=saved;sql.close()}
 });
