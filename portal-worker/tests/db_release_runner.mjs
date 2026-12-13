@@ -371,3 +371,15 @@ test("DR16-A06 one-use proof rejects forgery, cross-registry, cross-run and cand
  for(const bad of ["","0","-1","abc"])assert.throws(()=>registry.issue(prepared,bad),/DB_FIFTH_PRELOCK_CONTEXT/);
  assert.throws(()=>registry.issue({plan:{base:p.base,candidate:p.base}},runId),/DB_FIFTH_PRELOCK_CONTEXT/);
 });
+
+import {assertFifthAdmission} from "../../scripts/db-release-runner.mjs";
+test("DR16-B03 fifth admission is exclusive and trusted even before compiled freeze is lifted",()=>{
+ const e={...env,GITHUB_RUN_ID:"123456789",DB_RELEASE_MAIL_GENERAL_0104:"true",DB_RELEASE_MAIL_GENERAL_REAPPLY:"true",DB_RELEASE_MAIL_GENERAL_FIFTH_APPLY:"true"},args={candidate,mode:"apply",paused:"true"};
+ assert.equal(assertFifthAdmission(e,args),true);
+ for(const patch of [{GITHUB_ACTIONS:"false"},{GITHUB_REPOSITORY:"other/repo"},{GITHUB_ACTOR:"other"},{GITHUB_TRIGGERING_ACTOR:"other"},{GITHUB_RUN_ID:"0"},{GITHUB_RUN_ID:""},{GITHUB_RUN_ATTEMPT:"2"},{GITHUB_EVENT_NAME:"push"},{GITHUB_REF:"refs/heads/dev"},{DB_RELEASE_ENABLED:"false"},{DB_RELEASE_MAIL_GENERAL_0104:"false"},{DB_RELEASE_MAIL_GENERAL_REAPPLY:"false"},{DB_RELEASE_MAIL_GENERAL_FIFTH_APPLY:"false"},{DB_RELEASE_MAIL_GENERAL_FIFTH_APPLY:"yes"},{DB_RELEASE_MAIL_GENERAL_FIFTH_PROBE:"true"},{DB_RELEASE_MAIL_GENERAL_FOURTH_APPLY:"true"},{DB_RELEASE_MAIL_GENERAL_DETACHED_PROBE:"true"},{DB_RELEASE_MAIL_GENERAL_RECOVERY_PROBE:"true"},{DB_RELEASE_DOMAIN_MAIL_PLAN:"true"},{DB_RELEASE_DOMAIN_MAIL_APPLY:"true"}]){
+  assert.throws(()=>assertFifthAdmission({...e,...patch},args),/DB_FIFTH_/);
+ }
+ assert.throws(()=>assertFifthAdmission(e,{...args,mode:"plan"}),/DB_FIFTH_PROFILE/);
+ assert.throws(()=>assertFifthAdmission(e,{...args,paused:"false"}),/DB_FIFTH_PROFILE/);
+ assert.throws(()=>validateDbInvocation(e,args),/DB_FIFTH_APPLY_FROZEN/);
+});
