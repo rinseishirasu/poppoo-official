@@ -190,3 +190,26 @@ export async function verifyFifthPlanEvidence(gh){
  }
  return Object.freeze({verifiedRuns:2,base:p.base,candidate:p.candidate,applyAuthorized:false,liveWrites:0});
 }
+
+// DR16-A04: certification scope for descendants of the twice-probed pair.
+// An evidence result is not an apply permit. Live authorization remains frozen.
+const fifthCertificationFiles=new Set([
+ ".github/workflows/production-db-release.yml",
+ "scripts/db-release-fifth.mjs","scripts/db-release-runner.mjs",
+ "portal-worker/tests/db_release_fifth.mjs","portal-worker/tests/db_release_runner.mjs"
+]);
+export function assertFifthCertificationScope(base,candidate,readGit){
+ const p=fifthPlanEvidence;
+ demand(typeof readGit==="function"&&sha.test(base||"")&&sha.test(candidate||"")&&base!==candidate,"DB_FIFTH_CERT_SCOPE");
+ demand(readGit("merge-base",p.base,base)===p.base&&readGit("merge-base",p.candidate,candidate)===p.candidate&&readGit("merge-base",base,candidate)===base,"DB_FIFTH_CERT_ANCESTRY");
+ const changed=readGit("diff","--name-only","--no-renames",p.base,base).split("\n").filter(Boolean);
+ demand(changed.every(path=>fifthCertificationFiles.has(path)),"DB_FIFTH_CERT_BASE_DRIFT");
+ const raw=(a,b)=>readGit("diff","--raw","--no-abbrev","--no-renames",a,b);
+ demand(raw(base,candidate)===raw(p.base,p.candidate),"DB_FIFTH_CERT_DELTA");
+ return true;
+}
+export async function inspectFifthCertification({base,candidate,readGit,gh}){
+ assertFifthCertificationScope(base,candidate,readGit);
+ const evidence=await verifyFifthPlanEvidence(gh);
+ return Object.freeze({base,candidate,verifiedRuns:evidence.verifiedRuns,applyAuthorized:false,liveWrites:0});
+}
