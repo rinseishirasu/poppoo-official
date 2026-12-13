@@ -1930,3 +1930,38 @@ if(process.env.REBORN_BROWSER==="1"){
  }finally{await browser.close()}
  });
 }
+
+
+test("8-D entitlement changes across requests invalidate chooser and saved destination",async()=>{
+ for(const role of ["member","admin"]){
+  const home=role==="admin"?"/admin":"/";
+  const account={id:"fixture",role};
+  const allowed={...switchEnv,DB:dbFor(role,true,true,true)};
+  for(const [start,path] of [["staff","/staff"],["manager","/manager"],["integration","/account/integration"]]){
+   const saved=await saveStart(allowed,account,new URLSearchParams({start}));
+   assert.equal(saved.status,303);
+   const req=loginRequest(saved.headers.get("set-cookie").split(";")[0]);
+   assert.equal(await loginDestination(allowed,req,account),path);
+   const revoked=dbFor(role,false,false,false);
+   const denied={...switchEnv,DB:revoked};
+   const menu=await menuRequest(revoked);
+   assert.equal(menu.status,200);
+   assert.deepEqual((await menu.json()).items.map(x=>x.href),[home]);
+   assert.equal(await loginDestination(denied,req,account),home);
+   assert.equal((await saveStart(denied,account,new URLSearchParams({start}))).status,403);
+   assert.equal((await menuRequest(dbFor(null))).status,303);
+  }
+ }
+});
+test("8-D chooser fails closed on registry errors without exposing account data",async()=>{
+ for(const role of ["member","admin"]){
+  const DB=dbFor(role,true,true,true);
+  const broken={prepare(sql){if(sql.includes("FROM sessions s"))return DB.prepare(sql);return {bind(){return {async first(){throw Error("private-registry-error")}}}}}};
+  const response=await menuRequest(broken);
+  const body=await response.text();
+  assert.doesNotMatch(body,/private-registry-error|fixture|\/account\/switch/);
+  if(response.status===200){
+   assert.deepEqual(JSON.parse(body).items.map(x=>x.href),[role==="admin"?"/admin":"/"]);
+  }else assert.ok(response.status>=400&&response.status<600);
+ }
+});
