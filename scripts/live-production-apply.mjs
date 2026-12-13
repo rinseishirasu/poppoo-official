@@ -4,7 +4,7 @@ import {assertInvocation,assertGreen} from "./live-production-plan.mjs";
 import {livePlanCertificate as planCertificate,verifyLivePlanCertificate,assertLiveApplyFrozen} from "./live-apply-certificate.mjs";
 import {planFromGit} from "./db-release-plan.mjs";
 import {approvedBatches,assertExactBatch,assertBatchResults} from "./db-release-execute.mjs";
-import {assertRecoveryRequest,readReleaseInventory,releaseInventoryRead} from "./db-release-adapter.mjs";
+import {assertRecoveryRequest,readReleaseInventory,releaseInventoryRead,makeLiveDetachedMaintenanceTrial,makeDetachedFollowupTrial} from "./db-release-adapter.mjs";
 import {assertDbRead} from "./db-release-inspect.mjs";
 import {assertControlRead} from "./live-production-plan.mjs";
 import {git,request} from "./release-renewal.mjs";
@@ -201,4 +201,66 @@ export function createLiveScopedWriteApi({account,database,controlDatabase,worke
   }
  }});
  return boundary;
+}
+
+// Worker transition connector. Only the reviewed detached trial can create
+// and deploy a version. No direct PATCH/PUT, delete, retry or rollback path.
+export function createLiveWorkerApi({account,workerToken,authorize,readHealth,requestJson=request}){
+ demand(/^[a-f0-9]{32}$/.test(account||"")&&typeof workerToken==="string"&&workerToken.length>0&&typeof authorize==="function"&&typeof readHealth==="function"&&typeof requestJson==="function","LIVE_WORKER_API_CONTEXT");
+ const wp="/workers/scripts/poppoo-member-portal",beta="/workers/workers/poppoo-member-portal";
+ const uuid=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
+ const call=(path,o)=>requestJson("https://api.cloudflare.com/client/v4",workerToken,"/accounts/"+account+path,o);
+ const get=path=>call(path,{method:"GET",label:"LIVE_WORKER_READ"});
+ const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
+ const snapshot=async()=>{
+  const deployment=(await get(wp+"/deployments"))?.deployments?.[0];
+  const versionIds=await readReleaseInventory(p=>{demand(releaseInventoryRead(p),"LIVE_WORKER_INVENTORY_SCOPE");return get(p);});
+  const v=deployment?.versions;
+  demand(uuid.test(deployment?.id||"")&&v?.length===1&&v[0].percentage===100&&versionIds.includes(v[0].version_id),"LIVE_WORKER_ACTIVE");
+  return {deployment,versionIds};
+ };
+ const readLive=async()=>{const a=await snapshot(),b=await snapshot();demand(same(a,b),"LIVE_WORKER_LIVE_DRIFT");return b;};
+ let phaseIndex=0,active=null,busy=false,stopped=false;
+ const order=["maintenance","candidate","exit"];
+ const transition=async(phase,input)=>{
+  demand(!busy&&!stopped&&order[phaseIndex]===phase,"LIVE_WORKER_PHASE_ORDER");
+  busy=true;
+  try{
+   const {matchesHealth,matchesBefore,matchesAfter,sleep,...raw}=input;
+   const args=structuredClone(raw),version=args.version;
+   demand(uuid.test(version||"")&&(active===null||active===version),"LIVE_WORKER_SOURCE_VERSION");
+   const initial=await readLive();
+   demand(initial.deployment.versions[0].version_id===version,"LIVE_WORKER_SOURCE_VERSION");
+   let created=null,step=0;
+   const check=async action=>{
+    demand(await authorize({phase,step:action,version,...(created?{newVersion:created}:{})})===true,"LIVE_WORKER_AUTHORIZATION");
+   };
+   const io={
+    readLive,readHealth,matchesHealth,matchesBefore,matchesAfter,sleep,
+    authorize:async()=>{}, // Actual authorization is enforced at the mutation boundary below.
+    readVersion:id=>{demand(id===version||id===created,"LIVE_WORKER_VERSION_READ_SCOPE");return get(beta+"/versions/"+id+"?include=modules");},
+    createVersion:async(body,options)=>{
+     demand(step===0&&same(options,{deploy:false}),"LIVE_WORKER_CREATE_SCOPE");
+     await check("create");
+     demand(same(await readLive(),initial),"LIVE_WORKER_PRECREATE_DRIFT");
+     step=1;
+     const result=await call(beta+"/versions?deploy=false",{method:"POST",body,label:"LIVE_WORKER_CREATE"});
+     demand(uuid.test(result?.id||"")&&!initial.versionIds.includes(result.id),"LIVE_WORKER_CREATE_UNCONFIRMED");
+     created=result.id;return result;
+    },
+    deployVersion:async body=>{
+     demand(step===1&&created&&same(body,{strategy:"percentage",versions:[{version_id:created,percentage:100}]}),"LIVE_WORKER_DEPLOY_SCOPE");
+     await check("deploy");
+     const now=await readLive();
+     demand(same(now.deployment,initial.deployment)&&same([...now.versionIds].sort(),[...initial.versionIds,created].sort()),"LIVE_WORKER_PREDEPLOY_DRIFT");
+     step=2;return call(wp+"/deployments",{method:"POST",body,label:"LIVE_WORKER_DEPLOY"});
+    }
+   };
+   const run=phase==="maintenance"?makeLiveDetachedMaintenanceTrial({...args,activeVersion:version,io}):makeDetachedFollowupTrial({...args,phase,io});
+   const result=await run();
+   demand(step===2&&result.version===created,"LIVE_WORKER_RESULT");
+   active=result.version;phaseIndex++;return result;
+  }catch(e){stopped=true;throw e;}finally{busy=false;}
+ };
+ return Object.freeze({transition,status:()=>({completed:phaseIndex,stopped,busy,productionAuthorized:false})});
 }
