@@ -3,7 +3,7 @@ import {pathToFileURL} from "node:url";
 import {request,git,source,health,isPortalSender} from "./release-renewal.mjs";
 import {inspectDatabase,baselineFromGit,publicResult} from "./db-release-inspect.mjs";
 import {assertMailGeneralDormant} from "./db-release-runner.mjs";
-import {emailRoutingClient,memberMailAddress} from "../portal-worker/mail-routing.mjs";
+import {diagnoseMailRouting,emailRoutingClient,memberMailAddress} from "../portal-worker/mail-routing.mjs";
 const REPO="rinseishirasu/poppoo-official",WP="/workers/scripts/poppoo-member-portal";
 const demand=(v,c)=>{if(!v)throw Error(c)};
 export const inventorySql=Object.freeze({
@@ -68,7 +68,13 @@ async function run(){
  console.log("MAIL_PREFLIGHT_D1_OK",JSON.stringify(aggregate));
  // Use only the already authorized GitHub Cloudflare token. Never recover or
  // expose the Worker secret. Missing email-read permission is a hard blocker.
- const client=emailRoutingClient({POPPOO_MAIL_ROUTING_ENABLED:"true",POPPOO_MAIL_CF_ACCOUNT_ID:account,POPPOO_MAIL_CF_ZONE_ID:zone,POPPOO_MAIL_CF_TOKEN:token},readonlyTransport);
+ const providerEnv={POPPOO_MAIL_ROUTING_ENABLED:"true",POPPOO_MAIL_CF_ACCOUNT_ID:account,POPPOO_MAIL_CF_ZONE_ID:zone,POPPOO_MAIL_CF_TOKEN:token};
+ const diagnostic=await diagnoseMailRouting(providerEnv,readonlyTransport);
+ console.log("MAIL_PREFLIGHT_PROVIDER_DIAGNOSTICS",JSON.stringify(diagnostic));
+ demand(Object.values(diagnostic.config).every(Boolean),"MAIL_PREFLIGHT_PROVIDER_CONFIG");
+ demand(diagnostic.rules==="ok"&&diagnostic.catchAll==="ok"&&diagnostic.destinations==="ok","MAIL_PREFLIGHT_PROVIDER_ACCESS");
+ demand(diagnostic.catchAllEnabled===false,"MAIL_PREFLIGHT_CATCH_ALL_ACTIVE");
+ const client=emailRoutingClient(providerEnv,readonlyTransport);
  const provider=await reconcileDelivery(delivery,client,pilot);
  console.log("MAIL_PREFLIGHT_PROVIDER_COUNTS",JSON.stringify(provider));
  const h=await health();demand(h.hotfixRevision==="renewal-hotfix22"&&h.schemaReady===true&&h.dbReleaseGateActive===false&&h.productionEnabled===true&&h.maintenanceEnabled===false&&h.dbReleaseTrackingReady===true&&h.dbReleaseTrackingClosed===false,"MAIL_PREFLIGHT_HEALTH");
