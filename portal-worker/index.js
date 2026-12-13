@@ -802,6 +802,32 @@ html[data-rb-theme=dark] body[data-reborn=admin]{--blue:#c3b7ff;--soft:#332f56;-
 [data-rb-theme=dark] [data-reborn] main :is(button,select,input,textarea):disabled{background:#29384b;border-color:#42566d;color:#becde1}
 [data-rb-theme=dark] main a:focus-visible,[data-rb-theme=dark] [data-reborn] .portal-hero a:focus-visible{background:#101928;color:var(--blue)}
 [data-rb-theme=dark] :is(main,.rb-dialog) button:enabled:hover{filter:brightness(1.12)}
+/* 8-B: shared semantic surfaces for authenticated portals. */
+body[data-reborn]{
+ --rb-card-radius:14px;--rb-control-radius:12px;--rb-row-alt:#f6f8fb;
+ --rb-control-border:#8295ab;--rb-danger-ink:#862e28;--rb-danger-bg:#fff5f4;--rb-danger-border:#bf655e;
+ --rb-attention-ink:#9c491d;--rb-attention-bg:#fff8ef;--rb-attention-border:#dfad80;
+}
+html[data-rb-theme=dark] body[data-reborn]{
+ --rb-row-alt:var(--soft);--rb-control-border:#8295ab;
+ --rb-danger-ink:#ffd9dd;--rb-danger-bg:#481f2b;--rb-danger-border:#ff919a;
+ --rb-attention-ink:#ffcc95;--rb-attention-bg:#402d1d;--rb-attention-border:#cc925e;
+}
+[data-reborn] main :is(article,.portal-tile,.rb-staff-panel,.portal-metric,details){border-radius:var(--rb-card-radius)}
+[data-reborn] main :is(article,.portal-tile,.rb-staff-panel){background:var(--paper);border-color:var(--line)}
+[data-reborn] main :is(.portal-tile p,.overview-link,.overview-status,.rb-staff-priority-link small){color:var(--muted)}
+[data-reborn] main :is(.portal-card-code,.portal-metric strong){color:var(--blue)}
+[data-reborn] main .portal-metric{background:var(--soft);color:var(--ink);border-color:var(--line)}
+[data-reborn] main .portal-tag{background:var(--soft);color:var(--ink)}
+[data-reborn] main .portal-notice{background:var(--soft);color:var(--ink);border-color:var(--line)}
+[data-reborn] main .overview-attention{background:var(--rb-attention-bg);border-color:var(--rb-attention-border)}
+[data-reborn] main .overview-attention strong{color:var(--rb-attention-ink)}
+[data-reborn] main .portal-status.is-error{background:var(--rb-danger-bg);color:var(--rb-danger-ink);border-color:var(--rb-danger-border)}
+[data-reborn] main :is(input,textarea,select):not([type=hidden],[type=checkbox],[type=radio]):enabled{border-color:var(--rb-control-border);border-radius:var(--rb-control-radius)}
+[data-reborn] main :is(input,textarea,select):not([type=hidden]):enabled:focus{border-color:var(--blue)}
+[data-reborn] main :is(input,textarea,select):enabled:is(:user-invalid,[aria-invalid=true]){border-color:var(--rb-danger-border)}
+[data-reborn] main tbody tr:nth-child(even){background:var(--rb-row-alt)}
+[data-reborn] main tbody tr:focus-within{background:var(--soft)}
 @media(forced-colors:active){
  [data-reborn] .portal-nav a[aria-current=page]{border:2px solid Highlight}
  [data-reborn] :focus-visible{outline-color:Highlight}
