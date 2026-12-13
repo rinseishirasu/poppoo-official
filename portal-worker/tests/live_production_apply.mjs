@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {createHash} from "node:crypto";
 import {approvedBatches} from "../../scripts/db-release-execute.mjs";
-import {createLiveReleaseCoordinator,createLiveWorkerApi,createLiveScopedWriteApi,createLiveReadTransports,createLiveWriteBoundary,assertLiveAdmissionScope,verifyLiveIntegrationCertificate,applyProduction,liveIntegrationCertificate as c} from "../../scripts/live-production-apply.mjs";
+import {prepareLiveStateChecks,createLiveReleaseCoordinator,createLiveWorkerApi,createLiveScopedWriteApi,createLiveReadTransports,createLiveWriteBoundary,assertLiveAdmissionScope,verifyLiveIntegrationCertificate,applyProduction,liveIntegrationCertificate as c} from "../../scripts/live-production-apply.mjs";
 import {livePlanCertificate as p} from "../../scripts/live-apply-certificate.mjs";
 const base="a".repeat(40),candidate="b".repeat(40);
 function gitFixture(fault=""){
@@ -313,4 +313,79 @@ for(const fault of ["checkpoint","migration","pages"])test("LIVE API coordinator
  const before=[...f.calls];await assert.rejects(f.run(),/ALREADY_ATTEMPTED/);assert.deepEqual(f.calls,before);
  if(fault==="checkpoint")assert.ok(!f.calls.some(x=>x.startsWith("sql:")));
  if(fault==="migration")assert.ok(!f.calls.includes("publish"));
+});
+
+import {schemaSql,signature} from "../../scripts/release-renewal.mjs";
+function stateFixture(fault=""){
+ const database="11111111-2222-3333-4444-555555555555",controlDatabase="22222222-3333-4444-5555-666666666666",account="a".repeat(32);
+ const normal={PORTAL_MAINTENANCE:"false",PORTAL_PRODUCTION_ENABLED:"true",PORTAL_PUBLICATION_ENABLED:"true",PORTAL_DISCORD_ENABLED:"true",PORTAL_TEST_MODE:"false",PORTAL_RECOVERY_ENABLED:"false"};
+ const strict={...normal,PORTAL_MAINTENANCE:"true",PORTAL_PRODUCTION_ENABLED:"false",PORTAL_PUBLICATION_ENABLED:"false",PORTAL_DISCORD_ENABLED:"false"};
+ const other=[{name:"DB",type:"d1",id:database},{name:"RELEASE_CONTROL_DB",type:"d1",id:controlDatabase},{name:"SECRET",type:"secret_text"},{name:"POPPOO_MAIL_SENDER",type:"send_email",allowed_sender_addresses:["noreply@poppoo.jp"]}];
+ const paths=["portal-worker/index.js",...Array.from({length:19},(_,i)=>"portal-worker/module-"+i+".mjs")];
+ const readGit=(cmd,...args)=>cmd==="ls-tree"&&args[0]==="-r"?paths.join("\n"):"100644 blob "+"a".repeat(40)+"\t"+args.at(-1);
+ const readSource=(ref,p)=>p===paths[0]&&ref===candidate?"export default {fetch(){}}":"export default {}";
+ const modules=ref=>paths.map(p=>({name:p.split("/").pop(),content_type:"application/javascript+module",content_base64:Buffer.from(readSource(ref,p)).toString("base64")}));
+ const baseRows=[{type:"table",name:"accounts",tbl_name:"accounts",sql:"CREATE TABLE accounts (id TEXT PRIMARY KEY)"}];
+ const targetRows=[...baseRows,{type:"table",name:"fixture",tbl_name:"fixture",sql:"CREATE TABLE fixture (id TEXT PRIMARY KEY)"}];
+ const digest=rows=>createHash("sha256").update(signature(rows)).digest("hex");
+ const plan={base,candidate,baselineVersion:104,targetVersion:111,baselineSchemaSha256:digest(baseRows),targetSchemaSha256:digest(targetRows)};
+ let controls=normal,ref=base,version="00000001-aaaa-aaaa-aaaa-aaaaaaaaaaaa",closed=false,rows=baseRows,cron="* * * * *",count=2,gate=true,primary=true,mail=true;
+ const calls=[],wp="/accounts/"+account+"/workers/scripts/poppoo-member-portal",beta="/accounts/"+account+"/workers/workers/poppoo-member-portal",dp="/accounts/"+account+"/d1/database/"+database;
+ const bindings=()=>[...Object.entries(controls).map(([name,text])=>({name,type:"plain_text",text})),...other.map(b=>!mail&&b.type==="send_email"?{...b,allowed_sender_addresses:["wrong@example.com"]}:b)];
+ const requestJson=async(host,token,path,o={})=>{
+  calls.push({path,method:o.method||"GET",body:o.body});
+  if(path===wp+"/deployments")return {deployments:[{id:"00000010-aaaa-aaaa-aaaa-aaaaaaaaaaaa",versions:[{version_id:version,percentage:100}]}]};
+  if(path===wp+"/versions?page=1&per_page=100")return {items:[{id:version}]};
+  if(path===wp+"/settings")return {bindings:bindings()};
+  if(path===wp+"/versions/"+version)return {id:version,resources:{bindings:bindings()}};
+  if(path===beta+"/versions/"+version+"?include=modules")return {id:version,bindings:bindings(),modules:modules(ref),main_module:"index.js",compatibility_date:"2026-01-01"};
+  if(path===wp+"/schedules")return {schedules:[{cron}]};
+  if(path===dp)return {uuid:database,name:"poppoo-member-portal",version:"production"};
+  if(path===dp+"/query"){
+   const sql=o.body.sql;let result;
+   if(sql===schemaSql)result=rows;
+   else if(sql==="SELECT role,status,COUNT(*) AS n FROM accounts GROUP BY role,status ORDER BY role,status")result=[{role:"member",status:"active",n:count}];
+   else if(sql==="SELECT stopped FROM media_legacy_write_policy WHERE singleton=1")result=[{stopped:1}];
+   else if(sql==="PRAGMA foreign_key_check"||sql==="SELECT name FROM sqlite_master WHERE type='table' AND name='d1_migrations'")result=[];
+   else if(sql.startsWith("SELECT COUNT(*) AS n FROM "))result=[{n:0}];
+   else throw Error("unexpected SQL");
+   return [{success:true,meta:{served_by_primary:primary},results:result}];
+  }
+  throw Error("unexpected API");
+ };
+ const readHealth=async()=>({ok:true,revision:"renewal-update-rc1",hotfixRevision:ref===base?"renewal-hotfix22":"renewal-hotfix23",schemaReady:true,featureConfigurationValid:true,dbReleaseGateVersion:1,dbReleaseTrackingVersion:1,dbReleaseTrackingReady:true,dbReleaseGateActive:controls===strict,dbReleaseTrackingClosed:closed,maintenanceEnabled:controls===strict,productionEnabled:controls===normal,publicationEnabled:controls===normal,discordEnabled:controls===normal,scheduledPublicationEnabled:true,auditDiffSchemaReady:true,passwordKdfConfigValid:true});
+ if(fault==="primary")primary=false;
+ if(fault==="mail")mail=false;
+ if(fault==="schema")rows=targetRows;
+ const init=()=>prepareLiveStateChecks({connection:{account,database,controlDatabase,workerToken:"worker",d1Token:"d1",githubToken:"github"},plan,readHealth,requestJson,readGit,readSource,probeGate:async()=>gate});
+ const move=phase=>{
+  version=phase==="maintenance"?"00000002-aaaa-aaaa-aaaa-aaaaaaaaaaaa":phase==="candidate"?"00000003-aaaa-aaaa-aaaa-aaaaaaaaaaaa":"00000004-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
+  controls=phase==="exit"?normal:strict;ref=phase==="maintenance"?base:candidate;closed=phase!=="maintenance";if(phase!=="maintenance")rows=targetRows;
+  return {version};
+ };
+ return {init,move,plan,calls,close:()=>{closed=true},open:()=>{closed=false},setCron:()=>{cron="*/2 * * * *"},setCount:()=>{count++},setGate:()=>{gate=false}};
+}
+test("LIVE state verification distinguishes all six controls and closed barrier through three Worker phases",async()=>{
+ const f=stateFixture(),c=await f.init();
+ await c.assertStrictGateDeployed();
+ const normal=await c.normalSettings();assert.equal(normal.controls.PORTAL_PRODUCTION_ENABLED,"true");
+ const input=await c.workerInput("maintenance");assert.equal(input.reviewedModules.length,20);
+ await c.transitionConfirmed("maintenance",f.move("maintenance"));f.close();
+ await c.assertState({phase:"maintenance",schema:f.plan.baselineSchemaSha256,version:104,ledger:"absent"});
+ await c.workerInput("candidate");await c.transitionConfirmed("candidate",f.move("candidate"));
+ await c.assertState({phase:"maintenance",schema:f.plan.targetSchemaSha256,version:111,ledger:"absent"});
+ await c.workerInput("exit");await c.transitionConfirmed("exit",f.move("exit"));
+ await c.assertState({phase:"normal",schema:f.plan.targetSchemaSha256,version:111,ledger:"absent"});
+ f.open();await c.assertFinalHealth();
+ assert.ok(f.calls.every(x=>x.method==="GET"||x.method==="POST"&&x.body?.sql&&/^(SELECT |PRAGMA foreign_key_check)/.test(x.body.sql)));
+});
+for(const [fault,error] of [["primary","PRIMARY"],["mail","BINDINGS"],["schema","SCHEMA_LEDGER"]])test("LIVE state preflight rejects "+fault,async()=>{
+ const f=stateFixture(fault);await assert.rejects(f.init(),new RegExp(error));
+});
+test("LIVE state verification rejects cron, account-count and gate drift",async()=>{
+ const s=f=>({phase:"normal",schema:f.plan.baselineSchemaSha256,version:104,ledger:"absent"});
+ let f=stateFixture(),c=await f.init();f.setCron();await assert.rejects(c.assertState(s(f)),/WORKER_DRIFT/);
+ f=stateFixture();c=await f.init();f.setCount();await assert.rejects(c.assertState(s(f)),/INTEGRITY/);
+ f=stateFixture();c=await f.init();await c.transitionConfirmed("maintenance",f.move("maintenance"));f.close();f.setGate();
+ await assert.rejects(c.assertState({...s(f),phase:"maintenance"}),/GATE_PROBE/);
 });
