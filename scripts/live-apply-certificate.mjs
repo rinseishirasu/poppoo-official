@@ -17,3 +17,23 @@ export async function verifyLivePlanCertificate(read){
 }
 // A successful historical PLAN is not permission to write, even for its exact SHA.
 export function assertLiveApplyFrozen(){throw Error("LIVE_APPLY_NOT_CERTIFIED");}
+
+// Only control-plane additions may follow the planned pair. Application delta
+// must remain byte-identical, including modes, deleted files and old blobs.
+const certificationPaths=new Set([
+ "scripts/live-apply-certificate.mjs",
+ "scripts/live-apply-preflight.mjs",
+ "portal-worker/tests/live_apply_certificate.mjs",
+ "portal-worker/tests/live_apply_preflight.mjs",
+ ".github/workflows/production-live-apply.yml"
+]);
+export function assertLiveCertifiedDelta(base,candidate,git){
+ const c=livePlanCertificate,sha=/^[a-f0-9]{40}$/;
+ demand(sha.test(base||"")&&sha.test(candidate||"")&&base!==candidate,"LIVE_CERT_SHA");
+ demand(git("merge-base",c.base,base)===c.base&&git("merge-base",c.candidate,candidate)===c.candidate&&git("merge-base",base,candidate)===base,"LIVE_CERT_ANCESTRY");
+ const paths=git("diff","--name-only","--no-renames",c.base,base).split("\n").filter(Boolean);
+ demand(paths.every(p=>certificationPaths.has(p)),"LIVE_CERT_BASE_DRIFT");
+ const raw=(a,b)=>git("diff","--raw","--no-abbrev","--no-renames",a,b);
+ demand(raw(base,candidate)===raw(c.base,c.candidate),"LIVE_CERT_DELTA_DRIFT");
+ return true;
+}
