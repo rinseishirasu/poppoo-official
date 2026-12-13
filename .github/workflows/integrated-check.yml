@@ -1,7 +1,7 @@
 name: Integrated update isolated validation
 on:
   push:
-    branches: ['development/integrated-update', 'development/integrated-update-rc2', 'development/integrated-update-rc3', 'development/integrated-update-rc4', 'development/rc4-hotfix1', 'development/event-expiry-display', 'development/reality-membership-link', 'development/renewal-update', 'development/renewal-hotfix1', 'development/renewal-hotfix2', 'development/renewal-hotfix3', 'development/renewal-hotfix4', 'development/renewal-hotfix*', 'development/release-automation', 'development/release-automation-bootstrap', 'development/release-automation-v2', 'development/release-automation-v2-bootstrap', 'development/db-release-*', 'development/domain-mail-update', 'development/mail-general-release', 'development/ci-performance-update', 'development/ci-fast-*']
+    branches: ['development/integrated-update', 'development/integrated-update-rc2', 'development/integrated-update-rc3', 'development/integrated-update-rc4', 'development/rc4-hotfix1', 'development/event-expiry-display', 'development/reality-membership-link', 'development/renewal-update', 'development/renewal-hotfix1', 'development/renewal-hotfix2', 'development/renewal-hotfix3', 'development/renewal-hotfix4', 'development/renewal-hotfix*', 'development/release-automation', 'development/release-automation-bootstrap', 'development/release-automation-v2', 'development/release-automation-v2-bootstrap', 'development/db-release-*', 'development/domain-mail-update', 'development/mail-general-release', 'development/ci-performance-update', 'development/ci-fast-*', 'development/streaming-experience-update']
   workflow_dispatch:
 permissions:
   contents: read
@@ -45,6 +45,28 @@ jobs:
         with:
           node-version: "22"
       - run: node scripts/ci-change-scope.mjs --self-test
+      - run: node --test portal-worker/tests/streaming_recurrence.mjs
+      - run: node --experimental-sqlite --test portal-worker/tests/streaming_recurring_store.mjs
+      - run: node --test portal-worker/tests/streaming_recurring_ui.mjs
+      - run: node --experimental-sqlite --test portal-worker/tests/streaming_recurring_publication.mjs
+      - run: node --experimental-sqlite --test portal-worker/tests/streaming_recurring_exceptions.mjs
+      - run: node --test portal-worker/tests/streaming_recurring_occurrence.mjs
+      - run: node --test portal-worker/tests/streaming_recurring_integration.mjs
+      - run: node --test portal-worker/tests/streaming_status.mjs
+      - run: python3 portal-worker/tests/streaming_session_schema.py
+      - run: python3 portal-worker/tests/streaming_release_rehearsal.py
+      - name: LIVE offline release plan from reviewed production baseline
+        if: ${{ startsWith(github.ref_name, 'development/streaming-experience-update') || github.ref_name == 'development/db-release-0111' }}
+        run: |
+          git fetch --unshallow --no-tags origin
+          node --experimental-sqlite scripts/live-release-offline-plan.mjs 9ce7400aa75d9699ffc99f90288f806e4dc248b7 "$(git rev-parse HEAD)"
+      - run: node --experimental-sqlite --test portal-worker/tests/streaming_session_store.mjs
+      - run: node --test portal-worker/tests/streaming_session_command_ui.mjs
+      - run: node --test portal-worker/tests/reality_stream_url.mjs
+      - run: node --experimental-sqlite --test portal-worker/tests/streaming_session_url_store.mjs
+      - run: node --test portal-worker/tests/streaming_public_projection.mjs
+      - run: node --experimental-sqlite --test portal-worker/tests/streaming_public_api.mjs
+      - run: node --test portal-worker/tests/streaming_public_client.mjs
       - run: node --experimental-sqlite --test portal-worker/tests/mail_general_inventory.mjs
         if: ${{ hashFiles('portal-worker/tests/mail_general_inventory.mjs') != '' }}
       - run: node --experimental-sqlite --test portal-worker/tests/mail_route_attestations.mjs
@@ -71,6 +93,12 @@ jobs:
       - run: node --check scripts/release-hotfix3.mjs
       - run: node --experimental-sqlite portal-worker/tests/hotfix3_runner.mjs
       - run: node --experimental-sqlite --test portal-worker/tests/release_automation.mjs
+      - name: LIVE production PLAN credential-free safety tests
+        if: ${{ hashFiles('portal-worker/tests/live_production_plan.mjs') != '' }}
+        run: node --experimental-sqlite --test portal-worker/tests/live_production_plan.mjs
+      - name: LIVE APPLY credential-free transition safety tests
+        if: ${{ hashFiles('portal-worker/tests/live_worker_transition.mjs') != '' }}
+        run: node --experimental-sqlite --test portal-worker/tests/live_worker_transition.mjs
       - run: node --experimental-sqlite --test portal-worker/tests/db_release_plan.mjs
       - run: node --experimental-sqlite --test portal-worker/tests/db_release_inspect.mjs
       - run: node --experimental-sqlite --test portal-worker/tests/db_release_execute.mjs
