@@ -294,7 +294,7 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href)run().
 
 // Reborn is an explicitly selected, exact-scope code release. No generic exception.
 export const REBORN_BRANCH="dev/portal-reborn-01";
-export const REBORN_PATHS=Object.freeze(["admin.html","assets/js/admin-navigation.js","docs/portal-reborn/01-inventory.md","docs/portal-reborn/02-design.md","docs/portal-reborn/portal-reborn-detail.html","docs/portal-reborn/portal-reborn.html","portal-worker/index.js","portal-worker/media-center.mjs","portal-worker/media-intake.mjs","portal-worker/member-home.mjs","portal-worker/streaming-recurring-ui.mjs","portal-worker/streaming-session-ui.mjs","portal-worker/tests/reborn-shell.mjs","portal-worker/tests/management_integration.mjs","portal-worker/tests/regression.mjs","scripts/check-reborn-cms-navigation.mjs"]);
+export const REBORN_PATHS=Object.freeze(["admin.html","assets/js/admin-navigation.js","docs/portal-reborn/01-inventory.md","docs/portal-reborn/02-design.md","docs/portal-reborn/portal-reborn-detail.html","docs/portal-reborn/portal-reborn.html","portal-worker/index.js","portal-worker/media-center.mjs","portal-worker/media-intake.mjs","portal-worker/member-home.mjs","portal-worker/streaming-recurring-ui.mjs","portal-worker/streaming-session-ui.mjs","portal-worker/tests/reborn-shell.mjs","portal-worker/tests/management_integration.mjs","portal-worker/tests/organization_integration.mjs","portal-worker/tests/regression.mjs","scripts/check-reborn-cms-navigation.mjs"]);
 export function verifyRebornCandidate(files,oldIndex,newIndex){
  const old=revision(oldIndex),next=revision(newIndex);
  demand(next===old+1,"REBORN_REVISION_INVALID");
