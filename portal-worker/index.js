@@ -298,6 +298,7 @@ const PROFILE_EDITOR_SCRIPT=`(()=>{
 })();`;
 const MX_STYLE=`
 .md-work{min-width:0;overflow-wrap:anywhere}
+.rb-contact-layout,.rb-inbox{min-width:0}.rb-inbox-row{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:48px;padding:12px;border:1px solid var(--line);border-radius:12px;margin:8px 0;background:var(--paper);overflow-wrap:anywhere;text-decoration:none}.rb-inbox-row>span:first-child{min-width:0}.rb-inbox-row small{display:block}.rb-inbox-row[aria-current=page]{border-color:var(--blue);background:var(--soft)}.rb-contact-layout .chat-bubble{color:var(--ink);background:var(--paper);border:1px solid var(--line);min-width:0}.rb-contact-layout .chat-own{background:var(--soft)}.rb-contact-layout .chat-bubble button{min-height:44px}.rb-contact-layout textarea{min-height:120px}.rb-contact-layout .md-editor:target{outline:2px solid var(--blue)}@media(min-width:981px){.rb-contact-layout:has(.rb-inbox){display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.7fr);gap:18px;align-items:start}.rb-contact-layout .rb-inbox{max-height:75vh;overflow:auto}}
 .md-work .md-tabs{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0 18px}
 .md-work .md-tabs a,.md-work .md-link{display:inline-flex;align-items:center;min-height:44px;gap:6px;border:1px solid var(--line);border-radius:12px;padding:8px 12px;text-decoration:none;background:var(--paper);font-weight:650}
 .md-work .md-tabs [aria-current=page],.md-work .md-link{background:var(--soft);border-color:var(--blue);color:var(--blue)}
@@ -1869,15 +1870,19 @@ function chatMemberName(members,memberId){
  const matches=members.filter(m=>m.id===memberId);
  return matches.length===1&&typeof matches[0].name==="string"&&matches[0].name.trim()?matches[0].name.trim():memberId||"活動名不明";
 }
-async function messagesPage(env,session,url){
+async function messagesPage(env,session,url,draft=null){
  const db=env.DB,admin=session.role==="admin",mode=admin?"adminMessages":"messages";
  const id=admin?(url.searchParams.get("member")||""):session.id;
  let registry=[];try{registry=await publishedMembers();}catch{}
  let header="";
+ const inbox=url.searchParams.get("inbox")??"all";
+ if(!["all","unread"].includes(inbox)||url.searchParams.getAll("inbox").length>1||(!admin&&inbox!=="all"))return json({error:"Invalid inbox filter"},400);
  if(admin){
- const list=(await db.prepare("SELECT a.id,a.member_id,a.status,(SELECT COUNT(*) FROM direct_messages m WHERE m.member_account_id=a.id AND m.sender_role='member' AND m.read_at IS NULL) AS unread FROM accounts a WHERE a.role='member' ORDER BY unread DESC,a.member_id LIMIT 500").all()).results;
- header='<p>運営共通の受信箱です。既読は運営全体で共有します。</p><h2>メンバー選択</h2>'+list.map(r=>'<p><a href="'+messagePath("admin",r.id)+'">'+esc(chatMemberName(registry,r.member_id))+(chatMemberName(registry,r.member_id)!==r.member_id?'（'+esc(r.member_id)+'）':"")+' / '+esc(({active:"有効",invited:"初回設定待ち",suspended:"停止中"})[r.status]||r.status)+' / 未読 '+esc(r.unread)+' 件</a></p>').join("");
- if(!id)return page(mode,"",200,header+(list.length?"":"<p>メンバーはまだ登録されていません。</p>"));
+ const list=(await db.prepare("SELECT a.id,a.member_id,a.status,(SELECT COUNT(*) FROM direct_messages m WHERE m.member_account_id=a.id AND m.sender_role='member' AND m.read_at IS NULL) AS unread FROM accounts a WHERE a.role='member'"+(inbox==="unread"?" AND EXISTS(SELECT 1 FROM direct_messages m WHERE m.member_account_id=a.id AND m.sender_role='member' AND m.read_at IS NULL)":"")+" ORDER BY unread DESC,a.member_id LIMIT 500").all()).results;
+ const inboxTabs=memberTaskTabs("運営受信箱",[["all","すべてのメンバー","/admin/messages"],["unread","未読あり","/admin/messages?inbox=unread"]],inbox);
+ const entries=list.map(r=>{const name=chatMemberName(registry,r.member_id),href=messagePath("admin",r.id)+(inbox==="unread"?"&inbox=unread":"")+"#mx-message-thread";return '<a class="rb-inbox-row" href="'+esc(href)+'"'+(id===r.id?' aria-current="page"':'')+'><span><strong>'+esc(name)+(name!==r.member_id?'（'+esc(r.member_id)+'）':"")+'</strong><small>'+esc(({active:"有効",invited:"初回設定待ち",suspended:"停止中"})[r.status]||r.status)+'</small></span><span class="portal-tag">未読 '+esc(r.unread)+' 件</span></a>'}).join("");
+ header='<aside class="rb-inbox md-work" id="mx-message-inbox"><h2>運営共通の受信箱</h2><p>既読は運営全体で共有します。</p>'+inboxTabs+(entries||'<p>該当するメンバーはありません。</p>')+'</aside>';
+ if(!id)return page(mode,"",200,header);
  if(!safeId(id))return json({error:"Not found"},404);
  }
  const target=await db.prepare("SELECT id,member_id,status FROM accounts WHERE id=? AND role='member'").bind(id).first();
@@ -1887,10 +1892,10 @@ async function messagesPage(env,session,url){
  if(cursor!==null&&(!/^[1-9]\d{0,14}$/.test(cursor)||!Number.isSafeInteger(Number(cursor))))return json({error:"Invalid cursor"},400);
  const version=cursor===null?await messageVersion(db,id):"";
  const rows=(await db.prepare("SELECT seq,id,sender_role,body,created_at,read_at FROM direct_messages WHERE member_account_id=? AND (? IS NULL OR seq<?)"+(view==="unread"?" AND sender_role=? AND read_at IS NULL":"")+" ORDER BY seq DESC LIMIT 51").bind(id,cursor===null?null:Number(cursor),cursor===null?null:Number(cursor),...(view==="unread"?[messageRecipientRole(session.role)]:[])).all()).results;
- const shown=rows.slice(0,50),base=messagePath(session.role,id),unreadBase=base+(admin?"&":"?")+"view=unread",viewBase=view==="unread"?unreadBase:base,activityName=chatMemberName(registry,target.member_id);
+ const shown=rows.slice(0,50),base=messagePath(session.role,id)+(admin&&inbox==="unread"?"&inbox=unread":""),unreadBase=base+(admin?"&":"?")+"view=unread",viewBase=view==="unread"?unreadBase:base,activityName=chatMemberName(registry,target.member_id);
  const history=shown.slice().reverse().map(r=>'<article class="chat-bubble '+(r.sender_role===session.role?"chat-own":"chat-incoming")+'"><strong>'+esc(r.sender_role==="admin"?"ぽっぽー運営":activityName)+'</strong><pre>'+esc(r.body)+'</pre><small>'+esc(displayJst(r.created_at))+' / '+(r.read_at?"既読":"未読")+'</small>'+(r.sender_role===messageRecipientRole(session.role)&&!r.read_at?'<form method="post" action="'+(admin?"/admin/messages/read":"/messages/read")+'">'+hInput("member",id)+hInput("id",r.id)+'<button>既読にする</button></form>':"")+'</article>').join("");
- const compose=target.status==="active"?'<form method="post" action="'+(admin?"/admin/messages/send":"/messages/send")+'">'+hInput("member",id)+hInput("id",crypto.randomUUID())+textField("body","メッセージ（2000文字以内）",2000)+'<p>パスワード・招待コードなどの機密情報は入力しないでください。</p><button>送信する</button></form>':"<p>停止中・初回設定待ちのアカウントへの送信はできません。</p>";
- return page(mode,"",200,header+'<div class="md-work">'+memberTaskTabs("メッセージの表示",[["all","すべて",base+"#mx-message-thread"],["unread","未読の受信",unreadBase+"#mx-message-thread"]],view)+memberTaskNav([["本文","#mx-message-thread"],["返信","#mx-message-compose"],...(!admin?[["お知らせ","/notices"]]:[])])+'<h2>'+esc(admin?activityName:"ぽっぽー運営")+'とのメッセージ</h2><p class="portal-notice">運営スタッフと対象メンバーのみ閲覧できます。添付・削除は未対応です。メンバーからの新着は運営Discordへ本文なしで通知します。</p>'+(cursor?'<p><a href="'+esc(viewBase)+'">最新のメッセージへ</a></p>':"")+(rows.length>50?'<p><a href="'+esc(viewBase+(viewBase.includes("?")?"&":"?")+"before="+shown[shown.length-1].seq)+'#mx-message-thread">以前のメッセージを表示</a></p>':"")+'<div class="chat-thread" id="mx-message-thread"'+(!cursor?' data-chat-refresh="'+esc(admin?"/admin/messages/updates?member="+encodeURIComponent(id):"/messages/updates")+'" data-version="'+esc(version)+'"':"")+'>'+(history||(view==="unread"?"<p>未読の受信メッセージはありません。</p>":"<p>メッセージはまだありません。</p>"))+'</div>'+(shown.length&&view==="all"?'<form method="post" action="'+(admin?"/admin/messages/read-all":"/messages/read-all")+'">'+hInput("member",id)+hInput("through",shown[0].seq)+'<button>ここまでの受信メッセージを一括既読</button></form>':"")+'<p><a href="'+esc(viewBase)+'">最新に更新</a>（最新画面は入力中を除き30秒ごとに確認）</p><section id="mx-message-compose" class="md-editor"><h3>返信・メッセージ作成</h3>'+compose+'</section></div>');
+ const compose=target.status==="active"?'<form method="post" action="'+(admin?"/admin/messages/send":"/messages/send")+'">'+hInput("member",id)+hInput("id",draft?.id||crypto.randomUUID())+hInput("keepDraft","yes")+textField("body","メッセージ（2000文字以内）",2000,draft?.body||"")+'<p>パスワード・招待コードなどの機密情報は入力しないでください。</p><button>送信する</button></form>':"<p>停止中・初回設定待ちのアカウントへの送信はできません。</p>";
+ return page(mode,draft?"送信を確認できませんでした。内容を保持しています。送信済みの履歴を確認してから再送してください。":"",draft?409:200,'<div class="rb-contact-layout">'+header+'<div class="md-work">'+memberTaskTabs("メッセージの表示",[["all","すべて",base+"#mx-message-thread"],["unread","未読の受信",unreadBase+"#mx-message-thread"]],view)+memberTaskNav([["本文","#mx-message-thread"],["返信","#mx-message-compose"],...(admin?[["受信箱","#mx-message-inbox"]]:[]),...(!admin?[["お知らせ","/notices"]]:[])])+'<h2>'+esc(admin?activityName:"ぽっぽー運営")+'とのメッセージ</h2><p class="portal-notice">運営スタッフと対象メンバーのみ閲覧できます。添付・削除は未対応です。メンバーからの新着は運営Discordへ本文なしで通知します。</p>'+(cursor?'<p><a href="'+esc(viewBase)+'">最新のメッセージへ</a></p>':"")+(rows.length>50?'<p><a href="'+esc(viewBase+(viewBase.includes("?")?"&":"?")+"before="+shown[shown.length-1].seq)+'#mx-message-thread">以前のメッセージを表示</a></p>':"")+'<div class="chat-thread" id="mx-message-thread"'+(!cursor?' data-chat-refresh="'+esc(admin?"/admin/messages/updates?member="+encodeURIComponent(id):"/messages/updates")+'" data-version="'+esc(version)+'"':"")+'>'+(history||(view==="unread"?"<p>未読の受信メッセージはありません。</p>":"<p>メッセージはまだありません。</p>"))+'</div>'+(shown.length&&view==="all"?'<form method="post" action="'+(admin?"/admin/messages/read-all":"/messages/read-all")+'">'+hInput("member",id)+hInput("through",shown[0].seq)+'<button>ここまでの受信メッセージを一括既読</button></form>':"")+'<p><a href="'+esc(viewBase)+'">最新に更新</a>（最新画面は入力中を除き30秒ごとに確認）</p><section id="mx-message-compose" class="md-editor"><h3>返信・メッセージ作成</h3>'+compose+'</section></div></div>');
 }
 async function mutateMessages(env,session,form,path){
  const db=env.DB,admin=session.role==="admin",member=admin?form.get("member"):session.id,id=form.get("id");
@@ -1905,7 +1910,10 @@ async function mutateMessages(env,session,form,path){
  }else{
  const body=messageBody(form);if(body===null)return json({error:"Invalid message body"},400);
  const result=await db.prepare("INSERT INTO direct_messages(id,member_account_id,sender_id,sender_role,body) SELECT ?,?,?,?,? WHERE EXISTS(SELECT 1 FROM accounts WHERE id=? AND role=? AND status='active') AND EXISTS(SELECT 1 FROM accounts WHERE id=? AND role='member' AND status='active') AND (SELECT COUNT(*) FROM direct_messages WHERE sender_id=? AND created_at>=datetime('now','-1 minute'))<20 ON CONFLICT(id) DO NOTHING RETURNING 1 AS affected").bind(id,member,session.id,session.role,body,session.id,session.role,member,session.id).all();
- if(!oneAffected(result))return json({error:"Message not sent: already submitted, inactive account or rate limit"},409);
+ if(!oneAffected(result)){
+  if(form.get("keepDraft")==="yes")return await messagesPage(env,session,new URL("https://portal.invalid"+messagePath(session.role,member)),{id,body});
+  return json({error:"Message not sent: already submitted, inactive account or rate limit"},409);
+ }
  }
  return redirect(messagePath(session.role,member));
 }
