@@ -39,6 +39,10 @@ with closing(sqlite3.connect(":memory:")) as db:
     db.execute("PRAGMA foreign_keys=ON")
     db.execute("INSERT INTO streaming_session_urls VALUES(?,?,?,?,?,?,?,?)", ("m","s",1,"a","url1",1,1000,"https://reality.app/viewer/123"))
     assert db.execute("SELECT count(*) FROM streaming_session_urls").fetchone() == (1,)
+    db.executescript((root / "migrations/0109_streaming_session_lifecycle.sql").read_text())
+    assert db.execute("SELECT count(*) FROM streaming_session_history").fetchone() == (2,)
+    assert db.execute("SELECT count(*) FROM streaming_session_urls").fetchone() == (1,)
+    assert db.execute("SELECT count(*) FROM sqlite_master WHERE type='trigger' AND name='streaming_session_close_on_lifecycle'").fetchone() == (1,)
     assert db.execute("PRAGMA integrity_check").fetchall()==[("ok",)]
     assert not db.execute("PRAGMA foreign_key_check").fetchall()
 print("PASS LIVE P3a additive schema and constraints")

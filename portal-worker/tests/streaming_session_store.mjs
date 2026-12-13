@@ -76,3 +76,32 @@ test("expired ad hoc session does not block a new start",async t=>{
  assert.notEqual(first.scheduleId,second.scheduleId);
  assert.deepEqual(await readActiveStreamingSession(db,a,first.expiresAt),second);
 });
+
+test("lifecycle transition atomically closes scheduled and ad hoc sessions without reviving on resume",async t=>{
+ const {sql,db}=setup(t);
+ sql.exec(readFileSync(new URL("../migrations/0108_streaming_session_urls.sql",import.meta.url),"utf8"));
+ sql.exec(readFileSync(new URL("../migrations/0109_streaming_session_lifecycle.sql",import.meta.url),"utf8"));
+ const now=Date.now()-1000;
+ await command(db,a,schedule,start,now);
+ const {changeStreamingUrl,readStreamingUrl}=await import("../streaming-session-url-store.mjs");
+ await changeStreamingUrl(db,a,{scheduleId:schedule.id,requestId:"url",expectedRevision:0,sessionRevision:1,url:"https://reality.app/viewer/123"},now);
+ const other=await startAdHocStreaming(db,b,"other",now);
+ sql.exec("INSERT INTO member_lifecycle_history VALUES('a',1,'paused')");
+ const ended=sql.prepare("SELECT * FROM streaming_session_history WHERE member_id='member-a' ORDER BY revision DESC LIMIT 1").get();
+ assert.equal(ended.state,"ended");assert.equal(ended.revision,2);assert.equal(ended.expires_at,null);
+ assert.equal(await readActiveStreamingSession(db,a),null);
+ assert.equal((await readStreamingUrl(db,a,schedule.id)).url,null);
+ assert.equal((await readActiveStreamingSession(db,b)).scheduleId,other.scheduleId);
+ sql.exec("INSERT INTO member_lifecycle_history VALUES('a',2,'active')");
+ assert.equal(await readActiveStreamingSession(db,a),null);
+ assert.equal((await readStreamingUrl(db,a,schedule.id)).url,null);
+ assert.equal(resolveStreamingStatus({schedule,now:Date.now(),eligible:true,operation:{memberId:ended.member_id,scheduleId:ended.schedule_id,state:ended.state,recordedAt:ended.recorded_at,expiresAt:ended.expires_at}}),"ended");
+ await assert.rejects(command(db,a,schedule,{...start,requestId:"revive",expectedRevision:2},Date.now()),/conflict/);
+ const next=await startAdHocStreaming(db,a,"new",Date.now());
+ sql.exec("BEGIN; INSERT INTO member_lifecycle_history VALUES('a',3,'left'); ROLLBACK;");
+ assert.equal((await readActiveStreamingSession(db,a)).scheduleId,next.scheduleId);
+ sql.exec("INSERT INTO member_lifecycle_history VALUES('a',3,'left')");
+ assert.equal(await readActiveStreamingSession(db,a),null);
+ assert.equal(sql.prepare("SELECT count(*) n FROM streaming_session_urls").get().n,1);
+ assert.equal(sql.prepare("SELECT count(*) n FROM streaming_session_history WHERE member_id='member-a'").get().n,4);
+});
