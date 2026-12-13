@@ -584,8 +584,13 @@ r=await view("/action-center?view=all",memberToken,navEnv);html=await r.text();o
 r=await view("/staff/action-center?view=all",memberToken,navEnv);html=await r.text();ok("RC4 scoped staff dashboard",r.status===200&&html.includes("未確認の運営連絡")&&!html.includes("運営共通の未読メッセージ"));
 ok("RC4 invalid filter",(await view("/action-center?view=all&view=attention",memberToken,navEnv)).status===400);
 ok("RC4 no write endpoint",(await normal("/admin/approval-center",{action:"approve"},parent,navEnv)).status===404);
-ok("renewal approval separates review and recovery",(await (await view("/admin/approval-center?view=all",parent,navEnv)).text()).includes("公開処理の照合・復旧"));
-const staffMenuHtml=await (await view("/staff",memberToken,navEnv)).text();ok("renewal staff scoped menu",staffMenuHtml.includes("STAFF MENU")&&staffMenuHtml.includes("MEMBER PORTALへ戻る")&&!staffMenuHtml.includes("ADMIN MENU"));
+const approvalAll=await (await view("/admin/approval-center?view=all",parent,navEnv)).text();
+ok("Reborn approval separates review and recovery",approvalAll.includes('id="rb-approval-approval"')&&approvalAll.includes('id="rb-approval-recovery"')&&approvalAll.includes("通常承認とは別の処理です"));
+const approvalOnly=await (await view("/admin/approval-center?view=all&category=approval",parent,navEnv)).text();
+const recoveryOnly=await (await view("/admin/approval-center?view=all&category=recovery",parent,navEnv)).text();
+ok("Reborn approval filter isolates review",approvalOnly.includes('id="rb-approval-approval"')&&!approvalOnly.includes('id="rb-approval-recovery"'));
+ok("Reborn approval filter isolates recovery",recoveryOnly.includes('id="rb-approval-recovery"')&&!recoveryOnly.includes('id="rb-approval-approval"'));
+const staffMenuHtml=await (await view("/staff",memberToken,navEnv)).text();ok("Reborn staff scoped menu",staffMenuHtml.includes('data-ox-context="staff"')&&staffMenuHtml.includes('id="ox-staff-work"')&&staffMenuHtml.includes('id="ox-staff-contact"')&&staffMenuHtml.includes('id="ox-staff-more"')&&staffMenuHtml.includes('<a href="/">元のポータルへ戻る</a>')&&!staffMenuHtml.includes('id="admin-menu"'));
 ok("RC4 read only audit and public data",sql.prepare("SELECT COUNT(*) AS n FROM audit_log").get().n===snapshot&&head===initialHead);
 }
 
