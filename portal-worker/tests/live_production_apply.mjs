@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {createHash} from "node:crypto";
 import {approvedBatches} from "../../scripts/db-release-execute.mjs";
-import {createLiveWorkerApi,createLiveScopedWriteApi,createLiveReadTransports,createLiveWriteBoundary,assertLiveAdmissionScope,verifyLiveIntegrationCertificate,applyProduction,liveIntegrationCertificate as c} from "../../scripts/live-production-apply.mjs";
+import {createLiveReleaseCoordinator,createLiveWorkerApi,createLiveScopedWriteApi,createLiveReadTransports,createLiveWriteBoundary,assertLiveAdmissionScope,verifyLiveIntegrationCertificate,applyProduction,liveIntegrationCertificate as c} from "../../scripts/live-production-apply.mjs";
 import {livePlanCertificate as p} from "../../scripts/live-apply-certificate.mjs";
 const base="a".repeat(40),candidate="b".repeat(40);
 function gitFixture(fault=""){
@@ -214,4 +214,103 @@ for(const [fault,writes] of [["create-denied",[]],["create-ambiguous",["create"]
  const before=[...f.calls];
  await assert.rejects(f.api.transition("maintenance",f.input("maintenance")),/PHASE_ORDER/);
  assert.deepEqual(f.calls,before);
+});
+
+import {readFileSync} from "node:fs";
+import {DatabaseSync} from "node:sqlite";
+import {barrierSchema} from "../db-release-barrier.mjs";
+import {retainedFingerprint,retainedControlSql} from "../../scripts/db-release-control.mjs";
+// Compile a separate synthetic-only copy. Never expose a runtime pin override
+// in the trusted coordinator or replace the production module on disk.
+async function coordinatorFixture(t,fault=""){
+ const f=writeFixture(),w=workerApiFixture(),account="a".repeat(32),controlDatabase="22222222-3333-4444-5555-666666666666",repositoryId=123;
+ const db=new DatabaseSync(":memory:");t.after(()=>db.close());
+ for(const sql of barrierSchema)db.exec(sql);
+ db.exec("UPDATE release_barrier SET epoch=3");
+ const items=Array.from({length:8},(_,i)=>[i===7?1:0,i===0?"cron":"http","0000000"+i+"-aaaa-aaaa-aaaa-aaaaaaaaaaaa"]);
+ for(const row of items)db.prepare("INSERT INTO release_invocations(epoch,kind,id) VALUES(?,?,?)").run(...row);
+ const root=new URL("../../scripts/live-production-apply.mjs",import.meta.url);
+ const src=readFileSync(root,"utf8").replace('import {createRetainedEightControl,retainedControlSql,waitForDrain}', 'import {createPinnedRetainedControl,retainedControlSql,waitForDrain}').replace('const control=createRetainedEightControl({','const control=createPinnedRetainedControl({').replace('return read.control(path,o);\n }});','return read.control(path,o);\n }},"'+retainedFingerprint(JSON.stringify(items))+'");').replaceAll(/from "(\.\/[^"]+)"/g,(_,p)=>'from "'+new URL(p,root).href+'"');
+ const synthetic=await import("data:text/javascript;base64,"+Buffer.from(src).toString("base64"));
+ let main=base,schema=104,phase="normal",workerVersion="00000001-aaaa-aaaa-aaaa-aaaaaaaaaaaa",deployment="00000010-aaaa-aaaa-aaaa-aaaaaaaaaaaa",counter=1,pending=null,pages=false;
+ const calls=[],records=new Map(),details=new Map();
+ const first=w.input("maintenance");details.set(workerVersion,first.betaDetail);
+ const normal=w.normal,strict=w.strict,oldModules=first.reviewedModules,newModules=[{name:"index.js",content_type:"application/javascript+module",content_base64:Buffer.from("export default {fetch(){}}").toString("base64")}];
+ const wp="/accounts/"+account+"/workers/scripts/poppoo-member-portal",beta="/accounts/"+account+"/workers/workers/poppoo-member-portal",control="/accounts/"+account+"/d1/database/"+controlDatabase,business="/accounts/"+account+"/d1/database/"+f.database;
+ const repo="/repos/rinseishirasu/poppoo-release-recovery",uid=n=>String(n).padStart(8,"0")+"-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
+ const requestJson=async(host,token,path,o={})=>{
+  const method=o.method||"GET";
+  if(path===repo)return {id:repositoryId,full_name:"rinseishirasu/poppoo-release-recovery",private:true,visibility:"private",default_branch:"main",archived:false,disabled:false};
+  if(path.startsWith(repo+"/contents/")){
+   const relative=path.slice((repo+"/contents/").length).split("?")[0];
+   if(method==="PUT"){
+    assert.ok(!records.has(relative));const envelope=JSON.parse(Buffer.from(o.body.content,"base64").toString());
+    assert.equal(envelope.algorithm,"AES-256-GCM");
+    if(fault==="checkpoint"&&relative.startsWith("checkpoints/"))throw Error("checkpoint fault");
+    records.set(relative,{path:relative,type:"file",sha:"a".repeat(40),encoding:"base64",content:o.body.content});
+    calls.push(relative.split("/")[0]);return {content:{path:relative,sha:"a".repeat(40)},commit:{sha:"b".repeat(40)}};
+   }
+   return records.get(relative);
+  }
+  if(path.endsWith("/git/ref/heads/main"))return {object:{sha:main}};
+  if(path.endsWith("/git/ref/heads/development/streaming-experience-update"))return {object:{sha:candidate}};
+  if(path.endsWith("/git/refs")&&method==="POST"){calls.push("lock");return {ref:o.body.ref,object:{type:"commit",sha:candidate}};}
+  if(path.endsWith("/git/refs/heads/main")&&method==="PATCH"){assert.equal(schema,111);assert.equal(phase,"maintenance");calls.push("publish");main=candidate;return {object:{sha:main}};}
+  if(path===control)return {uuid:controlDatabase,name:"poppoo-release-control",version:"production"};
+  if(path===control+"/query"){
+   const {sql,params=[]}=o.body;
+   if(sql===retainedControlSql.close)calls.push("close");
+   if(sql===retainedControlSql.open)calls.push("open");
+   return [{success:true,meta:{served_by_primary:true},results:db.prepare(sql).all(...params)}];
+  }
+  if(path===business+"/time_travel/bookmark")return {bookmark:"00000085-0000024c-00004c6d-8e61117bf38d7adb71b934ebbf891683"};
+  if(path===business+"/query"){
+   assert.equal(token,"d1");assert.equal(records.size,2);assert.equal(db.prepare("SELECT owner FROM release_barrier").get().owner,f.runId);
+   if(fault==="migration"&&schema===107)throw Error("migration fault");
+   schema++;calls.push("sql:"+schema);return o.body.batch.map(()=>({success:true}));
+  }
+  if(path===wp+"/deployments"&&method==="GET")return {deployments:[{id:deployment,versions:[{version_id:workerVersion,percentage:100}]}]};
+  if(path===wp+"/versions?page=1&per_page=100")return {items:[...details.keys()].reverse().map(id=>({id}))};
+  if(path.startsWith(beta+"/versions/")&&path.endsWith("?include=modules"))return structuredClone(details.get(path.slice((beta+"/versions/").length,-"?include=modules".length)));
+  if(path===beta+"/versions?deploy=false"&&method==="POST"){
+   pending=uid(++counter);calls.push("create");
+   const source=details.get(workerVersion);
+   details.set(pending,{...source,id:pending,modules:o.body.modules,bindings:o.body.bindings.map(b=>b.type==="inherit"?structuredClone(source.bindings.find(x=>x.name===b.name)):b)});
+   return {id:pending};
+  }
+  if(path===wp+"/deployments"&&method==="POST"){
+   calls.push("deploy");workerVersion=pending;deployment=uid(counter+10);
+   phase=details.get(workerVersion).bindings.find(b=>b.name==="PORTAL_MAINTENANCE").text==="true"?"maintenance":"normal";return {id:deployment};
+  }
+  throw Error("unexpected API "+method+" "+path);
+ };
+ const checks={
+  assertState:async s=>{assert.equal(s.phase,phase);assert.equal(s.version,schema);assert.equal(s.ledger,"absent");},
+  assertStrictGateDeployed:async()=>{},assertIdle:async()=>{},assertIntegrity:async()=>{},
+  normalSettings:async()=>({database:f.database,base,candidate,workerVersion,bindingDigest:"a".repeat(64),cronDigest:"b".repeat(64),checkedAt:new Date().toISOString(),controls:normal}),
+  readHealth:async()=>({version:workerVersion,phase}),
+  workerInput:async kind=>{
+   const source=structuredClone(details.get(workerVersion)),version=workerVersion,matches={sleep:async()=>{},matchesHealth:(h,s)=>h.phase===(s?"maintenance":"normal"),matchesBefore:h=>h.version===version&&h.phase==="maintenance",matchesAfter:h=>h.version===pending&&h.phase===(kind==="exit"?"normal":"maintenance")};
+   if(kind==="maintenance")return {...matches,version,stored:source.bindings,legacyDetail:{id:version,resources:{bindings:source.bindings}},betaDetail:source,reviewedModules:oldModules};
+   return {...matches,version,detail:source,baseline:w.list(normal),normal,sourceModules:source.modules,targetModules:newModules};
+  },
+  waitPages:async()=>{if(fault==="pages")throw Error("pages fault");pages=true;calls.push("pages");return {head:candidate,runId:456};},
+  assertFinalHealth:async()=>{assert.equal(phase,"normal");assert.equal(pages,true);assert.equal(db.prepare("SELECT owner FROM release_barrier").get().owner,null);}
+ };
+ const run=synthetic.createLiveReleaseCoordinator({connection:{account,database:f.database,controlDatabase,workerToken:"worker",d1Token:"d1",githubToken:"github",recoveryToken:"recovery"},plan:f.plan,migrations:f.migrations,ledger:"absent",runId:f.runId,key:"a".repeat(64),repositoryId,checks,requestJson});
+ return {run,calls,db,items};
+}
+test("LIVE API coordinator preserves all eight retained rows and executes one complete sequence",async t=>{
+ const f=await coordinatorFixture(t);
+ assert.deepEqual(await f.run(),{status:"coordinated",target:111,batches:7,pagesRunId:456,retained:8});
+ assert.deepEqual(f.calls,["lock","settings","create","deploy","close","checkpoints",...Array.from({length:7},(_,i)=>"sql:"+(105+i)),"create","deploy","publish","pages","create","deploy","open"]);
+ assert.deepEqual(f.db.prepare("SELECT epoch,kind,id FROM release_invocations ORDER BY epoch,kind,id").all().map(r=>Object.values(r)),f.items);
+ await assert.rejects(f.run(),/ALREADY_ATTEMPTED/);
+});
+for(const fault of ["checkpoint","migration","pages"])test("LIVE API coordinator holds barrier and stops on "+fault,async t=>{
+ const f=await coordinatorFixture(t,fault);await assert.rejects(f.run());
+ assert.ok(!f.calls.includes("open"));assert.equal(f.db.prepare("SELECT owner FROM release_barrier").get().owner,"123");
+ const before=[...f.calls];await assert.rejects(f.run(),/ALREADY_ATTEMPTED/);assert.deepEqual(f.calls,before);
+ if(fault==="checkpoint")assert.ok(!f.calls.some(x=>x.startsWith("sql:")));
+ if(fault==="migration")assert.ok(!f.calls.includes("publish"));
 });
