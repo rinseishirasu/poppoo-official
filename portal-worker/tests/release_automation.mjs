@@ -245,3 +245,18 @@ test("Reborn CI requires exact SHA, branch, push, completed success and shell jo
  for(const patch of [{head_sha:"b".repeat(40)},{head_branch:"main"},{event:"workflow_dispatch"},{status:"in_progress"},{conclusion:"cancelled"}])assert.throws(()=>verifyRebornCI([{...run,...patch}],jobs,sha),/NOT_GREEN/);
  assert.throws(()=>verifyRebornCI([run],[],sha),/JOBS/);
 });
+
+
+import {verifyRebornProtectedTrees,verifyRebornRunPair} from "../../scripts/release-automation.mjs";
+test("Reborn protected tree equality rejects additions removals and blob or mode drift",()=>{
+ const before=["data/schedule.json","data/talents.json","portal-worker/install-v1.sql","portal-worker/wrangler.toml","portal-worker/migrations/0111_streaming_recurring_authority.sql"].map(path=>({path,type:"blob",mode:"100644",sha:"a".repeat(40)}));
+ assert.doesNotThrow(()=>verifyRebornProtectedTrees(before,[...before].reverse()));
+ for(const after of [before.slice(1),[...before,{...before[0],path:"data/new.json"}],before.map((e,i)=>i?e:{...e,sha:"b".repeat(40)}),[...before,before[0]],before.map((e,i)=>i?e:{...e,mode:"120000"})])assert.throws(()=>verifyRebornProtectedTrees(before,after),/REBORN_TREE_|REBORN_PROTECTED/);
+});
+test("Reborn dual CI rejects unrelated jobs attempts workflow paths and incomplete checks",()=>{
+ const sha="a".repeat(40);
+ const bundle=(id,path,names)=>({run:{id,path,head_sha:sha,head_branch:REBORN_BRANCH,event:"push",status:"completed",conclusion:"success",run_attempt:1},jobs:names.map(name=>({name,run_id:id,run_attempt:1,head_sha:sha,status:"completed",conclusion:"success"}))});
+ const portal=bundle(1,".github/workflows/portal-reborn-check.yml",["shell"]),integrated=bundle(2,".github/workflows/integrated-check.yml",["test","public-browser","cache-build","mobile-media"]);
+ assert.doesNotThrow(()=>verifyRebornRunPair({sha,portal,integrated}));
+ for(const patch of [{run:{...integrated.run,path:portal.run.path}},{jobs:integrated.jobs.slice(1)},{jobs:integrated.jobs.map(j=>({...j,run_id:1}))},{jobs:integrated.jobs.map(j=>({...j,run_attempt:2}))},{jobs:integrated.jobs.map(j=>({...j,head_sha:"b".repeat(40)}))},{jobs:[...integrated.jobs,integrated.jobs[0]]}])assert.throws(()=>verifyRebornRunPair({sha,portal,integrated:{...integrated,...patch}}),/REBORN_CI_/);
+});

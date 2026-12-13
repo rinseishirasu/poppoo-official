@@ -287,3 +287,32 @@ export function verifyRebornCI(runs,jobs,sha){
  demand(SHA.test(sha)&&Array.isArray(runs)&&Array.isArray(jobs)&&runs.some(r=>r.head_sha===sha&&r.head_branch===REBORN_BRANCH&&r.event==="push"&&r.status==="completed"&&r.conclusion==="success"),"REBORN_CI_NOT_GREEN");
  demand(jobs.some(j=>j.name==="shell"&&j.conclusion==="success"),"REBORN_CI_JOBS_NOT_GREEN");
 }
+
+
+export function verifyRebornProtectedTrees(before,after){
+ const protect=p=>p.startsWith("data/")||p.startsWith("portal-worker/migrations/")||["portal-worker/install-v1.sql","portal-worker/wrangler.toml"].includes(p);
+ const map=entries=>{
+  demand(Array.isArray(entries),"REBORN_TREE_INVALID");
+  const result=new Map();
+  for(const e of entries){
+   if(!protect(e.path))continue;
+   demand(!result.has(e.path)&&e.type==="blob"&&e.mode==="100644"&&SHA.test(e.sha),"REBORN_TREE_INVALID");
+   result.set(e.path,e.sha);
+  }
+  demand(result.has("data/schedule.json")&&result.has("portal-worker/install-v1.sql")&&result.has("portal-worker/wrangler.toml")&&[...result.keys()].some(p=>p.startsWith("portal-worker/migrations/")),"REBORN_TREE_INCOMPLETE");
+  return result;
+ };
+ const a=map(before),b=map(after);
+ demand(a.size===b.size&&[...a].every(([p,sha])=>b.get(p)===sha),"REBORN_PROTECTED_TREE_DRIFT");
+}
+export function verifyRebornRunPair({sha,portal,integrated}){
+ demand(SHA.test(sha),"REBORN_CI_SHA_INVALID");
+ const check=(bundle,path,names)=>{
+  const {run,jobs}=bundle||{};
+  demand(run&&Number.isSafeInteger(run.id)&&run.id>0&&run.path===path&&run.head_sha===sha&&run.head_branch===REBORN_BRANCH&&run.event==="push"&&run.status==="completed"&&run.conclusion==="success"&&Number.isSafeInteger(run.run_attempt)&&run.run_attempt>0,"REBORN_CI_NOT_GREEN");
+  demand(Array.isArray(jobs)&&jobs.every(j=>j.run_id===run.id&&j.run_attempt===run.run_attempt&&j.head_sha===sha)&&names.every(n=>jobs.filter(j=>j.name===n&&j.status==="completed"&&j.conclusion==="success").length===1&&jobs.filter(j=>j.name===n).length===1),"REBORN_CI_JOBS_NOT_GREEN");
+ };
+ check(portal,".github/workflows/portal-reborn-check.yml",["shell"]);
+ check(integrated,".github/workflows/integrated-check.yml",["test","public-browser","cache-build","mobile-media"]);
+ demand(portal.run.id!==integrated.run.id,"REBORN_CI_RUN_DUPLICATE");
+}
