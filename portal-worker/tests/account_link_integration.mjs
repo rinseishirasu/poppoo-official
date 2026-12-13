@@ -108,7 +108,7 @@ r=await view("/admin",m);ok("member context cannot use admin",r.status===403);
  // Apply remaining migrations inside a rollback-only fixture so legacy
  // account-link recovery migration tests keep their original schema.
  sql.exec("SAVEPOINT streaming_fixture");
- for(const name of readdirSync(new URL("migrations/",root)).filter(n=>/^\d{4}_.*\.sql$/.test(n)&&Number(n.slice(0,4))>=41&&Number(n.slice(0,4))<=107).sort())sql.exec(read("migrations/"+name));
+ for(const name of readdirSync(new URL("migrations/",root)).filter(n=>/^\d{4}_.*\.sql$/.test(n)&&Number(n.slice(0,4))>=41&&Number(n.slice(0,4))<=108).sort())sql.exec(read("migrations/"+name));
  const liveEnv={...env,PORTAL_STREAMING_RECURRING_ENABLED:"true",POPPOO_STREAMING_SESSION_ENABLED:"true"};
  const livePost=(action,fields,token,e=liveEnv)=>normal("/schedule/live/"+action,fields,token,e);
  const startFields={requestId:"linked-live-start"};
@@ -120,6 +120,12 @@ r=await view("/admin",m);ok("member context cannot use admin",r.status===403);
  ok("LIVE linked member starts",(await livePost("adhoc",startFields,m)).status===303);
  const activeLive=sql.prepare("SELECT * FROM streaming_session_history WHERE member_id=?").get("member-a");
  ok("LIVE original member owns session",activeLive.account_id===a&&activeLive.schedule_id.startsWith("adhoc-"));
+ const urlFields={id:activeLive.schedule_id,requestId:"linked-url",sessionRevision:"1",urlRevision:"0",url:"https://reality.app/viewer/123"};
+ ok("LIVE URL rejects other member",(await livePost("url",urlFields,memberB)).status===409);
+ ok("LIVE URL rejects invalid link",(await livePost("url",{...urlFields,url:"https://evil.invalid"},m)).status===400);
+ ok("LIVE URL linked member saves",(await livePost("url",urlFields,m)).status===303);
+ ok("LIVE URL stale update rejected",(await livePost("url",{...urlFields,requestId:"stale-url"},m)).status===409);
+ ok("LIVE URL removal",(await livePost("url",{...urlFields,requestId:"clear-url",urlRevision:"1",url:""},m)).status===303);
  ok("LIVE duplicate rejected",(await livePost("adhoc",{requestId:"duplicate-live"},m)).status===409);
  const liveFields={id:activeLive.schedule_id,revision:"fixture",expectedRevision:"1",requestId:"linked-live-end"};
  ok("LIVE other member cannot end",(await livePost("end",{...liveFields,confirm:"yes"},memberB)).status===409);
