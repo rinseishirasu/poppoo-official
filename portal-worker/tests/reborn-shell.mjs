@@ -8,8 +8,8 @@ import {handleMediaIntake} from "../media-intake.mjs";
 import {mediaCenterPage} from "../media-center.mjs";
 import {streamingControlContent} from "../streaming-session-ui.mjs";
 const source=readFileSync(new URL("../index.js",import.meta.url),"utf8");
-const exportsForTests="\nexport {page,unifiedSearchLink,PORTAL_NAV,STAFF_NAV,MANAGER_NAV,handleRequest,mxPortalsPage,REBORN_SWITCH_SCRIPT,loginDestination,startForm,saveStart,BOOKMARKS,portalLogin,memberDashboard,streamingReturn,schedulePage,recurringSchedulePage,applySoloDuration,soloDuration,profilePage,profileRevisionV4,profileEditableFields,avatarPage,esc,json,activityPage,applicationsPage,eventsPage,saveEvent,eventMasterKey,COLLAB_PREFIX,noticesPage,messagesPage,communicationCenterPage,markCommunicationSeen,mutateMessages,accountPage,managerCenterPage,managementDetailPage,managementContactPage,managementFollowupsPage,handoverPage,monthlyPlanPage,staffPortalPage,departmentWorkPage,staffSupportDesk,staffMeetingsPage,oxStaffHub,adminOverview,businessNavigationPage,reviewPage,adminPage,memberDossier,activityReport};";
-const {page,unifiedSearchLink,PORTAL_NAV,STAFF_NAV,MANAGER_NAV,handleRequest,mxPortalsPage,REBORN_SWITCH_SCRIPT,loginDestination,startForm,saveStart,BOOKMARKS,portalLogin,memberDashboard,streamingReturn,schedulePage,recurringSchedulePage,applySoloDuration,soloDuration,profilePage,profileRevisionV4,profileEditableFields,avatarPage,esc,json,activityPage,applicationsPage,eventsPage,saveEvent,eventMasterKey,COLLAB_PREFIX,noticesPage,messagesPage,communicationCenterPage,markCommunicationSeen,mutateMessages,accountPage,managerCenterPage,managementDetailPage,managementContactPage,managementFollowupsPage,handoverPage,monthlyPlanPage,staffPortalPage,departmentWorkPage,staffSupportDesk,staffMeetingsPage,oxStaffHub,adminOverview,businessNavigationPage,reviewPage,adminPage,memberDossier,activityReport}=await import(
+const exportsForTests="\nexport {page,unifiedSearchLink,PORTAL_NAV,STAFF_NAV,MANAGER_NAV,handleRequest,mxPortalsPage,REBORN_SWITCH_SCRIPT,loginDestination,startForm,saveStart,BOOKMARKS,portalLogin,memberDashboard,streamingReturn,schedulePage,recurringSchedulePage,applySoloDuration,soloDuration,profilePage,profileRevisionV4,profileEditableFields,avatarPage,esc,json,activityPage,applicationsPage,eventsPage,saveEvent,eventMasterKey,COLLAB_PREFIX,noticesPage,messagesPage,communicationCenterPage,markCommunicationSeen,mutateMessages,accountPage,managerCenterPage,managementDetailPage,managementContactPage,managementFollowupsPage,handoverPage,monthlyPlanPage,staffPortalPage,departmentWorkPage,staffSupportDesk,staffMeetingsPage,oxStaffHub,adminOverview,businessNavigationPage,reviewPage,adminPage,memberDossier,activityReport,tasksPage,operationsPage,recurringOperationsPage};";
+const {page,unifiedSearchLink,PORTAL_NAV,STAFF_NAV,MANAGER_NAV,handleRequest,mxPortalsPage,REBORN_SWITCH_SCRIPT,loginDestination,startForm,saveStart,BOOKMARKS,portalLogin,memberDashboard,streamingReturn,schedulePage,recurringSchedulePage,applySoloDuration,soloDuration,profilePage,profileRevisionV4,profileEditableFields,avatarPage,esc,json,activityPage,applicationsPage,eventsPage,saveEvent,eventMasterKey,COLLAB_PREFIX,noticesPage,messagesPage,communicationCenterPage,markCommunicationSeen,mutateMessages,accountPage,managerCenterPage,managementDetailPage,managementContactPage,managementFollowupsPage,handoverPage,monthlyPlanPage,staffPortalPage,departmentWorkPage,staffSupportDesk,staffMeetingsPage,oxStaffHub,adminOverview,businessNavigationPage,reviewPage,adminPage,memberDossier,activityReport,tasksPage,operationsPage,recurringOperationsPage}=await import(
  "data:text/javascript;base64,"+Buffer.from(source.replace(/import\("\.\/((?:member-home|streaming-[a-z-]+)\.mjs)"\)/g,(_,name)=>'import("'+new URL("../"+name,import.meta.url).href+'")')+exportsForTests).toString("base64")
 );
 const env={PORTAL_PRODUCTION_ENABLED:"true",PORTAL_UNIFIED_SEARCH_ENABLED:"true",PASSWORD_PEPPER:"0".repeat(64)};
@@ -1703,5 +1703,61 @@ if(process.env.REBORN_BROWSER==="1"){
  }
  }
  }finally{await browser.close()}
+ });
+}
+
+async function adminTasksFixture({kind="tasks",query="",system=false,role="admin",many=false}={}){
+ const uid=n=>"10000000-0000-4000-8000-"+String(n).padStart(12,"0"),id=uid(1),other=uid(2),member=uid(3),today=new Date(Date.now()+9*3600000).toISOString().slice(0,10);
+ const db=new DatabaseSync(":memory:");
+ db.exec(`
+ CREATE TABLE accounts(id TEXT,email TEXT,member_id TEXT,role TEXT,status TEXT);
+ CREATE TABLE operations_tasks(id TEXT,title TEXT,body TEXT,priority TEXT,status TEXT,due_date TEXT,assignee_id TEXT,member_account_id TEXT,version INTEGER,updated_at TEXT);
+ CREATE TABLE operations_recurring_templates(id TEXT,title TEXT,body TEXT,priority TEXT,cadence TEXT,anchor_date TEXT,assignee_id TEXT,enabled INTEGER,revision INTEGER,created_at TEXT);
+ CREATE TABLE operations_recurring_occurrences(template_id TEXT,task_id TEXT,occurrence_date TEXT,created_at TEXT);
+ CREATE TABLE portal_notices(id TEXT,title TEXT,body TEXT,published INTEGER,created_at TEXT);
+ CREATE TABLE member_applications(id TEXT,kind TEXT,body TEXT,status TEXT,review_note TEXT,created_at TEXT,account_id TEXT);
+ CREATE TABLE collab_publication_jobs(request_id TEXT,state TEXT,commit_sha TEXT);
+ `);
+ try{
+ const accounts=db.prepare("INSERT INTO accounts VALUES(?,?,?,?,?)");accounts.run(id,"admin@example.invalid",null,"admin","active");accounts.run(other,"other@example.invalid",null,"admin","active");accounts.run(member,"member@example.invalid","MEMBER-A","member","active");
+ const ins=db.prepare("INSERT INTO operations_tasks VALUES(?,?,?,?,?,?,?,?,?,?)");
+ for(const [n,title,priority,status,due,owner] of [[10,"自分の期限超過 <test>","high","open","2000-01-01",id],[11,"自分の本日期限","normal","doing",today,id],[12,"他の担当案件","high","open","2000-01-01",other],[13,"未割当案件","low","open","",null],[14,"完了済案件","high","done","2000-01-01",id]])ins.run(uid(n),title,"長文"+"X".repeat(300),priority,status,due,owner,member,1,today);
+ if(many)for(let i=100;i<155;i++)ins.run(uid(i),"追加タスク"+i,"body","high","open","2000-01-01",id,member,1,today);
+ const DB={prepare(sql){
+ const first=(...args)=>sql.includes("SELECT 1 AS allowed WHERE")?(system?{allowed:1}:null):db.prepare(sql).get(...args)||null;
+ const all=(...args)=>({results:db.prepare(sql).all(...args)});
+ return {async first(){return first()},async all(){return all()},bind(...args){return {async first(){return first(...args)},async all(){return all(...args)}}}};
+ }};
+ const e={...env,DB,PORTAL_RECURRING_OPERATIONS_ENABLED:"true"},session={id,role};
+ if(kind==="recurring")return await recurringOperationsPage(e,session);
+ if(kind==="operations")return await operationsPage(e,session);
+ return await tasksPage(e,new URL("https://portal.invalid/admin/tasks?"+query.replaceAll("MEMBER_ID",member)),session);
+ }finally{db.close()}
+}
+test("7-D task filters combine assignee priority deadline and member, with stable pagination",async()=>{
+ const r=await adminTasksFixture({query:"owner=mine&priority=high&due=overdue&member=MEMBER_ID"});assert.equal(r.status,200);const html=await r.text();
+ assert.match(html,/自分の期限超過 &lt;test&gt;/);assert.match(html,/該当 1件/);assert.doesNotMatch(html,/他の担当案件|自分の本日期限|未割当案件|完了済案件/);
+ const today=await (await adminTasksFixture({query:"due=today"})).text();assert.match(today,/自分の本日期限/);assert.doesNotMatch(today,/自分の期限超過 &lt;test&gt;/);
+ const unassigned=await (await adminTasksFixture({query:"owner=unassigned&due=none"})).text();assert.match(unassigned,/未割当案件/);
+ const page=await (await adminTasksFixture({query:"owner=mine&priority=high&due=overdue",many:true})).text();assert.match(page,/該当 56件/);assert.match(page,/owner=mine&amp;priority=high&amp;due=overdue&amp;offset=50/);
+ for(const query of ["owner=bad","due=bad","priority=bad","owner=mine&owner=all","offset=1e2"])assert.equal((await adminTasksFixture({query})).status,400);
+ assert.equal((await adminTasksFixture({role:"member"})).status,403);
+});
+test("7-D operations and recurring workspaces preserve system-only access and section anchors",async()=>{
+ const tasks=await (await adminTasksFixture({system:true})).text();assert.match(tasks,/href="\/admin\/recurring"/);
+ assert.doesNotMatch(await (await adminTasksFixture()).text(),/href="\/admin\/recurring"/);
+ assert.equal((await adminTasksFixture({kind:"recurring"})).status,403);
+ const recurring=await adminTasksFixture({kind:"recurring",system:true});assert.equal(recurring.status,200);assert.match(await recurring.text(),/id="rb-recurring-history"/);
+ const operations=await adminTasksFixture({kind:"operations"});assert.equal(operations.status,200);const html=await operations.text();
+ for(const anchor of ["ox-notice-new","rb-admin-notices","ox-applications"])assert.ok(html.includes('id="'+anchor+'"'));
+ assert.equal((await adminTasksFixture({kind:"operations",role:"member"})).status,403);
+});
+if(process.env.REBORN_BROWSER==="1"){
+ test("7-D task, operations and recurring workspaces fit mobile and desktop",async()=>{
+ const {chromium}=await import("playwright"),browser=await chromium.launch();
+ try{const tab=await browser.newPage();for(const kind of ["tasks","operations","recurring"]){
+ const r=await adminTasksFixture({kind,system:true});assert.equal(r.status,200);await tab.setContent(await r.text());
+ for(const width of [320,390,600,720,981,1440]){await tab.setViewportSize({width,height:800});assert.ok(await tab.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),"operations overflow "+kind+" "+width);}
+ }}finally{await browser.close()}
  });
 }
