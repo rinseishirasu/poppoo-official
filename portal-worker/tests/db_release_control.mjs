@@ -111,3 +111,105 @@ for(const fault of ['none','plan','unknown','extra','lost','changed','race-close
   if(fault==='reused')await assert.rejects(sim.restartControl(context).close(runId));
  });
 }
+
+import {createPinnedRetainedControl,createRetainedEightControl,retainedFingerprint,retainedControlSql} from "../../scripts/db-release-control.mjs";
+function retainedFixture(fault="",mode="apply"){
+ const db=new DatabaseSync(":memory:");for(const sql of barrierSchema)db.exec(sql);
+ db.exec("UPDATE release_barrier SET epoch=3");
+ const items=Array.from({length:8},(_,i)=>[i===7?1:0,i===0?"cron":"http","0000000"+i+"-aaaa-aaaa-aaaa-aaaaaaaaaaaa"]);
+ for(const row of items)db.prepare("INSERT INTO release_invocations(epoch,kind,id) VALUES(?,?,?)").run(...row);
+ const calls=[],rows=()=>db.prepare("SELECT epoch,kind,id FROM release_invocations ORDER BY epoch,kind,id").all().map(r=>Object.values(r));
+ const swap=()=>db.exec("UPDATE release_invocations SET id='99999999-aaaa-aaaa-aaaa-aaaaaaaaaaaa' WHERE id='00000001-aaaa-aaaa-aaaa-aaaaaaaaaaaa'");
+ const context={control,database,mode,runId,cf:async(p,o)=>{
+  calls.push(o.body?.sql);
+  if(p===path)return {uuid:control,name:"poppoo-release-control",version:"production"};
+  assert.equal(p,path+"/query");
+  const {sql,params=[]}=o.body;
+  assert.match(sql,/^(SELECT |UPDATE release_barrier )/);
+  if((fault==="race-close"&&sql===retainedControlSql.close)||(fault==="race-open"&&sql===retainedControlSql.open))swap();
+  return [{success:true,meta:{served_by_primary:true},results:db.prepare(sql).all(...params)}];
+ }};
+ return {db,items,rows,calls,swap,context,client:createPinnedRetainedControl(context,retainedFingerprint(JSON.stringify(items)))};
+}
+test("DR12 retained eight: ordinary current-epoch work drains and retained rows survive reopening",async t=>{
+ const f=retainedFixture();t.after(()=>f.db.close());
+ await assert.rejects(createRetainedEightControl(f.context).status(),/DRIFT/); // synthetic rows are not the production pin
+ assert.deepEqual(await f.client.status(),{epoch:3,owner:null,active:0,totalActive:8,retained:8});
+ f.db.exec("INSERT INTO release_invocations VALUES('live',3,'http')");
+ const proof=await f.client.close(runId);assert.equal(proof.epoch,4);
+ assert.equal((await f.client.status()).active,1);
+ await assert.rejects(f.client.open(proof),/NOT_DRAINED/);
+ let sleeps=0;
+ await waitForDrain({barrier:f.client,proof,maxChecks:2,intervalMs:0,sleep:async()=>{sleeps++;f.db.exec("DELETE FROM release_invocations WHERE id='live'");}});
+ assert.equal(sleeps,1);await f.client.open(proof);
+ assert.deepEqual(f.rows(),f.items);assert.equal((await f.client.status()).owner,null);
+ await assert.rejects(f.client.open(proof),/OWNER/);
+});
+for(const fault of ["changed","lost","extra-old","race-close","race-open","owner","epoch","plan"]){
+ test("DR12 retained eight rejects "+fault,async t=>{
+  const f=retainedFixture(fault,fault==="plan"?"plan":"apply");t.after(()=>f.db.close());
+  if(fault==="changed")f.swap();
+  if(fault==="lost")f.db.exec("DELETE FROM release_invocations WHERE id='00000001-aaaa-aaaa-aaaa-aaaaaaaaaaaa'");
+  if(fault==="extra-old")f.db.exec("INSERT INTO release_invocations VALUES('extra',0,'http')");
+  if(["changed","lost","extra-old","race-close","plan"].includes(fault)){
+   await assert.rejects(f.client.close(runId));assert.equal(f.db.prepare(barrierSql.status).get().owner,null);return;
+  }
+  const proof=await f.client.close(runId);
+  if(fault==="owner")f.db.exec("UPDATE release_barrier SET owner='999'");
+  if(fault==="epoch")f.db.exec("UPDATE release_barrier SET epoch=5");
+  await assert.rejects(f.client.open(proof));
+  assert.notEqual(f.db.prepare(barrierSql.status).get().owner,null);
+ });
+}
+
+import {inspectFifthRetainedEight} from "../../scripts/db-release-control.mjs";
+test("DR14-D fifth preflight rejects synthetic eight and ignores caller pin overrides without writes",async t=>{
+ const f=retainedFixture();t.after(()=>f.db.close());
+ const before=f.rows();
+ await assert.rejects(inspectFifthRetainedEight({...f.context,pin:retainedFingerprint(JSON.stringify(f.items))}),/DB_RETAINED_STATE_DRIFT/);
+ assert.deepEqual(f.rows(),before);
+ assert.equal(f.db.prepare(barrierSql.status).get().owner,null);
+ assert.ok(f.calls.filter(Boolean).every(sql=>sql.startsWith("SELECT ")));
+});
+for(const fault of ["lost","changed","extra-old"]){
+ test("DR14-D fifth preflight fails closed on "+fault,async t=>{
+  const f=retainedFixture();t.after(()=>f.db.close());
+  if(fault==="lost")f.db.exec("DELETE FROM release_invocations WHERE epoch=1");
+  if(fault==="changed")f.swap();
+  if(fault==="extra-old")f.db.exec("INSERT INTO release_invocations VALUES('extra',0,'http')");
+  const before=f.rows();
+  await assert.rejects(inspectFifthRetainedEight(f.context),/DB_RETAINED_/);
+  assert.deepEqual(f.rows(),before);
+  assert.ok(f.calls.filter(Boolean).every(sql=>sql.startsWith("SELECT ")));
+ });
+}
+
+import {inspectFifthReadOnly,dr12Evidence,fourthConsumedRef,fifthAttemptRef,failedFourthAttempt} from "../../scripts/db-release-fifth.mjs";
+test("DR14-E integrated preflight rejects unapproved retained rows before any write",async t=>{
+ const f=retainedFixture();t.after(()=>f.db.close());const calls=[];
+ const gh=async(p,o)=>{
+  calls.push(p);assert.equal(o.method,"GET");assert.equal(o.body,undefined);
+  if(p==="/git/ref/"+fourthConsumedRef.slice(5))return {ref:fourthConsumedRef,object:{type:"commit",sha:failedFourthAttempt.candidate}};
+  if(p==="/actions/runs/"+failedFourthAttempt.runId)return {id:Number(failedFourthAttempt.runId),run_number:25,workflow_id:448232137,head_sha:failedFourthAttempt.base,head_branch:"main",event:"workflow_dispatch",run_attempt:1,status:"completed",conclusion:"failure"};
+  if(p==="/git/ref/"+fifthAttemptRef.slice(5))throw Error("DB_FIFTH_UNUSED_LOCK_HTTP_404");
+  const pin=dr12Evidence.runs.find(x=>p==="/actions/runs/"+x.id||p==="/actions/runs/"+x.id+"/jobs");assert.ok(pin);
+  if(p.endsWith("/jobs"))return {total_count:pin.jobs.length,jobs:pin.jobs.map(name=>({name,status:"completed",conclusion:"success"}))};
+  return {id:pin.id,run_number:pin.number,name:pin.name,head_sha:dr12Evidence.head,head_branch:dr12Evidence.branch,event:"push",run_attempt:1,status:"completed",conclusion:"success"};
+ };
+ const before=f.rows();
+ await assert.rejects(inspectFifthReadOnly({gh,controlContext:f.context}),/DB_RETAINED_STATE_DRIFT/);
+ assert.equal(calls.length,7);
+ assert.deepEqual(f.rows(),before);assert.ok(f.calls.filter(Boolean).every(sql=>sql.startsWith("SELECT ")));
+ for(const fault of ["old-missing","fifth-used","fifth-uncertain","ci-failed"]){
+  const n=f.calls.length;
+  const read=async(p,o)=>{
+   if(fault==="old-missing"&&p==="/git/ref/"+fourthConsumedRef.slice(5))throw Error("HTTP_404");
+   if(fault==="fifth-used"&&p==="/git/ref/"+fifthAttemptRef.slice(5))return {};
+   if(fault==="fifth-uncertain"&&p==="/git/ref/"+fifthAttemptRef.slice(5))throw Error("HTTP_403");
+   if(fault==="ci-failed"&&p==="/actions/runs/"+dr12Evidence.runs[0].id)return {};
+   return gh(p,o);
+  };
+  await assert.rejects(inspectFifthReadOnly({gh:read,controlContext:f.context}));
+  assert.equal(f.calls.length,n);
+ }
+});

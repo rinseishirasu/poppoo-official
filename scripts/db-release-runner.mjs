@@ -6,9 +6,10 @@ import {request,git,health,source} from "./release-renewal.mjs";
 import {prepareDbRelease,executeIntegratedRelease} from "./db-release-controller.mjs";
 import {baselineFromGit,inspectDatabase,assertDbRead} from "./db-release-inspect.mjs";
 import {restartControl} from "./db-release-restart.mjs";
-import {createControlClient} from "./db-release-control.mjs";
+import {createControlClient,createRetainedEightControl} from "./db-release-control.mjs";
 import {createDbAdapter,makeTransports,reapplyGithubRead,mailGeneralFailedAttempt,reapplyWorkerVersionRead,detachedProbeWorkerRead,detachedProbeGithubRead,verifyDetachedReadOnly,secondMailFailedAttempt,makeThirdAttemptTransports,incidentWorkerRead,releaseInventoryRead,incidentGithubRead,inspectThirdAttemptReadOnly,thirdMailFailedAttempt} from "./db-release-adapter.mjs";
 import {verifyRecoveryAccess} from "./db-release-recovery.mjs";
+import {assertFifthProfile,assertFifthApplyFrozen,inspectFifthReadOnly,failedFourthAttempt} from "./db-release-fifth.mjs";
 const REPO="rinseishirasu/poppoo-official",WP="/workers/scripts/poppoo-member-portal",HEALTH_ORIGIN="https://poppoo-member-portal.rinsei-shirasu.workers.dev";
 const SHA=/^[a-f0-9]{40}$/,CFID=/^[a-f0-9]{32}$/,UUID=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
 const demand=(v,c)=>{if(!v)throw Error(c)};
@@ -16,7 +17,7 @@ const APPLY_CERTIFIED=false;
 // Run #19 consumed r3. Freeze every 0104 write path, irrespective of prior certification.
 const THIRD_ATTEMPT_SUSPENDED=true;
 // Separate one-shot fourth attempt. Never re-enable the consumed third route.
-const FOURTH_ATTEMPT_CERTIFIED=true; // Operator approved DR10 fourth attempt only.
+const FOURTH_ATTEMPT_CERTIFIED=false; // Run 25 consumed r4 and stopped in maintenance; incident recovery only.
 // Only the exact application delta that passed PLAN #18 can be applied.
 // Controller-only certification is a descendant of the reviewed main;
 // the candidate must merge that certification without altering any application blob.
@@ -87,6 +88,17 @@ async function verifyPinnedPlanEvidence(gh,c){
  return true;
 }
 export function validateDbInvocation(e,{candidate,mode,paused,thirdCertified=false,fourthCertified=false}){
+ if(e.DB_RELEASE_MAIL_GENERAL_FIFTH_PROBE!==undefined&&e.DB_RELEASE_MAIL_GENERAL_FIFTH_PROBE!=="false"){
+  demand(e.DB_RELEASE_MAIL_GENERAL_FIFTH_PROBE==="true"&&mode==="plan"&&paused==="false"&&e.DB_RELEASE_MAIL_GENERAL_0104==="true"&&e.DB_RELEASE_MAIL_GENERAL_REAPPLY==="true","DB_FIFTH_PROBE_PROFILE");
+  for(const k of ["DB_RELEASE_MAIL_GENERAL_FIFTH_APPLY","DB_RELEASE_MAIL_GENERAL_FOURTH_APPLY","DB_RELEASE_MAIL_GENERAL_DETACHED_PROBE","DB_RELEASE_MAIL_GENERAL_RECOVERY_PROBE","DB_RELEASE_DOMAIN_MAIL_PLAN","DB_RELEASE_DOMAIN_MAIL_APPLY"])demand(e[k]===undefined||e[k]==="false","DB_FIFTH_PROBE_CONFLICT");
+ }
+ // DR14-F: explicitly reject fifth requests at the runner boundary until certified.
+ // Never fall through to an earlier attempt or another apply profile.
+ if(e.DB_RELEASE_MAIL_GENERAL_FIFTH_APPLY!==undefined&&e.DB_RELEASE_MAIL_GENERAL_FIFTH_APPLY!=="false"){
+  assertFifthProfile(e,{candidate,mode,paused});
+  assertFifthApplyFrozen();
+  throw Error("DB_FIFTH_RUNNER_NOT_CONNECTED");
+ }
  demand(e.DB_RELEASE_MAIL_GENERAL_FOURTH_APPLY!=="true"||(mode==="apply"&&e.DB_RELEASE_MAIL_GENERAL_0104==="true"&&e.DB_RELEASE_MAIL_GENERAL_REAPPLY==="true"&&e.DB_RELEASE_MAIL_GENERAL_DETACHED_PROBE!=="true"&&e.DB_RELEASE_MAIL_GENERAL_RECOVERY_PROBE!=="true"&&e.DB_RELEASE_DOMAIN_MAIL_PLAN!=="true"&&e.DB_RELEASE_DOMAIN_MAIL_APPLY!=="true"),"DB_FOURTH_APPLY_PROFILE_ONLY");
  demand(e.DB_RELEASE_MAIL_GENERAL_RECOVERY_PROBE!=="true"||(mode==="plan"&&e.DB_RELEASE_MAIL_GENERAL_0104==="true"&&e.DB_RELEASE_MAIL_GENERAL_REAPPLY==="true"&&e.DB_RELEASE_MAIL_GENERAL_DETACHED_PROBE==="true"&&paused==="false"),"DB_FOURTH_RECOVERY_PROBE_READ_ONLY");
  demand(e.GITHUB_ACTIONS==="true"&&e.GITHUB_EVENT_NAME==="workflow_dispatch"&&e.GITHUB_REPOSITORY===REPO&&e.GITHUB_REF==="refs/heads/main"&&e.GITHUB_ACTOR==="rinseishirasu"&&e.GITHUB_TRIGGERING_ACTOR===e.GITHUB_ACTOR&&e.GITHUB_RUN_ATTEMPT==="1","DB_RELEASE_TRUSTED_MAIN_ONLY");
@@ -179,10 +191,10 @@ export function createCloudflareRequestGuard({now=()=>performance.now(),sleep=ms
 }
 // Strict GET-only history transport. No current-attempt file, list, mutation,
 // arbitrary repo or untrusted path can be reached with the recovery credential.
-export function makeFourthHistoryRecoveryRead({token,requestJson=request}){
+export function makeFourthHistoryRecoveryRead({token,requestJson=request,fifth=false}){
  const root="/repos/rinseishirasu/poppoo-release-recovery";
  demand(typeof token==="string"&&token.length>0&&token.trim()===token,"DB_FOURTH_HISTORY_CREDENTIAL");
- const allowed=[root,...[mailGeneralFailedAttempt,secondMailFailedAttempt,thirdMailFailedAttempt].map(p=>root+"/contents/settings/"+p.candidate+"/"+p.runId+".json?ref=main")];
+ const allowed=[root,...[mailGeneralFailedAttempt,secondMailFailedAttempt,thirdMailFailedAttempt,...(fifth?[failedFourthAttempt]:[])].map(p=>root+"/contents/settings/"+p.candidate+"/"+p.runId+".json?ref=main")];
  return (p,o={})=>{
   demand((o.method||"GET")==="GET"&&o.body===undefined&&allowed.includes(p),"DB_FOURTH_HISTORY_READ_ONLY");
   return requestJson("https://api.github.com",token,p,{method:"GET",label:"DB_FOURTH_HISTORY_READ"});
@@ -222,8 +234,22 @@ export function makePlanTransports({account,token,d1Token=token,githubToken,data
 }
 // Single factory: no environment flag alone can authorize the third attempt.
 // Even direct calls must pass the pinned Git certification scope.
+// Separate fifth factory. No caller may bypass the compiled freeze.
+export function selectFifthApplyTransport({prepared,account,database,ledger,e,reviewedModules,rateGuard}){
+ assertFifthApplyFrozen();
+ assertFifthProfile(e,{candidate:prepared.plan.candidate,mode:"apply",paused:"true"});
+ demand(prepared.reapply===true&&!prepared.restart&&prepared.plan.baselineVersion===103&&prepared.plan.targetVersion===104&&e.GITHUB_SHA===prepared.plan.base,"DB_FIFTH_TRANSPORT_SCOPE");
+ validateApplyCredentials(e);
+ demand(rateGuard&&typeof rateGuard.send==="function"&&typeof rateGuard.requestJson==="function","DB_FIFTH_RATE_GUARD_REQUIRED");
+ return makeThirdAttemptTransports({account,workerToken:e.DB_WORKER_TOKEN,d1Token:e.DB_D1_TOKEN,githubToken:e.RELEASE_GITHUB_TOKEN,recoveryToken:e.DB_RECOVERY_TOKEN,prepared,database,ledger,runId:e.GITHUB_RUN_ID,fifth:true,key:e.DB_RECOVERY_KEY,repositoryId:Number(e.DB_RECOVERY_REPOSITORY_ID),reviewedModules,send:rateGuard.send,requestJson:rateGuard.requestJson});
+}
 export function selectApplyTransport({prepared,account,database,ledger,e,reviewedModules,rateGuard}){
  const args={account,workerToken:e.DB_WORKER_TOKEN,d1Token:e.DB_D1_TOKEN,githubToken:e.RELEASE_GITHUB_TOKEN,recoveryToken:e.DB_RECOVERY_TOKEN,prepared,database,ledger,runId:e.GITHUB_RUN_ID};
+ // Independent transport boundary: reject any fifth request before constructing
+ // a legacy transport. The future certified path needs its own preapply proof.
+ if(e.DB_RELEASE_MAIL_GENERAL_FIFTH_APPLY!==undefined&&e.DB_RELEASE_MAIL_GENERAL_FIFTH_APPLY!=="false"){
+  return selectFifthApplyTransport({prepared,account,database,ledger,e,reviewedModules,rateGuard});
+ }
  if(prepared.plan.targetVersion===104){
   demand(THIRD_ATTEMPT_SUSPENDED&&FOURTH_ATTEMPT_CERTIFIED&&e.DB_RELEASE_MAIL_GENERAL_FOURTH_APPLY==="true","DB_0104_APPLY_SUSPENDED_AFTER_RUN19");
   demand(prepared.reapply===true&&!prepared.restart&&e.DB_RELEASE_MAIL_GENERAL_0104==="true"&&e.DB_RELEASE_MAIL_GENERAL_REAPPLY==="true"&&e.DB_RELEASE_MAIL_GENERAL_DETACHED_PROBE!=="true"&&e.DB_RELEASE_MAIL_GENERAL_RECOVERY_PROBE!=="true"&&e.DB_RELEASE_DOMAIN_MAIL_APPLY!=="true"&&e.DB_RELEASE_DOMAIN_MAIL_PLAN!=="true","DB_0104_APPLY_SUSPENDED_AFTER_RUN15");
@@ -249,6 +275,18 @@ async function probeBlocked(){
  }
  return true;
 }
+// Fifth preapply is a read-only audit, not a certification or write permit.
+export async function verifyFifthPreapply({prepared,readTransport,gh,controlContext,history,reviewedModules,readHealth}){
+ demand(prepared?.reapply===true&&!prepared.restart&&prepared.plan.baselineVersion===103&&prepared.plan.targetVersion===104,"DB_FIFTH_PREAPPLY_SCOPE");
+ await verifyRemoteCandidate(readTransport.gh,prepared);
+ const before=await inspectFifthReadOnly({gh,controlContext});
+ const checked=await verifyDetachedReadOnly({worker:readTransport.worker,gh,readHealth,reviewedModules,history,fifth:true});
+ demand(checked.modules===35&&checked.bindings===29&&checked.liveWrites===0&&checked.historicalSettingsAuthenticated===4&&checked.fourthAttemptConfirmed===true,"DB_FIFTH_PREAPPLY_HISTORY");
+ const after=await inspectFifthReadOnly({gh,controlContext});
+ demand(before.retained.epoch===after.retained.epoch&&before.retained.retained===8&&after.retained.retained===8,"DB_FIFTH_PREAPPLY_CONTROL_DRIFT");
+ await verifyRemoteCandidate(readTransport.gh,prepared);
+ return Object.freeze({historicalSettingsAuthenticated:4,retained:8,liveWrites:0,applyAuthorized:false});
+}
 // Control DB operations use a distinct fixed-path client; no general D1 SQL.
 async function run(){
  const e=process.env,[candidate,mode,paused]=process.argv.slice(2);
@@ -259,6 +297,26 @@ async function run(){
  if(mode==="apply")validateApplyCredentials(e);
  const base=e.GITHUB_SHA;
  demand(Number(process.versions.node.split(".")[0])>=22&&git("rev-parse","HEAD")===base&&!git("status","--porcelain","--untracked-files=no"),"DB_RELEASE_CHECKOUT");
+ if(e.DB_RELEASE_MAIL_GENERAL_FIFTH_PROBE==="true"){
+  const prepared=prepareDbRelease(base,candidate,{mailGeneral0104:true});
+  demand(prepared.plan.targetVersion===104&&!prepared.restart,"DB_FIFTH_PROBE_SCOPE");
+  prepared.reapply=true;
+  const database=e.POPPOO_D1_DATABASE_ID,control=e.POPPOO_RELEASE_CONTROL_DB_ID,account=e.CLOUDFLARE_ACCOUNT_ID;
+  demand(UUID.test(database||"")&&UUID.test(control||"")&&database!==control&&CFID.test(account||""),"DB_RELEASE_TARGET_REQUIRED");
+  const credentials=selectPlanCredentials(e,true);
+  const guard=createCloudflareRequestGuard(),requestJson=guard.requestJson;
+  const remote=makePlanTransports({account,token:credentials.worker,d1Token:credentials.d1,githubToken:credentials.github,database,base,candidate,branch:prepared.branch,reapply:true,detachedProbe:true,historyProbe:true,requestJson});
+  const gh=(p,o)=>requestJson("https://api.github.com",credentials.github,"/repos/"+REPO+p,o);
+  const controlContext={control,database,runId:e.GITHUB_RUN_ID,cf:(p,o)=>requestJson("https://api.cloudflare.com/client/v4",credentials.control,"/accounts/"+account+p,o)};
+  const history={plan:prepared.plan,runId:e.GITHUB_RUN_ID,database,controlDatabase:control,key:e.DB_RECOVERY_KEY,repositoryId:Number(e.DB_RECOVERY_REPOSITORY_ID),recovery:makeFourthHistoryRecoveryRead({token:e.DB_RECOVERY_TOKEN,fifth:true,requestJson})};
+  const baseline=baselineFromGit(base);
+  const inspection=await inspectDatabase({cf:(p,o)=>p===WP+"/settings"?remote.worker(p,o):remote.d1(p,o),baseline,expectedDatabase:database,requireIdle:true,requirePrimary:true});
+  demand(inspection.version===103,"DB_RELEASE_BASELINE_CHANGED");
+  assertMailGeneralDormant(await remote.worker(WP+"/settings",{label:"DB_MAIL_GENERAL_SETTINGS"}));
+  const result=await verifyFifthPreapply({prepared,readTransport:remote,gh,controlContext,history,reviewedModules:loadReviewedModules(base),readHealth:health});
+  console.log("DB_FIFTH_READ_ONLY_OK",JSON.stringify({commit:candidate,baseline:inspection.version,...result}));
+  return;
+ }
  const domainMailPlanOnly=mode==="plan"&&e.DB_RELEASE_DOMAIN_MAIL_PLAN==="true";
  const domainMailApplyProfile=mode==="apply"&&e.DB_RELEASE_DOMAIN_MAIL_APPLY==="true";
  const mailGeneral0104=e.DB_RELEASE_MAIL_GENERAL_0104==="true";
@@ -266,6 +324,7 @@ async function run(){
  demand(UUID.test(database||"")&&UUID.test(controlDatabase||"")&&database!==controlDatabase&&CFID.test(account||""),"DB_RELEASE_TARGET_REQUIRED");
  const reapply=e.DB_RELEASE_MAIL_GENERAL_REAPPLY==="true",detachedProbe=e.DB_RELEASE_MAIL_GENERAL_DETACHED_PROBE==="true";
  const detachedApply=mode==="apply"&&mailGeneral0104,historyProbe=e.DB_RELEASE_MAIL_GENERAL_RECOVERY_PROBE==="true";
+ const fifthApply=detachedApply&&e.DB_RELEASE_MAIL_GENERAL_FIFTH_APPLY==="true";
  if(historyProbe)assertFourthAttemptGitScope(base,candidate);
  const planCredentials=mode==="plan"?selectPlanCredentials(e,historyProbe):null;
  const rateGuard=detachedApply?createCloudflareRequestGuard():null,requestJson=rateGuard?.requestJson??request;
@@ -274,7 +333,7 @@ async function run(){
  prepared.reapply=reapply;
  const reviewedModules=detachedProbe||detachedApply?loadReviewedModules(base):undefined;
  const readTransport=makePlanTransports({account,reapply,detachedProbe:detachedProbe||detachedApply,token:planCredentials?.worker??e.DB_WORKER_TOKEN,d1Token:planCredentials?.d1??e.DB_D1_TOKEN,githubToken:planCredentials?.github??e.RELEASE_GITHUB_TOKEN,database,base,candidate,branch:prepared.branch,requestJson,historyProbe:historyProbe||detachedApply});
- if(historyProbe||detachedApply)await assertFourthLockUnused(readTransport.gh);
+ if(historyProbe||(detachedApply&&!fifthApply))await assertFourthLockUnused(readTransport.gh);
  const ci=await verifyRemoteCandidate(readTransport.gh,prepared),baseline=baselineFromGit(base);
  const inspection=await inspectDatabase({cf:(p,o)=>{if(p===WP+"/settings")return readTransport.worker(p,o);if(mode==="plan")return readTransport.d1(p,o);assertDbRead({path:p,method:o.method,body:o.body,id:database});return requestJson("https://api.cloudflare.com/client/v4",e.DB_D1_TOKEN,"/accounts/"+account+p,o);},baseline,expectedDatabase:database,requireIdle:true,requirePrimary:true});
  demand(inspection.version===prepared.plan.baselineVersion,"DB_RELEASE_BASELINE_CHANGED");
@@ -286,7 +345,13 @@ async function run(){
  }
  if(domainMailApplyProfile)assertDomainMailDormant(e,await readTransport.worker(WP+"/settings",{label:"DB_DOMAIN_DORMANT_SETTINGS"}));
  if(mailGeneral0104)assertMailGeneralDormant(await readTransport.worker(WP+"/settings",{label:"DB_MAIL_GENERAL_SETTINGS"}));
- if(detachedApply){
+ if(fifthApply){
+  const gh=(p,o)=>requestJson("https://api.github.com",e.RELEASE_GITHUB_TOKEN,"/repos/"+REPO+p,o);
+  const controlContext={control:controlDatabase,database,runId:e.GITHUB_RUN_ID,cf:(p,o)=>requestJson("https://api.cloudflare.com/client/v4",e.DB_CONTROL_TOKEN,"/accounts/"+account+p,o)};
+  const history={plan:prepared.plan,runId:e.GITHUB_RUN_ID,database,controlDatabase,key:e.DB_RECOVERY_KEY,repositoryId:Number(e.DB_RECOVERY_REPOSITORY_ID),recovery:makeFourthHistoryRecoveryRead({token:e.DB_RECOVERY_TOKEN,fifth:true})};
+  await verifyFifthPreapply({prepared,readTransport,gh,controlContext,history,reviewedModules,readHealth:health});
+  console.log("DB_FIFTH_PREAPPLY_READ_ONLY_OK");
+ }else if(detachedApply){
   await verifyFourthPlanEvidence(readTransport.gh);await verifyFourthAuditEvidence(readTransport.gh);
   assertFourthIncidentReport(await inspectThirdAttemptReadOnly({worker:readTransport.worker,gh:readTransport.gh,readHealth:health}));
   const history={plan:prepared.plan,runId:e.GITHUB_RUN_ID,database,controlDatabase,key:e.DB_RECOVERY_KEY,repositoryId:Number(e.DB_RECOVERY_REPOSITORY_ID),recovery:makeFourthHistoryRecoveryRead({token:e.DB_RECOVERY_TOKEN})};
@@ -307,8 +372,10 @@ async function run(){
  const controlToken=planCredentials?.control??e.DB_CONTROL_TOKEN;
  demand(controlToken&&(mode==="plan"||![e.DB_WORKER_TOKEN,e.DB_D1_TOKEN,e.RELEASE_GITHUB_TOKEN,e.DB_RECOVERY_TOKEN].includes(controlToken)),"DB_CONTROL_TOKEN_REQUIRED");
  if(prepared.restart)demand(inspection.ledger==="absent","DB_RESTART_LEDGER");
- const writerBarrier=(prepared.restart?restartControl:createControlClient)({control:controlDatabase,database,mode,runId:e.GITHUB_RUN_ID,cf:(p,o)=>requestJson("https://api.cloudflare.com/client/v4",controlToken,"/accounts/"+account+p,o)});
- const io=await createDbAdapter({...prepared,detachedApply,fourth:detachedApply,reviewedModules,ledger:inspection.ledger,database,controlDatabase,runId:e.GITHUB_RUN_ID,...adapterRecoveryCredentials(e,mode),transport,readHealth:health,probeBlocked,writerBarrier,log});
+ const retainedControl=mailGeneral0104;
+ const writerBarrier=(prepared.restart?restartControl:retainedControl?createRetainedEightControl:createControlClient)({control:controlDatabase,database,mode,runId:e.GITHUB_RUN_ID,cf:(p,o)=>requestJson("https://api.cloudflare.com/client/v4",controlToken,"/accounts/"+account+p,o)});
+ if(retainedControl){const s=await writerBarrier.status();demand(s.owner===null&&s.retained===8&&s.totalActive===s.active+8,"DB_RETAINED_PREFLIGHT");console.log("DB_RETAINED_PREFLIGHT_OK",JSON.stringify({epoch:s.epoch,retained:s.retained,active:s.active}));}
+ const io=await createDbAdapter({...prepared,retainedControl,detachedApply,fourth:detachedApply&&!fifthApply,fifth:fifthApply,reviewedModules,ledger:inspection.ledger,database,controlDatabase,runId:e.GITHUB_RUN_ID,...adapterRecoveryCredentials(e,mode),transport,readHealth:health,probeBlocked,writerBarrier,log});
  if(prepared.restart){await writerBarrier.status();console.log("DB_RESTART_EXACT_EIGHT_CONFIRMED");}
  const result=await executeIntegratedRelease({mode,enabled:e.DB_RELEASE_ENABLED==="true",paused:paused==="true",prepared,ledger:inspection.ledger,database,io});
  if(detachedProbe){

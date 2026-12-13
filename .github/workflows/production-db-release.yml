@@ -47,6 +47,16 @@ on:
         required: true
         type: boolean
         default: false
+      mail_general_fifth_probe:
+        description: "PLAN only: verify DR12, four recovery records, live baseline, unused r5 and exact retained eight; no writes"
+        required: true
+        type: boolean
+        default: false
+      mail_general_fifth_apply:
+        description: "Reserved fifth apply profile; currently hard-disabled"
+        required: true
+        type: boolean
+        default: false
       writers_paused:
         description: "I have paused all other CMS/admin/GitHub/D1 writers"
         required: true
@@ -63,7 +73,7 @@ jobs:
     if: github.ref == 'refs/heads/main' && github.actor == 'rinseishirasu' && github.triggering_actor == github.actor && github.run_attempt == 1
     runs-on: ubuntu-24.04
     timeout-minutes: 60
-    environment: ${{ (inputs.mode == 'apply' || inputs.mail_general_recovery_probe) && 'production-db-release' || 'production-release-plan' }}
+    environment: ${{ (inputs.mode == 'apply' || inputs.mail_general_recovery_probe || inputs.mail_general_fifth_probe) && 'production-db-release' || 'production-release-plan' }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -93,11 +103,17 @@ jobs:
       - name: Reject historical recovery probe outside detached read-only plan
         if: inputs.mail_general_recovery_probe && (inputs.mode != 'plan' || !inputs.mail_general_0104 || !inputs.mail_general_reapply || !inputs.mail_general_detached_probe || inputs.writers_paused)
         run: exit 1
-      - name: Reject 0104 apply except explicit certified fourth attempt
-        if: inputs.mode == 'apply' && inputs.mail_general_0104 && (!inputs.mail_general_fourth_apply || !inputs.mail_general_reapply || !inputs.writers_paused || inputs.mail_general_detached_probe || inputs.mail_general_recovery_probe)
+      - name: Suspend all 0104 apply after failed run 25
+        if: inputs.mode == 'apply' && inputs.mail_general_0104
         run: exit 1
       - name: Reject fourth attempt outside exact apply profile
         if: inputs.mail_general_fourth_apply && (inputs.mode != 'apply' || !inputs.mail_general_0104 || !inputs.mail_general_reapply || !inputs.writers_paused || inputs.mail_general_detached_probe || inputs.mail_general_recovery_probe || inputs.domain_mail_plan || inputs.domain_mail_apply)
+        run: exit 1
+      - name: Reject fifth apply while frozen
+        if: inputs.mail_general_fifth_apply
+        run: exit 1
+      - name: Reject fifth probe outside exclusive read-only profile
+        if: inputs.mail_general_fifth_probe && (inputs.mode != 'plan' || !inputs.mail_general_0104 || !inputs.mail_general_reapply || inputs.writers_paused || inputs.mail_general_fourth_apply || inputs.mail_general_fifth_apply || inputs.mail_general_detached_probe || inputs.mail_general_recovery_probe || inputs.domain_mail_plan || inputs.domain_mail_apply)
         run: exit 1
       - name: Read-only plan
         if: inputs.mode == 'plan'
@@ -108,15 +124,17 @@ jobs:
           DB_RELEASE_MAIL_GENERAL_DETACHED_PROBE: ${{ inputs.mail_general_detached_probe }}
           DB_RELEASE_DOMAIN_MAIL_PLAN: ${{ inputs.domain_mail_plan }}
           DB_RELEASE_MAIL_GENERAL_FOURTH_APPLY: ${{ inputs.mail_general_fourth_apply }}
+          DB_RELEASE_MAIL_GENERAL_FIFTH_PROBE: ${{ inputs.mail_general_fifth_probe }}
+          DB_RELEASE_MAIL_GENERAL_FIFTH_APPLY: ${{ inputs.mail_general_fifth_apply }}
           DB_RELEASE_MAIL_GENERAL_RECOVERY_PROBE: ${{ inputs.mail_general_recovery_probe }}
-          DB_RECOVERY_TOKEN: ${{ inputs.mail_general_recovery_probe && secrets.DB_RECOVERY_TOKEN || '' }}
-          DB_RECOVERY_KEY: ${{ inputs.mail_general_recovery_probe && secrets.DB_RECOVERY_KEY || '' }}
-          DB_RECOVERY_REPOSITORY_ID: ${{ inputs.mail_general_recovery_probe && secrets.DB_RECOVERY_REPOSITORY_ID || '' }}
+          DB_RECOVERY_TOKEN: ${{ (inputs.mail_general_recovery_probe || inputs.mail_general_fifth_probe) && secrets.DB_RECOVERY_TOKEN || '' }}
+          DB_RECOVERY_KEY: ${{ (inputs.mail_general_recovery_probe || inputs.mail_general_fifth_probe) && secrets.DB_RECOVERY_KEY || '' }}
+          DB_RECOVERY_REPOSITORY_ID: ${{ (inputs.mail_general_recovery_probe || inputs.mail_general_fifth_probe) && secrets.DB_RECOVERY_REPOSITORY_ID || '' }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          CLOUDFLARE_API_TOKEN: ${{ !inputs.mail_general_recovery_probe && secrets.CLOUDFLARE_API_TOKEN || '' }}
-          DB_WORKER_TOKEN: ${{ inputs.mail_general_recovery_probe && secrets.DB_WORKER_TOKEN || '' }}
-          DB_D1_TOKEN: ${{ inputs.mail_general_recovery_probe && secrets.DB_D1_TOKEN || '' }}
-          DB_CONTROL_TOKEN: ${{ inputs.mail_general_recovery_probe && secrets.DB_CONTROL_TOKEN || '' }}
+          CLOUDFLARE_API_TOKEN: ${{ !inputs.mail_general_recovery_probe && !inputs.mail_general_fifth_probe && secrets.CLOUDFLARE_API_TOKEN || '' }}
+          DB_WORKER_TOKEN: ${{ (inputs.mail_general_recovery_probe || inputs.mail_general_fifth_probe) && secrets.DB_WORKER_TOKEN || '' }}
+          DB_D1_TOKEN: ${{ (inputs.mail_general_recovery_probe || inputs.mail_general_fifth_probe) && secrets.DB_D1_TOKEN || '' }}
+          DB_CONTROL_TOKEN: ${{ (inputs.mail_general_recovery_probe || inputs.mail_general_fifth_probe) && secrets.DB_CONTROL_TOKEN || '' }}
           POPPOO_D1_DATABASE_ID: ${{ secrets.POPPOO_D1_DATABASE_ID }}
           POPPOO_RELEASE_CONTROL_DB_ID: ${{ secrets.POPPOO_RELEASE_CONTROL_DB_ID }}
           GITHUB_TOKEN: ${{ github.token }}
@@ -130,6 +148,8 @@ jobs:
           DB_RELEASE_MAIL_GENERAL_DETACHED_PROBE: ${{ inputs.mail_general_detached_probe }}
           DB_RELEASE_MAIL_GENERAL_RECOVERY_PROBE: ${{ inputs.mail_general_recovery_probe }}
           DB_RELEASE_MAIL_GENERAL_FOURTH_APPLY: ${{ inputs.mail_general_fourth_apply }}
+          DB_RELEASE_MAIL_GENERAL_FIFTH_PROBE: ${{ inputs.mail_general_fifth_probe }}
+          DB_RELEASE_MAIL_GENERAL_FIFTH_APPLY: ${{ inputs.mail_general_fifth_apply }}
           WRITERS_PAUSED: ${{ inputs.writers_paused }}
           DB_RELEASE_ENABLED: ${{ vars.POPPOO_DB_RELEASE_ENABLED }}
           DB_RELEASE_DOMAIN_MAIL_APPLY: ${{ inputs.domain_mail_apply }}

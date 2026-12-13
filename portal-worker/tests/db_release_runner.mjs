@@ -271,7 +271,7 @@ test("DR10F requires exact application delta across both certified ancestors",()
 
 test("DR10F explicit fourth-only authorization requires pinned scope, first dispatch and paused writers",()=>{
  const e={...env,DB_RELEASE_MAIL_GENERAL_0104:"true",DB_RELEASE_MAIL_GENERAL_REAPPLY:"true",DB_RELEASE_MAIL_GENERAL_FOURTH_APPLY:"true"},args={candidate,mode:"apply",paused:"true",fourthCertified:true};
- assert.doesNotThrow(()=>validateDbInvocation(e,args));
+ assert.throws(()=>validateDbInvocation(e,args),/APPLY_SUSPENDED/); // Run 25 consumed r4.
  assert.throws(()=>validateDbInvocation(e,{...args,fourthCertified:false,thirdCertified:true}),/APPLY_SUSPENDED/);
  for(const k of ["DB_RELEASE_MAIL_GENERAL_0104","DB_RELEASE_MAIL_GENERAL_REAPPLY","DB_RELEASE_MAIL_GENERAL_FOURTH_APPLY","DB_RELEASE_ENABLED"])assert.throws(()=>validateDbInvocation({...e,[k]:"false"},args));
  for(const k of ["DB_RELEASE_MAIL_GENERAL_DETACHED_PROBE","DB_RELEASE_MAIL_GENERAL_RECOVERY_PROBE","DB_RELEASE_DOMAIN_MAIL_PLAN","DB_RELEASE_DOMAIN_MAIL_APPLY"])assert.throws(()=>validateDbInvocation({...e,[k]:"true"},args),/FOURTH_APPLY_PROFILE_ONLY/);
@@ -279,5 +279,35 @@ test("DR10F explicit fourth-only authorization requires pinned scope, first disp
  assert.throws(()=>validateDbInvocation(e,{...args,paused:"false"}),/WRITERS_ACTIVE/);
  assert.throws(()=>validateDbInvocation({...e,GITHUB_RUN_ATTEMPT:"2"},args),/TRUSTED/);
  const c=fourthAuditCertificate;
- assert.throws(()=>selectApplyTransport({prepared:{plan:{base:c.base,candidate:c.candidate,targetVersion:104},reapply:true},e:{...e,GITHUB_SHA:c.base}}),/FOURTH_AUDIT_SCOPE/);
+ assert.throws(()=>selectApplyTransport({prepared:{plan:{base:c.base,candidate:c.candidate,targetVersion:104},reapply:true},e:{...e,GITHUB_SHA:c.base}}),/APPLY_SUSPENDED/);
 });
+
+test("DR14-F fifth request cannot fall through to any existing runner path while frozen",()=>{
+ const e={...env,DB_RELEASE_MAIL_GENERAL_0104:"true",DB_RELEASE_MAIL_GENERAL_REAPPLY:"true",DB_RELEASE_MAIL_GENERAL_FIFTH_APPLY:"true"};
+ const args={candidate,mode:"apply",paused:"true",thirdCertified:true,fourthCertified:true};
+ assert.throws(()=>validateDbInvocation(e,args),/DB_FIFTH_APPLY_FROZEN/);
+ for(const patch of [{GITHUB_RUN_ATTEMPT:"2"},{GITHUB_EVENT_NAME:"push"},{GITHUB_REF:"refs/heads/dev"},{DB_RELEASE_MAIL_GENERAL_FIFTH_APPLY:"yes"},{DB_RELEASE_MAIL_GENERAL_FOURTH_APPLY:"true"},{DB_RELEASE_DOMAIN_MAIL_APPLY:"true"},{DB_RELEASE_MAIL_GENERAL_DETACHED_PROBE:"true"}]){
+  assert.throws(()=>validateDbInvocation({...e,...patch},args),/DB_FIFTH_/);
+ }
+ assert.throws(()=>validateDbInvocation(e,{...args,mode:"plan"}),/DB_FIFTH_PROFILE/);
+ assert.throws(()=>validateDbInvocation(e,{...args,paused:"false"}),/DB_FIFTH_PROFILE/);
+ assert.throws(()=>validateDbInvocation({...e,DB_RELEASE_MAIL_GENERAL_FIFTH_APPLY:"false"},args),/APPLY_SUSPENDED/);
+ assert.doesNotThrow(()=>validateDbInvocation({...env,DB_RELEASE_MAIL_GENERAL_FIFTH_APPLY:"false"},{candidate,mode:"plan",paused:"false"}));
+});
+
+test("DR14-G3 fifth probe is exclusive, trusted and read only",()=>{
+ const e={...env,DB_RELEASE_MAIL_GENERAL_0104:"true",DB_RELEASE_MAIL_GENERAL_REAPPLY:"true",DB_RELEASE_MAIL_GENERAL_FIFTH_PROBE:"true"};
+ const args={candidate,mode:"plan",paused:"false"};
+ assert.doesNotThrow(()=>validateDbInvocation(e,args));
+ for(const patch of [{DB_RELEASE_MAIL_GENERAL_FIFTH_PROBE:"yes"},{DB_RELEASE_MAIL_GENERAL_0104:"false"},{DB_RELEASE_MAIL_GENERAL_REAPPLY:"false"}])
+  assert.throws(()=>validateDbInvocation({...e,...patch},args),/DB_FIFTH_PROBE_PROFILE/);
+ for(const k of ["DB_RELEASE_MAIL_GENERAL_FIFTH_APPLY","DB_RELEASE_MAIL_GENERAL_FOURTH_APPLY","DB_RELEASE_MAIL_GENERAL_DETACHED_PROBE","DB_RELEASE_MAIL_GENERAL_RECOVERY_PROBE","DB_RELEASE_DOMAIN_MAIL_PLAN","DB_RELEASE_DOMAIN_MAIL_APPLY"])
+  assert.throws(()=>validateDbInvocation({...e,[k]:"true"},args),/DB_FIFTH_PROBE_CONFLICT/);
+ for(const patch of [{GITHUB_RUN_ATTEMPT:"2"},{GITHUB_ACTOR:"other"},{GITHUB_REF:"refs/heads/dev"},{GITHUB_TRIGGERING_ACTOR:"other"}])
+  assert.throws(()=>validateDbInvocation({...e,...patch},args),/TRUSTED/);
+ assert.throws(()=>validateDbInvocation(e,{...args,mode:"apply",paused:"true"}),/DB_FIFTH_PROBE_PROFILE/);
+ assert.throws(()=>validateDbInvocation(e,{...args,paused:"true"}),/DB_FIFTH_PROBE_PROFILE/);
+});
+
+// Keep fifth tests in the existing trusted CI entrypoint; preserve frozen workflow blob.
+import "./db_release_fifth.mjs";
