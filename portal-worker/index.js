@@ -8047,7 +8047,7 @@ async function handleRequest(request,env){
  step=path==="/admin/reviews"?"review-read":"review-image";
  return path==="/admin/reviews"?await reviewPage(env):await adminReviewImage(db,url.searchParams.get("id"));
  }
- if(request.method==="GET"&&path==="/admin/operations"){const session=await readSession(db,cookie(request));if(!session&&browserVisit(request))return loginEntry(path);if(session?.role!=="admin")return json({error:"Forbidden"},403);return await operationsPage(env,session);
+ if(request.method==="GET"&&path==="/admin/operations"){const session=await readSession(db,cookie(request));if(!session&&browserVisit(request))return loginEntry(path);if(session?.role!=="admin")return json({error:"Forbidden"},403);return await operationsPage(env,session);}
  if(request.method==="GET"&&path==="/schedule/recurring"){const session=await readSession(db,cookie(request));if(!session)return loginEntry(path);step="schedule-read";return await recurringSchedulePage(env,session,null,url.searchParams.get("saved")==="1");}
  if(request.method==="GET"&&path==="/schedule"){const session=await readSession(db,cookie(request));if(!session)return loginEntry(path);if(session.role!=="member"||!memberModeEnabled(env))return json({error:"Forbidden"},403);step="schedule-read";return await schedulePage(env,session,url.searchParams.get("saved")==="1",url.searchParams);}
  if(request.method==="GET"&&["/profile/preview","/admin/review-preview"].includes(path))return await profileRequestPreview(env,request,await readSession(db,cookie(request)),url,path.startsWith("/admin/"));
