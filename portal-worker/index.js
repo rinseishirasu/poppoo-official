@@ -522,6 +522,7 @@ body[data-reborn]{
 [data-reborn] .rb-switch [role=status]:not(:empty){padding:8px;font-size:.875rem}
 [data-reborn] .rb-switch [data-rb-links] a{width:100%;justify-content:flex-start;border-color:transparent}
 [data-reborn] .rb-switch .mx-portal-link{width:100%}
+[data-reborn] .rb-switch:has([data-rb-links] a) .mx-portal-link{display:none}
 @media(max-width:540px){
  [data-reborn] .rb-switch summary{padding:6px 2px;font-size:.8125rem}
 }
@@ -636,11 +637,11 @@ const LOGIN_STYLE=`
  .rb-login main{border-radius:0 0 18px 18px}
 }`;
 const LOGIN_INTRO='<div class="rb-welcome"><small>POPPŌ ACCOUNT</small><strong>ぽっぽー 共通ポータル</strong><p>配信予定の管理も、運営との連絡も、ここから。</p></div>';
-function page(mode,message="",status=200,content="",role="",context="",search=""){
+function page(mode,message="",status=200,content="",role="",context="",search="",resume=""){
  const nonce=randomToken(),csrf=randomToken(),kind=portalRole(mode,role),title=PORTAL_TITLES[mode]||"ポータル";
  const mediaForm=content.includes('data-media-intake="true"')||/<form\b[^>]*\baction="\/(?:avatars\/upload|events\/save|admin\/events\/(?:add|edit|master-image-save)|admin\/achievements\/image-save|admin\/member-support\/resources\/image-save|admin\/cms-media\/upload|admin\/media\/proxy-upload)"[^>]*>/.test(content);
  const setup=mode==="setup",auth=!kind,quickPrefs=kind&&content.includes('<section class="portal-section ox-quick" data-mx-quick-key=');
- const form=kind||mode==="activate"||mode==="csrf"||mode==="mailSetup"||mode==="mailRecovery"?content:'<p class="portal-auth-intro">'+(setup?"運営管理者の初期設定を行います。":"登録済みのログインID（メールアドレス）を入力してください。")+'</p><form method="post" action="'+(setup?"/setup":"/login")+'">'+(setup?'<label>初期設定Secret<input name="secret" type="password" required autocomplete="off" maxlength="1024"></label>':'')+'<label>メールアドレス<input name="email" type="email" required maxlength="254" autocomplete="username"></label><label>パスワード<input name="password" type="password" required '+(setup?'minlength="20" autocomplete="new-password"':'autocomplete="current-password"')+' maxlength="1024"></label><button>'+(setup?"初期管理者を登録":"ログイン")+'</button></form>'+(mode==="login"?content:"");
+ const form=kind||mode==="activate"||mode==="csrf"||mode==="mailSetup"||mode==="mailRecovery"?content:'<p class="portal-auth-intro">'+(setup?"運営管理者の初期設定を行います。":"登録済みのログインID（メールアドレス）を入力してください。")+'</p><form method="post" action="'+(setup?"/setup":mode==="login"&&Object.hasOwn(BOOKMARKS,resume)?"/login?open="+resume:"/login")+'">'+(setup?'<label>初期設定Secret<input name="secret" type="password" required autocomplete="off" maxlength="1024"></label>':'')+'<label>メールアドレス<input name="email" type="email" required maxlength="254" autocomplete="username"></label><label>パスワード<input name="password" type="password" required '+(setup?'minlength="20" autocomplete="new-password"':'autocomplete="current-password"')+' maxlength="1024"></label><button>'+(setup?"初期管理者を登録":"ログイン")+'</button></form>'+(mode==="login"?content:"");
  const logout=kind?'<form method="post" action="/logout"><button>ログアウト</button></form>':"";
  const nav=kind?'<aside class="portal-sidebar"><details class="portal-menu-toggle"><summary>ポータルメニューを開く</summary>'+RB_THEME_PICKER+'<nav class="portal-nav" aria-label="モバイル用ポータルメニュー">'+portalNavGroups(kind,mode,context)+'</nav><a class="portal-nav-footer" href="https://rinseishirasu.github.io/poppoo-official/" target="_blank" rel="noopener noreferrer">公式HPを開く ↗</a></details><div class="portal-desktop-menu"><small>'+portalMenuModel(kind,mode,context).label+'</small>'+RB_THEME_PICKER+'<nav class="portal-nav" aria-label="ポータルメニュー">'+portalNavGroups(kind,mode,context)+'</nav><a class="portal-nav-footer" href="https://rinseishirasu.github.io/poppoo-official/" target="_blank" rel="noopener noreferrer">公式HPを開く ↗</a></div></aside>':"";
  const staffMode=context==="staff"||mode.startsWith("oxStaff")||["staffHome","staffOrganization","departmentWork"].includes(mode),managerMode=context==="manager"||mode==="managerCenter",portalName=managerMode?"MANAGER CENTER":staffMode?"STAFF PORTAL":kind==="admin"?"ADMIN CENTER":"MEMBER PORTAL";
@@ -743,7 +744,7 @@ async function mxMemberHub(env,session,kind){
  }else{
   mode="mxOther";
   content=hero("その他の機能","申請・資料・設定とポータルの切り替え。");
-  add("ポータル一覧","/portals","利用可能なポータル・モード切替");
+
   add("申請状況","/member/requests","種類別の審査・差し戻し・履歴");
   add("各種申請","/applications","新規申請・履歴");
   add("アカウント設定","/account","パスワード・設定");
@@ -2030,7 +2031,7 @@ async function oxAdminCatalog(env,session){
  if(achievementBadgesEnabled(env))links.push(["記念バッジ管理","活動実績・記念バッジ","/admin/achievements"]);
  if(system&&staffNoticesEnabled(env))links.push(["運営連絡管理","部署・役職別の運営連絡","/admin/staff-notices"]);
  if(system&&await scheduledNewsSchema(db)&&productionReady(env))links.push(["NEWS公開予約","NEWSの公開予約・状態確認","/admin/news-reservations"]);
- links.push(["お知らせ作成","メンバー向けお知らせを作成","/admin/operations#ox-notice-new"],["ポータル一覧","権限のあるポータルを確認","/portals"],["アカウント設定","本人の設定","/account"]);
+ links.push(["お知らせ作成","メンバー向けお知らせを作成","/admin/operations#ox-notice-new"],["アカウント設定","本人の設定","/account"]);
  const shortcutGroups=[
  ["審査・承認業務",["/admin/approval-center","/admin/reviews","/admin/media-center","/admin/events","/admin/operations","/admin/projects","/admin/achievements","/admin/member-voice"]],
  ["メンバー・活動管理",["/admin/accounts","/admin/dossier","/admin/activity-report","/admin/calendar","/admin/lifecycle"]],
@@ -2038,7 +2039,7 @@ async function oxAdminCatalog(env,session){
  ["公式サイト・CMS",["/admin/cms-media","/admin/news-reservations","/admin/media-center","/admin/projects"]],
  ["組織・担当者管理",["/admin/management","/admin/organization","/admin/administrators","/admin/account-links"]],
  ["データ・システム管理",["/admin/mail","/admin/media-migration","/admin/inactive-governance","/admin/retention","/admin/audit","/admin/diagnostics","/admin/system-monitor","/admin/recovery-center","/admin/incidents"]],
- ["ポータル切替",["/staff","/manager","/account/integration","/portals","/account"]]
+ ["ポータル切替",["/staff","/manager","/account/integration","/account"]]
  ];
 
  return {links,shortcutGroups};
@@ -4629,11 +4630,58 @@ async function readStart(request,id){
  const pair=(request.headers.get("Cookie")||"").split(";").map(x=>x.trim()).find(x=>x.startsWith(name+"="));
  return pair?.slice(name.length+1)||"home";
 }
+// Only named, read-only screens can survive a login. Never carry arbitrary
+// paths, record IDs, tokens, query strings or POST actions across sessions.
+const BOOKMARKS=Object.freeze({
+ account:["/account","any"],portals:["/portals","any"],
+ schedule:["/schedule","member"],recurring:["/schedule/recurring","member"],
+ profile:["/profile","member"],avatars:["/avatars","member"],messages:["/messages","member"],
+ activity:["/activity","member"],notices:["/notices","member"],applications:["/applications","member"],
+ requests:["/member/requests","member"],
+ memberActivity:["/member/activity","member"],memberContact:["/member/contact","member"],
+ memberProfile:["/member/profile","member"],memberMore:["/member/more","member"],
+ admin:["/admin","admin"],accounts:["/admin/accounts","admin"],reviews:["/admin/reviews","admin"],
+ operations:["/admin/operations","admin"],adminMessages:["/admin/messages","admin"],
+ adminReview:["/admin/hub/review","admin"],adminPeople:["/admin/hub/people","admin"],
+ adminWork:["/admin/hub/work","admin"],adminMore:["/admin/hub/more","admin"],
+ manager:["/manager","manager"],staff:["/staff","staff"],organization:["/staff/organization","staff"],
+ staffWork:["/staff/hub/work","staff"],staffContact:["/staff/hub/contact","staff"],
+ staffPeople:["/staff/hub/people","staff"],staffMore:["/staff/hub/more","staff"]
+});
+function browserVisit(request){
+ return (request.headers.get("Accept")||"").includes("text/html");
+}
+function loginEntry(path){
+ const key=Object.keys(BOOKMARKS).find(k=>BOOKMARKS[k][0]===path);
+ return redirect(key?"/?open="+key:"/");
+}
+function resumeKey(url){
+ const keys=url.searchParams.getAll?.("open")||[];
+ return keys.length===1&&Object.hasOwn(BOOKMARKS,keys[0])?keys[0]:"";
+}
+function portalLogin(env,url,message="",status=200){
+ return page("login",message,status,mailAccountRecoveryReady(env)?'<p><a href="/account/recovery">パスワードをお忘れの方</a></p>':"","","","",resumeKey(url));
+}
 async function loginDestination(env,request,account,cms){
  if(account.role==="admin"&&cmsEventsEnabled(env)&&cmsChallenge(cms))return "/admin/events/connect?challenge="+cms;
  const home=account.role==="admin"?"/admin":"/";
  if(!productionReady(env))return home;
  try{
+  const requested=BOOKMARKS[resumeKey(new URL(request.url))];
+  if(requested){
+   const [path,role]=requested;
+   if(role==="manager"||role==="staff"){
+    const items=await availablePortalItems(env,account);
+    return items.some(item=>item[1]==="/"+role)?path:home;
+   }
+   if(role!=="any"&&role!==account.role)return home;
+   if(path==="/schedule/recurring"){
+    if(!recurringScheduleEnabled(env))return "/schedule";
+    const member=await env.DB.prepare("SELECT id,role,member_id FROM accounts WHERE id=? AND status='active'").bind(account.id).first();
+    if(!member||!await recurringScheduleAccess(env,member))return "/schedule";
+   }
+   return path;
+  }
   const choice=await readStart(request,account.id);
   if(Object.hasOwn(START_PATHS,choice)){
    const path=START_PATHS[choice];
@@ -5968,13 +6016,13 @@ async function managerCenterPage(env,session){
  const cases=followupsEnabled(env)?'<section class="portal-section" id="ox-manager-cases"><h2>相談案件・定期面談</h2>'+compact(rows.filter(x=>Number(followupMap.get(x.member_id+"|"+x.slot)?.n)>0),x=>contactCard(x,"未完了相談 "+followupMap.get(x.member_id+"|"+x.slot).n+"件",followupUrl(x.member_id,x.manager_id,x.slot),"相談案件を確認"),"未完了相談はありません。")+'<p><a href="/manager#manager-contacts">担当別の相談・定期面談を開く</a></p></section>':"";
  const support=memberSupportEnabled(env)||monthlyPlanEnabled(env)?'<section class="portal-section" id="ox-manager-goals"><h2>活動目標・支援</h2><p>本人が共有した目標・計画のみを既存の担当詳細画面で確認します。</p>'+compact(rows,x=>contactCard(x,"共有された活動情報",detailHref(x),"活動目標・担当詳細"),"担当メンバーはいません。")+'</section>':"";
  const handovers=handoverEnabled(env)?'<section class="portal-section" id="ox-manager-handover"><h2>引継ぎ事項</h2>'+compact(rows,x=>contactCard(x,"本人が選択して共有した記録",handoverUrl(x.member_id,x.manager_id,x.slot),"引継ぎ事項を確認"),"担当メンバーはいません。")+'</section>':"";
- const quickItems=[["people","担当一覧","/manager#manager-contacts","主担当・副担当",true],["contact","連絡","/manager#ox-manager-inbox","未読・個別連絡",true],["meeting","面談","/manager#ox-manager-meetings","予定・結果",true],...(cases?[["cases","相談案件","/manager#ox-manager-cases","定期面談・フォローアップ",true]]:[]),...(support?[["goals","活動目標・支援","/manager#ox-manager-goals","本人の共有情報",false]]:[]),...(handovers?[["handover","引継ぎ事項","/manager#ox-manager-handover","共有された記録",false]]:[]),["portals","ポータル一覧","/portals","ポータル切替",false],["account","アカウント","/account","設定",false]];
+ const quickItems=[["people","担当一覧","/manager#manager-contacts","主担当・副担当",true],["contact","連絡","/manager#ox-manager-inbox","未読・個別連絡",true],["meeting","面談","/manager#ox-manager-meetings","予定・結果",true],...(cases?[["cases","相談案件","/manager#ox-manager-cases","定期面談・フォローアップ",true]]:[]),...(support?[["goals","活動目標・支援","/manager#ox-manager-goals","本人の共有情報",false]]:[]),...(handovers?[["handover","引継ぎ事項","/manager#ox-manager-handover","共有された記録",false]]:[]),["account","アカウント","/account","設定",false]];
  const quick=oxQuickSection(quickItems,await digest("ox-manager-quick:"+session.id),"manager");
  if(!await db.prepare("SELECT account_id FROM management_active_staff WHERE account_id=?").bind(session.id).first())return json({error:"Forbidden"},403);
  const live=(await db.prepare("SELECT member_id,slot,revision FROM management_active_assignments WHERE manager_id=? ORDER BY member_id,slot LIMIT 501").bind(session.id).all()).results;
  const rosterKey=xs=>JSON.stringify(xs.map(x=>x.member_id+"|"+x.slot+"|"+x.revision).sort());
  if(rosterKey(live)!==rosterKey(rows))return json({error:"Assignment changed; reload"},409);
- return page("managerCenter","",200,'<div class="portal-hero"><small>MANAGER CENTER</small><h2>担当メンバー</h2><p>担当中 '+rows.length+' 名 ／ 主担当 '+rows.filter(x=>x.slot==="primary").length+' 名 ／ 未読連絡 '+rows.reduce((total,x)=>total+x.unread,0)+' 件</p></div><div class="portal-metrics">'+metrics+'</div>'+businessNavLink(env,"manager")+calendarLink(env,"manager")+quick+inbox+'<section class="portal-section" id="ox-manager-meetings">'+(reviewTotal||'<h2>面談管理</h2><p>面談の登録・確認は担当別の連絡画面から行えます。</p>')+meetingLinks+'<p><a href="/manager#manager-contacts">担当別の面談を登録する</a></p></section><h2 id="manager-contacts">担当別の連絡・メンバー管理</h2>'+ (cards||'<p>担当メンバーはまだ設定されていません。</p>')+'<section class="portal-section" id="ox-manager-more"><h2>その他・メンバー支援</h2><div class="admin-section-nav">'+(cases?'<a href="/manager#ox-manager-cases">相談案件・定期面談</a>':"")+(support?'<a href="/manager#ox-manager-goals">活動目標・支援</a>':"")+(handovers?'<a href="/manager#ox-manager-handover">引継ぎ事項</a>':"")+'<a href="/portals">ポータル一覧</a><a href="/account">アカウント設定</a></div></section>'+cases+support+handovers+'<p><a href="'+(session.role==="admin"?"/admin":"/")+'">元のポータルへ戻る</a></p>',session.role,"manager",unifiedSearchLink(env,"manager"));
+ return page("managerCenter","",200,'<div class="portal-hero"><small>MANAGER CENTER</small><h2>担当メンバー</h2><p>担当中 '+rows.length+' 名 ／ 主担当 '+rows.filter(x=>x.slot==="primary").length+' 名 ／ 未読連絡 '+rows.reduce((total,x)=>total+x.unread,0)+' 件</p></div><div class="portal-metrics">'+metrics+'</div>'+businessNavLink(env,"manager")+calendarLink(env,"manager")+quick+inbox+'<section class="portal-section" id="ox-manager-meetings">'+(reviewTotal||'<h2>面談管理</h2><p>面談の登録・確認は担当別の連絡画面から行えます。</p>')+meetingLinks+'<p><a href="/manager#manager-contacts">担当別の面談を登録する</a></p></section><h2 id="manager-contacts">担当別の連絡・メンバー管理</h2>'+ (cards||'<p>担当メンバーはまだ設定されていません。</p>')+'<section class="portal-section" id="ox-manager-more"><h2>その他・メンバー支援</h2><div class="admin-section-nav">'+(cases?'<a href="/manager#ox-manager-cases">相談案件・定期面談</a>':"")+(support?'<a href="/manager#ox-manager-goals">活動目標・支援</a>':"")+(handovers?'<a href="/manager#ox-manager-handover">引継ぎ事項</a>':"")+'<a href="/account">アカウント設定</a></div></section>'+cases+support+handovers+'<p><a href="'+(session.role==="admin"?"/admin":"/")+'">元のポータルへ戻る</a></p>',session.role,"manager",unifiedSearchLink(env,"manager"));
 }
 async function managersForMember(db,memberId){
  return (await db.prepare("SELECT x.member_id,x.manager_id,x.slot,COALESCE(p.display_name,a.member_id,'運営マネージャー') AS label,(SELECT COUNT(*) FROM management_contact_records r WHERE r.member_id=x.member_id AND r.manager_id=x.manager_id AND r.slot=x.slot AND r.assignment_revision=x.revision AND r.sender_id<>? AND NOT EXISTS(SELECT 1 FROM management_contact_reads z WHERE z.record_id=r.id)) AS unread FROM management_active_assignments x JOIN accounts a ON a.id=x.manager_id LEFT JOIN administrator_authority p ON p.account_id=a.id WHERE x.member_id=? ORDER BY CASE x.slot WHEN 'primary' THEN 0 ELSE 1 END").bind(memberId,memberId).all()).results;
@@ -6574,7 +6622,7 @@ async function oxStaffCatalog(env,session){
  if(managementEnabled(env)&&await has("management_active_staff"))add("more","MANAGER CENTER","担当メンバー支援","/manager");
  if(calendarEnabled(env))add("more","カレンダー","公開配信・参加イベント","/staff/calendar");
  if(memberCardsEnabled(env))add("more","デジタル運営IDカード","本人のカード","/account/card");
- add("more","ポータル一覧","利用可能なポータル","/portals");add("more","アカウント設定","本人の設定","/account");
+ add("more","アカウント設定","本人の設定","/account");
  return groups;
 }
 async function oxStaffAssigned(env,session,includeItems=false){
@@ -7389,9 +7437,9 @@ async function handleRequest(request,env){
  if(!personalDiscordConfigured(env)||!session||session.role!=="member"||!memberModeEnabled(env))return json({error:"Forbidden"},403);
  return await memberDiscordPage(env,session);
  }
- if(request.method==="GET"&&path==="/account"){const session=await readMailSession(db,cookie(request));if(!session)return redirect("/");if(session.role!=="admin"&&(!memberModeEnabled(env)||env.PORTAL_MAINTENANCE==="true"))return json({error:"Forbidden"},403);return await accountPage(env,session,"",200,request);}
+ if(request.method==="GET"&&path==="/account"){const session=await readMailSession(db,cookie(request));if(!session)return loginEntry(path);if(session.role!=="admin"&&(!memberModeEnabled(env)||env.PORTAL_MAINTENANCE==="true"))return json({error:"Forbidden"},403);return await accountPage(env,session,"",200,request);}
  if(request.method==="GET"&&["/messages","/admin/messages","/admin/activity-report","/messages/updates","/admin/messages/updates","/admin/tasks","/admin/dossier"].includes(path)){
- const session=await readSession(db,cookie(request));const admin=path.startsWith("/admin/");if(!session||session.role!==(admin?"admin":"member")||(!admin&&!memberModeEnabled(env)))return json({error:"Forbidden"},403);
+ const session=await readSession(db,cookie(request));const admin=path.startsWith("/admin/");if(!session&&browserVisit(request)&&["/messages","/admin/messages"].includes(path))return loginEntry(path);if(!session||session.role!==(admin?"admin":"member")||(!admin&&!memberModeEnabled(env)))return json({error:"Forbidden"},403);
  return path==="/admin/activity-report"?await activityReport(env,url):path==="/admin/tasks"?await tasksPage(env,url):path==="/admin/dossier"?await memberDossier(env,url):path.endsWith("/updates")?await messageUpdates(env,session,url):await messagesPage(env,session,url);
  }
  if(request.method==="GET"&&path==="/admin/notifications"){const session=await readSession(db,cookie(request));if(session?.role!=="admin")return json({error:"Forbidden"},403);return await notificationPage(env);}
@@ -7401,15 +7449,15 @@ async function handleRequest(request,env){
   return page("setup");
  }
  if(request.method==="GET"&&path==="/portals"){
-  const session=await readSession(db,cookie(request));if(!session)return redirect("/");if(session.role!=="admin"&&(session.role!=="member"||!memberModeEnabled(env)))return json({error:"Forbidden"},403);
+  const session=await readSession(db,cookie(request));if(!session)return url.searchParams.get("view")==="switcher"?redirect("/"):loginEntry(path);if(session.role!=="admin"&&(session.role!=="member"||!memberModeEnabled(env)))return json({error:"Forbidden"},403);
   return await mxPortalsPage(env,session,url.searchParams.get("view")==="switcher");
  }
  if(request.method==="GET"&&["/member/activity","/member/contact","/member/profile","/member/more","/member/requests"].includes(path)){
-  const session=await readSession(db,cookie(request));if(!session)return redirect("/");
+  const session=await readSession(db,cookie(request));if(!session)return loginEntry(path);
   if(session.role!=="member"||!memberModeEnabled(env)||env.PORTAL_MAINTENANCE==="true")return json({error:"Forbidden"},403);
   return path==="/member/requests"?await mxRequestsPage(env,session):await mxMemberHub(env,session,path.split("/")[2]);
  }
- if(request.method==="GET"&&path==="/"){const session=await readSession(db,cookie(request));return session?.role==="admin"?redirect("/admin"):session&&session.role==="member"&&memberModeEnabled(env)&&env.PORTAL_MAINTENANCE!=="true"?await memberDashboard(env,session):page("login","",200,mailAccountRecoveryReady(env)?'<p><a href="/account/recovery">パスワードをお忘れの方</a></p>':"");}
+ if(request.method==="GET"&&path==="/"){const session=await readSession(db,cookie(request));return session?.role==="admin"?redirect("/admin"):session&&session.role==="member"&&memberModeEnabled(env)&&env.PORTAL_MAINTENANCE!=="true"?await memberDashboard(env,session):portalLogin(env,url);}
  if(request.method==="GET"&&path==="/account/recovery")return mailAccountRecoveryReady(env)?mailAccountRecoveryPage():json({error:"Not found"},404);
  if(request.method==="GET"&&["/collab-board","/admin/collab-board"].includes(path)){
  const session=await readSession(db,cookie(request)),admin=path.startsWith("/admin/");
@@ -7424,7 +7472,7 @@ async function handleRequest(request,env){
  if(request.method==="GET"&&["/member-support/goals/export","/member-support/plan/export","/events/export"].includes(path))return await exportMemberRecords(env,await readSession(db,cookie(request)),path==="/events/export"?"events":path.includes("/goals/")?"goals":"plans");
  if(request.method==="GET"&&path==="/activity/export")return await exportMemberActivity(env,await readSession(db,cookie(request)));
  if(request.method==="GET"&&["/activity","/notices","/applications"].includes(path)){
- const session=await readSession(db,cookie(request));if(!session)return redirect("/");if(session.role!=="member"||!memberModeEnabled(env))return json({error:"Forbidden"},403);
+ const session=await readSession(db,cookie(request));if(!session)return loginEntry(path);if(session.role!=="member"||!memberModeEnabled(env))return json({error:"Forbidden"},403);
  return path==="/activity"?await activityPage(env,session):path==="/notices"?await noticesPage(db,session,communicationEnabled(env),url.searchParams):await applicationsPage(db,session,url.searchParams);
  }
  if(request.method==="GET"&&path==="/admin/github-diagnostic"){
@@ -7433,17 +7481,17 @@ async function handleRequest(request,env){
  return await githubConnectionDiagnostic(env);
  }
  if(request.method==="GET"&&["/admin/reviews","/admin/review-image"].includes(path)){
- const session=await readSession(db,cookie(request));if(session?.role!=="admin")return json({error:"Forbidden"},403);
+ const session=await readSession(db,cookie(request));if(!session&&browserVisit(request)&&path==="/admin/reviews")return loginEntry(path);if(session?.role!=="admin")return json({error:"Forbidden"},403);
  step=path==="/admin/reviews"?"review-read":"review-image";
  return path==="/admin/reviews"?await reviewPage(env):await adminReviewImage(db,url.searchParams.get("id"));
  }
- if(request.method==="GET"&&path==="/admin/operations"){const session=await readSession(db,cookie(request));if(session?.role!=="admin")return json({error:"Forbidden"},403);return await operationsPage(env);}
- if(request.method==="GET"&&path==="/schedule/recurring"){const session=await readSession(db,cookie(request));if(!session)return redirect("/");step="schedule-read";return await recurringSchedulePage(env,session,null,url.searchParams.get("saved")==="1");}
- if(request.method==="GET"&&path==="/schedule"){const session=await readSession(db,cookie(request));if(!session)return redirect("/");if(session.role!=="member"||!memberModeEnabled(env))return json({error:"Forbidden"},403);step="schedule-read";return await schedulePage(env,session,false,url.searchParams);}
+ if(request.method==="GET"&&path==="/admin/operations"){const session=await readSession(db,cookie(request));if(!session&&browserVisit(request))return loginEntry(path);if(session?.role!=="admin")return json({error:"Forbidden"},403);return await operationsPage(env);}
+ if(request.method==="GET"&&path==="/schedule/recurring"){const session=await readSession(db,cookie(request));if(!session)return loginEntry(path);step="schedule-read";return await recurringSchedulePage(env,session,null,url.searchParams.get("saved")==="1");}
+ if(request.method==="GET"&&path==="/schedule"){const session=await readSession(db,cookie(request));if(!session)return loginEntry(path);if(session.role!=="member"||!memberModeEnabled(env))return json({error:"Forbidden"},403);step="schedule-read";return await schedulePage(env,session,false,url.searchParams);}
  if(request.method==="GET"&&["/profile/preview","/admin/review-preview"].includes(path))return await profileRequestPreview(env,request,await readSession(db,cookie(request)),url,path.startsWith("/admin/"));
- if(request.method==="GET"&&path==="/profile"){const session=await readSession(db,cookie(request));if(!session)return redirect("/");if(session.role!=="member"||!memberModeEnabled(env))return json({error:"Forbidden"},403);return await profilePage(env,session);}
+ if(request.method==="GET"&&path==="/profile"){const session=await readSession(db,cookie(request));if(!session)return loginEntry(path);if(session.role!=="member"||!memberModeEnabled(env))return json({error:"Forbidden"},403);return await profilePage(env,session);}
  if(request.method==="GET"&&(path==="/avatars"||path==="/avatars/image")){
- const session=await readSession(db,cookie(request));if(!session)return redirect("/");if(session.role!=="member"||!memberModeEnabled(env))return json({error:"Forbidden"},403);
+ const session=await readSession(db,cookie(request));if(!session)return loginEntry(path);if(session.role!=="member"||!memberModeEnabled(env))return json({error:"Forbidden"},403);
  return path==="/avatars"?await avatarPage(env,session):await privateAvatar(db,session,url.searchParams.get("slot"),url.searchParams.get("v"));
  }
  if(request.method==="GET"&&path==="/activate"){if(!memberModeEnabled(env))return json({error:"Activation disabled"},404);return activationPage();}
@@ -7453,7 +7501,7 @@ async function handleRequest(request,env){
  if(request.method==="GET"&&path==="/management/followups")return await managementFollowupsPage(env,await readSession(db,cookie(request)),url);
  if(request.method==="GET"&&path==="/manager/detail")return managementDetailPage(env,await readSession(db,cookie(request)),url);
  if(request.method==="GET"&&path==="/management/goals")return managementGoalsPage(env,await readSession(db,cookie(request)),url);
- if(request.method==="GET"&&path==="/manager")return managerCenterPage(env,await readSession(db,cookie(request)));
+ if(request.method==="GET"&&path==="/manager"){const session=await readSession(db,cookie(request));return session||!browserVisit(request)?managerCenterPage(env,session):loginEntry(path);}
  if(request.method==="GET"&&["/member/calendar","/admin/calendar","/manager/calendar","/staff/calendar"].includes(path))return await portalCalendar(env,request,url,path.split("/")[1]);
  if(request.method==="GET"&&path==="/account/card")return await memberCardPage(env,await readSession(db,cookie(request)));
  if(request.method==="GET"&&["/member-support/plan","/manager/plan"].includes(path))return await monthlyPlanPage(env,await readSession(db,cookie(request)),url,path.startsWith("/manager/"));
@@ -7473,8 +7521,8 @@ async function handleRequest(request,env){
  if(request.method==="GET"&&path==="/my-managers")return myManagersPage(env,await readSession(db,cookie(request)));
  if(request.method==="GET"&&path==="/admin/management/history")return managementHistoryPage(env,await readSession(db,cookie(request)));
  if(request.method==="GET"&&["/staff/permissions","/admin/permissions"].includes(path))return permissionDiagnosisPage(env,request,await readSession(db,cookie(request)),url,path.startsWith("/admin/"));
- if(request.method==="GET"&&path.startsWith("/staff/hub/")){const key=path.slice("/staff/hub/".length);if(!Object.hasOwn(OX_STAFF_HUBS,key))return json({error:"Not found"},404);return await oxStaffHub(env,await readSession(db,cookie(request)),key);}
- if(request.method==="GET"&&["/staff","/staff/organization"].includes(path))return staffPortalPage(env,await readSession(db,cookie(request)),path.endsWith("/organization"));
+ if(request.method==="GET"&&path.startsWith("/staff/hub/")){const key=path.slice("/staff/hub/".length);if(!Object.hasOwn(OX_STAFF_HUBS,key))return json({error:"Not found"},404);const session=await readSession(db,cookie(request));return session||!browserVisit(request)?await oxStaffHub(env,session,key):loginEntry(path);}
+ if(request.method==="GET"&&["/staff","/staff/organization"].includes(path)){const session=await readSession(db,cookie(request));return session||!browserVisit(request)?staffPortalPage(env,session,path.endsWith("/organization")):loginEntry(path);}
  if(request.method==="GET"&&path==="/account/integration")return accountIntegrationPage(env,await readSession(db,cookie(request)));
  if(request.method==="GET"&&path==="/admin/account-links")return accountLinkAdminPage(env,await readSession(db,cookie(request)));
  if(request.method==="GET"&&path==="/admin/organization")return organizationAdminPage(env,await readSession(db,cookie(request)),new URL(request.url).searchParams);
@@ -7490,8 +7538,8 @@ async function handleRequest(request,env){
  if(request.method==="GET"&&path==="/admin/diagnostics")return adminDiagnosticsPage(env,await readSession(db,cookie(request)));
  if(request.method==="GET"&&path==="/admin/management")return managementAdminPage(env,await readSession(db,cookie(request)));
  if(request.method==="GET"&&path==="/admin/administrators"){const session=await readSession(db,cookie(request));return administratorsPage(env,session);}
- if(request.method==="GET"&&path.startsWith("/admin/hub/")){const key=path.slice("/admin/hub/".length);if(!Object.hasOwn(OX_ADMIN_HUBS,key))return json({error:"Not found"},404);const session=await readSession(db,cookie(request));if(!session)return redirect("/");if(session.role!=="admin")return json({error:"Forbidden"},403);return await oxAdminHub(env,session,key);}
- if(request.method==="GET"&&(path==="/admin"||path==="/admin/accounts")){const session=await readSession(db,cookie(request));if(!session)return redirect("/");if(session.role!=="admin")return json({error:"Forbidden"},403);return path==="/admin"?await adminOverview(env,session):await adminPage(db,"",200,memberModeEnabled(env),"",productionReady(env)&&await systemAdmin(db,session),env.POPPOO_MAIL_LOGIN_ENABLED==="true"); }
+ if(request.method==="GET"&&path.startsWith("/admin/hub/")){const key=path.slice("/admin/hub/".length);if(!Object.hasOwn(OX_ADMIN_HUBS,key))return json({error:"Not found"},404);const session=await readSession(db,cookie(request));if(!session)return loginEntry(path);if(session.role!=="admin")return json({error:"Forbidden"},403);return await oxAdminHub(env,session,key);}
+ if(request.method==="GET"&&(path==="/admin"||path==="/admin/accounts")){const session=await readSession(db,cookie(request));if(!session)return loginEntry(path);if(session.role!=="admin")return json({error:"Forbidden"},403);return path==="/admin"?await adminOverview(env,session):await adminPage(db,"",200,memberModeEnabled(env),"",productionReady(env)&&await systemAdmin(db,session),env.POPPOO_MAIL_LOGIN_ENABLED==="true"); }
  if(request.method!=="POST"||!["/lifecycle/detail","/admin/lifecycle/detail","/setup","/login","/logout","/account/recovery","/account/mail","/admin/mail/test","/admin/mail/reconcile","/admin/mail/common","/admin/mail/migrate","/admin/accounts","/admin/suspend","/admin/invite","/admin/account-delete","/admin/administrators","/admin/account-links","/admin/account-links/recovery","/staff/work","/staff/work/note","/staff/meetings","/staff/requests","/staff/resources","/staff/notices","/admin/staff-notices","/projects","/admin/projects","/admin/projects/recovery","/admin/news-reservations","/member-support/reflections","/account/link","/account/start","/account/switch","/admin/organization","/admin/management","/management/contact","/management/meeting-outcome","/management/followups","/management/goals","/activate","/profile/save","/profile/withdraw","/avatars/upload","/avatars/withdraw","/schedule/save","/schedule/delete","/schedule/collab","/schedule/recurring/save","/schedule/recurring/exception","/schedule/recurring/occurrence","/schedule/live/start","/schedule/live/end","/schedule/live/extend","/schedule/live/adhoc","/schedule/live/url","/activity/save","/activity/delete","/activity/publish","/notices/read","/notices/target-read","/collab-board/create","/collab-board/edit","/collab-board/join","/collab-board/withdraw","/collab-board/review","/collab-board/state","/admin/collab-board/state","/surveys/answer","/admin/surveys/create","/admin/surveys/state","/admin/surveys/edit","/admin/surveys/delete","/applications/submit","/applications/withdraw","/admin/notice-create","/admin/notice-toggle","/admin/notice-metadata","/admin/notice-target-save","/admin/notice-delete","/admin/application-review","/admin/collab-publish","/admin/collab-reconcile","/admin/review","/admin/review-bulk","/admin/reconcile","/account/password","/account/discord/save","/account/discord/delete","/account/discord/test","/communication-center/read","/member-support/goals/save","/member-support/goals/state","/member-support/goals/event","/member-support/requests/create","/member-support/requests/reply","/member-support/requests/state","/admin/member-support/requests/reply","/admin/member-support/requests/state","/admin/member-support/requests/route","/admin/member-support/delegate","/staff/support-desk","/staff/partners","/member-voice","/admin/member-voice","/achievements","/admin/achievements","/admin/achievements/image-save","/admin/incidents","/admin/retention","/admin/config-history","/management/handover","/admin/recurring","/admin/organization/hierarchy","/member-support/plan","/admin/member-support/resources/save","/admin/member-support/resources/state","/admin/member-support/resources/image-save","/admin/cms-media/upload","/admin/cms-media/publish","/admin/cms-media/reconcile","/admin/cms-media/recover","/admin/cms-media/cleanup","/admin/media-migration/stage","/admin/media-migration/finalize","/admin/media-migration/stage-event","/admin/media-migration/finalize-event","/admin/media-migration/stage-profile","/admin/media-migration/finalize-profile","/admin/media-migration/recovery","/admin/member-support/assign","/admin/reset-account","/admin/member-email","/admin/notification-retry","/messages/send","/messages/read","/admin/messages/send","/admin/messages/read","/messages/read-all","/admin/messages/read-all","/admin/tasks/save","/events/save","/events/withdraw","/admin/events/master-create","/admin/events/master-link","/admin/events/master-edit","/admin/events/master-merge","/admin/events/master-reconcile","/admin/events/master-recover","/admin/events/media-cleanup","/admin/events/master-image-save","/admin/events/connect","/admin/events/bulk-add","/admin/events/add","/admin/events/edit","/admin/events/publish","/admin/events/return","/admin/events/remove","/admin/events/reconcile"].includes(path))return json({error:"Not found"},404);
  const origin=request.headers.get("Origin");
  if(origin!==url.origin||["cross-site","same-site"].includes(request.headers.get("Sec-Fetch-Site")))return json({error:"Cross-origin request rejected"},403);
@@ -7799,21 +7847,21 @@ async function handleRequest(request,env){
   return redirect("/");
  }
  if(!pepperReady(env)||!kdfConfigValid(env))return json({error:"Authentication configuration unavailable"},503);
- if(!await limit(db,"email:"+email,AUTH_EMAIL_LIMIT))return page("login","試行回数の上限です。15分後にお試しください。",429);
+ if(!await limit(db,"email:"+email,AUTH_EMAIL_LIMIT))return portalLogin(env,url,"試行回数の上限です。15分後にお試しください。",429);
  let account=await db.prepare("SELECT id,status,password_hash,role,email FROM accounts WHERE email=?").bind(email).first(),legacyLogin=false,linkedOfficialLogin=false;
  if(account?.role==="member"&&account.password_hash==="linked-secondary-disabled-v1"&&productionReady(env)&&memberModeEnabled(env)&&accountLinkAuthEnabled(env)&&env.POPPOO_MAIL_LOGIN_ENABLED==="true"&&env.POPPOO_MAIL_LINKED_LOGIN_ENABLED==="true"){
   const {findLinkedOfficialLogin}=await import("./mail-linked-login.mjs");
   const linked=await findLinkedOfficialLogin(db,email);
   if(linked){
    account=linked;linkedOfficialLogin=true;
-   if(!await limit(db,"email:"+account.email,AUTH_EMAIL_LIMIT))return page("login","試行回数の上限です。15分後にお試しください。",429);
+   if(!await limit(db,"email:"+account.email,AUTH_EMAIL_LIMIT))return portalLogin(env,url,"試行回数の上限です。15分後にお試しください。",429);
   }
  }
  if(!account&&productionReady(env)&&env.POPPOO_MAIL_LOGIN_ENABLED==="true"&&env.POPPOO_MAIL_LEGACY_LOGIN_ENABLED==="true"){
   const {findLegacyLoginAccount}=await import("./mail-migration.mjs");
   account=await findLegacyLoginAccount(db,email);
   legacyLogin=!!account;
-  if(account&&!await limit(db,"email:"+account.email,AUTH_EMAIL_LIMIT))return page("login","試行回数の上限です。15分後にお試しください。",429);
+  if(account&&!await limit(db,"email:"+account.email,AUTH_EMAIL_LIMIT))return portalLogin(env,url,"試行回数の上限です。15分後にお試しください。",429);
  }
  const dummy=(pepperReady(env)?"pbkdf2-sha256-hmac-v1$":"pbkdf2-sha256$")+(pepperReady(env)?configuredIterations(env):ITERATIONS)+"$"+"0".repeat(64)+"$"+"0".repeat(64);
  step="password-verify";
@@ -7821,18 +7869,18 @@ async function handleRequest(request,env){
  if(!valid||account?.password_hash==="linked-secondary-disabled-v1"||account?.status!=="active"||(account.role==="member"&&(!memberModeEnabled(env)||env.PORTAL_MAINTENANCE==="true"))){
  // Do not log submitted identifiers, passwords, IPs or tokens. Known IDs are internal.
  try{await audit(db,null,"login.failure",account?.id||null);}catch{}
- return page("login","メールアドレスまたはパスワードを確認してください。",401);
+ return portalLogin(env,url,"メールアドレスまたはパスワードを確認してください。",401);
  }
  await revokeSession(db,cookie(request));
  step="session-create";
  let session;
  if(legacyLogin){
   const {claimLegacyLoginSession}=await import("./mail-migration.mjs"),token=randomToken();
-  if(!await claimLegacyLoginSession(db,email,account,await digest(token)))return page("login","メールアドレスまたはパスワードを確認してください。",401);
+  if(!await claimLegacyLoginSession(db,email,account,await digest(token)))return portalLogin(env,url,"メールアドレスまたはパスワードを確認してください。",401);
   session={token};
  }else if(linkedOfficialLogin){
   const {claimLinkedOfficialSession}=await import("./mail-linked-login.mjs"),token=randomToken();
-  if(!await claimLinkedOfficialSession(db,email,account,await digest(token)))return page("login","メールアドレスまたはパスワードを確認してください。",401);
+  if(!await claimLinkedOfficialSession(db,email,account,await digest(token)))return portalLogin(env,url,"メールアドレスまたはパスワードを確認してください。",401);
   session={token};
  }else session=await createSession(db,account.id,account.password_hash,account.email||email);
  try{await audit(db,account.id,"login",account.id);}catch{}
