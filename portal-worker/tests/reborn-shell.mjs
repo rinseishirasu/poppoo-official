@@ -451,6 +451,7 @@ function dbFor(role,staff,manager,linked){
    if(sql.includes("organization_active_staff"))return staff?{name:"private"}:null;
    if(sql.includes("management_active_staff"))return manager?{account_id:"fixture"}:null;
    if(sql.includes("account_links_active"))return linked?{id:"private"}:null;
+   if(sql.includes("FROM accounts WHERE id=? AND password_hash=")&&sql.includes("linked-secondary-disabled-v1"))return null;
    throw Error("Unexpected test query");
   }}}};
  }};
