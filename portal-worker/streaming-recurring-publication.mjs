@@ -87,3 +87,14 @@ export async function readRecurringEpochs(db){
  if(!Array.isArray(results)||results.length>4000)throw Error("Recurring epoch inventory requires review");
  return results.map(r=>({ruleId:r.ruleId,memberId:r.memberId,epoch:r.epoch}));
 }
+
+ // A lifecycle epoch mismatch is a withdrawal even before Git publication.
+export function recurringOccurrenceAuthorityCurrent(schedule,epochs){
+ if(schedule?.scheduleSource!=="recurring")return true;
+ if(typeof schedule.recurrenceKey!=="string"||!Array.isArray(epochs))return false;
+ const [rule,date,...extra]=schedule.recurrenceKey.split(":");
+ if(!uuid(rule)||!day(date)||extra.length)return false;
+ const rows=epochs.filter(e=>e.ruleId===rule&&e.memberId===schedule.memberId);
+ const epoch=schedule.recurrenceAuthorityEpoch??0;
+ return rows.length===1&&Number.isSafeInteger(epoch)&&epoch>=0&&rows[0].epoch===epoch;
+}

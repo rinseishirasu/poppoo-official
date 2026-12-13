@@ -1,3 +1,4 @@
+import {readRecurringEpochs,recurringOccurrenceAuthorityCurrent} from "./streaming-recurring-publication.mjs";
 import {projectStreamingStatus} from "./streaming-public-projection.mjs";
 const origins=new Set(["https://poppoo.jp","https://www.poppoo.jp","https://rinseishirasu.github.io"]);
 const key=v=>typeof v==="string"&&/^[A-Za-z0-9_-]{1,128}$/.test(v);
@@ -23,10 +24,11 @@ export async function readPublicStreaming(db,{schedules,talents,now,watchEnabled
   if(rows.length>20000)throw Error("Unavailable history");
   for(const h of rows){if(!eligible.has(h.member_id)||!key(h.schedule_id))continue;const k=pair(h.member_id,h.schedule_id);operations.set(k,{memberId:h.member_id,scheduleId:h.schedule_id,revision:h.revision,state:h.state,recordedAt:h.recorded_at,expiresAt:h.expires_at});if(h.url_revision!==null)viewing.set(k,{memberId:h.member_id,scheduleId:h.schedule_id,revision:h.url_revision,sessionRevision:h.session_revision,recordedAt:h.url_recorded_at,url:h.url});}
  }
+ const epochs=schedules.some(s=>s.scheduleSource==="recurring"&&s.published===true)?await readRecurringEpochs(db):[];
  const ids=new Map();for(const s of schedules)if(key(s.id))ids.set(s.id,(ids.get(s.id)||0)+1);
  const list=[];
  const add=s=>{const k=pair(s.memberId,s.id),p=projectStreamingStatus({schedule:s,now,eligible:eligible.has(s.memberId),operation:operations.get(k)||null,viewing:viewing.get(k)||null,watchEnabled});if(p.nowStreaming)list.push({memberId:s.memberId,scheduleId:s.id,state:p.state,watchUrl:p.watchUrl});};
- for(const s of schedules)if(key(s.id)&&ids.get(s.id)===1&&!s.id.startsWith("adhoc-")&&eligible.has(s.memberId))add(s);
+ for(const s of schedules)if(key(s.id)&&ids.get(s.id)===1&&!s.id.startsWith("adhoc-")&&eligible.has(s.memberId)&&recurringOccurrenceAuthorityCurrent(s,epochs))add(s);
  for(const o of operations.values())if(/^adhoc-[a-f0-9-]{36}$/.test(o.scheduleId)&&!ids.has(o.scheduleId))add({id:o.scheduleId,memberId:o.memberId,published:true});
  return {ok:true,generatedAt:now,streams:list};
 }

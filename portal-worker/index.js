@@ -2210,6 +2210,10 @@ async function mutateStreamingSession(env,session,form,path){
  const members=t.data.filter(m=>m.id===session.member_id),matches=s.data.filter(x=>x.id===form.get("id"));
  if(members.length!==1||members[0].published!==true||members[0].isRetired===true||matches.length!==1||matches[0].memberId!==session.member_id||matches[0].published!==true||matches[0].recurrenceCancelled===true||matches[0].cancelled===true||form.get("revision")!==s.sha)return json({error:"Schedule changed or unavailable"},409);
  const schedule=matches[0],now=Date.now();
+ if(schedule.scheduleSource==="recurring"){
+  const {readRecurringEpochs,recurringOccurrenceAuthorityCurrent}=await import("./streaming-recurring-publication.mjs");
+  if(!recurringOccurrenceAuthorityCurrent(schedule,await readRecurringEpochs(env.DB)))return json({error:"Recurring authority changed"},409);
+ }
  const {estimateStreamingStatus}=await import("./streaming-status.mjs");
  // Only occurrences with a known interval may be started or ended here.
  // Allow starting up to 60 minutes before the scheduled start.
@@ -2237,6 +2241,10 @@ async function mutateStreamingUrl(env,session,form){
    const {data}=await githubDataset(env,"schedule");
    const matches=data.filter(s=>s.id===active.scheduleId);
    if(matches.length!==1||matches[0].memberId!==session.member_id||matches[0].published!==true||matches[0].cancelled===true||matches[0].recurrenceCancelled===true)return json({error:"Schedule unavailable"},409);
+   if(matches[0].scheduleSource==="recurring"){
+    const {readRecurringEpochs,recurringOccurrenceAuthorityCurrent}=await import("./streaming-recurring-publication.mjs");
+    if(!recurringOccurrenceAuthorityCurrent(matches[0],await readRecurringEpochs(env.DB)))return json({error:"Recurring authority changed"},409);
+   }
   }
   if(!await recurringScheduleAccess(env,session))return json({error:"Forbidden"},403);
   await urls.changeStreamingUrl(env.DB,session,{scheduleId:active.scheduleId,requestId:form.get("requestId"),sessionRevision:active.revision,expectedRevision:Number(form.get("urlRevision")),url:form.get("url")});

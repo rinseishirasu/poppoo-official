@@ -54,6 +54,7 @@ jobs:
       - run: node --test portal-worker/tests/streaming_recurring_integration.mjs
       - run: node --test portal-worker/tests/streaming_status.mjs
       - run: python3 portal-worker/tests/streaming_session_schema.py
+      - run: python3 portal-worker/tests/streaming_release_rehearsal.py
       - run: node --experimental-sqlite --test portal-worker/tests/streaming_session_store.mjs
       - run: node --test portal-worker/tests/streaming_session_command_ui.mjs
       - run: node --test portal-worker/tests/reality_stream_url.mjs
