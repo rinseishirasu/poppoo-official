@@ -5,9 +5,9 @@ import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
 import {streamingControlContent} from "../streaming-session-ui.mjs";
 const source=readFileSync(new URL("../index.js",import.meta.url),"utf8");
-const exportsForTests="\nexport {page,unifiedSearchLink,PORTAL_NAV,STAFF_NAV,MANAGER_NAV,handleRequest,mxPortalsPage,REBORN_SWITCH_SCRIPT,loginDestination,startForm,saveStart,BOOKMARKS,portalLogin};";
-const {page,unifiedSearchLink,PORTAL_NAV,STAFF_NAV,MANAGER_NAV,handleRequest,mxPortalsPage,REBORN_SWITCH_SCRIPT,loginDestination,startForm,saveStart,BOOKMARKS,portalLogin}=await import(
- "data:text/javascript;base64,"+Buffer.from(source+exportsForTests).toString("base64")
+const exportsForTests="\nexport {page,unifiedSearchLink,PORTAL_NAV,STAFF_NAV,MANAGER_NAV,handleRequest,mxPortalsPage,REBORN_SWITCH_SCRIPT,loginDestination,startForm,saveStart,BOOKMARKS,portalLogin,memberDashboard,streamingReturn};";
+const {page,unifiedSearchLink,PORTAL_NAV,STAFF_NAV,MANAGER_NAV,handleRequest,mxPortalsPage,REBORN_SWITCH_SCRIPT,loginDestination,startForm,saveStart,BOOKMARKS,portalLogin,memberDashboard,streamingReturn}=await import(
+ "data:text/javascript;base64,"+Buffer.from(source.replace('import("./member-home.mjs")','import("'+new URL("../member-home.mjs",import.meta.url).href+'")')+exportsForTests).toString("base64")
 );
 const env={PORTAL_PRODUCTION_ENABLED:"true",PORTAL_UNIFIED_SEARCH_ENABLED:"true",PASSWORD_PEPPER:"0".repeat(64)};
 const surfaces=[
@@ -76,6 +76,99 @@ test("member and admin sessions do not turn a manager or staff page into their o
    assert.ok(html.includes('data-reborn="'+context+'"'));
    assert.ok(html.includes((role==="admin"?"ADMIN CENTER":"MEMBER PORTAL")+"へ戻る"));
   }
+ }
+});
+// Exercise the full home renderer against fixed JST time and synthetic D1/GitHub responses.
+const homeNow=Date.parse("2026-12-14T00:05:00+09:00");
+const homeId="aaaa0000-aaaa-4000-8000-000000000001",ruleId="bbbb0000-aaaa-4000-8000-000000000002";
+const slot={id:homeId,date:"2026-12-13",time:"23:55",endDate:"2026-12-14",endTime:"00:30",title:"夜の <test>",memberId:"member1",published:true,scheduleSource:"member"};
+const regular={...slot,scheduleSource:"recurring",recurrenceKey:ruleId+":2026-12-13",recurrenceAuthorityEpoch:2};
+async function homeFixture({rows=[slot],active="",url="",history=[],epoch=2,flags={},denied=false,failed=false}={}){
+ const savedFetch=globalThis.fetch,savedClock=Date.now,calls=[];
+ const DB={prepare(sql){return {
+  bind(...args){this.args=args;return this},
+  async first(){
+   if(sql.includes("FROM accounts a"))return denied?null:{id:"account1"};
+   return {n:sql.includes("direct_messages")?2:0,total:0};
+  },
+  async all(){
+   let results=[];
+   if(sql.includes("AS ruleId"))results=[{ruleId,memberId:"member1",epoch}];
+   if(sql.startsWith("SELECT h.schedule_id")){
+    if(failed)throw Error("offline");
+    assert.equal(this.args[0],"member1");
+    if(active)results=[{schedule_id:active,revision:2,state:"started",recorded_at:homeNow-100,expires_at:homeNow+60000}];
+   }
+   if(sql.startsWith("SELECT DISTINCT schedule_id")){
+    assert.equal(this.args[0],"member1");
+    results=history.map(schedule_id=>({schedule_id}));
+   }
+   if(sql.includes("JOIN streaming_session_urls")&&url)results=[{revision:1,url}];
+   return {results};
+  }
+ }}};
+ try{
+  Date.now=()=>homeNow;
+  globalThis.fetch=async url=>{
+   const name=new URL(url).pathname.split("/").pop();
+   calls.push(name);
+   const values=name==="talents.json"?[{id:"member1",published:true,name:"テスト <A>"}]:rows;
+   return Response.json({sha:"c".repeat(40),encoding:"base64",content:Buffer.from(JSON.stringify(values)).toString("base64")});
+  };
+  const result=await memberDashboard({...env,DB,PORTAL_PUBLICATION_ENABLED:"true",GITHUB_PUBLISH_TOKEN:"fixture",PORTAL_STREAMING_RECURRING_ENABLED:"true",POPPOO_STREAMING_SESSION_ENABLED:"true",...flags},{id:"account1",member_id:"member1",role:"member"});
+  assert.deepEqual(calls,["talents.json","schedule.json"]);
+  return await result.text();
+ }finally{globalThis.fetch=savedFetch;Date.now=savedClock}
+}
+test("home shows JST overnight slot, direct controls, CSRF, unread messages and quick settings",async()=>{
+ const html=await homeFixture();
+ assert.match(html,/テスト &lt;A&gt;さん/);
+ assert.match(html,/配信予定時間内/);
+ assert.match(html,/夜の &lt;test&gt;/);
+ assert.match(html,/未読の個別メッセージ<\/span><strong>2件/);
+ assert.match(html,/action="\/schedule\/live\/start"><input type="hidden" name="csrf"/);
+ for(const token of ['href="/schedule#mx-schedule-new"','href="/schedule/recurring"','name="returnTo" value="home"','data-mx-quick-id="messages"','data-mx-quick-settings'])assert.ok(html.includes(token),token);
+ assert.doesNotMatch(html,/Now Streaming|REALITYで視聴する/);
+});
+test("home respects recurring authority, JST start boundary and completed occurrences",async()=>{
+ assert.match(await homeFixture({rows:[regular]}),/action="\/schedule\/live\/start"/);
+ for(const spec of [{rows:[regular],epoch:3},{history:[homeId]},{rows:[{...slot,cancelled:true}]},{rows:[{...regular,recurrenceCancelled:true}]},{rows:[{...slot,memberId:"other"}]},{rows:[{...slot,endTime:"00:05"}]}]){
+  assert.doesNotMatch(await homeFixture(spec),/夜の|action="\/schedule\/live\/start"/);
+ }
+ const future={...slot,date:"2026-12-14",time:"01:05",endTime:"01:30"};
+ assert.match(await homeFixture({rows:[future]}),/action="\/schedule\/live\/start"/);
+ for(const rows of [[{...future,time:"01:06"}],[{...future,endTime:""}],[{...slot,memberId:"other",memberIds:["other","member1"]}],[slot,slot]]){
+  const html=await homeFixture({rows});
+  assert.match(html,/夜の/);
+  assert.doesNotMatch(html,/action="\/schedule\/live\/start"/);
+ }
+});
+test("only an active self report with a validated viewer URL gets a watch link",async()=>{
+ for(const url of ["","   ","https://example.org/viewer/123","https://reality.app/viewer/123?ref=gone"]){
+  const html=await homeFixture({active:homeId,url});
+  assert.match(html,/Now Streaming/);
+  assert.match(html,/name="confirm" value="yes" required/);
+  for(const action of ["extend","end","url"])assert.ok(html.includes('action="/schedule/live/'+action+'"'));
+  assert.doesNotMatch(html,/<form method="post" action="\/schedule\/live\/(start|adhoc)"|ref=gone/);
+  if(url.includes("reality.app"))assert.match(html,/href="https:\/\/reality.app\/viewer\/123"/);
+  else assert.doesNotMatch(html,/REALITYで視聴する/);
+ }
+ const adhoc=await homeFixture({rows:[],active:"adhoc-"+homeId});
+ assert.match(adhoc,/ゲリラ配信<\/h3>/);
+ assert.match(adhoc,/Now Streaming/);
+});
+test("home fails closed for stale sessions, missing authority and disabled features",async()=>{
+ for(const spec of [{failed:true},{active:homeId,rows:[]},{denied:true},{flags:{POPPOO_STREAMING_SESSION_ENABLED:"false"}},{flags:{PORTAL_STREAMING_RECURRING_ENABLED:"false"}}]){
+  const html=await homeFixture(spec);
+  assert.doesNotMatch(html,/<form method="post" action="\/schedule\/live\/|Now Streaming/);
+  if(spec.denied||spec.flags?.PORTAL_STREAMING_RECURRING_ENABLED)assert.doesNotMatch(html,/href="\/schedule\/recurring"/);
+ }
+});
+test("live form return paths are limited to home and schedule",()=>{
+ for(const value of ["home","schedule","https://example.org/",""]){
+  const res=streamingReturn(new URLSearchParams({returnTo:value}));
+  assert.equal(res.status,303);
+  assert.equal(res.headers.get("Location"),value==="home"?"/#live-control":"/schedule#live-control");
  }
 });
 const live=streamingControlContent({active:{scheduleId:"demo",revision:3,expiresAt:1800000000000},requestId:()=>"fixture",revision:"demo",viewing:{url:"",revision:0}});
@@ -433,6 +526,23 @@ if(process.env.REBORN_BROWSER==="1"){
      assert.ok(await tab.locator("fieldset button").isDisabled());
      assert.ok(await tab.locator("fieldset button").evaluate(el=>el.offsetHeight>=44));
     }
+   }
+   await tab.setViewportSize({width:320,height:640});
+   for(const spec of [{rows:[regular]},{active:homeId,url:"https://reality.app/viewer/123"}]){
+    await tab.setContent(await homeFixture(spec));
+    for(const width of [320,390,980,981,1440]){
+     await tab.setViewportSize({width,height:800});
+     assert.ok(await tab.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),"home overflow "+width);
+     const stream=await tab.locator(".mh-stream").boundingBox(),side=await tab.locator(".mh-side").boundingBox();
+     assert.ok(width>=981?side.x>=stream.x+stream.width-1:side.y>=stream.y+stream.height-1,"home grid "+width);
+     assert.ok(await tab.locator('.mh-stream form button').first().isVisible());
+    }
+    await tab.locator("[data-mx-quick-settings] summary").click();
+    await tab.locator('[data-mx-choice][value="account"]').check();
+    await tab.locator("[data-mx-quick-save]").click();
+    assert.ok(await tab.locator('[data-mx-quick-id="account"]').isVisible());
+    await tab.locator("[data-mx-quick-reset]").click();
+    assert.ok(await tab.locator('[data-mx-quick-id="account"]').isHidden());
    }
    await tab.setViewportSize({width:320,height:640});
    await tab.setContent(await page("schedule","",200,live).text());
