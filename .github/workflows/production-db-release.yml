@@ -53,7 +53,7 @@ on:
         type: boolean
         default: false
       mail_general_fifth_apply:
-        description: "Reserved fifth apply profile; currently hard-disabled"
+        description: "Exclusive fifth apply profile; requires explicit enablement and live proof"
         required: true
         type: boolean
         default: false
@@ -112,8 +112,8 @@ jobs:
       - name: Reject consumed fourth attempt
         if: inputs.mail_general_fourth_apply
         run: exit 1
-      - name: Reject fifth apply while frozen
-        if: inputs.mail_general_fifth_apply
+      - name: Reject fifth apply without explicit environment enablement
+        if: inputs.mail_general_fifth_apply && vars.POPPOO_DB_RELEASE_ENABLED != 'true'
         run: exit 1
       - name: Reject fifth probe outside exclusive read-only profile
         if: inputs.mail_general_fifth_probe && (inputs.mode != 'plan' || !inputs.mail_general_0104 || !inputs.mail_general_reapply || inputs.writers_paused || inputs.mail_general_fourth_apply || inputs.mail_general_fifth_apply || inputs.mail_general_detached_probe || inputs.mail_general_recovery_probe || inputs.domain_mail_plan || inputs.domain_mail_apply)
