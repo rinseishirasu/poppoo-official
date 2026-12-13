@@ -14,5 +14,21 @@
     "style": "normal",
     "kind": "agency",
     "organizer": "321.inc"
+  },
+  {
+    "id": "52e81449-1127-42ec-9b40-4e2dafe31381",
+    "memberId": "rinsei_shirasu",
+    "published": true,
+    "masterId": "3744775d-8054-4b0d-832d-219bf5433eee",
+    "title": "イラストレーター描き下ろし 壁紙コレクション - カウントダウンシティ",
+    "goal": "壁Dの獲得！",
+    "message": "久々の壁D獲得目指して頑張ります！✨",
+    "result": "",
+    "url": "",
+    "start": "2026-12-21T09:00:00.000Z",
+    "end": "2026-12-27T15:00:00.000Z",
+    "style": "casual",
+    "kind": "app",
+    "organizer": ""
   }
 ]
