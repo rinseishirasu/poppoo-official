@@ -167,8 +167,8 @@ const PORTAL_NAV={
 };
 const PORTAL_TITLES={mailSetup:"メール受信設定",oxStaffWork:"担当業務",oxStaffContact:"運営連絡・会議",oxStaffPeople:"組織・役職",oxStaffMore:"その他の運営機能",oxStaffNotices:"運営連絡",oxStaffMeetings:"運営会議・議事録",oxStaffRequests:"部署間業務依頼",oxStaffResources:"運営資料",oxStaffSupport:"担当問い合わせ",oxStaffPermissions:"有効権限・付与元診断",oxStaffUpdates:"部署の引継ぎ連絡",oxAdminReview:"審査・承認",oxAdminPeople:"メンバー管理",oxAdminWork:"運営業務",oxAdminMore:"その他の管理機能",mxPortals:"ポータル一覧",mxRequests:"申請状況",mxActivity:"配信活動",mxContact:"連絡",mxProfile:"マイページ",mxOther:"その他の機能",departmentWork:"部署の業務・営業管理",portalCalendar:"配信・参加イベントカレンダー",accountIntegration:"アカウント統合・モード切替",staffHome:"STAFF PORTAL",staffOrganization:"運営組織図",managementContact:"担当者との個別連絡・面談",managerCenter:"MANAGER CENTER",myManagers:"担当マネージャー",managementHistory:"担当変更履歴",events:"参加イベント",adminEvents:"参加イベント管理",accountDelete:"アカウント削除確認",administrators:"運営管理者管理",csrf:"操作画面の再読み込み",setup:"初期管理者登録",login:"ログイン",activate:"初回パスワード設定",home:"ダッシュボード",admin:"運営ダッシュボード",adminAccounts:"アカウント管理",profile:"プロフィール変更申請",avatars:"アバター画像管理",schedule:"配信スケジュール",activity:"活動記録・記念日",notices:"運営からのお知らせ",applications:"各種申請",operations:"運営連絡・申請管理",reviews:"プロフィール・画像審査",account:"アカウント設定",audit:"監査履歴",notificationLog:"Discord通知履歴",messages:"個別メッセージ",adminMessages:"個別メッセージ",activityReport:"活動状況集計",tasks:"運営タスク管理",dossier:"メンバーカルテ"};
 const PORTAL_NAV_GROUPS={
- member:[["ホーム",["home"]],["配信活動",["mxActivity","schedule","events","activity"]],["連絡",["mxContact","notices","messages"]],["マイページ",["mxProfile","profile","avatars"]],["その他",["mxOther","applications","account"]]],
- admin:[["ホーム",["admin"]],["審査・承認",["oxAdminReview","reviews","adminEvents"]],["メンバー管理",["oxAdminPeople","adminAccounts","dossier","activityReport"]],["運営業務",["oxAdminWork","operations","tasks","adminMessages","notificationLog"]],["その他・設定",["oxAdminMore","audit","account"]]]
+ member:[["ホーム",["home"]],["配信活動",["schedule","events","activity","mxActivity"]],["連絡",["notices","messages","mxContact"]],["マイページ",["profile","avatars","mxProfile"]],["その他",["applications","account","mxOther"]]],
+ admin:[["ホーム",["admin"]],["審査・承認",["reviews","adminEvents","oxAdminReview"]],["メンバー管理",["adminAccounts","dossier","activityReport","oxAdminPeople"]],["運営業務",["operations","tasks","adminMessages","notificationLog","oxAdminWork"]],["その他・設定",["audit","account","oxAdminMore"]]]
 };
 const STAFF_NAV=[["staffHome","/staff","DASHBOARD","運営ポータル"],["oxStaffWork","/staff/hub/work","WORK HUB","担当業務"],["oxStaffContact","/staff/hub/contact","CONTACT HUB","連絡・会議"],["oxStaffPeople","/staff/hub/people","ORGANIZATION HUB","組織・役職"],["oxStaffMore","/staff/hub/more","MORE","その他"],["staffOrganization","/staff/organization","ORGANIZATION","運営組織図"],["account","/account","ACCOUNT","アカウント設定"]];
 const MANAGER_NAV=[["managerCenter","/manager","DASHBOARD","ダッシュボード"],["oxManagerPeople","/manager#manager-contacts","PEOPLE","担当メンバー"],["managementContact","/manager#ox-manager-inbox","CONTACT","個別連絡"],["oxManagerMeetings","/manager#ox-manager-meetings","MEETING","面談管理"],["oxManagerMore","/manager#ox-manager-more","MORE","その他・支援"],["account","/account","ACCOUNT","アカウント設定"]];
@@ -189,8 +189,26 @@ const MX_TABS=[
  ["profile","/member/profile","マイページ","M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8z M4 21v-2a8 8 0 0 1 16 0v2z",["mxProfile","profile","avatars"]],
  ["other","/member/more","その他","M4 6h16 M4 12h16 M4 18h16",["mxOther","mxRequests","mxPortals","applications","account","accountIntegration"]]
 ];
+// Keep hub URLs for breadcrumbs and old bookmarks, but let daily actions
+// land directly on the existing feature page in the mobile navigation.
+const REBORN_DIRECT={
+ member:{activity:["schedule","配信予定"],contact:["messages","連絡"],profile:["profile","プロフィール"]},
+ admin:{review:["reviews","審査"],people:["adminAccounts","メンバー"],work:["operations","運営連絡"]},
+ staff:{people:["staffOrganization","組織図"]}
+};
+function rebornTab(context,id,url,label,current){
+ const target=REBORN_DIRECT[context]?.[id];
+ if(!target)return [url,label,current];
+ const nav=context==="staff"?STAFF_NAV:PORTAL_NAV[context];
+ const entry=nav.find(row=>row[0]===target[0]);
+ return entry?[entry[1],target[1],entry[0]]:[url,label,current];
+}
 function mxBottomNav(mode){
- return '<nav class="mx-bottom-nav" aria-label="メンバー主要メニュー">'+MX_TABS.map(([id,url,label,path,modes])=>'<a data-mx-tab="'+id+'" href="'+url+'"'+(modes.includes(mode)?' class="is-active" aria-current="' + (["home","mxActivity","mxContact","mxProfile","mxOther"].includes(mode)?"page":"true") + '"' : '')+'><svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="'+path+'"/></svg><span>'+label+'</span></a>').join("")+'</nav>';
+ return '<nav class="mx-bottom-nav" aria-label="メンバー主要メニュー">'+MX_TABS.map(([id,url,label,path,modes])=>{
+  let current=modes[0];
+  [url,label,current]=rebornTab("member",id,url,label,current);
+  return '<a data-mx-tab="'+id+'" href="'+url+'"'+(modes.includes(mode)?' class="is-active" aria-current="' + (mode===current?"page":"true") + '"' : '')+'><svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="'+path+'"/></svg><span>'+label+'</span></a>';
+ }).join("")+'</nav>';
 }
 function mxBreadcrumb(mode,title){
  if(mode==="home")return "";
@@ -263,7 +281,11 @@ const OX_TABS={
 const OX_ICONS={home:"M3 10l9-7 9 7v11h-6v-7H9v7H3z",review:"M5 4h14v17H5z M9 3h6v3H9z M8 13l3 3 5-6",people:"M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8z M4 21v-2a8 8 0 0 1 16 0v2z",work:"M3 7h18v14H3z M8 7V3h8v4 M3 12h18",contact:"M3 4h18v13H9l-6 4z M7 9h10 M7 13h7",meeting:"M4 5h16v16H4z M4 10h16 M8 3v4 M16 3v4",more:"M4 6h16 M4 12h16 M4 18h16"};
 function oxBottomNav(context,mode){
  const tabs=OX_TABS[context];if(!tabs)return "";
- return '<nav class="ox-bottom-nav" aria-label="運営業務主要メニュー">'+tabs.map(([id,href,label,modes])=>'<a data-ox-tab="'+id+'" href="'+href+'"'+(modes.includes(mode)?' class="is-active" aria-current="'+((id==="home"&&["admin","staffHome","managerCenter"].includes(mode)||["oxAdminReview","oxAdminPeople","oxAdminWork","oxAdminMore","oxStaffWork","oxStaffContact","oxStaffPeople","oxStaffMore"].includes(mode))?"page":"true")+'"':"")+'><svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="'+OX_ICONS[id]+'"/></svg><span>'+label+'</span></a>').join("")+'</nav>';
+ return '<nav class="ox-bottom-nav" aria-label="運営業務主要メニュー">'+tabs.map(([id,href,label,modes])=>{
+  let current=modes[0];
+  [href,label,current]=rebornTab(context,id,href,label,current);
+  return '<a data-ox-tab="'+id+'" href="'+href+'"'+(modes.includes(mode)?' class="is-active" aria-current="'+(mode===current&&(context!=="manager"||id==="home")?"page":"true")+'"':"")+'><svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="'+OX_ICONS[id]+'"/></svg><span>'+label+'</span></a>';
+ }).join("")+'</nav>';
 }
 function oxBreadcrumb(context,mode,title){
  const home=OX_TABS[context]?.[0];if(!home||home[3].includes(mode))return "";
@@ -294,9 +316,62 @@ const REBORN_THEMES={
  staff:["#155c86","#e7f4fb"],
  admin:["#5143b8","#f0eeff"]
 };
+// The chooser and /portals share one authorization-aware list. Fetch only on
+// demand and keep the ordinary HTML link usable with JS disabled or offline.
+const REBORN_SWITCH_SCRIPT=`(()=>{
+ const root=document.querySelector(".portal-header .rb-switch");
+ if(!root)return;
+ const toggle=root.querySelector("summary"),list=root.querySelector("[data-rb-links]"),status=root.querySelector("[role=status]");
+ const allowed=new Set(["/","/admin","/staff","/manager","/account/integration"]);
+ const home=document.querySelector(".portal-brand").getAttribute("href");
+ let pending;
+ function reset(){
+  if(pending)pending.abort();
+  pending=null;list.replaceChildren();status.textContent="";
+ }
+ function close(){root.open=false;reset()}
+ root.addEventListener("toggle",async()=>{
+  reset();
+  if(!root.open)return;
+  const task=new AbortController();
+  pending=task;
+  status.textContent="利用できるポータルを確認中…";
+  const timer=setTimeout(()=>task.abort(),8000);
+  try{
+   const response=await fetch("/portals?view=switcher",{credentials:"same-origin",cache:"no-store",redirect:"error",signal:task.signal});
+   if(!response.ok)throw Error();
+   const {items}=await response.json();
+   if(pending!==task||!root.open)return;
+   if(!Array.isArray(items)||items.length<1||items.length>4)throw Error();
+   const links=items.map(({label,href})=>{
+    if(!allowed.has(href)||typeof label!=="string")throw Error();
+    const link=document.createElement("a");
+    link.href=href;
+    link.textContent=label;
+    if(href===home)link.textContent+="（現在）";
+    if(href==="/account/integration")link.textContent+="・本人確認へ";
+    return link;
+   });
+   list.replaceChildren(...links);
+   status.textContent="";
+  }catch{
+   if(pending===task&&root.open)status.textContent="取得できませんでした。ポータル一覧からお試しください。";
+  }finally{clearTimeout(timer);if(pending===task)pending=null}
+ });
+ root.addEventListener("keydown",event=>{
+  if(root.open&&event.key==="Escape"){event.preventDefault();close();toggle.focus()}
+ });
+ for(const type of ["pointerdown","focusin"])document.addEventListener(type,event=>{
+  if(root.open&&!root.contains(event.target))close();
+ });
+ window.addEventListener("pagehide",close);
+})();`;
+const REBORN_SWITCH='<details class="rb-switch"><summary>切り替え</summary>'+
+ '<nav aria-label="ポータル切り替え"><div role="status"></div><div data-rb-links></div>'+
+ '<a class="mx-portal-link" href="/portals">ポータル一覧</a></nav></details>';
 function rebornHeader(context,name,logout,search){
  const home={member:"/",manager:"/manager",staff:"/staff",admin:"/admin"}[context]||"/";
- const actions=context?search+'<a class="mx-portal-link" href="/portals">ポータル一覧</a>'+logout:'<span class="portal-mode">'+name+'</span>';
+ const actions=context?search+REBORN_SWITCH+logout:'<span class="portal-mode">'+name+'</span>';
  return '<a class="portal-skip" href="#portal-main">本文へ移動</a>'+
   '<header class="portal-header"><a class="portal-brand" href="'+home+'">'+
   '<span class="portal-brand-mark" aria-hidden="true">P</span><span>POPPŌ<small>'+name+'</small></span></a>'+
@@ -326,6 +401,31 @@ body[data-reborn]{
 }
 [data-reborn] .portal-header-actions .mx-portal-link{background:var(--soft);color:var(--blue)}
 [data-reborn] .portal-header-actions :is(a,button):hover{color:var(--blue);border-color:currentColor}
+[data-reborn] .portal-header{position:relative;z-index:25}
+[data-reborn] .rb-switch{padding:0;margin:0;border:0;background:none;min-width:0}
+[data-reborn] .rb-switch summary{
+ cursor:pointer;display:flex;align-items:center;justify-content:center;gap:6px;
+ min-height:44px;color:var(--blue);font-size:.875rem;font-weight:700;line-height:1.4;
+ padding:8px 12px;background:var(--soft);border:1px solid var(--line);border-radius:12px;
+}
+[data-reborn] .rb-switch summary::-webkit-details-marker{display:none}
+[data-reborn] .rb-switch summary::after{content:"";width:6px;height:6px;border:solid currentColor;border-width:0 2px 2px 0;transform:rotate(45deg) translateY(-2px)}
+[data-reborn] .rb-switch[open] summary::after{transform:rotate(225deg)}
+[data-reborn] .rb-switch nav{
+ position:absolute;top:calc(100% - 4px);right:max(12px,calc((100% - 1368px)/2),env(safe-area-inset-right));
+ width:min(320px,calc(100% - 24px));max-height:55vh;max-height:55dvh;overflow:auto;
+ background:var(--paper);border:1px solid var(--line);border-radius:16px;padding:10px;
+ box-shadow:0 8px 32px #152c4b26;
+}
+[data-reborn] .rb-switch [role=status]:not(:empty){padding:8px;font-size:.875rem}
+[data-reborn] .rb-switch [data-rb-links] a{width:100%;justify-content:flex-start;border-color:transparent}
+[data-reborn] .rb-switch .mx-portal-link{width:100%}
+@media(max-width:540px){
+ [data-reborn] .rb-switch summary{padding:6px 2px;font-size:.8125rem}
+}
+@media(max-height:480px){
+ [data-reborn] .rb-switch nav{max-height:42vh}
+}
 [data-reborn] .portal-shell{gap:var(--rb-gap);padding-block:var(--rb-gap)}
 [data-reborn] :is(.portal-sidebar,main){border-radius:var(--rb-radius);box-shadow:0 4px 16px #142f5606}
 [data-reborn] .portal-nav a{font-size:.9375rem;line-height:1.45;align-content:center}
@@ -393,7 +493,7 @@ function page(mode,message="",status=200,content="",role="",context="",search=""
  const heading='<div class="portal-page-heading"><small aria-hidden="true">'+esc(mode.toUpperCase())+'</small><h1 id="portal-page-title">'+esc(title)+'</h1></div>';
  const notice=message?'<p id="portal-feedback" class="portal-status'+(status>=400?' is-error':'')+'" role="'+(status>=400?'alert':'status')+'">'+esc(message)+'</p>':"";
  const body=header+'<div class="'+(auth?'portal-auth':'portal-shell')+'">'+nav+'<main id="portal-main" tabindex="-1" aria-labelledby="portal-page-title"'+(message?' aria-describedby="portal-feedback"':'')+'>'+(mxMember?mxBreadcrumb(mode,title):oxContext?oxBreadcrumb(oxContext,mode,title):'')+heading+notice+form+'</main></div><footer class="portal-footer">架空事務所 ぽっぽー / POPPŌ CREATOR COMMUNITY</footer>'+(mxMember?mxBottomNav(mode):oxContext?oxBottomNav(oxContext,mode):"");
- return new Response('<!doctype html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1'+((mxMember||oxContext)?',viewport-fit=cover':'')+'"><meta name="robots" content="noindex,nofollow"><meta name="theme-color" content="'+(surface?REBORN_THEMES[surface][0]:"#142f56")+'"><title>'+esc(title)+' | POPPŌ '+portalName+'</title><style nonce="'+nonce+'">'+PORTAL_STYLE+(mxMember?MX_STYLE:oxContext?OX_STYLE:"")+PORTAL_HUB_STYLE+(surface?rebornStyle(surface):"")+'</style></head><body'+(mxMember?' class="mx-member"':oxContext?' class="ox-operations" data-ox-context="'+oxContext+'"':'')+(surface?' data-reborn="'+surface+'"':'')+'>'+body.replace(/(<form\b[^>]*\bmethod="post"[^>]*>)/g,'$1<input type="hidden" name="csrf" value="'+csrf+'">')+((mode==="messages"||mode==="adminMessages")?'<script nonce="'+nonce+'">'+CHAT_SCRIPT+'</script>':"")+(mediaForm?'<script nonce="'+nonce+'" src="/media/compress.js"></script>':"")+((mode==="home"||quickPrefs)?'<script nonce="'+nonce+'">'+MX_QUICK_SCRIPT+'</script>':"")+'</body></html>',{status,headers:{"Content-Type":"text/html; charset=utf-8","Cache-Control":"no-store","X-Robots-Tag":"noindex, nofollow","X-Content-Type-Options":"nosniff","Set-Cookie":"__Host-poppoo_csrf="+csrf+"; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=900","Referrer-Policy":"same-origin","Content-Security-Policy":"default-src 'none'; img-src 'self' https://rinseishirasu.github.io"+(mediaForm?" blob: data:":"")+"; style-src 'nonce-"+nonce+"'; "+((mode==="messages"||mode==="adminMessages"||mode==="home"||quickPrefs||mediaForm)?"script-src 'nonce-"+nonce+"'; connect-src 'self'; ":"")+"form-action 'self'; frame-ancestors 'none'; base-uri 'none'"}});
+ return new Response('<!doctype html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1'+((mxMember||oxContext)?',viewport-fit=cover':'')+'"><meta name="robots" content="noindex,nofollow"><meta name="theme-color" content="'+(surface?REBORN_THEMES[surface][0]:"#142f56")+'"><title>'+esc(title)+' | POPPŌ '+portalName+'</title><style nonce="'+nonce+'">'+PORTAL_STYLE+(mxMember?MX_STYLE:oxContext?OX_STYLE:"")+PORTAL_HUB_STYLE+(surface?rebornStyle(surface):"")+'</style></head><body'+(mxMember?' class="mx-member"':oxContext?' class="ox-operations" data-ox-context="'+oxContext+'"':'')+(surface?' data-reborn="'+surface+'"':'')+'>'+body.replace(/(<form\b[^>]*\bmethod="post"[^>]*>)/g,'$1<input type="hidden" name="csrf" value="'+csrf+'">')+(surface?'<script nonce="'+nonce+'">'+REBORN_SWITCH_SCRIPT+'</script>':"")+((mode==="messages"||mode==="adminMessages")?'<script nonce="'+nonce+'">'+CHAT_SCRIPT+'</script>':"")+(mediaForm?'<script nonce="'+nonce+'" src="/media/compress.js"></script>':"")+((mode==="home"||quickPrefs)?'<script nonce="'+nonce+'">'+MX_QUICK_SCRIPT+'</script>':"")+'</body></html>',{status,headers:{"Content-Type":"text/html; charset=utf-8","Cache-Control":"no-store","X-Robots-Tag":"noindex, nofollow","X-Content-Type-Options":"nosniff","Set-Cookie":"__Host-poppoo_csrf="+csrf+"; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=900","Referrer-Policy":"same-origin","Content-Security-Policy":"default-src 'none'; img-src 'self' https://rinseishirasu.github.io"+(mediaForm?" blob: data:":"")+"; style-src 'nonce-"+nonce+"'; "+((mode==="messages"||mode==="adminMessages"||mode==="home"||quickPrefs||mediaForm||surface)?"script-src 'nonce-"+nonce+"'; connect-src 'self'; ":"")+"form-action 'self'; frame-ancestors 'none'; base-uri 'none'"}});
 }
 const esc=value=>String(value??"").replace(/[&<>"']/g,ch=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[ch]));
 async function publishedMembers(env){
@@ -501,7 +601,7 @@ async function mxMemberHub(env,session,kind){
  }
  return page(mode,"",200,back+content+'<h2>機能一覧</h2>'+mxHubCards(items),session.role);
 }
-async function mxPortalsPage(env,session){
+async function availablePortalItems(env,session){
  const db=env.DB,items=[];
  const current=session.role==="admin"?"ADMIN CENTER":"MEMBER PORTAL";
  items.push([current,session.role==="admin"?"/admin":"/","現在のアカウントモード"]);
@@ -513,6 +613,12 @@ async function mxPortalsPage(env,session){
    if(linked)items.push([session.role==="admin"?"MEMBER PORTALへ切替":"ADMIN CENTERへ切替","/account/integration","統合アカウントのモード切替・必要な本人確認"]);
   }
  }
+ return items;
+}
+async function mxPortalsPage(env,session,switcher=false){
+ const items=await availablePortalItems(env,session);
+ if(switcher)return json({items:items.map(([label,href])=>({label,href}))});
+ const current=items[0][0];
  return page("mxPortals","",200,'<div class="portal-hero"><small>POPPŌ ACCOUNT</small><h2>利用可能なポータル</h2><p>現在のアカウントモード：'+esc(current)+'</p></div>'+mxHubCards(items,true)+'<p>権限のあるポータルのみ表示しています。モード切替には既存の本人確認が必要です。</p>',session.role);
 }
 async function mxRequestsPage(env,session){
@@ -7092,7 +7198,7 @@ async function handleRequest(request,env){
  }
  if(request.method==="GET"&&path==="/portals"){
   const session=await readSession(db,cookie(request));if(!session)return redirect("/");if(session.role!=="admin"&&(session.role!=="member"||!memberModeEnabled(env)))return json({error:"Forbidden"},403);
-  return await mxPortalsPage(env,session);
+  return await mxPortalsPage(env,session,url.searchParams.get("view")==="switcher");
  }
  if(request.method==="GET"&&["/member/activity","/member/contact","/member/profile","/member/more","/member/requests"].includes(path)){
   const session=await readSession(db,cookie(request));if(!session)return redirect("/");
