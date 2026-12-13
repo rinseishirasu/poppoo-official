@@ -9,7 +9,7 @@ import {restartControl} from "./db-release-restart.mjs";
 import {createControlClient,createRetainedEightControl} from "./db-release-control.mjs";
 import {createDbAdapter,makeTransports,reapplyGithubRead,mailGeneralFailedAttempt,reapplyWorkerVersionRead,detachedProbeWorkerRead,detachedProbeGithubRead,verifyDetachedReadOnly,secondMailFailedAttempt,makeThirdAttemptTransports,incidentWorkerRead,releaseInventoryRead,incidentGithubRead,inspectThirdAttemptReadOnly,thirdMailFailedAttempt} from "./db-release-adapter.mjs";
 import {verifyRecoveryAccess} from "./db-release-recovery.mjs";
-import {assertFifthProfile,assertFifthApplyFrozen,inspectFifthReadOnly,failedFourthAttempt} from "./db-release-fifth.mjs";
+import {assertFifthProfile,assertFifthApplyFrozen,fifthApplyCertified,fifthPlanCertificate,verifyFifthPlanEvidence,inspectFifthReadOnly,failedFourthAttempt} from "./db-release-fifth.mjs";
 const REPO="rinseishirasu/poppoo-official",WP="/workers/scripts/poppoo-member-portal",HEALTH_ORIGIN="https://poppoo-member-portal.rinsei-shirasu.workers.dev";
 const SHA=/^[a-f0-9]{40}$/,CFID=/^[a-f0-9]{32}$/,UUID=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
 const demand=(v,c)=>{if(!v)throw Error(c)};
@@ -87,17 +87,30 @@ async function verifyPinnedPlanEvidence(gh,c){
  demand(step("Trusted release tests without credentials","success")&&step("Read-only plan","success")&&step("Apply frozen candidate (explicitly enabled only)","skipped"),"DB_THIRD_CERT_PLAN_JOB");
  return true;
 }
-export function validateDbInvocation(e,{candidate,mode,paused,thirdCertified=false,fourthCertified=false}){
+// DR17-B: only certification code may differ from PLAN 26; application delta stays byte-identical.
+const fifthCertificationPaths=new Set([".github/workflows/production-db-release.yml","scripts/db-release-fifth.mjs","scripts/db-release-runner.mjs","portal-worker/tests/db_release_fifth.mjs","portal-worker/tests/db_release_runner.mjs"]);
+export function assertFifthAttemptGitScope(base,candidate,readGit=git){
+ const c=fifthPlanCertificate;
+ demand(SHA.test(base||"")&&SHA.test(candidate||"")&&base!==c.base&&candidate!==c.candidate,"DB_FIFTH_CERT_SCOPE");
+ const read=(...args)=>{try{const x=readGit(...args);demand(typeof x==="string","DB_FIFTH_CERT_GIT_READ");return x;}catch{throw Error("DB_FIFTH_CERT_GIT_READ");}};
+ demand(read("merge-base",c.base,base)===c.base&&read("merge-base",c.candidate,candidate)===c.candidate&&read("merge-base",base,candidate)===base,"DB_FIFTH_CERT_ANCESTRY");
+ const paths=read("diff","--name-only","--no-renames",c.base,base).split("\n").filter(Boolean);
+ demand(paths.length===fifthCertificationPaths.size&&new Set(paths).size===paths.length&&paths.every(p=>fifthCertificationPaths.has(p)),"DB_FIFTH_CERT_SCOPE");
+ const raw=(a,b)=>read("diff","--raw","--no-abbrev","--no-renames",a,b);
+ demand(raw(base,candidate)===raw(c.base,c.candidate),"DB_FIFTH_CERT_DELTA");
+ return true;
+}
+export function validateDbInvocation(e,{candidate,mode,paused,thirdCertified=false,fourthCertified=false,fifthCertified=false}){
  if(e.DB_RELEASE_MAIL_GENERAL_FIFTH_PROBE!==undefined&&e.DB_RELEASE_MAIL_GENERAL_FIFTH_PROBE!=="false"){
   demand(e.DB_RELEASE_MAIL_GENERAL_FIFTH_PROBE==="true"&&mode==="plan"&&paused==="false"&&e.DB_RELEASE_MAIL_GENERAL_0104==="true"&&e.DB_RELEASE_MAIL_GENERAL_REAPPLY==="true","DB_FIFTH_PROBE_PROFILE");
   for(const k of ["DB_RELEASE_MAIL_GENERAL_FIFTH_APPLY","DB_RELEASE_MAIL_GENERAL_FOURTH_APPLY","DB_RELEASE_MAIL_GENERAL_DETACHED_PROBE","DB_RELEASE_MAIL_GENERAL_RECOVERY_PROBE","DB_RELEASE_DOMAIN_MAIL_PLAN","DB_RELEASE_DOMAIN_MAIL_APPLY"])demand(e[k]===undefined||e[k]==="false","DB_FIFTH_PROBE_CONFLICT");
  }
- // DR14-F: explicitly reject fifth requests at the runner boundary until certified.
- // Never fall through to an earlier attempt or another apply profile.
+ // DR17-B: keep the compiled freeze and require the exact PLAN 26-derived Git scope.
+ // A fifth request must also pass every common trusted-dispatch check below.
  if(e.DB_RELEASE_MAIL_GENERAL_FIFTH_APPLY!==undefined&&e.DB_RELEASE_MAIL_GENERAL_FIFTH_APPLY!=="false"){
   assertFifthProfile(e,{candidate,mode,paused});
   assertFifthApplyFrozen();
-  throw Error("DB_FIFTH_RUNNER_NOT_CONNECTED");
+  demand(fifthCertified===true,"DB_FIFTH_CERT_SCOPE");
  }
  demand(e.DB_RELEASE_MAIL_GENERAL_FOURTH_APPLY!=="true"||(mode==="apply"&&e.DB_RELEASE_MAIL_GENERAL_0104==="true"&&e.DB_RELEASE_MAIL_GENERAL_REAPPLY==="true"&&e.DB_RELEASE_MAIL_GENERAL_DETACHED_PROBE!=="true"&&e.DB_RELEASE_MAIL_GENERAL_RECOVERY_PROBE!=="true"&&e.DB_RELEASE_DOMAIN_MAIL_PLAN!=="true"&&e.DB_RELEASE_DOMAIN_MAIL_APPLY!=="true"),"DB_FOURTH_APPLY_PROFILE_ONLY");
  demand(e.DB_RELEASE_MAIL_GENERAL_RECOVERY_PROBE!=="true"||(mode==="plan"&&e.DB_RELEASE_MAIL_GENERAL_0104==="true"&&e.DB_RELEASE_MAIL_GENERAL_REAPPLY==="true"&&e.DB_RELEASE_MAIL_GENERAL_DETACHED_PROBE==="true"&&paused==="false"),"DB_FOURTH_RECOVERY_PROBE_READ_ONLY");
@@ -113,7 +126,7 @@ export function validateDbInvocation(e,{candidate,mode,paused,thirdCertified=fal
   // This exception only reaches the frozen-delta validator, not a generic
   // certification. All live inspections, locks and recovery gates still run.
   demand(APPLY_CERTIFIED||e.DB_RELEASE_DOMAIN_MAIL_APPLY==="true"||e.DB_RELEASE_MAIL_GENERAL_0104==="true","DB_RELEASE_APPLY_NOT_CERTIFIED");
-  demand(e.DB_RELEASE_MAIL_GENERAL_0104!=="true"||(THIRD_ATTEMPT_SUSPENDED&&FOURTH_ATTEMPT_CERTIFIED&&fourthCertified===true&&e.DB_RELEASE_MAIL_GENERAL_FOURTH_APPLY==="true"&&e.DB_RELEASE_MAIL_GENERAL_REAPPLY==="true"&&e.DB_RELEASE_MAIL_GENERAL_DETACHED_PROBE!=="true"&&e.DB_RELEASE_MAIL_GENERAL_RECOVERY_PROBE!=="true"),"DB_0104_APPLY_SUSPENDED_AFTER_RUN19");
+  demand(e.DB_RELEASE_MAIL_GENERAL_0104!=="true"||(e.DB_RELEASE_MAIL_GENERAL_FIFTH_APPLY==="true"&&fifthApplyCertified&&fifthCertified===true)||(THIRD_ATTEMPT_SUSPENDED&&FOURTH_ATTEMPT_CERTIFIED&&fourthCertified===true&&e.DB_RELEASE_MAIL_GENERAL_FOURTH_APPLY==="true"&&e.DB_RELEASE_MAIL_GENERAL_REAPPLY==="true"&&e.DB_RELEASE_MAIL_GENERAL_DETACHED_PROBE!=="true"&&e.DB_RELEASE_MAIL_GENERAL_RECOVERY_PROBE!=="true"),"DB_0104_APPLY_SUSPENDED_AFTER_RUN19");
  }
 }
 // First source/DB deployment must not activate domains or new mail services.
@@ -293,7 +306,9 @@ async function run(){
  demand(process.argv.length===5,"DB_RELEASE_USAGE");
  const fourthRequested=mode==="apply"&&e.DB_RELEASE_MAIL_GENERAL_0104==="true"&&e.DB_RELEASE_MAIL_GENERAL_REAPPLY==="true"&&e.DB_RELEASE_MAIL_GENERAL_FOURTH_APPLY==="true";
  const fourthCertified=fourthRequested&&FOURTH_ATTEMPT_CERTIFIED?assertFourthAuditGitScope(e.GITHUB_SHA,candidate):false;
- validateDbInvocation(e,{candidate,mode,paused,fourthCertified});
+ const fifthRequested=mode==="apply"&&e.DB_RELEASE_MAIL_GENERAL_FIFTH_APPLY==="true";
+ const fifthCertified=fifthRequested&&fifthApplyCertified?assertFifthAttemptGitScope(e.GITHUB_SHA,candidate):false;
+ validateDbInvocation(e,{candidate,mode,paused,fourthCertified,fifthCertified});
  if(mode==="apply")validateApplyCredentials(e);
  const base=e.GITHUB_SHA;
  demand(Number(process.versions.node.split(".")[0])>=22&&git("rev-parse","HEAD")===base&&!git("status","--porcelain","--untracked-files=no"),"DB_RELEASE_CHECKOUT");
@@ -349,6 +364,7 @@ async function run(){
   const gh=(p,o)=>requestJson("https://api.github.com",e.RELEASE_GITHUB_TOKEN,"/repos/"+REPO+p,o);
   const controlContext={control:controlDatabase,database,runId:e.GITHUB_RUN_ID,cf:(p,o)=>requestJson("https://api.cloudflare.com/client/v4",e.DB_CONTROL_TOKEN,"/accounts/"+account+p,o)};
   const history={plan:prepared.plan,runId:e.GITHUB_RUN_ID,database,controlDatabase,key:e.DB_RECOVERY_KEY,repositoryId:Number(e.DB_RECOVERY_REPOSITORY_ID),recovery:makeFourthHistoryRecoveryRead({token:e.DB_RECOVERY_TOKEN,fifth:true})};
+  await verifyFifthPlanEvidence(gh);
   await verifyFifthPreapply({prepared,readTransport,gh,controlContext,history,reviewedModules,readHealth:health});
   console.log("DB_FIFTH_PREAPPLY_READ_ONLY_OK");
  }else if(detachedApply){

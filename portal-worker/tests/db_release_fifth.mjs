@@ -141,3 +141,16 @@ test("DR14-G4 verifies four exact historical records and rejects every missing o
  for(let i=0;i<4;i++)for(const fault of ["lock","rerun","missing","drift","cipher"])await assert.rejects(verifyFifthHistoricalAuthorization(make(fault,i).ctx));
  for(const p of prior)await assert.rejects(verifyFifthHistoricalAuthorization({...f.ctx,runId:p.runId}),/HISTORY_SCOPE/);
 });
+
+import {fifthPlanCertificate,verifyFifthPlanEvidence} from "../../scripts/db-release-fifth.mjs";
+test("DR17-A pins successful PLAN 26 and rejects rerun, wrong run and missing read-only evidence",async()=>{
+ const c=fifthPlanCertificate,run={id:c.runId,run_number:c.runNumber,workflow_id:c.workflowId,head_sha:c.base,head_branch:"main",event:"workflow_dispatch",run_attempt:1,status:"completed",conclusion:"success"};
+ const steps=["Trusted release tests without credentials","Read-only plan","Apply frozen candidate (explicitly enabled only)"].map((name,i)=>({name,status:"completed",conclusion:i===2?"skipped":"success"}));
+ const job={id:c.jobId,name:"release",status:"completed",conclusion:"success",steps};
+ const reader=(r=run,j=job,count=1)=>async(p,o)=>{assert.equal(o.method,"GET");assert.equal(o.body,undefined);assert.ok([ "/actions/runs/"+c.runId,"/actions/runs/"+c.runId+"/jobs"].includes(p));return p.endsWith("/jobs")?{jobs:[j],total_count:count}:r;};
+ assert.equal(await verifyFifthPlanEvidence(reader()),true);
+ for(const patch of [{id:1},{run_attempt:2},{head_sha:c.candidate},{workflow_id:1},{event:"push"},{conclusion:"failure"}])await assert.rejects(verifyFifthPlanEvidence(reader({...run,...patch})),/DB_FIFTH_PLAN_RUN/);
+ for(const patch of [{id:1},{steps:steps.slice(1)},{steps:[...steps,steps[1]]},{steps:steps.map(s=>s.name.startsWith("Apply")?{...s,conclusion:"success"}:s)}])await assert.rejects(verifyFifthPlanEvidence(reader(run,{...job,...patch})),/DB_FIFTH_PLAN_JOB/);
+ await assert.rejects(verifyFifthPlanEvidence(reader(run,job,2)),/DB_FIFTH_PLAN_JOB/);
+ assert.throws(()=>assertFifthProfile({...env,DB_RELEASE_MAIL_GENERAL_FIFTH_PROBE:"true"},args),/DB_FIFTH_PROFILE_CONFLICT/);
+});

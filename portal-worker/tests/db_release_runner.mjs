@@ -311,3 +311,13 @@ test("DR14-G3 fifth probe is exclusive, trusted and read only",()=>{
 
 // Keep fifth tests in the existing trusted CI entrypoint; preserve frozen workflow blob.
 import "./db_release_fifth.mjs";
+
+import {assertFifthAttemptGitScope} from "../../scripts/db-release-runner.mjs";
+test("DR17-B exact PLAN 26 ancestry and certification-only paths; no business delta drift",()=>{
+ const paths=[".github/workflows/production-db-release.yml","scripts/db-release-fifth.mjs","scripts/db-release-runner.mjs","portal-worker/tests/db_release_fifth.mjs","portal-worker/tests/db_release_runner.mjs"];
+ const fixture=(fault="")=>(cmd,...a)=>{if(cmd==="merge-base")return fault==="ancestry"?"0".repeat(40):a[0];if(cmd==="diff"&&a[0]==="--name-only")return (fault==="missing"?paths.slice(1):fault==="extra"?[...paths,"portal-worker/index.js"]:paths).join("\n");if(cmd==="diff"&&a[0]==="--raw")return fault==="delta"&&a.at(-1)===candidate?"changed":"frozen";throw Error("unexpected git");};
+ assert.equal(assertFifthAttemptGitScope(base,candidate,fixture()),true);
+ for(const fault of ["ancestry","missing","extra","delta"])assert.throws(()=>assertFifthAttemptGitScope(base,candidate,fixture(fault)),/DB_FIFTH_CERT_/);
+ const e={...env,DB_RELEASE_MAIL_GENERAL_0104:"true",DB_RELEASE_MAIL_GENERAL_REAPPLY:"true",DB_RELEASE_MAIL_GENERAL_FIFTH_APPLY:"true"};
+ assert.throws(()=>validateDbInvocation(e,{candidate,mode:"apply",paused:"true",fifthCertified:true}),/DB_FIFTH_APPLY_FROZEN/);
+});

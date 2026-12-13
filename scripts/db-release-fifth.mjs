@@ -6,7 +6,7 @@ const sha=/^[a-f0-9]{40}$/;
 const demand=(ok,code)=>{if(!ok)throw Error(code);};
 export function assertFifthProfile(e,{candidate,mode,paused}){
  demand(mode==="apply"&&paused==="true"&&e.DB_RELEASE_MAIL_GENERAL_0104==="true"&&e.DB_RELEASE_MAIL_GENERAL_REAPPLY==="true"&&e.DB_RELEASE_MAIL_GENERAL_FIFTH_APPLY==="true"&&e.DB_RELEASE_ENABLED==="true","DB_FIFTH_PROFILE");
- for(const k of ["DB_RELEASE_MAIL_GENERAL_FOURTH_APPLY","DB_RELEASE_MAIL_GENERAL_DETACHED_PROBE","DB_RELEASE_MAIL_GENERAL_RECOVERY_PROBE","DB_RELEASE_DOMAIN_MAIL_PLAN","DB_RELEASE_DOMAIN_MAIL_APPLY"])demand(e[k]===undefined||e[k]==="false","DB_FIFTH_PROFILE_CONFLICT");
+ for(const k of ["DB_RELEASE_MAIL_GENERAL_FIFTH_PROBE","DB_RELEASE_MAIL_GENERAL_FOURTH_APPLY","DB_RELEASE_MAIL_GENERAL_DETACHED_PROBE","DB_RELEASE_MAIL_GENERAL_RECOVERY_PROBE","DB_RELEASE_DOMAIN_MAIL_PLAN","DB_RELEASE_DOMAIN_MAIL_APPLY"])demand(e[k]===undefined||e[k]==="false","DB_FIFTH_PROFILE_CONFLICT");
  demand(e.GITHUB_EVENT_NAME==="workflow_dispatch"&&e.GITHUB_RUN_ATTEMPT==="1"&&e.GITHUB_REF==="refs/heads/main","DB_FIFTH_DISPATCH");
  demand(sha.test(candidate||"")&&sha.test(e.GITHUB_SHA||"")&&candidate!==e.GITHUB_SHA,"DB_FIFTH_SCOPE");
  return true;
@@ -158,5 +158,24 @@ export async function verifyFifthCurrentAuthorization(context){
  const lock=await gh("/git/ref/"+fifthAttemptRef.slice(5),{method:"GET",label:"DB_FIFTH_CURRENT_LOCK"});
  demand(lock?.ref===fifthAttemptRef&&lock.object?.type==="commit"&&lock.object.sha===plan.candidate,"DB_FIFTH_CURRENT_LOCK");
  await verifyExactRecoveryRecord(context,{base:plan.base,candidate:plan.candidate,runId});
+ return true;
+}
+
+// DR17-A: exact successful read-only PLAN 26; never a write authorization by itself.
+export const fifthPlanCertificate=Object.freeze({
+ base:"b24ca7d57f6123a4b373745e82f5e40a47f2b495",
+ candidate:"0c92e5efbc16ff0420042ce5c4148483a5c87cf3",
+ runId:49050870273,runNumber:26,jobId:150879382096,workflowId:448232137,
+ baseline:103,retained:8,historicalSettingsAuthenticated:4,liveWrites:0,applyAuthorized:false
+});
+export async function verifyFifthPlanEvidence(gh){
+ const c=fifthPlanCertificate,root="/actions/runs/"+c.runId;
+ const run=await gh(root,{method:"GET",label:"DB_FIFTH_PLAN_RUN"});
+ demand(run?.id===c.runId&&run.run_number===c.runNumber&&run.workflow_id===c.workflowId&&run.head_sha===c.base&&run.head_branch==="main"&&run.event==="workflow_dispatch"&&run.run_attempt===1&&run.status==="completed"&&run.conclusion==="success","DB_FIFTH_PLAN_RUN");
+ const result=await gh(root+"/jobs",{method:"GET",label:"DB_FIFTH_PLAN_JOB"});
+ const jobs=result?.jobs;
+ demand(Array.isArray(jobs)&&jobs.length===1&&result.total_count===1,"DB_FIFTH_PLAN_JOB");
+ const j=jobs[0],step=(name,conclusion)=>Array.isArray(j.steps)&&j.steps.filter(s=>s.name===name).length===1&&j.steps.some(s=>s.name===name&&s.status==="completed"&&s.conclusion===conclusion);
+ demand(j.id===c.jobId&&j.name==="release"&&j.status==="completed"&&j.conclusion==="success"&&step("Trusted release tests without credentials","success")&&step("Read-only plan","success")&&step("Apply frozen candidate (explicitly enabled only)","skipped"),"DB_FIFTH_PLAN_JOB");
  return true;
 }
