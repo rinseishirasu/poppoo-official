@@ -1125,7 +1125,7 @@ if(process.env.REBORN_BROWSER==="1"){
  });
 }
 
-async function managerFixture({changed=false,revoked=false,denied=false,empty=false,features=true,registryFailure=false,role="member"}={}){
+async function managerFixture({changed=false,revoked=false,denied=false,empty=false,features=true,registryFailure=false,role="member",query=""}={}){
  const id="manager1",rows=empty?[]:[{public_id:"member1",member_id:"account1",manager_id:id,slot:"primary",revision:2,unread:2},{public_id:"member2",member_id:"account2",manager_id:id,slot:"secondary",revision:3,unread:0}];
  let staffChecks=0;
  const DB={prepare(query){return {bind(...args){assert.ok(args.includes(id));return {async first(){assert.match(query,/management_active_staff/);return denied||(++staffChecks>1&&revoked)?null:{account_id:id}},async all(){
@@ -1138,7 +1138,7 @@ async function managerFixture({changed=false,revoked=false,denied=false,empty=fa
  const saved=globalThis.fetch;
  try{
   globalThis.fetch=async()=>{if(registryFailure)throw Error("offline");return Response.json([{id:"member1",name:"担当 <A>",published:true},{id:"member2",name:"担当B",published:true},{id:"other",name:"担当外",published:true}])};
-  return await managerCenterPage({...env,DB,PORTAL_MANAGEMENT_ENABLED:"true",...(features?{PORTAL_MANAGEMENT_MEETING_OUTCOMES_ENABLED:"true",PORTAL_MANAGEMENT_FOLLOWUPS_ENABLED:"true",PORTAL_MEMBER_SUPPORT_ENABLED:"true",PORTAL_HANDOVER_ENABLED:"true"}:{})},{id,role});
+  return await managerCenterPage({...env,DB,PORTAL_MANAGEMENT_ENABLED:"true",...(features?{PORTAL_MANAGEMENT_MEETING_OUTCOMES_ENABLED:"true",PORTAL_MANAGEMENT_FOLLOWUPS_ENABLED:"true",PORTAL_MEMBER_SUPPORT_ENABLED:"true",PORTAL_HANDOVER_ENABLED:"true"}:{})},{id,role},new URL("https://portal.invalid/manager?"+query));
  }finally{globalThis.fetch=saved}
 }
 test("manager dashboard shows ordered owner-scoped priorities, earliest meeting and existing anchors",async()=>{
@@ -1175,3 +1175,20 @@ if(process.env.REBORN_BROWSER==="1"){
   }finally{await browser.close()}
  });
 }
+
+test("manager roster filters assigned slots only, retains links and rejects invalid queries",async()=>{
+ const roster=async query=>{
+  const r=await managerFixture({query});assert.equal(r.status,200);
+  const html=await r.text(),section=html.match(/<section class="rb-manager-roster" id="manager-contacts".*?<\/section>/s);
+  assert.ok(section);return section[0];
+ };
+ const all=await roster("");
+ assert.match(all,/2 \/ 2 担当枠/);assert.match(all,/担当 &lt;A&gt;/);assert.match(all,/担当B/);
+ const primary=await roster("roster=primary");assert.match(primary,/1 \/ 2 担当枠/);assert.doesNotMatch(primary,/担当B/);
+ const secondary=await roster("roster=secondary");assert.match(secondary,/担当B/);assert.doesNotMatch(secondary,/担当 &lt;A&gt;/);
+ const unread=await roster("roster=unread");assert.match(unread,/担当 &lt;A&gt;/);assert.doesNotMatch(unread,/担当B/);
+ const search=await roster("q="+encodeURIComponent("ＭＥＭＢＥＲ２"));assert.match(search,/担当B/);assert.doesNotMatch(search,/担当 &lt;A&gt;/);
+ const outside=await roster("q=other");assert.match(outside,/条件に一致する担当メンバーはいません/);assert.doesNotMatch(outside,/担当外|member=account/);
+ for(const query of ["roster=all&roster=primary","roster=other","q=x&q=y","q="+"x".repeat(101)])assert.equal((await managerFixture({query})).status,400);
+ assert.equal((await managerFixture({query:"q=member2",changed:true})).status,409);
+});
