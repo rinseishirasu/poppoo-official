@@ -230,7 +230,7 @@ async function coordinatorFixture(t,fault=""){
  const items=Array.from({length:8},(_,i)=>[i===7?1:0,i===0?"cron":"http","0000000"+i+"-aaaa-aaaa-aaaa-aaaaaaaaaaaa"]);
  for(const row of items)db.prepare("INSERT INTO release_invocations(epoch,kind,id) VALUES(?,?,?)").run(...row);
  const root=new URL("../../scripts/live-production-apply.mjs",import.meta.url);
- const src=readFileSync(root,"utf8").replace('import {createRetainedEightControl,retainedControlSql,waitForDrain}', 'import {createPinnedRetainedControl,retainedControlSql,waitForDrain}').replace('const control=createRetainedEightControl({','const control=createPinnedRetainedControl({').replace('return read.control(path,o);\n }});','return read.control(path,o);\n }},"'+retainedFingerprint(JSON.stringify(items))+'");').replaceAll(/from "(\.\/[^"]+)"/g,(_,p)=>'from "'+new URL(p,root).href+'"');
+ const src=readFileSync(root,"utf8").replace('import {createRetainedEightControl,', 'import {createPinnedRetainedControl,').replace('const control=createRetainedEightControl({','const control=createPinnedRetainedControl({').replace('return read.control(path,o);\n }});','return read.control(path,o);\n }},"'+retainedFingerprint(JSON.stringify(items))+'");').replaceAll(/from "(\.\/[^"]+)"/g,(_,p)=>'from "'+new URL(p,root).href+'"');
  const synthetic=await import("data:text/javascript;base64,"+Buffer.from(src).toString("base64"));
  let main=base,schema=104,phase="normal",workerVersion="00000001-aaaa-aaaa-aaaa-aaaaaaaaaaaa",deployment="00000010-aaaa-aaaa-aaaa-aaaaaaaaaaaa",counter=1,pending=null,pages=false;
  const calls=[],records=new Map(),details=new Map();
