@@ -39,7 +39,7 @@ globalThis.fetch=async (input,options={})=>{
  if(p==="/git/refs/heads/main"&&method==="PATCH"){assert.equal(body.force,false);if(!ancestors(body.sha).includes(head))return makeJson({},422);if(failRefBefore){failRefBefore=false;throw Error("simulated timeout before update");}head=body.sha;if(ambiguous){ambiguous=false;throw Error("simulated timeout after update");}return makeJson({object:{sha:head}});}
  throw Error("Unexpected Git operation "+method+" "+p);
 };
-const src=read("index.js"),worker=(await import("data:text/javascript;base64,"+Buffer.from(src).toString("base64"))).default;
+const src=read("index.js"),worker=(await import(new URL("index.js",root))).default;
 const env={DB,PORTAL_ACCOUNT_LINK_ENABLED:"true",PORTAL_ACCOUNT_LINK_AUTH_ENABLED:"true",PORTAL_STAFF_ENABLED:"true",PORTAL_ORGANIZATION_ENABLED:"true",PORTAL_MANAGEMENT_ENABLED:"true",PORTAL_COMMUNICATION_ENABLED:"true",PORTAL_SURVEYS_ENABLED:"true",PORTAL_COLLAB_BOARD_ENABLED:"true",PORTAL_COMMUNICATION_CENTER_ENABLED:"true",PORTAL_MEMBER_SUPPORT_ENABLED:"true",PORTAL_MEMBER_DISCORD_ENABLED:"true",MEMBER_DISCORD_ENCRYPTION_KEY:"a".repeat(64),PASSWORD_PEPPER:"d".repeat(64),PORTAL_PRODUCTION_ENABLED:"true",PORTAL_CMS_EVENTS_ENABLED:"true",PORTAL_PUBLICATION_ENABLED:"true",GITHUB_PUBLISH_TOKEN:"test_fixture"};
 const base="https://portal.example.invalid",site="https://rinseishirasu.github.io",headers=t=>({Origin:site,Authorization:"Bearer "+t});
 const req=(path,options={},e=env)=>worker.fetch(new Request(base+path,options),e);
@@ -57,7 +57,7 @@ const view=(path,t,e=env)=>req(path,{headers:{Cookie:"__Host-poppoo_session="+t}
 
 
 
-const mod=await import("data:text/javascript;base64,"+Buffer.from(src).toString("base64"));
+const mod=await import(new URL("index.js",root));
 const pwd="Fixture-primary-password-2026",memberPwd="Fixture-secondary-password-2026",adminHash=await mod.hashPassword(pwd,env),memberHash=await mod.hashPassword(memberPwd,env);
 sql.prepare("UPDATE accounts SET password_hash=? WHERE id=?").run(adminHash,admin);
 sql.prepare("UPDATE accounts SET password_hash=? WHERE id=?").run(memberHash,a);
@@ -104,6 +104,31 @@ r=await view("/admin/account-links",parent);ok("completed link displayed",r.stat
 r=await normal("/account/switch",{target:"member",revision:"1"},t);ok("switch to member",r.status===303);
 let m=takeToken(r);ok("rotated member session",!!m&&m!==t);
 r=await view("/admin",m);ok("member context cannot use admin",r.status===403);
+ // LIVE P3h: use real switched sessions and isolated D1/Git fixtures.
+ // Apply remaining migrations inside a rollback-only fixture so legacy
+ // account-link recovery migration tests keep their original schema.
+ sql.exec("SAVEPOINT streaming_fixture");
+ for(const name of readdirSync(new URL("migrations/",root)).filter(n=>/^\d{4}_.*\.sql$/.test(n)&&Number(n.slice(0,4))>=41&&Number(n.slice(0,4))<=107).sort())sql.exec(read("migrations/"+name));
+ const liveEnv={...env,PORTAL_STREAMING_RECURRING_ENABLED:"true",POPPOO_STREAMING_SESSION_ENABLED:"true"};
+ const livePost=(action,fields,token,e=liveEnv)=>normal("/schedule/live/"+action,fields,token,e);
+ const startFields={requestId:"linked-live-start"};
+ ok("LIVE rejects revoked admin context",(await livePost("adhoc",startFields,t)).status===403);
+ ok("LIVE rejects active admin context",(await livePost("adhoc",startFields,parent)).status===403);
+ ok("LIVE feature disabled",(await livePost("adhoc",startFields,m,{...liveEnv,POPPOO_STREAMING_SESSION_ENABLED:"false"})).status===404);
+ const badCsrf=await req("/schedule/live/adhoc",{method:"POST",headers:{Origin:base,"Sec-Fetch-Site":"same-origin",Cookie:"__Host-poppoo_session="+m+"; __Host-poppoo_csrf="+csrf},body:new URLSearchParams({...startFields,csrf:"f".repeat(64)})},liveEnv);
+ ok("LIVE CSRF mismatch rejected",badCsrf.status===403);
+ ok("LIVE linked member starts",(await livePost("adhoc",startFields,m)).status===303);
+ const activeLive=sql.prepare("SELECT * FROM streaming_session_history WHERE member_id=?").get("member-a");
+ ok("LIVE original member owns session",activeLive.account_id===a&&activeLive.schedule_id.startsWith("adhoc-"));
+ ok("LIVE duplicate rejected",(await livePost("adhoc",{requestId:"duplicate-live"},m)).status===409);
+ const liveFields={id:activeLive.schedule_id,revision:"fixture",expectedRevision:"1",requestId:"linked-live-end"};
+ ok("LIVE other member cannot end",(await livePost("end",{...liveFields,confirm:"yes"},memberB)).status===409);
+ ok("LIVE confirmation required",(await livePost("end",liveFields,m)).status===400);
+ ok("LIVE linked member ends",(await livePost("end",{...liveFields,confirm:"yes"},m)).status===303);
+ ok("LIVE ended session not revived",(await livePost("extend",{...liveFields,requestId:"late-extend",expectedRevision:"2",minutes:"30"},m)).status===409);
+ ok("LIVE ordinary member starts",(await livePost("adhoc",{requestId:"ordinary-start"},memberB)).status===303);
+ sql.exec("ROLLBACK TO streaming_fixture; RELEASE streaming_fixture");
+
 r=await view("/staff",m);ok("member context does not inherit staff access",r.status===403);
 r=await view("/manager",m);ok("member context does not inherit manager access",r.status===403);
 r=await view("/account/integration",m);ok("guidance to operational context",r.status===200&&(await r.text()).includes("上のモード切替後に利用できます"));
