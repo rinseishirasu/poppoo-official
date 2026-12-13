@@ -15,3 +15,7 @@ Stage 1 requires confirmed D1 schema 0111, Worker compatibility, a successful Pa
 Rollback: disable auto publication, watch, public, session and recurring flags; preserve all history and do not reverse SQL automatically. Existing published schedules remain in Git; verify and reconcile cancellations separately.
 
 The reviewed migration classifier admits only the exact seven Git blob pins for 0105–0111. Generic SQL restrictions remain intact. This is NOT authorization to deploy: production runner is still frozen/uncertified for this scope, must be separately certified on trusted main, and actual Cloudflare batch/trigger handling and release-control behavior must be confirmed. Candidate branch and baseline must be reconciled without overwriting live public data. The current health revision must be updated for the final candidate.
+
+## Reviewed baseline reconciliation
+
+Baseline 9ce7400aa75d9699ffc99f90288f806e4dc248b7 includes the public event and schedule changes made after LIVE development began. Both data blobs are preserved in the merge. The candidate health revision is renewal-hotfix23. The CI offline plan explicitly checks migration history, current baseline ancestry, data preservation, reviewed SQL pins and 104 -> 111 version transition; no Cloudflare credentials are supplied. A new production baseline must be reconciled and retested if main advances before release.

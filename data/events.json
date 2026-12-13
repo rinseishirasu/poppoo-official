@@ -14,5 +14,37 @@
     "style": "normal",
     "kind": "agency",
     "organizer": "321.inc"
+  },
+  {
+    "id": "52e81449-1127-42ec-9b40-4e2dafe31381",
+    "memberId": "rinsei_shirasu",
+    "published": true,
+    "masterId": "3744775d-8054-4b0d-832d-219bf5433eee",
+    "title": "イラストレーター描き下ろし 壁紙コレクション - カウントダウンシティ",
+    "goal": "壁Dの獲得！",
+    "message": "久々の壁D獲得目指して頑張ります！✨",
+    "result": "",
+    "url": "",
+    "start": "2026-12-21T09:00:00.000Z",
+    "end": "2026-12-27T15:00:00.000Z",
+    "style": "casual",
+    "kind": "app",
+    "organizer": ""
+  },
+  {
+    "id": "519edfb0-ae26-4c97-91a3-0398bc809470",
+    "memberId": "rinsei_shirasu",
+    "published": true,
+    "masterId": "e77d7ff4-187a-4c9a-b4d0-a2b1a3297243",
+    "title": "【2年目以上限定】1月デビュー周年記念！みんなで達成★お祝いフェスティバル！",
+    "goal": "",
+    "message": "",
+    "result": "",
+    "url": "",
+    "start": "2026-12-14T09:00:00.000Z",
+    "end": "2026-12-20T15:00:00.000Z",
+    "style": "casual",
+    "kind": "app",
+    "organizer": ""
   }
 ]
