@@ -319,6 +319,44 @@ const REBORN_THEMES={
 // The chooser and /portals share one authorization-aware list. Fetch only on
 // demand and keep the ordinary HTML link usable with JS disabled or offline.
 // Opt in only read-only disclosures. Leave the native summary intact without JS.
+// Reborn 2-D. The browser stores only a display preference, never an account identifier.
+const RB_THEME_PICKER='<label class="rb-theme" hidden>表示テーマ<select data-rb-choice><option value="system">端末設定に合わせる</option><option value="light">ライト</option><option value="dark">ダーク</option></select><small role="status"></small></label>';
+const RB_THEME_INIT=`(()=>{
+ const key="poppoo.portal.theme.v1",root=document.documentElement;
+ const meta=document.querySelector('meta[name="theme-color"]'),light=meta.content;
+ const system=matchMedia("(prefers-color-scheme: dark)");
+ const normalize=v=>v==="dark"||v==="light"?v:"system";
+ let mode="system",controls=[];
+ function paint(){
+  const dark=mode==="dark"||(mode==="system"&&system.matches);
+  root.dataset.rbTheme=dark?"dark":"light";
+  meta.content=dark?"#101928":light;
+  for(const el of controls)el.value=mode;
+ }
+ function read(){
+  try{mode=normalize(localStorage.getItem(key))}catch{}
+  paint();
+ }
+ read();
+ if(system.addEventListener)system.addEventListener("change",paint);
+ else system.addListener(paint);
+ window.addEventListener("storage",e=>{if(e.key===key||e.key===null)read()});
+ window.addEventListener("pageshow",e=>{if(e.persisted)read()});
+ document.addEventListener("DOMContentLoaded",()=>{
+  controls=document.querySelectorAll("[data-rb-choice]");
+  for(const el of controls){
+   el.parentElement.hidden=false;
+   el.addEventListener("change",()=>{
+    mode=normalize(el.value);
+    paint();
+    let warning="";
+    try{localStorage.setItem(key,mode)}catch{warning="保存できないため、この画面だけに適用しました。"}
+    for(const input of controls)input.nextElementSibling.textContent=warning;
+   });
+  }
+  paint();
+ },{once:true});
+})();`;
 const REBORN_PREVIEW_SCRIPT=`(()=>{
  if(!window.HTMLDialogElement||!HTMLDialogElement.prototype.showModal)return;
  for(const box of document.querySelectorAll("main details[data-rb-preview]")){
@@ -538,6 +576,38 @@ body[data-reborn]{
  [data-reborn] .portal-header-actions form{min-width:0}
  [data-reborn] .portal-brand{font-size:1rem}
 }
+/* Role accent is light on dark surfaces. Keep a separate solid fill for white text. */
+[data-reborn] .rb-theme[hidden]{display:none}
+[data-reborn] .rb-theme{font-size:.85rem;margin:8px 0;color:var(--muted)}
+[data-reborn] .rb-theme select{padding:6px;font-size:1rem;font-weight:500;text-overflow:ellipsis}
+[data-reborn] .rb-theme small:empty{display:none}
+html[data-rb-theme=dark]{color-scheme:dark;background:#101928}
+html[data-rb-theme=dark] body[data-reborn]{
+ --ink:#f0f5fc;--muted:#bbcae1;--paper:#19283b;--line:#405570;--soft:#233850;
+ --blue:#94caff;--fill:#075ed6;background:#101928;
+}
+html[data-rb-theme=dark] body[data-reborn=manager]{--blue:#74e3ce;--soft:#143d40;--fill:#006f68}
+html[data-rb-theme=dark] body[data-reborn=staff]{--blue:#8ddaff;--soft:#1b394f;--fill:#155c86}
+html[data-rb-theme=dark] body[data-reborn=admin]{--blue:#c3b7ff;--soft:#332f56;--fill:#5143b8}
+[data-rb-theme=dark] :is(.portal-skip,.portal-sidebar,.portal-menu-toggle,main,article,.portal-tile,.chat-incoming){background:var(--paper)}
+[data-rb-theme=dark] :is(details,.portal-tag,.portal-metric,.chat-own,pre,main tbody tr:nth-child(even)){background:var(--soft);color:var(--ink)}
+[data-rb-theme=dark] .portal-tile p{color:var(--muted)}
+[data-rb-theme=dark] :is(.portal-card-code,.portal-metric strong,summary){color:var(--blue)}
+[data-rb-theme=dark] .portal-hero{background:linear-gradient(112deg,#132e50,var(--fill))}
+[data-rb-theme=dark] .portal-brand-mark{background:var(--fill)}
+[data-rb-theme=dark] :is(.portal-status,.portal-notice){color:var(--ink);border-color:var(--line)}
+[data-rb-theme=dark] .overview-attention{background:#402d1d;border-color:#cc925e}
+[data-rb-theme=dark] .overview-attention strong{color:#ffcc95}
+[data-rb-theme=dark] #portal-feedback.is-error,[data-rb-theme=dark] .portal-status.is-error{background:#481f2b;border-color:#ff919a;color:#ffd9dd}
+[data-rb-theme=dark] :is(input,select,textarea){background:#101928;border-color:#8295ab;color:var(--ink)}
+[data-rb-theme=dark] ::placeholder{color:#afc0d6;opacity:1}
+[data-rb-theme=dark] [data-reborn] main :is(input,textarea,select):is(:user-invalid,[aria-invalid=true]){border-color:#ff919a}
+[data-rb-theme=dark] :is(main,.rb-dialog) button:enabled{background:var(--fill);border-color:var(--blue);color:white}
+[data-rb-theme=dark] main :is(button[value=return],form[action$="/withdraw"] button):enabled{background:var(--soft);color:var(--blue)}
+[data-rb-theme=dark] [data-reborn] main form:is([action$="/delete"],[action="/admin/suspend"],[action="/admin/reset-account"],[action="/admin/account-delete"],[action="/schedule/live/end"]) button:enabled{color:#ffd9dd;border-color:#ff919a;background:#481f2b}
+[data-rb-theme=dark] [data-reborn] main :is(button,select,input,textarea):disabled{background:#29384b;border-color:#42566d;color:#becde1}
+[data-rb-theme=dark] main a:focus-visible,[data-rb-theme=dark] [data-reborn] .portal-hero a:focus-visible{background:#101928;color:var(--blue)}
+[data-rb-theme=dark] :is(main,.rb-dialog) button:enabled:hover{filter:brightness(1.12)}
 @media(forced-colors:active){
  [data-reborn] .portal-nav a[aria-current=page]{border:2px solid Highlight}
  [data-reborn] :focus-visible{outline-color:Highlight}
@@ -549,7 +619,7 @@ function page(mode,message="",status=200,content="",role="",context="",search=""
  const setup=mode==="setup",auth=!kind,quickPrefs=kind&&content.includes('<section class="portal-section ox-quick" data-mx-quick-key=');
  const form=kind||mode==="activate"||mode==="csrf"||mode==="mailSetup"||mode==="mailRecovery"?content:'<p class="portal-auth-intro">'+(setup?"運営管理者の初期設定を行います。":"運営から発行されたアカウントでログインしてください。")+'</p><form method="post" action="'+(setup?"/setup":"/login")+'">'+(setup?'<label>初期設定Secret<input name="secret" type="password" required autocomplete="off" maxlength="1024"></label>':'')+'<label>メールアドレス<input name="email" type="email" required maxlength="254" autocomplete="username"></label><label>パスワード<input name="password" type="password" required '+(setup?'minlength="20" autocomplete="new-password"':'autocomplete="current-password"')+' maxlength="1024"></label><button>'+(setup?"初期管理者を登録":"ログイン")+'</button></form>'+(mode==="login"?content:"");
  const logout=kind?'<form method="post" action="/logout"><button>ログアウト</button></form>':"";
- const nav=kind?'<aside class="portal-sidebar"><details class="portal-menu-toggle"><summary>ポータルメニューを開く</summary><nav class="portal-nav" aria-label="モバイル用ポータルメニュー">'+portalNavGroups(kind,mode,context)+'</nav><a class="portal-nav-footer" href="https://rinseishirasu.github.io/poppoo-official/" target="_blank" rel="noopener noreferrer">公式HPを開く ↗</a></details><div class="portal-desktop-menu"><small>'+portalMenuModel(kind,mode,context).label+'</small><nav class="portal-nav" aria-label="ポータルメニュー">'+portalNavGroups(kind,mode,context)+'</nav><a class="portal-nav-footer" href="https://rinseishirasu.github.io/poppoo-official/" target="_blank" rel="noopener noreferrer">公式HPを開く ↗</a></div></aside>':"";
+ const nav=kind?'<aside class="portal-sidebar"><details class="portal-menu-toggle"><summary>ポータルメニューを開く</summary>'+RB_THEME_PICKER+'<nav class="portal-nav" aria-label="モバイル用ポータルメニュー">'+portalNavGroups(kind,mode,context)+'</nav><a class="portal-nav-footer" href="https://rinseishirasu.github.io/poppoo-official/" target="_blank" rel="noopener noreferrer">公式HPを開く ↗</a></details><div class="portal-desktop-menu"><small>'+portalMenuModel(kind,mode,context).label+'</small>'+RB_THEME_PICKER+'<nav class="portal-nav" aria-label="ポータルメニュー">'+portalNavGroups(kind,mode,context)+'</nav><a class="portal-nav-footer" href="https://rinseishirasu.github.io/poppoo-official/" target="_blank" rel="noopener noreferrer">公式HPを開く ↗</a></div></aside>':"";
  const staffMode=context==="staff"||mode.startsWith("oxStaff")||["staffHome","staffOrganization","departmentWork"].includes(mode),managerMode=context==="manager"||mode==="managerCenter",portalName=managerMode?"MANAGER CENTER":staffMode?"STAFF PORTAL":kind==="admin"?"ADMIN CENTER":"MEMBER PORTAL";
  const mxMember=kind==="member"&&!staffMode&&!managerMode,oxContext=kind?(staffMode?"staff":managerMode?"manager":kind==="admin"?"admin":""):"";
  const surface=mxMember?"member":oxContext;
@@ -557,7 +627,7 @@ function page(mode,message="",status=200,content="",role="",context="",search=""
  const heading='<div class="portal-page-heading"><small aria-hidden="true">'+esc(mode.toUpperCase())+'</small><h1 id="portal-page-title">'+esc(title)+'</h1></div>';
  const notice=message?'<p id="portal-feedback" class="portal-status'+(status>=400?' is-error':'')+'" role="'+(status>=400?'alert':'status')+'">'+esc(message)+'</p>':"";
  const body=header+'<div class="'+(auth?'portal-auth':'portal-shell')+'">'+nav+'<main id="portal-main" tabindex="-1" aria-labelledby="portal-page-title"'+(message?' aria-describedby="portal-feedback"':'')+'>'+(mxMember?mxBreadcrumb(mode,title):oxContext?oxBreadcrumb(oxContext,mode,title):'')+heading+notice+form+'</main></div><footer class="portal-footer">架空事務所 ぽっぽー / POPPŌ CREATOR COMMUNITY</footer>'+(mxMember?mxBottomNav(mode):oxContext?oxBottomNav(oxContext,mode):"");
- return new Response('<!doctype html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1'+((mxMember||oxContext)?',viewport-fit=cover':'')+'"><meta name="robots" content="noindex,nofollow"><meta name="theme-color" content="'+(surface?REBORN_THEMES[surface][0]:"#142f56")+'"><title>'+esc(title)+' | POPPŌ '+portalName+'</title><style nonce="'+nonce+'">'+PORTAL_STYLE+(mxMember?MX_STYLE:oxContext?OX_STYLE:"")+PORTAL_HUB_STYLE+(surface?rebornStyle(surface):"")+'</style></head><body'+(mxMember?' class="mx-member"':oxContext?' class="ox-operations" data-ox-context="'+oxContext+'"':'')+(surface?' data-reborn="'+surface+'"':'')+'>'+body.replace(/(<form\b[^>]*\bmethod="post"[^>]*>)/g,'$1<input type="hidden" name="csrf" value="'+csrf+'">')+(surface?'<script nonce="'+nonce+'">'+REBORN_SWITCH_SCRIPT+'</script>':"")+(surface&&content.includes("data-rb-preview")?'<script nonce="'+nonce+'">'+REBORN_PREVIEW_SCRIPT+'</script>':"")+((mode==="messages"||mode==="adminMessages")?'<script nonce="'+nonce+'">'+CHAT_SCRIPT+'</script>':"")+(mediaForm?'<script nonce="'+nonce+'" src="/media/compress.js"></script>':"")+((mode==="home"||quickPrefs)?'<script nonce="'+nonce+'">'+MX_QUICK_SCRIPT+'</script>':"")+'</body></html>',{status,headers:{"Content-Type":"text/html; charset=utf-8","Cache-Control":"no-store","X-Robots-Tag":"noindex, nofollow","X-Content-Type-Options":"nosniff","Set-Cookie":"__Host-poppoo_csrf="+csrf+"; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=900","Referrer-Policy":"same-origin","Content-Security-Policy":"default-src 'none'; img-src 'self' https://rinseishirasu.github.io"+(mediaForm?" blob: data:":"")+"; style-src 'nonce-"+nonce+"'; "+((mode==="messages"||mode==="adminMessages"||mode==="home"||quickPrefs||mediaForm||surface)?"script-src 'nonce-"+nonce+"'; connect-src 'self'; ":"")+"form-action 'self'; frame-ancestors 'none'; base-uri 'none'"}});
+ return new Response('<!doctype html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1'+((mxMember||oxContext)?',viewport-fit=cover':'')+'"><meta name="robots" content="noindex,nofollow"><meta name="theme-color" content="'+(surface?REBORN_THEMES[surface][0]:"#142f56")+'"><title>'+esc(title)+' | POPPŌ '+portalName+'</title><style nonce="'+nonce+'">'+PORTAL_STYLE+(mxMember?MX_STYLE:oxContext?OX_STYLE:"")+PORTAL_HUB_STYLE+(surface?rebornStyle(surface):"")+'</style>'+(surface?'<script nonce="'+nonce+'">'+RB_THEME_INIT+'</script>':"")+'</head><body'+(mxMember?' class="mx-member"':oxContext?' class="ox-operations" data-ox-context="'+oxContext+'"':'')+(surface?' data-reborn="'+surface+'"':'')+'>'+body.replace(/(<form\b[^>]*\bmethod="post"[^>]*>)/g,'$1<input type="hidden" name="csrf" value="'+csrf+'">')+(surface?'<script nonce="'+nonce+'">'+REBORN_SWITCH_SCRIPT+'</script>':"")+(surface&&content.includes("data-rb-preview")?'<script nonce="'+nonce+'">'+REBORN_PREVIEW_SCRIPT+'</script>':"")+((mode==="messages"||mode==="adminMessages")?'<script nonce="'+nonce+'">'+CHAT_SCRIPT+'</script>':"")+(mediaForm?'<script nonce="'+nonce+'" src="/media/compress.js"></script>':"")+((mode==="home"||quickPrefs)?'<script nonce="'+nonce+'">'+MX_QUICK_SCRIPT+'</script>':"")+'</body></html>',{status,headers:{"Content-Type":"text/html; charset=utf-8","Cache-Control":"no-store","X-Robots-Tag":"noindex, nofollow","X-Content-Type-Options":"nosniff","Set-Cookie":"__Host-poppoo_csrf="+csrf+"; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=900","Referrer-Policy":"same-origin","Content-Security-Policy":"default-src 'none'; img-src 'self' https://rinseishirasu.github.io"+(mediaForm?" blob: data:":"")+"; style-src 'nonce-"+nonce+"'; "+((mode==="messages"||mode==="adminMessages"||mode==="home"||quickPrefs||mediaForm||surface)?"script-src 'nonce-"+nonce+"'; connect-src 'self'; ":"")+"form-action 'self'; frame-ancestors 'none'; base-uri 'none'"}});
 }
 const esc=value=>String(value??"").replace(/[&<>"']/g,ch=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[ch]));
 async function publishedMembers(env){
