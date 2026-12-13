@@ -1,6 +1,6 @@
 // Offline LIVE transition rehearsal. No network transport, CLI or credentials
 // are loaded by this module. Production admission remains independently frozen.
-import {makeDetachedMaintenanceTrial,makeDetachedFollowupTrial,assertRecoveryRequest} from "./db-release-adapter.mjs";
+import {makeLiveDetachedMaintenanceTrial,makeDetachedFollowupTrial,assertRecoveryRequest} from "./db-release-adapter.mjs";
 import {executeMigrations,approvedBatches,assertExactBatch} from "./db-release-execute.mjs";
 import {persistSettings,persistCheckpoint} from "./db-release-recovery.mjs";
 import {assertLiveApplyFrozen} from "./live-apply-certificate.mjs";
@@ -37,7 +37,10 @@ export function createLiveTransitionRehearsal({plan,database,runId,key,repositor
   maintenance:args=>step("settings-saved","maintenance",async()=>{
    demand((await readControl(false)).epoch===epoch,"LIVE_TRANSITION_EPOCH_DRIFT");
    await io.assertBoundary("normal",104);
-   return makeDetachedMaintenanceTrial(args)();
+   const live=await args.io.readLive();
+   const versions=live?.deployment?.versions;
+   demand(versions?.length===1&&versions[0].percentage===100&&versions[0].version_id===args.version&&live.versionIds?.includes(args.version),"LIVE_TRANSITION_ACTIVE_VERSION");
+   return makeLiveDetachedMaintenanceTrial({...args,activeVersion:versions[0].version_id})();
   }),
   saveDrainedCheckpoint:point=>step("maintenance","checkpoint-saved",async()=>{
    await readControl(true);await io.assertBoundary("maintenance",104);
