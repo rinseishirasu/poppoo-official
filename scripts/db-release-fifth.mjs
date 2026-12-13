@@ -160,3 +160,56 @@ export async function verifyFifthCurrentAuthorization(context){
  await verifyExactRecoveryRecord(context,{base:plan.base,candidate:plan.candidate,runId});
  return true;
 }
+
+// DR16-A03: immutable evidence for the two successful fifth read-only probes.
+// This is historical evidence only, never a live APPLY permit.
+export const fifthPlanEvidence=Object.freeze({
+ base:"b24ca7d57f6123a4b373745e82f5e40a47f2b495",
+ candidate:"0c92e5efbc16ff0420042ce5c4148483a5c87cf3",
+ workflowId:448232137,
+ runs:Object.freeze([
+  Object.freeze({id:49050870273,number:26,job:150879382096}),
+  Object.freeze({id:49053890216,number:27,job:150889146627})
+ ])
+});
+export async function verifyFifthPlanEvidence(gh){
+ const p=fifthPlanEvidence;
+ demand(typeof gh==="function","DB_FIFTH_PLAN_EVIDENCE_CONTEXT");
+ for(const pin of p.runs){
+  const path="/actions/runs/"+pin.id;
+  const run=await gh(path,{method:"GET",label:"DB_FIFTH_PLAN_EVIDENCE_RUN"});
+  demand(run?.id===pin.id&&run.run_number===pin.number&&run.workflow_id===p.workflowId&&run.name==="POPPOO production DB release"&&run.head_sha===p.base&&run.head_branch==="main"&&run.event==="workflow_dispatch"&&run.run_attempt===1&&run.status==="completed"&&run.conclusion==="success"&&run.actor?.login==="rinseishirasu"&&run.triggering_actor?.login==="rinseishirasu","DB_FIFTH_PLAN_EVIDENCE_RUN");
+  const result=await gh(path+"/jobs",{method:"GET",label:"DB_FIFTH_PLAN_EVIDENCE_JOBS"});
+  demand(result?.total_count===1&&Array.isArray(result.jobs)&&result.jobs.length===1,"DB_FIFTH_PLAN_EVIDENCE_JOBS");
+  const job=result.jobs[0];
+  demand(job.id===pin.job&&job.run_id===pin.id&&job.name==="release"&&job.status==="completed"&&job.conclusion==="success"&&Array.isArray(job.steps),"DB_FIFTH_PLAN_EVIDENCE_JOB");
+  for(const [name,conclusion] of [["Trusted release tests without credentials","success"],["Read-only plan","success"],["Apply frozen candidate (explicitly enabled only)","skipped"],["Retain non-secret DB attempt journal","skipped"]]){
+   const steps=job.steps.filter(s=>s.name===name);
+   demand(steps.length===1&&steps[0].status==="completed"&&steps[0].conclusion===conclusion,"DB_FIFTH_PLAN_EVIDENCE_STEP");
+  }
+ }
+ return Object.freeze({verifiedRuns:2,base:p.base,candidate:p.candidate,applyAuthorized:false,liveWrites:0});
+}
+
+// DR16-A04: certification scope for descendants of the twice-probed pair.
+// An evidence result is not an apply permit. Live authorization remains frozen.
+const fifthCertificationFiles=new Set([
+ ".github/workflows/production-db-release.yml",
+ "scripts/db-release-fifth.mjs","scripts/db-release-runner.mjs",
+ "portal-worker/tests/db_release_fifth.mjs","portal-worker/tests/db_release_runner.mjs"
+]);
+export function assertFifthCertificationScope(base,candidate,readGit){
+ const p=fifthPlanEvidence;
+ demand(typeof readGit==="function"&&sha.test(base||"")&&sha.test(candidate||"")&&base!==candidate,"DB_FIFTH_CERT_SCOPE");
+ demand(readGit("merge-base",p.base,base)===p.base&&readGit("merge-base",p.candidate,candidate)===p.candidate&&readGit("merge-base",base,candidate)===base,"DB_FIFTH_CERT_ANCESTRY");
+ const changed=readGit("diff","--name-only","--no-renames",p.base,base).split("\n").filter(Boolean);
+ demand(changed.every(path=>fifthCertificationFiles.has(path)),"DB_FIFTH_CERT_BASE_DRIFT");
+ const raw=(a,b)=>readGit("diff","--raw","--no-abbrev","--no-renames",a,b);
+ demand(raw(base,candidate)===raw(p.base,p.candidate),"DB_FIFTH_CERT_DELTA");
+ return true;
+}
+export async function inspectFifthCertification({base,candidate,readGit,gh}){
+ assertFifthCertificationScope(base,candidate,readGit);
+ const evidence=await verifyFifthPlanEvidence(gh);
+ return Object.freeze({base,candidate,verifiedRuns:evidence.verifiedRuns,applyAuthorized:false,liveWrites:0});
+}
