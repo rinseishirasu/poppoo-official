@@ -3,6 +3,8 @@
 import {assertInvocation,assertGreen} from "./live-production-plan.mjs";
 import {livePlanCertificate as planCertificate,verifyLivePlanCertificate,assertLiveApplyFrozen} from "./live-apply-certificate.mjs";
 import {planFromGit} from "./db-release-plan.mjs";
+import {approvedBatches,assertExactBatch,assertBatchResults} from "./db-release-execute.mjs";
+import {assertRecoveryRequest} from "./db-release-adapter.mjs";
 import {git,request} from "./release-renewal.mjs";
 import {pathToFileURL} from "node:url";
 const demand=(v,c)=>{if(!v)throw Error(c)};
@@ -60,3 +62,64 @@ async function run(){
 }
 export function applyProduction(){assertLiveApplyFrozen();}
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href)run().catch(e=>{console.error("LIVE_ADMISSION_STOP",/^LIVE_[A-Z_]+$|^DB_[A-Z_]+$/.test(e.message)?e.message:"REVIEW_REQUIRED");process.exitCode=1;});
+
+// Independent LIVE write boundary, exercised with injected test transports.
+// No credentials or live HTTP are constructed here. Production invocation
+// still fails closed in applyProduction().
+export function createLiveWriteBoundary({plan,migrations,ledger,database,runId,io}){
+ const sha=/^[a-f0-9]{40}$/,uuid=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
+ demand(ledger==="absent"&&plan?.baselineVersion===104&&plan.targetVersion===111&&sha.test(plan.base||"")&&sha.test(plan.candidate||"")&&uuid.test(database||"")&&/^[1-9][0-9]{0,19}$/.test(runId||""),"LIVE_WRITE_CONTEXT");
+ const batches=approvedBatches(plan,migrations,ledger);
+ demand(batches.length===7&&["gh","d1","recovery","assertBoundary"].every(k=>typeof io?.[k]==="function"),"LIVE_WRITE_IO");
+ const lockRef="refs/tags/poppoo-db-release-attempt/0111-live";
+ const root="/repos/rinseishirasu/poppoo-release-recovery/contents/";
+ let stage="initial",next=0,busy=false,failed=false;
+ const demandStage=s=>demand(!failed&&!busy&&stage===s,"LIVE_WRITE_STAGE");
+ const once=async fn=>{demand(!failed&&!busy,"LIVE_WRITE_STOPPED");busy=true;try{return await fn();}catch(e){failed=true;throw e;}finally{busy=false;}};
+ return Object.freeze({
+  status:()=>({stage,next,failed,busy,productionAuthorized:false}),
+  lock:()=>{demandStage("initial");return once(async()=>{
+   await io.assertBoundary("normal",104);
+   const r=await io.gh("/git/refs",{method:"POST",body:{ref:lockRef,sha:plan.candidate},label:"LIVE_LOCK"});
+   demand(r?.ref===lockRef&&r.object?.type==="commit"&&r.object.sha===plan.candidate,"LIVE_LOCK_UNCONFIRMED");
+   stage="locked";return r;
+  });},
+  recovery:(path,o={})=>{
+   assertRecoveryRequest({path,method:o.method,body:o.body,candidate:plan.candidate,runId});
+   if((o.method||"GET")==="GET")return io.recovery(path,o);
+   const settings=path===root+"settings/"+plan.candidate+"/"+runId+".json";
+   demandStage(settings?"locked":"maintenance-confirmed");
+   return once(async()=>{
+    await io.assertBoundary(settings?"normal":"drained",104);
+    const r=await io.recovery(path,o);
+    demand(r?.content?.path===path.slice(root.length)&&sha.test(r.content.sha||"")&&sha.test(r.commit?.sha||""),"LIVE_RECOVERY_UNCONFIRMED");
+    stage=settings?"settings-created":"checkpoint-created";return r;
+   });
+  },
+  confirmMaintenance:()=>{demandStage("settings-created");return once(async()=>{
+   await io.assertBoundary("settings-readback-and-drained",104);stage="maintenance-confirmed";
+  });},
+  confirmCheckpoint:()=>{demandStage("checkpoint-created");return once(async()=>{
+   await io.assertBoundary("checkpoint-readback-and-drained",104);stage="migration";
+  });},
+  writeBatch:r=>{demandStage("migration");demand(next<batches.length,"LIVE_WRITE_BATCH_LIMIT");
+   const batch=batches[next];
+   assertExactBatch({database,...r,approved:batch});
+   return once(async()=>{
+    await io.assertBoundary("migration-before",batch.version-1);
+    next++;
+    const result=await io.d1(r.path,{method:r.method,body:r.body,label:"LIVE_APPROVED_MIGRATION"});
+    assertBatchResults(result,batch);
+    await io.assertBoundary("migration-after",batch.version);
+    if(next===batches.length)stage="migrated";
+    return result;
+   });
+  },
+  publish:()=>{demandStage("migrated");return once(async()=>{
+   await io.assertBoundary("candidate-maintenance",111);
+   const r=await io.gh("/git/refs/heads/main",{method:"PATCH",body:{sha:plan.candidate,force:false},label:"LIVE_MAIN_FAST_FORWARD"});
+   demand(r?.object?.sha===plan.candidate,"LIVE_PUBLISH_UNCONFIRMED");
+   stage="published";return r;
+  });}
+ });
+}
