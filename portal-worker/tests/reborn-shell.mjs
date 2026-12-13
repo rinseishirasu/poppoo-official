@@ -207,6 +207,36 @@ test("component styles are scoped, disclosures keep native content, alerts prese
  assert.doesNotMatch(await page("login").text(),/rb-dialog/);
  assert.doesNotMatch(await fixture(surfaces[1]).text(),/panel\.showModal/);
 });
+test("theme preference is applied before content and only inside signed-in portals",async()=>{
+ for(const surface of surfaces){
+  const html=await fixture(surface).text();
+  assert.equal((html.match(/<select data-rb-choice>/g)||[]).length,2);
+  assert.ok(html.split("</head>")[0].includes("poppoo.portal.theme.v1"));
+ }
+ assert.doesNotMatch(await page("login").text(),/data-rb-choice|poppoo.portal.theme/);
+});
+test("theme survives invalid preferences, OS changes, cross-tab updates and unavailable storage",async()=>{
+ const html=await fixture(surfaces[0]).text();
+ const js=html.match(/<script nonce="[^"]+">([\s\S]+?)<\/script>/)[1];
+ const root={dataset:{}},events={},meta={content:"#075ed6"},selectors=[];
+ let raw="invalid",blocked=false;
+ const storage={getItem(){if(blocked)throw Error();return raw},setItem(k,v){if(blocked)throw Error();raw=v}};
+ const media={matches:true,addEventListener(k,fn){events.os=fn}};
+ const doc={documentElement:root,querySelector:()=>meta,querySelectorAll:()=>selectors,addEventListener(k,fn){events[k]=fn}};
+ for(let i=0;i<2;i++)selectors.push({parentElement:{hidden:true},nextElementSibling:{},addEventListener(k,fn){this[k]=fn}});
+ new Function("document","window","localStorage","matchMedia",js)(doc,{addEventListener(k,fn){events[k]=fn}},storage,()=>media);
+ assert.equal(root.dataset.rbTheme,"dark");
+ events.DOMContentLoaded();
+ assert.equal(selectors[0].value,"system");
+ selectors[0].value="light";selectors[0].change();
+ assert.equal(raw,"light");assert.equal(selectors[1].value,"light");
+ events.os();assert.equal(root.dataset.rbTheme,"light");
+ raw="dark";events.storage({key:"poppoo.portal.theme.v1"});assert.equal(root.dataset.rbTheme,"dark");
+ raw=null;events.storage({key:null});media.matches=false;events.os();
+ assert.equal(root.dataset.rbTheme,"light");
+ blocked=true;selectors[1].value="dark";selectors[1].change();
+ assert.equal(root.dataset.rbTheme,"dark");assert.match(selectors[0].nextElementSibling.textContent,/保存できない/);
+});
 if(process.env.REBORN_BROWSER==="1"){
  test("responsive navigation works across both width boundaries",async()=>{
   const {chromium}=await import("playwright");
@@ -245,6 +275,26 @@ if(process.env.REBORN_BROWSER==="1"){
      assert.ok(await summary.evaluate(el=>document.activeElement===el&&!el.parentElement.open));
     }
    }
+   await picker.emulateMedia({colorScheme:"light"});
+   await picker.locator(".portal-desktop-menu select[data-rb-choice]").selectOption("dark");
+   for(surface of surfaces){
+    await picker.goto("https://portal.invalid/screen");
+    assert.equal(await picker.locator("html").getAttribute("data-rb-theme"),"dark");
+    assert.equal(await picker.locator("main").evaluate(el=>getComputedStyle(el).backgroundColor),"rgb(25, 40, 59)");
+    assert.equal(await picker.locator(".portal-desktop-menu select[data-rb-choice]").inputValue(),"dark");
+   }
+   await picker.setViewportSize({width:320,height:780});
+   await picker.locator(".portal-menu-toggle summary").click();
+   const theme=picker.locator(".portal-menu-toggle select[data-rb-choice]");
+   await theme.selectOption("light");
+   await picker.emulateMedia({colorScheme:"dark"});
+   assert.equal(await picker.locator("html").getAttribute("data-rb-theme"),"light");
+   await theme.selectOption("system");
+   await picker.waitForSelector('html[data-rb-theme="dark"]',{timeout:3000});
+   assert.ok(await picker.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+   await picker.emulateMedia({colorScheme:"light"});
+   await picker.waitForSelector('html[data-rb-theme="light"]',{timeout:3000});
+   await picker.locator(".portal-menu-toggle summary").click();
    fail=true;
    await picker.locator(".rb-switch summary").click();
    await picker.locator(".rb-switch [role=status]").filter({hasText:"取得できませんでした"}).waitFor({timeout:4000});
