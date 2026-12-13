@@ -297,6 +297,34 @@ const PROFILE_EDITOR_SCRIPT=`(()=>{
  });
 })();`;
 const MX_STYLE=`
+.md-work{min-width:0;overflow-wrap:anywhere}
+.md-work .md-tabs{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0 18px}
+.md-work .md-tabs a,.md-work .md-link{display:inline-flex;align-items:center;min-height:44px;gap:6px;border:1px solid var(--line);border-radius:12px;padding:8px 12px;text-decoration:none;background:var(--paper);font-weight:650}
+.md-work .md-tabs [aria-current=page],.md-work .md-link{background:var(--soft);border-color:var(--blue);color:var(--blue)}
+.md-work .md-tabs a:hover,.md-work .md-link:hover{text-decoration:underline}
+.md-work .md-tabs small{font-size:.85rem;font-variant-numeric:tabular-nums}
+.md-work .md-card{border-inline-start:4px solid var(--line);padding:14px}
+.md-work .md-card[data-state=returned]{border-inline-start-color:#bc6720}
+.md-work .md-card[data-state=pending],.md-work .md-card:target{border-inline-start-color:var(--blue)}
+.md-work .md-editor{border:1px solid var(--line);border-top:4px solid var(--blue);border-radius:16px;background:var(--paper);padding:clamp(12px,1.5vw,20px)}
+.md-work .md-editor:target,.md-work section:target{outline:2px solid var(--blue);outline-offset:4px;border-radius:12px}
+.md-work .md-card h3{margin:6px 0}
+.md-work .md-card pre{font:inherit;white-space:pre-wrap;overflow-wrap:anywhere;margin:8px 0}
+.md-work .md-card img{max-width:100%;height:auto}
+.md-work .md-card small,.md-work h2 small{color:var(--muted)}
+.md-work .md-card form,.md-work .md-editor form{margin:8px 0 0}
+.md-work :is(label,input,select,textarea){min-width:0;max-width:100%}
+.md-work .md-dates{display:grid;grid-template-columns:minmax(0,auto) minmax(0,1fr);gap:6px 12px;margin:10px 0}
+.md-work .md-dates dd{margin:0;font-weight:700}
+.md-work .md-pager{display:flex;flex-wrap:wrap;gap:12px}
+.md-work .md-pager a{display:inline-flex;align-items:center;min-height:44px}
+.md-work .md-editor .md-dates{font-size:.94rem}
+.md-work .md-note{color:var(--muted);font-size:.92rem}
+.md-work .md-catalog{max-height:36rem;overflow:auto;padding:0 4px;scroll-padding:10px}
+.md-work .md-clear{display:inline-flex;align-items:center;min-height:44px}
+.md-work .md-card details>summary{line-height:1.6}
+@media(max-width:600px){.md-work .md-tabs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}.md-work .md-tabs a{font-size:.9rem;padding:8px;justify-content:center}.md-work .md-card{padding:12px}.md-work .md-catalog{max-height:none}}
+
 .pf-work{min-width:0;overflow-wrap:anywhere}
 .pf-work :is(section,article,form,details,fieldset,div,label){min-width:0}
 .pf-work :is(section,details,article,form){scroll-margin-block:18px 100px}
@@ -955,7 +983,7 @@ async function mxRequestsPage(env,session){
  ];
  if(mediaIntakeEnabled(env))groups.push(["画像提出（MEDIA CENTER）","/media-center",[["審査待ち","SELECT COUNT(*) AS n FROM media_requests WHERE owner_id=? AND kind IN ('icon','header','lookbook') AND state='submitted' AND expires_at>unixepoch()"]]]);
  if(officialProjectsEnabled(env))groups.push(["公式企画","/projects",[["参加審査待ち","SELECT COUNT(*) AS n FROM official_project_entries e JOIN official_projects p ON p.id=e.project_id WHERE e.account_id=? AND e.state='pending' AND p.state<>'cancelled'"]]]);
- const cards=await Promise.all(groups.map(async ([label,href,states])=>'<section class="portal-tile"><h3>'+esc(label)+'</h3><div class="mx-request-status">'+(await Promise.all(states.map(async ([name,sql])=>{const n=await count(sql);const dest=label==="各種申請・コラボ配信"&&name==="差し戻し"?"/applications?status=returned#application-history":href;return '<a href="'+esc(dest)+'">'+esc(name)+'：'+esc(n===null?"取得不可":n+"件")+'</a>';}))).join("")+'</div><p><a href="'+esc(href)+'">詳細・申請履歴を開く</a></p></section>'));
+ const cards=await Promise.all(groups.map(async ([label,href,states])=>'<section class="portal-tile"><h3>'+esc(label)+'</h3><div class="mx-request-status">'+(await Promise.all(states.map(async ([name,sql])=>{const n=await count(sql);const dest=name==="差し戻し"&&label==="参加イベント"?"/events?status=returned":label==="各種申請・コラボ配信"&&name==="差し戻し"?"/applications?status=returned#application-history":href;return '<a href="'+esc(dest)+'">'+esc(name)+'：'+esc(n===null?"取得不可":n+"件")+'</a>';}))).join("")+'</div><p><a href="'+esc(href)+'">詳細・申請履歴を開く</a></p></section>'));
  return page("mxRequests","",200,'<div class="portal-hero"><small>REQUEST CENTER</small><h2>申請状況を確認</h2><p>申請種類ごとの状況を確認できます。審査・公開の条件は各機能に従います。</p></div><p><a href="/applications#mx-application-new">新規申請を行う</a></p><div class="portal-grid">'+cards.join("")+'</div>',session.role);
 }
 async function memberDashboard(env,session){
@@ -1571,7 +1599,7 @@ async function memberPrioritySummary(env,session,messageUnread=null,unread=null)
  tiles.push(["未読の個別メッセージ",messageUnread,"/messages"],["未読のお知らせ",unread,"/notices"]);
  tiles.push(["差し戻された申請",await overviewCount(db,"SELECT COUNT(*) AS n FROM member_applications WHERE account_id=? AND status='returned'",[session.id]),"/applications?status=returned#application-history"]);
  tiles.push(["差し戻されたプロフィール",await overviewCount(db,"SELECT COUNT(*) AS n FROM profile_requests WHERE account_id=? AND status='returned'",[session.id]),"/profile#mx-profile-history"]);
- tiles.push(["差し戻された参加イベント",await overviewCount(db,"SELECT COUNT(*) AS n FROM participation_events WHERE account_id=? AND state='returned'",[session.id]),"/member/requests"]);
+ tiles.push(["差し戻された参加イベント",await overviewCount(db,"SELECT COUNT(*) AS n FROM participation_events WHERE account_id=? AND state='returned'",[session.id]),"/events?status=returned"]);
  tiles.push(["終了済みイベントの結果登録・確認",await overviewCount(db,"SELECT COUNT(*) AS n FROM participation_events WHERE account_id=? AND state NOT IN ('cancelled','publishing') AND julianday(json_extract(payload,'$.end'))<=julianday('now') AND COALESCE(json_extract(payload,'$.result'),'')=''",[session.id]),"/events?history=1"]);
  if(memberSupportEnabled(env))tiles.push(["3日以内に期限を迎える未達成目標",await overviewCount(db,"SELECT COUNT(*) AS n FROM member_support_goals WHERE account_id=? AND state='active' AND current_value<target_value AND deadline BETWEEN ? AND date(?,'+3 days')",[session.id,jstDate(),jstDate()]),"/member-support/goals"]);
  if(officialProjectsEnabled(env))tiles.push(["参加審査待ちの公式企画",await overviewCount(db,"SELECT COUNT(*) AS n FROM official_project_entries e JOIN official_projects p ON p.id=e.project_id WHERE e.account_id=? AND e.state='pending' AND p.state<>'cancelled'",[session.id]),"/projects"]);
@@ -2189,7 +2217,7 @@ async function businessNavigationPage(env,request,session,url,mode,approval){
  }else if(mode==="member"){
  add("差し戻されたプロフィール申請","/profile","SELECT COUNT(*) AS n FROM profile_requests WHERE account_id=? AND status='returned'",[id]);
  add("差し戻された各種申請","/applications?status=returned","SELECT COUNT(*) AS n FROM member_applications WHERE account_id=? AND status='returned'",[id]);
- add("差し戻された参加イベント","/events","SELECT COUNT(*) AS n FROM participation_events WHERE account_id=? AND state='returned' AND "+activeEventSql,[id]);
+ add("差し戻された参加イベント","/events?status=returned","SELECT COUNT(*) AS n FROM participation_events WHERE account_id=? AND state='returned'",[id]);
  if(memberSupportEnabled(env)){
  add("期限超過の活動目標","/member-support/goals","SELECT COUNT(*) AS n FROM member_support_goals WHERE account_id=? AND state='active' AND current_value<target_value AND deadline<>'' AND deadline<?",[id,today]);
  add("返信待ちの問い合わせ","/member-support/requests","SELECT COUNT(*) AS n FROM member_support_requests WHERE account_id=? AND state='waiting_member'",[id]);
@@ -3072,7 +3100,7 @@ async function submitActivityPublication(env,session,form){
  const payload=JSON.stringify({recordPublication:record});
  const result=await db.prepare("INSERT INTO profile_requests(id,account_id,base_revision,patch_json,status) SELECT ?,?,?,?,'pending' WHERE EXISTS(SELECT 1 FROM accounts WHERE id=? AND role='member' AND status='active') AND EXISTS(SELECT 1 FROM member_activity WHERE id=? AND account_id=? AND kind=? AND event_date=? AND title=? AND description=?) AND NOT EXISTS(SELECT 1 FROM profile_requests WHERE account_id=? AND status IN ('draft','pending')) RETURNING 1 AS affected").bind(crypto.randomUUID(),session.id,revision,payload,session.id,id,session.id,row.kind,row.event_date,row.title,row.description,session.id).all();
  if(!oneAffected(result))return page("activity","記録が変更されたか、審査中・下書きのプロフィール申請があります。先に申請状況を確認してください。",409,memberBack+'<p><a href="/profile">申請状況を確認</a>　<a href="/activity">活動記録へ戻る</a></p>');
- return redirect("/profile");
+ return redirect("/profile#mx-profile-history");
 }
 const reflectionsEnabled=env=>productionReady(env)&&memberSupportEnabled(env)&&env.PORTAL_MEMBER_REFLECTIONS_ENABLED==="true";
 const memberCardsEnabled=env=>productionReady(env)&&env.PORTAL_MEMBER_CARDS_ENABLED==="true";
@@ -3234,14 +3262,44 @@ async function exportMemberActivity(env,session){
  const csv=[["種類","日付","タイトル"],...rows.map(r=>[r.kind==="anniversary"?"記念日":"活動記録",r.event_date,r.title])].map(row=>row.map(surveyCsvCell).join(",")).join("\r\n");
  return new Response("\uFEFF"+csv+"\r\n",{headers:{"Content-Type":"text/csv; charset=utf-8","Content-Disposition":'attachment; filename="poppoo-activity.csv"',"Cache-Control":"private, no-store","X-Content-Type-Options":"nosniff","Referrer-Policy":"no-referrer"}});
 }
-async function activityPage(env,session){
- const db=env.DB;
- const rows=(await db.prepare("SELECT id,kind,event_date,title,description FROM member_activity WHERE account_id=? ORDER BY event_date DESC,id LIMIT 100").bind(session.id).all()).results;
- const member=(await publishedMembers(env)).find(m=>m.id===session.member_id);
+// Member task pages use ordinary links and forms so filters and anchors also work without JavaScript.
+function memberTaskTabs(label,items,current){
+ return '<nav class="md-tabs" aria-label="'+esc(label)+'">'+items.map(([id,title,href,n])=>'<a href="'+esc(href)+'"'+(current===id?' aria-current="page"':'')+'>'+esc(title)+(n===undefined?"":' <small>'+esc(n)+'件</small>')+'</a>').join("")+'</nav>';
+}
+function memberTaskNav(items){
+ return '<nav class="sc-nav" aria-label="ページ内の操作">'+items.map(([title,href])=>'<a href="'+esc(href)+'">'+esc(title)+'</a>').join("")+'</nav>';
+}
+function memberTaskCard(state,html,id=""){
+ return '<article class="md-card" data-state="'+esc(state)+'"'+(id?' id="'+esc(id)+'"':"")+'>'+html+'</article>';
+}
+function memberTaskAction(summary,body,quiet=false){
+ return '<details'+(quiet?' class="pf-withdraw"':'')+'><summary>'+esc(summary)+'</summary>'+body+'</details>';
+}
+async function activityPage(env,session,params=new URLSearchParams()){
+ const db=env.DB,kind=params.get("kind")??"all",raw=params.get("offset")??"0";
+ if(!["all","activity","anniversary"].includes(kind)||!/^\d{1,3}$/.test(raw)||Number(raw)>500||["kind","offset"].some(k=>params.getAll(k).length>1))return json({error:"Invalid filter"},400);
+ const offset=Number(raw),limit=25;
+ const rows=(await db.prepare("SELECT id,kind,event_date,title,description FROM member_activity WHERE account_id=?"+(kind==="all"?"":" AND kind=?")+" ORDER BY event_date DESC,id LIMIT ? OFFSET ?").bind(session.id,...(kind==="all"?[]:[kind]),limit+1,offset).all()).results;
+ const open=await db.prepare("SELECT status FROM profile_requests WHERE account_id=? AND status IN ('draft','pending') LIMIT 1").bind(session.id).first();
+ let member=null,unavailable=false;
+ try{member=(await publishedMembers(env)).find(m=>m.id===session.member_id)}catch{unavailable=true;}
  const dates=member?[["誕生日",member.birthday],["REALITYデビュー日",member.debutDate],["ぽっぽー加入日",member.joinDate],...(Array.isArray(member.anniversaries)?member.anniversaries.filter(x=>x&&typeof x==="object").map(x=>[x.title,x.date]):[["活動記念日",member.anniversary]])].filter(([,date])=>typeof date==="string"&&date):[];
- const official=dates.map(([label,date])=>'<p>'+esc(label||"記念日")+'：'+esc(date)+'</p>').join("")||"<p>公開記念日は未登録です。</p>";
- const list=(await Promise.all(rows.map(async row=>'<article><strong>'+esc(row.event_date)+' '+esc(row.title)+'</strong><p>'+ (row.kind==="anniversary"?"記念日":"活動記録")+'</p><pre>'+esc(row.description)+'</pre><details><summary>編集する</summary><form method="post" action="/activity/save">'+hInput("id",row.id)+activityFields(row)+'<button>更新</button></form></details><form method="post" action="/activity/delete">'+hInput("id",row.id)+confirmDelete+'<button>削除</button></form>'+(member?'<form method="post" action="/activity/publish">'+hInput("id",row.id)+hInput("version",await digest(JSON.stringify([row.kind,row.event_date,row.title,row.description])))+'<p>'+(row.kind==="activity"?"日付・タイトル・詳細を公開申請します。":"日付・タイトルのみ公開申請します。詳細メモは非公開のままです。")+'</p><label><input type="checkbox" name="confirm" value="yes" required>公開内容を確認しました</label><button>公式サイトへの掲載を申請</button></form>':"")+'</article>'))).join("");
- return page("activity","",200,memberBack+(activityExportEnabled(env)?'<p><a href="/activity/export">自分の活動記録をCSVで保存</a>（種類・日付・タイトルのみ、最大500件。詳細メモは含まれません。）</p>':"")+(memberSupportEnabled(env)?'<p><a href="/activity/summary">'+(activityAnalyticsEnabled(env)?"ライバー活動分析":"月別の活動集計を見る")+'</a></p>':"")+'<p class="portal-notice">個人用の記録です。掲載を申請した項目だけ運営が審査します。記録の編集・削除は申請済みの内容や公開情報には影響しません。申請状況はプロフィール変更申請で確認できます。</p><h2>公式プロフィールの記念日</h2>'+official+'<h2>新規登録</h2><form method="post" action="/activity/save">'+activityFields()+'<button>保存</button></form><h2>登録済み記録（最大100件表示）</h2>'+(list||"<p>記録はありません。</p>"));
+ const official=dates.length?'<dl class="md-dates">'+dates.map(([label,date])=>'<dt>'+esc(label||"記念日")+'</dt><dd>'+esc(date)+'</dd>').join("")+'</dl>':'<p>'+(unavailable?"公開プロフィールを取得できません。個人用の記録は編集できます。":"公開記念日は未登録です。")+'</p>';
+ const list=(await Promise.all(rows.slice(0,limit).map(async row=>{
+  const id=hInput("id",row.id),anniversary=row.kind==="anniversary";
+  const edit=memberTaskAction("編集する",'<form method="post" action="/activity/save">'+id+activityFields(row)+'<button>更新</button></form>');
+  const remove=memberTaskAction("記録を削除",'<form method="post" action="/activity/delete">'+id+confirmDelete+'<button>削除</button></form>',true);
+  const publish=member&&!open?memberTaskAction("公式サイトへの掲載を申請",'<form method="post" action="/activity/publish">'+id+hInput("version",await digest(JSON.stringify([row.kind,row.event_date,row.title,row.description])))+'<p>'+(anniversary?"日付とタイトルを申請します。詳細メモは非公開です。":"日付・タイトル・詳細を公開申請します。")+'</p><label><input type="checkbox" name="confirm" value="yes" required>公開内容を確認しました</label><button>掲載を申請する</button></form>'):"";
+  return memberTaskCard(row.kind,'<span class="portal-tag">'+(anniversary?"記念日":"活動記録")+'</span> <time>'+esc(row.event_date)+'</time><h3>'+esc(row.title)+'</h3>'+(row.description?'<pre>'+esc(row.description)+'</pre>':"")+edit+publish+remove);
+ }))).join("");
+ const path=n=>"/activity?kind="+kind+"&amp;offset="+n+"#md-records";
+ const pager='<nav class="md-pager" aria-label="記録のページ">'+(offset?'<a href="'+path(Math.max(0,offset-limit))+'">前の25件</a>':"")+(rows.length>limit?'<a href="'+path(offset+limit)+'">次の25件</a>':"")+'</nav>';
+ const nav=memberTaskNav([["記録を追加","#md-record-new"],["登録済み記録","#md-records"],["掲載申請の履歴","/profile#mx-profile-history"],...(memberSupportEnabled(env)?[[activityAnalyticsEnabled(env)?"ライバー活動分析":"月別の活動集計","/activity/summary"]]:[])]);
+ const tabs=memberTaskTabs("記録の種類",[["all","すべて","/activity#md-records"],["activity","活動記録","/activity?kind=activity#md-records"],["anniversary","記念日","/activity?kind=anniversary#md-records"]],kind);
+ const warning=open?'<p class="pf-note">プロフィール申請が'+(open.status==="draft"?"下書き保存中":"審査中")+'のため、掲載申請はできません。<a href="/profile#mx-profile-history">申請を確認</a></p>':"";
+ const editor='<section class="md-editor" id="md-record-new"><h2>記録を追加</h2><p class="md-note">保存した記録は非公開です。公式サイトへの掲載は記録ごとに申請できます。</p><form method="post" action="/activity/save">'+activityFields({kind,event_date:jstDate()})+'<button>非公開で保存</button></form><h3>公式プロフィールの記念日</h3>'+official+'</section>';
+ const csv=activityExportEnabled(env)?'<p><a href="/activity/export">活動記録をCSVで保存</a>（全種類・最大500件、詳細メモを除く）</p>':"";
+ return page("activity","",200,'<div class="pf-work md-work">'+nav+'<div class="pf-columns"><section id="md-records"><h2>登録済み記録</h2>'+tabs+warning+'<p class="md-note">編集・削除しても申請済みの内容や公開情報は変わりません。</p>'+(list||'<p>該当する記録はありません。</p>')+pager+csv+'</section>'+editor+'</div></div>');
 }
 async function mutateActivity(db,session,form,path){
  const id=form.get("id")||"";
@@ -3257,7 +3315,7 @@ async function mutateActivity(db,session,form,path){
  else result=await db.prepare("INSERT INTO member_activity(id,account_id,kind,event_date,title,description) SELECT ?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM accounts WHERE id=? AND status='active' AND role='member') AND (SELECT COUNT(*) FROM member_activity WHERE account_id=?)<500 RETURNING 1 AS affected").bind(crypto.randomUUID(),session.id,kind,date,title,body,session.id,session.id).all();
  }
  if(!oneAffected(result))return json({error:"Record unavailable or limit reached"},409);
- return redirect("/activity");
+ return redirect("/activity#md-records");
 }
 const memberSupportEnabled=env=>env.PORTAL_MEMBER_SUPPORT_ENABLED==="true";
 const goalCategories={stream:"配信",event:"イベント",creative:"制作",learning:"学習",other:"その他"};
@@ -4379,12 +4437,26 @@ async function applicationsPage(db,session,params=new URLSearchParams()){
  const counts=(await db.prepare("SELECT status,COUNT(*) AS n FROM member_applications WHERE account_id=? GROUP BY status").bind(session.id).all()).results;
  const rows=(await db.prepare("SELECT a.id,a.kind,a.body,a.status,a.review_note,a.created_at,a.updated_at,j.state AS job_state FROM member_applications a LEFT JOIN collab_publication_jobs j ON j.request_id=a.id WHERE "+conditions.join(" AND ")+" ORDER BY a.created_at DESC,a.id DESC LIMIT 51 OFFSET ?").bind(...args,offset).all()).results;
  const base="/applications?status="+status+"&kind="+kind;
- const metrics=Object.entries(applicationStatuses).map(([key,label])=>'<a class="portal-metric" href="/applications?status='+key+'#application-history"><small>'+esc(label)+'</small><strong>'+esc(counts.find(c=>c.status===key)?.n||0)+'件</strong></a>').join("");
+ const total=key=>Number(counts.find(c=>c.status===key)?.n||0);
+ const metrics=memberTaskTabs("申請の状態",[["all","すべて","/applications#application-history",counts.reduce((sum,c)=>sum+Number(c.n),0)],...Object.entries(applicationStatuses).map(([key,label])=>[key,label,"/applications?status="+key+"#application-history",total(key)])],status);
  const options=(labels,selected)=>Object.entries(labels).map(([k,v])=>'<option value="'+esc(k)+'"'+(selected===k?" selected":"")+'>'+esc(v)+'</option>').join("");
- const filters='<form method="get" action="/applications"><label>状態<select name="status">'+options({all:"すべて",...applicationStatuses},status)+'</select></label><label>申請種別<select name="kind">'+options(kinds,kind)+'</select></label><button>絞り込む</button> <a href="/applications">条件をクリア</a></form>';
- const list=rows.slice(0,50).map(a=>'<article><strong>'+esc(applicationLabel(a))+'</strong> <span class="portal-tag">'+esc(collabStatus(a))+'</span><p><small>申請：'+esc(displayJst(a.created_at))+' / 更新：'+esc(displayJst(a.updated_at))+'</small></p><pre>'+esc(applicationBody(a))+'</pre>'+(a.review_note?'<p>運営コメント：'+esc(a.review_note)+'</p>':"")+(a.status==="pending"&&a.job_state!=="processing"?'<form method="post" action="/applications/withdraw">'+hInput("id",a.id)+'<button>申請を取り下げる</button></form>':"")+'</article>').join("");
+ const filters='<details'+(kind!=="all"?' open':'')+'><summary>申請種別・状態で絞り込む</summary><form method="get" action="/applications#application-history"><div class="pf-fields"><label>状態<select name="status">'+options({all:"すべて",...applicationStatuses},status)+'</select></label><label>申請種別<select name="kind">'+options(kinds,kind)+'</select></label></div><button>絞り込む</button><a class="md-clear" href="/applications#application-history">条件をクリア</a></form></details>';
+ const retry=params.get("retry"),full=total("pending")>=10;
+ if(params.getAll("retry").length>1||retry!==null&&!safeId(retry))return json({error:"Invalid request"},400);
+ // Retrieve only an owned returned application. The submission endpoint creates a new record.
+ const previous=retry&&!full?await db.prepare("SELECT kind,body,review_note FROM member_applications WHERE id=? AND account_id=? AND status='returned'").bind(retry,session.id).first():null;
+ const source=previous&&Object.hasOwn(applicationKinds,previous.kind)&&!isCollabApplication(previous)?previous:null;
+ const list=rows.slice(0,50).map(a=>{
+  const collab=isCollabApplication(a),editable=a.status==="returned"&&!full&&a.job_state!=="processing";
+  const revise=editable?'<a class="md-link" href="'+(collab?"/schedule#sc-collab":"/applications?retry="+encodeURIComponent(a.id)+"#mx-application-new")+'">'+(collab?"コラボを再申請":"修正して再申請")+'</a>':"";
+  const cancel=a.status==="pending"&&a.job_state!=="processing"?memberTaskAction("取り下げ",'<form method="post" action="/applications/withdraw">'+hInput("id",a.id)+'<button>申請を取り下げる</button></form>',true):"";
+  return memberTaskCard(a.status,'<span class="portal-tag">'+esc(collabStatus(a))+'</span><h3>'+esc(applicationLabel(a))+'</h3><small>申請 '+esc(displayJst(a.created_at))+'<br>更新 '+esc(displayJst(a.updated_at))+'</small>'+(a.review_note?'<p class="pf-note">運営コメント　'+esc(a.review_note)+'</p>':"")+'<pre>'+esc(applicationBody(a))+'</pre>'+revise+cancel);
+ }).join("");
  const pager=(offset?'<a href="'+esc(base+"&offset="+Math.max(0,offset-50))+'#application-history">前の50件</a>　':"")+(rows.length>50&&offset<100000?'<a href="'+esc(base+"&offset="+(offset+50))+'#application-history">次の50件</a>':"");
- return page("applications","",200,memberBack+'<div class="portal-hero"><small>REQUESTS</small><h2>各種申請・進捗確認</h2></div><div class="portal-metrics">'+metrics+'</div><p class="portal-notice">申請は運営への連絡です。受付だけでアカウントや公開設定が変更されることはありません。</p><p><a href="/schedule">コラボ配信・配信予定</a>　<a href="/events">参加イベント</a>　<a href="/profile">プロフィール変更</a></p><h2 id="mx-application-new">新規申請</h2><form method="post" action="/applications/submit"><label>申請種別<select name="kind">'+options(applicationKinds,"")+'</select></label>'+textField("body","申請内容（必要な事項のみ）",1000)+'<button>申請する</button></form><h2 id="application-history">申請履歴</h2>'+filters+(list||"<p>該当する申請履歴はありません。</p>")+'<p>'+pager+'</p>');
+ const note=source?'<p class="pf-note">差し戻された内容を読み込みました。修正すると新しい申請として提出できます。'+(source.review_note?'<br>運営コメント　'+esc(source.review_note):"")+'</p>':retry?'<p role="status">再申請できる内容が見つかりませんでした。</p>':"";
+ const submit=full?'<p class="pf-note">審査待ちの申請が上限の10件に達しています。<a href="/applications?status=pending#application-history">審査待ちを確認</a></p>':note+'<form method="post" action="/applications/submit"><label>申請種別<select name="kind" required><option value="">選択してください</option>'+options(applicationKinds,source?.kind||"")+'</select></label><label>申請内容（1,000文字以内）<textarea name="body" rows="6" maxlength="1000" required>'+esc(source?.body||"")+'</textarea></label><button>申請する</button></form>';
+ const nav=memberTaskNav([["新規申請","#mx-application-new"],["申請履歴","#application-history"],["コラボ申請","/schedule#sc-collab"],["参加イベント","/events"],["プロフィール変更","/profile#mx-profile-editor"]]);
+ return page("applications","",200,'<div class="pf-work md-work">'+nav+'<div class="pf-columns"><section id="application-history"><h2>申請履歴</h2>'+metrics+filters+(list||"<p>該当する申請履歴はありません。</p>")+'<nav class="md-pager" aria-label="申請のページ">'+pager+'</nav></section><section class="md-editor" id="mx-application-new"><h2>'+(source?"修正して再申請":"新規申請")+'</h2><p class="md-note">申請は運営に届きます。受付だけでアカウントや公開設定が変わることはありません。</p>'+submit+'</section></div></div>');
 }
 
 async function operationsPage(env){
@@ -5348,10 +5420,11 @@ async function similarEventCandidates(db,e){const rows=(await db.prepare("SELECT
 function eventCandidatePage(admin,rows){const path=admin?"/admin/events":"/events";return page(admin?"adminEvents":"events","",409,(admin?adminBack:memberBack)+'<h2>類似するイベントが登録されています</h2><p>二重登録を防ぐため、登録内容は保存していません。該当するイベントを選択してください。別イベントの場合は運営へ確認してください。</p>'+rows.map(m=>'<p><a href="'+path+'?master='+encodeURIComponent(m.id)+'">'+esc(m.title)+' / '+esc(m.organizer)+' / '+esc(eventLocal(m.starts_at))+'</a></p>').join("")+'<p><a href="'+path+'">イベント管理に戻る</a></p>');}
 const activeEventEnd=(value,at=Date.now())=>typeof value==="string"&&Number.isFinite(Date.parse(value))&&Date.parse(value)>at;
 const activeEventSql="julianday(json_extract(payload,'$.end'))>julianday('now')";
-async function eventCatalog(db,url,admin){
+async function eventCatalog(db,url,admin,registered=()=>null){
  const q=String(url.searchParams.get("q")||"").trim().slice(0,150),normalized=eventNormalize(q);
  const rows=(await db.prepare("SELECT * FROM event_masters WHERE merged_into IS NULL "+(admin?"":"AND julianday(ends_at)>julianday('now') ")+"AND (?='' OR instr(json_extract(event_key,'$[0]'),?)>0 OR instr(json_extract(event_key,'$[2]'),?)>0) ORDER BY (ends_at<=?) ASC,starts_at DESC LIMIT 100").bind(normalized,normalized,normalized,new Date().toISOString()).all()).results;
- const path=admin?"/admin/events":"/events";
+ if(!admin)return memberEventCatalog(rows,q,registered);
+ const path="/admin/events";
  return '<h2>登録済みイベントから探す</h2><form method="get" action="'+path+'"><label>イベント名・主催者名<input name="q" maxlength="150" value="'+esc(q)+'"></label><button>検索</button></form>'+rows.map(m=>'<article><h3>'+esc(m.title)+'</h3><p>'+esc(eventKinds[m.kind])+' / '+esc(m.organizer)+'</p><p>'+esc(eventLocal(m.starts_at))+' ～ '+esc(eventLocal(m.ends_at))+' JST</p><a href="'+path+'?master='+encodeURIComponent(m.id)+'">'+(admin?"参加メンバーを追加":"このイベントに参加する")+'</a></article>').join("")+(rows.length?"":"<p>該当するイベントはありません。</p>");
 }
 async function createEventMaster(env,session,f,link){
@@ -5622,8 +5695,10 @@ function eventForm(row,affiliation="",master=null,adminAccounts=null){
  const e={...(row?JSON.parse(row.payload):{}),...(master?masterFields(master):{})},opts=(name,map)=>'<label>'+esc(name==="style"?"参加スタイル":"イベント種別")+'<select name="'+name+'">'+Object.entries(map).map(([k,v])=>'<option value="'+k+'"'+(e[name]===k?' selected':'')+'>'+esc(v)+'</option>').join("")+'</select></label>';
  const field=(name,label,max)=>'<label>'+esc(label)+'<input name="'+name+'" maxlength="'+max+'" value="'+esc(e[name]||"")+'"></label>';
  const common=master?'<p><strong>'+esc(master.title)+'</strong> / '+esc(eventKinds[master.kind])+' / '+esc(master.organizer)+'</p><p>'+esc(eventLocal(master.starts_at))+' ～ '+esc(eventLocal(master.ends_at))+' JST</p>'+hInput("masterId",master.id)+hInput("masterRevision",master.revision||1):inputField("title","イベント名",150,e.title||"")+opts("kind",eventKinds)+field("organizer","イベント主催者・事務所名（外部事務所イベントは必須）",150);
+ const resultFirst=!!row&&!adminAccounts&&Number.isFinite(Date.parse(e.end))&&!activeEventEnd(e.end);
+ const resultField=field("result","結果（終了後のみ）",300);
  const accountSelect=adminAccounts?(row?hInput("accountId",row.account_id):'<label>参加メンバー<select name="accountId" required><option value="">選択してください</option>'+adminAccounts.map(a=>'<option value="'+esc(a.id)+'">'+esc(a.name)+'</option>').join("")+'</select></label>')+'<label><input type="checkbox" name="adminConfirm" value="yes" required> 本人の参加意思と掲載許諾を確認した</label>':"";
- return '<form method="post" action="'+(adminAccounts?(row?"/admin/events/edit":"/admin/events/add"):"/events/save")+'" enctype="multipart/form-data">'+(row?hInput("id",row.id)+hInput("revision",row.revision):"")+accountSelect+common+(affiliation?'<p>プロフィールの所属事務所：'+esc(affiliation)+'（主催者と一致する場合のみ入力してください）</p>':"")+'<p>外部所属事務所のイベントも登録できます。主催者名は正式名称を入力してください。</p><label><input type="checkbox" name="externalPermission" value="yes"'+(e.externalPermission===true?" checked":"")+'> 外部事務所イベントの公開情報・告知画像は、所属先・主催者の規定に従い掲載可能であることを確認しました（公式HPへの掲載申請時は必須）</label>'+opts("style",eventStyles)+(master?"":["start","end"].map(k=>'<label>'+(k==="start"?"開始日時":"終了日時")+'（日本時間）<input type="datetime-local" name="'+k+'" value="'+(e[k]?esc(eventLocal(e[k])):"")+'" required></label>').join(""))+field("goal","目標",200)+(master?"":field("url","イベント詳細URL（HTTPS）",500))+textField("message","意気込み",1000,e.message||"")+field("result","結果（終了後のみ）",300)+'<label>告知画像（任意、PNG・JPEG・WebP、512KiB以下）<input type="file" name="image" accept="image/png,image/jpeg,image/webp"></label>'+(e.imageMime?'<label><input type="checkbox" name="removeImage" value="yes">登録画像を削除する</label>':"")+'<p>掲載許諾を得た画像のみ登録してください。画像は承認まで非公開です。</p>'+'<label>公開設定<select name="visibility"><option value="public"'+(row?.state!=="private"?' selected':'')+'>公式HP掲載を申請</option><option value="private"'+(row?.state==="private"?' selected':'')+'>運営のみ</option></select></label><p>公開申請には運営承認が必要です。公開済みイベントの編集は、承認まで以前の内容が表示されます。</p><button>登録・保存</button></form>';
+ return '<form method="post" action="'+(adminAccounts?(row?"/admin/events/edit":"/admin/events/add"):"/events/save")+'" enctype="multipart/form-data">'+(row?hInput("id",row.id)+hInput("revision",row.revision):"")+accountSelect+(resultFirst?resultField:"")+common+(affiliation?'<p>プロフィールの所属事務所：'+esc(affiliation)+'（主催者と一致する場合のみ入力してください）</p>':"")+'<p>外部所属事務所のイベントも登録できます。主催者名は正式名称を入力してください。</p><label><input type="checkbox" name="externalPermission" value="yes"'+(e.externalPermission===true?" checked":"")+'> 外部事務所イベントの公開情報・告知画像は、所属先・主催者の規定に従い掲載可能であることを確認しました（公式HPへの掲載申請時は必須）</label>'+opts("style",eventStyles)+(master?"":["start","end"].map(k=>'<label>'+(k==="start"?"開始日時":"終了日時")+'（日本時間）<input type="datetime-local" name="'+k+'" value="'+(e[k]?esc(eventLocal(e[k])):"")+'" required></label>').join(""))+field("goal","目標",200)+(master?"":field("url","イベント詳細URL（HTTPS）",500))+textField("message","意気込み",1000,e.message||"")+(resultFirst?"":master&&!adminAccounts?hInput("result",e.result||""):resultField)+'<label>告知画像（任意、PNG・JPEG・WebP、512KiB以下）<input type="file" name="image" accept="image/png,image/jpeg,image/webp"></label>'+(e.imageMime?'<label><input type="checkbox" name="removeImage" value="yes">登録画像を削除する</label>':"")+'<p>掲載許諾を得た画像のみ登録してください。画像は承認まで非公開です。</p>'+'<label>公開設定<select name="visibility"><option value="public"'+(row?.state!=="private"?' selected':'')+'>公式HP掲載を申請</option><option value="private"'+(row?.state==="private"?' selected':'')+'>運営のみ</option></select></label><p>公開申請には運営承認が必要です。公開済みイベントの編集は、承認まで以前の内容が表示されます。</p><button>登録・保存</button></form>';
 }
 function eventSummary(row,admin){
  const e=JSON.parse(row.payload);
@@ -5649,19 +5724,64 @@ async function eventImage(env,session,admin,url){
  if(!await db.prepare("SELECT id FROM accounts WHERE id=? AND role=? AND status='active'").bind(session.id,admin?"admin":"member").first())return json({error:"Forbidden"},403);
  return new Response(bytes,{headers:{"Content-Type":e.imageMime,"Cache-Control":"private, no-store","X-Content-Type-Options":"nosniff","Content-Security-Policy":"default-src 'none'","Cross-Origin-Resource-Policy":"same-origin"}});
 }
+function memberEventCatalog(rows,q,registered){
+ const search='<form method="get" action="/events#md-find"><label>イベント名・主催者名<input name="q" maxlength="150" value="'+esc(q)+'"></label><button>検索</button>'+(q?'<a class="md-clear" href="/events#md-find">検索を解除</a>':"")+'</form>';
+ const options=rows.map(m=>{
+  const joined=registered(m);
+  const link=joined?'<a class="md-link" href="#event-'+esc(joined.id)+'">登録済み・内容を確認</a>':'<a class="md-link" href="/events?master='+encodeURIComponent(m.id)+(q?"&amp;q="+encodeURIComponent(q):"")+'#md-join">このイベントに参加する</a>';
+  return memberTaskCard("catalog",'<h3>'+esc(m.title)+'</h3><p>'+esc(eventKinds[m.kind])+' · '+esc(m.organizer)+'</p><p>'+esc(eventLocal(m.starts_at).replace("T"," "))+' 〜 '+esc(eventLocal(m.ends_at).replace("T"," "))+' JST</p>'+link);
+ }).join("");
+ return '<section id="md-find"><h2>登録済みイベントから探す</h2>'+search+'<div class="md-catalog">'+(options||'<p>該当するイベントはありません。</p>')+'</div></section>';
+}
+function memberEventCard(row,affiliation,masters){
+ const e=JSON.parse(row.payload),ended=!activeEventEnd(e.end),locked=["publishing","cancelled"].includes(row.state);
+ const stage=ended?(e.result?"結果登録済み":"終了・結果未登録"):Date.parse(e.start)>Date.now()?"開催予定":"開催中";
+ const note=row.note?'<p class="pf-note">運営コメント　'+esc(row.note)+'</p>':"";
+ const summary='<span class="portal-tag">'+esc(eventStates[row.state])+'</span> '+stage+'<h3>'+esc(e.title)+'</h3><small>'+esc(eventLocal(e.start).replace("T"," "))+' 〜 '+esc(eventLocal(e.end).replace("T"," "))+' JST</small>'+note+(row.remove_requested?'<p>掲載取り消し希望</p>':"")+(e.result?'<p>結果　'+esc(e.result)+'</p>':"");
+ let actions="";
+ if(!locked){
+  const master=masters.get(row.master_id)||[...masters.values()].find(m=>m.event_key===eventMasterKey(e))||null;
+  const label=row.state==="returned"?"差し戻しを修正":ended?(e.result?"登録結果を編集":"結果を登録"):"登録内容を編集";
+  const edit=memberTaskAction(label,(!row.master_id&&master?'<p>既存の共通イベントに紐付けて保存できます。</p>':"")+eventForm(row,affiliation,master));
+  const remove=memberTaskAction("取り下げ・辞退",'<form method="post" action="/events/withdraw">'+hInput("id",row.id)+hInput("revision",row.revision)+'<button>'+(row.was_public?"辞退・掲載取り消し申請":"登録を取り下げる")+'</button></form>',true);
+  actions=edit+remove;
+ }
+ return memberTaskCard(row.state,summary+memberTaskAction("参加内容・告知画像",eventSummary(row,false))+actions,"event-"+row.id);
+}
+async function memberEventsView(env,url,rows,masters,affiliation,selected,history,returned){
+ const current=returned?"returned":history?"history":"active";
+ const tabs=memberTaskTabs("参加イベントの表示",[["active","開催中・予定","/events"],["history","終了・結果登録","/events?history=1"],["returned","差し戻し","/events?status=returned"]],current);
+ const nav=memberTaskNav([["イベントを探す",current==="active"?"#md-find":"/events#md-find"],["参加中のイベント",current==="active"?"#md-mine":"/events#md-mine"],...(extendedExportEnabled(env)?[["CSVを保存","/events/export"]]:[])]);
+ const ordered=rows.map(r=>({row:r,payload:JSON.parse(r.payload)}));
+ if(!returned)ordered.sort((a,b)=>history?Number(!!a.payload.result)-Number(!!b.payload.result)||Date.parse(b.payload.end)-Date.parse(a.payload.end):Date.parse(a.payload.start)-Date.parse(b.payload.start));
+ const cards=ordered.map(({row})=>memberEventCard(row,affiliation,masters)).join("");
+ const title=returned?"差し戻されたイベント":history?"終了済みイベント・結果登録":"開催中・開催予定の参加イベント";
+ const list='<section id="md-mine"><h2>'+title+' <small>'+rows.length+'件</small></h2>'+(cards||'<p>該当するイベントはありません。</p>')+'</section>';
+ let register="";
+ if(current==="active"){
+  const registered=m=>ordered.find(({row,payload})=>row.master_id===m.id||eventMasterKey(payload)===m.event_key)?.row;
+  const catalog=await eventCatalog(env.DB,url,false,registered);
+  const joined=selected&&registered(selected);
+  const panel=joined?'<p>参加登録済みです。<a href="#event-'+esc(joined.id)+'">登録内容を確認</a></p>':selected?'<h2>既存イベントへの参加登録</h2>'+eventForm(null,affiliation,selected):url.searchParams.has("master")?'<p>選択したイベントは終了したか、現在登録できません。</p>':"";
+  register='<section class="md-editor">'+(panel?'<section id="md-join">'+panel+'</section>':"")+catalog+memberTaskAction("見つからない場合は新規イベントを申請",'<p>同じイベントが登録されていないことをご確認ください。</p>'+eventForm(null,affiliation))+'</section>';
+ }
+ return page("events","",200,'<div class="pf-work md-work">'+tabs+nav+(register?'<div class="pf-columns">'+list+register+'</div>':list)+(extendedExportEnabled(env)?'<p class="md-note">CSVには詳細・画像・運営コメントを含みません。</p>':"")+'</div>');
+}
 async function eventsPage(env,session,admin,url){
  const db=env.DB;
  let affiliation="";
  if(!admin){try{const member=(await publishedMembers(env)).find(m=>m.id===session.member_id);if(typeof member?.affiliationAgency==="string")affiliation=member.affiliationAgency;}catch{}}
  const counts=admin?(await db.prepare("SELECT state,COUNT(*) AS total FROM participation_events GROUP BY state").all()).results:[];
  const masterJobs=admin?(await db.prepare("SELECT id,state,commit_sha FROM event_master_jobs WHERE state IN ('prepared','ready','applying') ORDER BY created_at DESC LIMIT 100").all()).results.map(masterJobStatus).join(""):"";
- const catalog=await eventCatalog(db,url,admin),selectedId=url.searchParams.get("master"),candidate=safeId(selectedId)?await masterLookup(db,selectedId):null,selected=candidate&&(admin||activeEventEnd(candidate.ends_at))?candidate:null;
+ const catalog=admin?await eventCatalog(db,url,true):"",selectedId=url.searchParams.get("master"),candidate=safeId(selectedId)?await masterLookup(db,selectedId):null,selected=candidate&&(admin||activeEventEnd(candidate.ends_at))?candidate:null;
  let adminAccounts=null;
  if(admin&&selected){const accounts=(await db.prepare("SELECT id,member_id FROM accounts WHERE role='member' AND status='active' ORDER BY member_id").all()).results;const registry=new Map((await publishedMembers(env)).map(m=>[m.id,m.name]));adminAccounts=accounts.filter(a=>registry.has(a.member_id)).map(a=>({id:a.id,name:registry.get(a.member_id)}));}
  const allMasters=new Map((await db.prepare("SELECT * FROM event_masters WHERE merged_into IS NULL").all()).results.map(m=>[m.id,m]));
  const hasMasterImage=admin&&selected?await masterImageRevision(db,selected.id):null;
  const eventHistory=!admin&&url.searchParams.get("history")==="1";
- const rows=(await (admin?db.prepare("SELECT id,account_id,member_id,master_id,json_remove(payload,'$.imageData') AS payload,state,note,revision,was_public,remove_requested,commit_sha FROM participation_events ORDER BY (state='pending') DESC,updated_at DESC LIMIT 200"):db.prepare("SELECT id,account_id,member_id,master_id,json_remove(payload,'$.imageData') AS payload,state,note,revision,was_public,remove_requested,commit_sha FROM participation_events WHERE account_id=? AND state<>'cancelled' AND "+(eventHistory?"julianday(json_extract(payload,'$.end'))<=julianday('now')":activeEventSql)+" ORDER BY updated_at DESC LIMIT 100").bind(session.id)).all()).results;
+ const returned=!admin&&url.searchParams.get("status")==="returned";
+ const rows=(await (admin?db.prepare("SELECT id,account_id,member_id,master_id,json_remove(payload,'$.imageData') AS payload,state,note,revision,was_public,remove_requested,commit_sha FROM participation_events ORDER BY (state='pending') DESC,updated_at DESC LIMIT 200"):db.prepare("SELECT id,account_id,member_id,master_id,json_remove(payload,'$.imageData') AS payload,state,note,revision,was_public,remove_requested,commit_sha FROM participation_events WHERE account_id=? AND state<>'cancelled' AND "+(returned?"state='returned'":eventHistory?"julianday(json_extract(payload,'$.end'))<=julianday('now')":activeEventSql)+" ORDER BY updated_at DESC LIMIT 100").bind(session.id)).all()).results;
+ if(!admin)return memberEventsView(env,url,rows,allMasters,affiliation,selected,eventHistory,returned);
  const cards=rows.map(row=>{
  const h=hInput("id",row.id)+hInput("revision",row.revision);
  const locked=["publishing","cancelled"].includes(row.state);
@@ -5673,17 +5793,17 @@ async function eventsPage(env,session,admin,url){
  if(row.state==="publishing"&&row.commit_sha)actions='<form method="post" action="/admin/events/reconcile">'+h+'<button>公開結果を照合</button></form>';
  if(!locked&&row.master_id)actions+='<details><summary>参加情報を運営が編集</summary>'+eventForm(row,"",allMasters.get(row.master_id),[])+'</details>';
  if(!locked&&row.was_public)actions+='<form method="post" action="/admin/events/remove">'+h+'<label><input type="checkbox" name="confirm" value="yes" required> 公開イベント・関連NEWSを取り下げる</label><button>掲載取り消し</button></form>';
- }else if(!locked){const exactMaster=allMasters.get(row.master_id)||[...allMasters.values()].find(m=>m.event_key===eventMasterKey(JSON.parse(row.payload)))||null;actions='<details><summary>登録内容を編集</summary>'+(!row.master_id&&exactMaster?'<p>既存の共通イベントに紐付けて保存できます。</p>':"")+eventForm(row,affiliation,exactMaster)+'</details><form method="post" action="/events/withdraw">'+h+'<button>'+(row.was_public?"辞退・掲載取り消し申請":"登録を取り下げる")+'</button></form>';}
+ }
  return '<article>'+(admin?'<p>メンバーID：'+esc(row.member_id)+'</p>':"")+eventSummary(row,admin)+(row.remove_requested?'<p>掲載取り消し希望</p>':"")+actions+'</article>';
  }).join("");
- return page(admin?"adminEvents":"events","",200,(admin?adminBack:memberBack)+(!admin&&extendedExportEnabled(env)?'<p><a href="/events/export">参加イベントをCSVで保存</a>（詳細・画像・運営コメントを除く）</p>':"")+(admin?'<p>承認された公開申請のみ公式HPへ反映します。ガチ走りの参加告知と選択した結果NEWSは同一コミットで作成します。</p><p>'+counts.map(c=>esc(eventStates[c.state])+'：'+esc(c.total)+'件').join(' / ')+'</p>'+masterJobs+(mediaIntakeEnabled(env)?'<details><summary>不要イベント画像の容量回収</summary><p>参照のない永続画像・不要な一時画像を1件ずつ処理します。公開証跡付き画像は復元を確認します。未確定アップロードは対象外です。</p><form method="post" action="/admin/events/media-cleanup"><label><input type="checkbox" name="confirm" value="yes" required> 容量回収を実行する</label><button name="storage" value="private">永続KVを1件処理</button><button name="storage" value="temporary">一時KVを1件処理</button></form></details>':"")+'<details><summary>新規イベントマスタ登録</summary>'+masterForm()+'</details>'+catalog+(selected?'<h2>参加メンバー追加</h2>'+eventForm(null,"",selected,adminAccounts)+bulkEventForm(selected,adminAccounts)+masterManagementForm(selected,[...allMasters.values()])+masterImageForm(selected,hasMasterImage):""):catalog+(selected?'<h2>既存イベントへの参加登録</h2>'+eventForm(null,affiliation,selected):"")+'<details><summary>該当イベントがない場合：新規イベント登録申請</summary>'+eventForm(null,affiliation)+'</details>')+(!admin?'<p><a href="/events'+(eventHistory?'':'?history=1')+'">'+(eventHistory?'開催中・開催予定へ戻る':'終了済みイベント・結果登録')+'</a></p>':"")+'<h2>'+(admin?'参加イベント一覧':eventHistory?'終了済みイベント・結果登録':'開催中・開催予定の参加イベント')+'</h2>'+(cards||(admin||eventHistory?'<p>登録はありません。</p>':'<p>開催中・開催予定の参加イベントはありません。</p>')));
+ return page("adminEvents","",200,adminBack+'<p>承認された公開申請のみ公式HPへ反映します。ガチ走りの参加告知と選択した結果NEWSは同一コミットで作成します。</p><p>'+counts.map(c=>esc(eventStates[c.state])+'：'+esc(c.total)+'件').join(' / ')+'</p>'+masterJobs+(mediaIntakeEnabled(env)?'<details><summary>不要イベント画像の容量回収</summary><p>参照のない永続画像・不要な一時画像を1件ずつ処理します。公開証跡付き画像は復元を確認します。未確定アップロードは対象外です。</p><form method="post" action="/admin/events/media-cleanup"><label><input type="checkbox" name="confirm" value="yes" required> 容量回収を実行する</label><button name="storage" value="private">永続KVを1件処理</button><button name="storage" value="temporary">一時KVを1件処理</button></form></details>':"")+'<details><summary>新規イベントマスタ登録</summary>'+masterForm()+'</details>'+catalog+(selected?'<h2>参加メンバー追加</h2>'+eventForm(null,"",selected,adminAccounts)+bulkEventForm(selected,adminAccounts)+masterManagementForm(selected,[...allMasters.values()])+masterImageForm(selected,hasMasterImage):"")+'<h2>参加イベント一覧</h2>'+(cards||'<p>登録はありません。</p>'));
 }
 async function saveEvent(env,session,f,path,admin=false){
  const db=env.DB,id=f.get("id")||"",revision=f.get("revision")||"";
  const accountId=admin?f.get("accountId"):session.id,eventId=id||crypto.randomUUID();
  if(admin&&(!productionReady(env)||!["/admin/events/add","/admin/events/edit"].includes(path)||(path.endsWith("/edit")?!id:!!id)||!safeId(accountId)||f.get("adminConfirm")!=="yes"))return json({error:"Admin participant registration unavailable"},403);
  if(id&&(!safeId(id)||!/^\d+$/.test(revision)))return json({error:"Invalid event"},400);
- let q;
+ let q,ended=false;
  if(path==="/events/withdraw"){
  if(!id)return json({error:"Invalid event"},400);
  q=db.prepare("UPDATE participation_events SET state=CASE WHEN was_public=1 THEN 'pending' ELSE 'cancelled' END,remove_requested=was_public,revision=revision+1,actor_id=?,updated_at=CURRENT_TIMESTAMP WHERE id=? AND account_id=? AND revision=? AND state NOT IN ('publishing','cancelled') AND EXISTS(SELECT 1 FROM accounts WHERE id=? AND role='member' AND status='active') RETURNING 1 AS affected").bind(session.id,id,session.id,Number(revision),session.id);
@@ -5697,6 +5817,7 @@ async function saveEvent(env,session,f,path,admin=false){
  const e=eventPayload({get:k=>Object.hasOwn(common,k)?common[k]:f.get(k)}),visibility=f.get("visibility");if(!e||!["public","private"].includes(visibility))return json({error:"Invalid event fields"},400);
  if(old&&!old.master_id&&master&&eventMasterKey(JSON.parse(old.payload))!==eventMasterKey(e))return json({error:"Existing participation cannot switch to another event"},409);
  e.eventKey=eventMasterKey(e);
+ ended=!activeEventEnd(e.end);
  if(!master&&!old){const match=await eventKeyLookup(db,e.eventKey);if(match)return eventCandidatePage(admin,[match]);const similar=await similarEventCandidates(db,e);if(similar.length)return eventCandidatePage(admin,similar);}
  if(!master&&visibility==="public"&&!old?.was_public){
  const existing=await db.prepare("SELECT id FROM participation_events WHERE master_id IS NULL AND state='pending' AND was_public=0 AND json_extract(payload,'$.eventKey')=? AND id<>? LIMIT 1").bind(e.eventKey,id).first();
@@ -5734,7 +5855,7 @@ async function saveEvent(env,session,f,path,admin=false){
  else q=db.prepare("INSERT INTO participation_events(id,account_id,member_id,payload,state,actor_id,master_id) SELECT ?,id,member_id,?,?,?,? FROM accounts WHERE id=? AND role='member' AND status='active' AND (SELECT COUNT(*) FROM participation_events WHERE account_id=? AND state<>'cancelled')<100 AND EXISTS(SELECT 1 FROM accounts WHERE id=? AND role=? AND status='active') AND (? IS NULL OR EXISTS(SELECT 1 FROM event_masters WHERE id=? AND revision=? AND merged_into IS NULL)) RETURNING 1 AS affected").bind(eventId,JSON.stringify(e),state,session.id,masterId||null,accountId,accountId,session.id,admin?"admin":"member",masterId||null,masterId||null,master?.revision||0);
  }
  try{if(!oneAffected(await q.all()))return json({error:"Event changed or unavailable"},409);}catch{return json({error:"Duplicate event or conflicting registration"},409);}
- return redirect(admin?"/admin/events":"/events");
+ return redirect(admin?"/admin/events":path==="/events/withdraw"?"/events":"/events"+(ended?"?history=1":"")+"#event-"+eventId);
 }
 async function eventPublish(env,session,f,path){
  const db=env.DB,id=f.get("id"),revision=f.get("revision"),note=path==="/admin/events/remove"?"":getText(f,"note",500);
@@ -7735,7 +7856,7 @@ async function handleRequest(request,env){
  if(request.method==="GET"&&path==="/activity/export")return await exportMemberActivity(env,await readSession(db,cookie(request)));
  if(request.method==="GET"&&["/activity","/notices","/applications"].includes(path)){
  const session=await readSession(db,cookie(request));if(!session)return loginEntry(path);if(session.role!=="member"||!memberModeEnabled(env))return json({error:"Forbidden"},403);
- return path==="/activity"?await activityPage(env,session):path==="/notices"?await noticesPage(db,session,communicationEnabled(env),url.searchParams):await applicationsPage(db,session,url.searchParams);
+ return path==="/activity"?await activityPage(env,session,url.searchParams):path==="/notices"?await noticesPage(db,session,communicationEnabled(env),url.searchParams):await applicationsPage(db,session,url.searchParams);
  }
  if(request.method==="GET"&&path==="/admin/github-diagnostic"){
  step="github-diagnostic";
