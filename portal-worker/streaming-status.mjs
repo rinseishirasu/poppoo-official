@@ -10,3 +10,15 @@ export function estimateStreamingStatus(schedule,now){
  if(now>=end)return "ended";
  return "estimated";
 }
+
+// Caller supplies only authenticated, authoritative current operation records.
+// Unknown eligibility fails closed. A recorded end or expired start never
+// falls back to the estimate for the same occurrence.
+export function resolveStreamingStatus({schedule,now,eligible,operation=null}={}){
+ if(eligible!==true||!Number.isFinite(now)||!schedule||schedule.published!==true||schedule.recurrenceCancelled===true||schedule.cancelled===true)return "unavailable";
+ if(operation===null)return estimateStreamingStatus(schedule,now);
+ if(!operation||typeof schedule.id!=="string"||!schedule.id||typeof schedule.memberId!=="string"||!schedule.memberId||operation.scheduleId!==schedule.id||operation.memberId!==schedule.memberId||!Number.isSafeInteger(operation.recordedAt)||operation.recordedAt>now)return "unknown";
+ if(operation.state==="ended")return "ended";
+ if(operation.state!=="started"||!Number.isSafeInteger(operation.expiresAt)||operation.expiresAt<=operation.recordedAt)return "unknown";
+ return now>=operation.expiresAt?"ended":"self-reported";
+}
