@@ -48,7 +48,7 @@ on:
         type: boolean
         default: false
       mail_general_fifth_probe:
-        description: "PLAN only: verify DR12 evidence, consumed r4, unused r5 and exact retained eight; no writes"
+        description: "PLAN only: verify DR12, four recovery records, live baseline, unused r5 and exact retained eight; no writes"
         required: true
         type: boolean
         default: false
@@ -73,7 +73,7 @@ jobs:
     if: github.ref == 'refs/heads/main' && github.actor == 'rinseishirasu' && github.triggering_actor == github.actor && github.run_attempt == 1
     runs-on: ubuntu-24.04
     timeout-minutes: 60
-    environment: ${{ (inputs.mode == 'apply' || inputs.mail_general_recovery_probe) && 'production-db-release' || 'production-release-plan' }}
+    environment: ${{ (inputs.mode == 'apply' || inputs.mail_general_recovery_probe || inputs.mail_general_fifth_probe) && 'production-db-release' || 'production-release-plan' }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -127,14 +127,14 @@ jobs:
           DB_RELEASE_MAIL_GENERAL_FIFTH_PROBE: ${{ inputs.mail_general_fifth_probe }}
           DB_RELEASE_MAIL_GENERAL_FIFTH_APPLY: ${{ inputs.mail_general_fifth_apply }}
           DB_RELEASE_MAIL_GENERAL_RECOVERY_PROBE: ${{ inputs.mail_general_recovery_probe }}
-          DB_RECOVERY_TOKEN: ${{ inputs.mail_general_recovery_probe && secrets.DB_RECOVERY_TOKEN || '' }}
-          DB_RECOVERY_KEY: ${{ inputs.mail_general_recovery_probe && secrets.DB_RECOVERY_KEY || '' }}
-          DB_RECOVERY_REPOSITORY_ID: ${{ inputs.mail_general_recovery_probe && secrets.DB_RECOVERY_REPOSITORY_ID || '' }}
+          DB_RECOVERY_TOKEN: ${{ (inputs.mail_general_recovery_probe || inputs.mail_general_fifth_probe) && secrets.DB_RECOVERY_TOKEN || '' }}
+          DB_RECOVERY_KEY: ${{ (inputs.mail_general_recovery_probe || inputs.mail_general_fifth_probe) && secrets.DB_RECOVERY_KEY || '' }}
+          DB_RECOVERY_REPOSITORY_ID: ${{ (inputs.mail_general_recovery_probe || inputs.mail_general_fifth_probe) && secrets.DB_RECOVERY_REPOSITORY_ID || '' }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          CLOUDFLARE_API_TOKEN: ${{ !inputs.mail_general_recovery_probe && secrets.CLOUDFLARE_API_TOKEN || '' }}
-          DB_WORKER_TOKEN: ${{ inputs.mail_general_recovery_probe && secrets.DB_WORKER_TOKEN || '' }}
-          DB_D1_TOKEN: ${{ inputs.mail_general_recovery_probe && secrets.DB_D1_TOKEN || '' }}
-          DB_CONTROL_TOKEN: ${{ inputs.mail_general_recovery_probe && secrets.DB_CONTROL_TOKEN || '' }}
+          CLOUDFLARE_API_TOKEN: ${{ !inputs.mail_general_recovery_probe && !inputs.mail_general_fifth_probe && secrets.CLOUDFLARE_API_TOKEN || '' }}
+          DB_WORKER_TOKEN: ${{ (inputs.mail_general_recovery_probe || inputs.mail_general_fifth_probe) && secrets.DB_WORKER_TOKEN || '' }}
+          DB_D1_TOKEN: ${{ (inputs.mail_general_recovery_probe || inputs.mail_general_fifth_probe) && secrets.DB_D1_TOKEN || '' }}
+          DB_CONTROL_TOKEN: ${{ (inputs.mail_general_recovery_probe || inputs.mail_general_fifth_probe) && secrets.DB_CONTROL_TOKEN || '' }}
           POPPOO_D1_DATABASE_ID: ${{ secrets.POPPOO_D1_DATABASE_ID }}
           POPPOO_RELEASE_CONTROL_DB_ID: ${{ secrets.POPPOO_RELEASE_CONTROL_DB_ID }}
           GITHUB_TOKEN: ${{ github.token }}
