@@ -1,12 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {assertFifthProfile,assertFifthApplyFrozen,assertFifthLockUnused,fifthLockDescriptor,fifthAttemptRef,fourthConsumedRef} from "../../scripts/db-release-fifth.mjs";
+import {fifthApplyCertified,assertFifthProfile,assertFifthApplyFrozen,assertFifthLockUnused,fifthLockDescriptor,fifthAttemptRef,fourthConsumedRef} from "../../scripts/db-release-fifth.mjs";
 const candidate="b".repeat(40);
 const env={DB_RELEASE_MAIL_GENERAL_0104:"true",DB_RELEASE_MAIL_GENERAL_REAPPLY:"true",DB_RELEASE_MAIL_GENERAL_FIFTH_APPLY:"true",DB_RELEASE_ENABLED:"true",GITHUB_EVENT_NAME:"workflow_dispatch",GITHUB_RUN_ATTEMPT:"1",GITHUB_REF:"refs/heads/main",GITHUB_SHA:"a".repeat(40)};
 const args={candidate,mode:"apply",paused:"true"};
-test("DR14-B fifth profile is explicit and exclusive; production remains frozen",()=>{
+test("DR14-B fifth profile is explicit and exclusive in either certification state",()=>{
  assert.equal(assertFifthProfile(env,args),true);
- assert.throws(assertFifthApplyFrozen,/DB_FIFTH_APPLY_FROZEN/);
+ if(fifthApplyCertified)assert.doesNotThrow(assertFifthApplyFrozen);
+ else assert.throws(assertFifthApplyFrozen,/DB_FIFTH_APPLY_FROZEN/);
  for(const k of ["DB_RELEASE_MAIL_GENERAL_0104","DB_RELEASE_MAIL_GENERAL_REAPPLY","DB_RELEASE_MAIL_GENERAL_FIFTH_APPLY","DB_RELEASE_ENABLED"])assert.throws(()=>assertFifthProfile({...env,[k]:"false"},args),/DB_FIFTH_PROFILE/);
  for(const k of ["DB_RELEASE_MAIL_GENERAL_FOURTH_APPLY","DB_RELEASE_MAIL_GENERAL_DETACHED_PROBE","DB_RELEASE_MAIL_GENERAL_RECOVERY_PROBE","DB_RELEASE_DOMAIN_MAIL_PLAN","DB_RELEASE_DOMAIN_MAIL_APPLY"])assert.throws(()=>assertFifthProfile({...env,[k]:"true"},args),/DB_FIFTH_PROFILE_CONFLICT/);
  for(const [k,v] of [["GITHUB_RUN_ATTEMPT","2"],["GITHUB_EVENT_NAME","push"],["GITHUB_REF","refs/heads/dev"]])assert.throws(()=>assertFifthProfile({...env,[k]:v},args),/DB_FIFTH_DISPATCH/);
@@ -162,7 +163,8 @@ test("DR16-A03 verifies two pinned read-only runs and rejects altered evidence",
  assert.deepEqual(await verifyFifthPlanEvidence(fixture()),{verifiedRuns:2,base:p.base,candidate:p.candidate,applyAuthorized:false,liveWrites:0});
  assert.equal(calls.length,4);
  for(let i=0;i<2;i++)for(const fault of ["apply","plan","duplicate","missing","count","job","workflow","base","rerun","failure","actor","trigger"])await assert.rejects(verifyFifthPlanEvidence(fixture(fault,i)),/DB_FIFTH_PLAN_EVIDENCE_/);
- assert.throws(assertFifthApplyFrozen,/DB_FIFTH_APPLY_FROZEN/);
+ if(fifthApplyCertified)assert.doesNotThrow(assertFifthApplyFrozen);
+ else assert.throws(assertFifthApplyFrozen,/DB_FIFTH_APPLY_FROZEN/);
 });
 
 import {assertFifthCertificationScope,inspectFifthCertification} from "../../scripts/db-release-fifth.mjs";
