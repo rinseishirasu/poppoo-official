@@ -1,0 +1,10 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {changeRecurringOccurrence,ownRecurringOccurrence} from "../streaming-recurring-occurrence.mjs";
+const rid="11111111-1111-4111-8111-111111111111",id="22222222-2222-4222-8222-222222222222",member={id:"member-a",name:"A"},rules=[{id:rid,memberId:member.id}],now=Date.parse("2026-12-13T12:00:00+09:00");
+const row={id,memberId:member.id,scheduleSource:"recurring",recurrenceKey:rid+":2026-12-14",published:true,date:"2026-12-14",time:"23:00",endDate:"2026-12-15",endTime:"00:00",title:"Regular",url:""};
+const manual={id:"manual",memberId:member.id,published:true,date:"2026-12-15",time:"22:00"};
+const base={data:[row,manual],member,rules,id,now};
+test("cancel retains unique recurrence key and original manual row",()=>{const r=changeRecurringOccurrence({...base,action:"cancel"});assert.equal(r[0].published,false);assert.equal(r[0].recurrenceKey,row.recurrenceKey);assert.deepEqual(r[1],manual);assert.equal(row.published,true);});
+test("edit preserves original key and computes midnight end",()=>{const r=changeRecurringOccurrence({...base,action:"edit",values:{date:"2026-12-15",time:"23:30",durationMinutes:90,title:"Special"}});assert.equal(r[0].recurrenceKey,row.recurrenceKey);assert.equal(r[0].endDate,"2026-12-16");assert.equal(r[0].endTime,"01:00");assert.equal(r[0].title,"Special");});
+test("wrong owner, unrelated rule, cancelled, past or overlapping rejected",()=>{assert.equal(ownRecurringOccurrence(row,"other",rules),false);for(const patch of [{rules:[]},{data:[{...row,published:false}]},{now:Date.parse("2026-12-15T00:00:00+09:00")}])assert.throws(()=>changeRecurringOccurrence({...base,...patch,action:"cancel"}));assert.throws(()=>changeRecurringOccurrence({...base,action:"edit",values:{date:"2026-12-15",time:"22:00",durationMinutes:90,title:"Conflict"}}),/conflict/);});
