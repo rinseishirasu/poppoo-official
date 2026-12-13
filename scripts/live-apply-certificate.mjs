@@ -23,6 +23,8 @@ export function assertLiveApplyFrozen(){throw Error("LIVE_APPLY_NOT_CERTIFIED");
 const certificationPaths=new Set([
  "scripts/live-apply-certificate.mjs",
  "scripts/live-apply-preflight.mjs",
+ "scripts/live-worker-transition.mjs",
+ "portal-worker/tests/live_worker_transition.mjs",
  "portal-worker/tests/live_apply_certificate.mjs",
  "portal-worker/tests/live_apply_preflight.mjs",
  ".github/workflows/production-live-apply.yml"
