@@ -1,11 +1,35 @@
 name: Integrated update isolated validation
 on:
   push:
-    branches: ['development/integrated-update', 'development/integrated-update-rc2', 'development/integrated-update-rc3', 'development/integrated-update-rc4', 'development/rc4-hotfix1', 'development/event-expiry-display', 'development/reality-membership-link', 'development/renewal-update', 'development/renewal-hotfix1', 'development/renewal-hotfix2', 'development/renewal-hotfix3', 'development/renewal-hotfix4', 'development/renewal-hotfix*', 'development/release-automation', 'development/release-automation-bootstrap', 'development/release-automation-v2', 'development/release-automation-v2-bootstrap', 'development/db-release-*', 'development/domain-mail-update', 'development/mail-general-release']
+    branches: ['development/integrated-update', 'development/integrated-update-rc2', 'development/integrated-update-rc3', 'development/integrated-update-rc4', 'development/rc4-hotfix1', 'development/event-expiry-display', 'development/reality-membership-link', 'development/renewal-update', 'development/renewal-hotfix1', 'development/renewal-hotfix2', 'development/renewal-hotfix3', 'development/renewal-hotfix4', 'development/renewal-hotfix*', 'development/release-automation', 'development/release-automation-bootstrap', 'development/release-automation-v2', 'development/release-automation-v2-bootstrap', 'development/db-release-*', 'development/domain-mail-update', 'development/mail-general-release', 'development/ci-performance-update', 'development/ci-fast-*']
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
+  change-scope:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    outputs:
+      scope: ${{ steps.scope.outputs.scope }}
+    steps:
+      - uses: actions/checkout@v4
+        if: github.event_name == 'push' && startsWith(github.ref_name, 'development/ci-fast-')
+        with:
+          fetch-depth: 0
+      - id: scope
+        env:
+          FAST_REQUESTED: ${{ github.event_name == 'push' && startsWith(github.ref_name, 'development/ci-fast-') }}
+        run: |
+          set -euo pipefail
+          if [ "$FAST_REQUESTED" = true ]; then
+            if git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main && test -f scripts/ci-change-scope.mjs; then
+              node scripts/ci-change-scope.mjs
+            else
+              echo 'scope=full' >> "$GITHUB_OUTPUT"
+            fi
+          else
+            echo 'scope=full' >> "$GITHUB_OUTPUT"
+          fi
   test:
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -14,6 +38,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
+      - run: node scripts/ci-change-scope.mjs --self-test
       - run: node --experimental-sqlite --test portal-worker/tests/mail_general_inventory.mjs
         if: ${{ hashFiles('portal-worker/tests/mail_general_inventory.mjs') != '' }}
       - run: node --experimental-sqlite --test portal-worker/tests/mail_route_attestations.mjs
@@ -129,6 +154,8 @@ jobs:
       - run: node scripts/check-i18n.mjs
 
   public-browser:
+    needs: change-scope
+    if: needs.change-scope.outputs.scope != 'fast'
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     steps:
@@ -143,6 +170,8 @@ jobs:
         if: ${{ !cancelled() }}
 
   cache-build:
+    needs: change-scope
+    if: needs.change-scope.outputs.scope != 'fast'
     runs-on: ubuntu-24.04
     timeout-minutes: 8
     steps:
@@ -221,7 +250,7 @@ jobs:
       - run: git diff --exit-code
 
   mobile-media:
-    if: startsWith(github.ref_name, 'development/renewal-hotfix') || github.ref_name == 'development/release-automation' || github.ref_name == 'development/release-automation-v2' || github.ref_name == 'development/release-automation-v2-bootstrap' || startsWith(github.ref_name, 'development/db-release-')
+    if: startsWith(github.ref_name, 'development/renewal-hotfix') || github.ref_name == 'development/release-automation' || github.ref_name == 'development/release-automation-v2' || github.ref_name == 'development/release-automation-v2-bootstrap' || startsWith(github.ref_name, 'development/db-release-') || github.ref_name == 'development/ci-performance-update' || startsWith(github.ref_name, 'development/ci-fast-')
     runs-on: ubuntu-24.04
     timeout-minutes: 8
     steps:
