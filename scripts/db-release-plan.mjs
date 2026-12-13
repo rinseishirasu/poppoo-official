@@ -37,9 +37,39 @@ export function classifyAdditive(sql){
   return {statement:statement+";",kind:t?"table":"index",name:(t||i)[1]};
  });
 }
+// Exact reviewed LIVE migration exception. Never widen the generic grammar.
+// The Git blob pin includes every byte, including comments and trigger bodies.
+const liveMigrationPins=Object.freeze({
+  "0105_streaming_recurring_rules.sql": "032810d603b462acb73c2e825f9ac30c53d1abbe",
+  "0106_streaming_recurring_exceptions.sql": "909c12c2fa496dba7f4a66de0512662b0ad8dc2f",
+  "0107_streaming_session_history.sql": "83e0aa163d7e157b2cbdef96fc915cd8a065a02e",
+  "0108_streaming_session_urls.sql": "01764c7dceebb19c1d67f2f05397f6f9c108ebfb",
+  "0109_streaming_session_lifecycle.sql": "0c6fab2e2d8d8da3386192c1abca7e7d0f31d3b6",
+  "0110_streaming_session_account.sql": "4b9f89007c339138373ec9dacf0f0b6471a6ab6f",
+  "0111_streaming_recurring_authority.sql": "49aaaa1db18f991815d2392d808e667adfb1ef42"
+});
+export function classifyReviewedMigration(m){
+ if(!Object.hasOwn(liveMigrationPins,m.name))return classifyAdditive(m.sql);
+ const raw=Buffer.from(m.sql,"utf8");
+ const blob=createHash("sha1").update("blob "+raw.length+"\0").update(raw).digest("hex");
+ demand(m.path==="portal-worker/migrations/"+m.name&&m.version===Number(m.name.slice(0,4))&&blob===liveMigrationPins[m.name],"DB_LIVE_MIGRATION_PIN_CHANGED");
+ const statements=[];let lines=[],trigger=false;
+ for(const line of m.sql.split("\n")){
+  if(!lines.length&&(!line.trim()||line.trimStart().startsWith("--")))continue;
+  if(!lines.length)trigger=/^CREATE TRIGGER /i.test(line);
+  lines.push(line);
+  if(trigger?line.trim()==="END;":line.trimEnd().endsWith(";")){
+   const statement=lines.join("\n").trim(),match=/^CREATE\s+(?:UNIQUE\s+)?(TABLE|INDEX|TRIGGER)\s+([A-Za-z][A-Za-z0-9_]{0,62})\b/i.exec(statement);
+   demand(match&&!reserved(match[2]),"DB_LIVE_STATEMENT_INVALID");
+   statements.push({statement,kind:match[1].toLowerCase(),name:match[2]});lines=[];trigger=false;
+  }
+ }
+ demand(!lines.length&&statements.length>0&&statements.length<=4,"DB_LIVE_STATEMENT_BOUNDARY");
+ return statements;
+}
 export function rehearse(install,old,pending){
  // Validate all new SQL before executing any of it.
- const classified=pending.map(m=>({m,statements:classifyAdditive(m.sql)}));
+ const classified=pending.map(m=>({m,statements:classifyReviewedMigration(m)}));
  const db=new DatabaseSync(":memory:",{allowExtension:false});
  try{
   db.exec(install);db.exec("PRAGMA foreign_keys=ON");
