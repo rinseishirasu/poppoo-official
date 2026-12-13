@@ -233,7 +233,8 @@ async function run(){
  if(mode!=="verify"){
   if(profile==="reborn"){
   const readBundle=async name=>{
-   const result=await gh("/actions/workflows/"+name+"/runs?head_sha="+sha+"&event=push",{label:"REBORN_CI_RUNS"});
+   const result=await gh("/actions/workflows/"+name+"/runs?head_sha="+sha+"&event=push&per_page=100",{label:"REBORN_CI_RUNS"});
+   demand(result.total_count===result.workflow_runs?.length,"REBORN_CI_RUNS_INCOMPLETE");
    const run=selectRebornRun(result.workflow_runs,sha,".github/workflows/"+name);
    const response=await gh("/actions/runs/"+run.id+"/jobs?per_page=100",{label:"REBORN_CI_JOBS"});
    demand(response.total_count===response.jobs?.length,"REBORN_CI_JOBS_INCOMPLETE");
@@ -289,12 +290,11 @@ async function run(){
   waitPages:()=>waitPublished(gh,main,sha)
  });
 }
-if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href)run().catch(e=>{console.error("RELEASE_STOP:",/^[A-Z0-9_ :()./-]+$/.test(e.message)?e.message:"UNEXPECTED_ERROR_REVIEW_WITHOUT_SECRETS");process.exitCode=1;});
 
 
 // Reborn is an explicitly selected, exact-scope code release. No generic exception.
 export const REBORN_BRANCH="dev/portal-reborn-01";
-export const REBORN_PATHS=Object.freeze(["admin.html","assets/js/admin-navigation.js","docs/portal-reborn/01-inventory.md","docs/portal-reborn/02-design.md","docs/portal-reborn/portal-reborn-detail.html","docs/portal-reborn/portal-reborn.html","portal-worker/index.js","portal-worker/media-center.mjs","portal-worker/media-intake.mjs","portal-worker/member-home.mjs","portal-worker/streaming-recurring-ui.mjs","portal-worker/streaming-session-ui.mjs","portal-worker/tests/reborn-shell.mjs","portal-worker/tests/regression.mjs","scripts/check-reborn-cms-navigation.mjs"]);
+export const REBORN_PATHS=Object.freeze(["admin.html","assets/js/admin-navigation.js","docs/portal-reborn/01-inventory.md","docs/portal-reborn/02-design.md","docs/portal-reborn/portal-reborn-detail.html","docs/portal-reborn/portal-reborn.html","portal-worker/index.js","portal-worker/media-center.mjs","portal-worker/media-intake.mjs","portal-worker/member-home.mjs","portal-worker/streaming-recurring-ui.mjs","portal-worker/streaming-session-ui.mjs","portal-worker/tests/reborn-shell.mjs","portal-worker/tests/management_integration.mjs","portal-worker/tests/organization_integration.mjs","portal-worker/tests/regression.mjs","scripts/check-reborn-cms-navigation.mjs"]);
 export function verifyRebornCandidate(files,oldIndex,newIndex){
  const old=revision(oldIndex),next=revision(newIndex);
  demand(next===old+1,"REBORN_REVISION_INVALID");
@@ -333,7 +333,7 @@ export function verifyRebornRunPair({sha,portal,integrated}){
   demand(Array.isArray(jobs)&&jobs.every(j=>j.run_id===run.id&&j.run_attempt===run.run_attempt&&j.head_sha===sha)&&names.every(n=>jobs.filter(j=>j.name===n&&j.status==="completed"&&j.conclusion==="success").length===1&&jobs.filter(j=>j.name===n).length===1),"REBORN_CI_JOBS_NOT_GREEN");
  };
  check(portal,".github/workflows/portal-reborn-check.yml",["shell"]);
- check(integrated,".github/workflows/integrated-check.yml",["test","public-browser","cache-build","mobile-media"]);
+ check(integrated,".github/workflows/integrated-check.yml",["test","public-browser","cache-build","mobile-media","chromium-media","public-browser-render","change-scope"]);
  demand(portal.run.id!==integrated.run.id,"REBORN_CI_RUN_DUPLICATE");
 }
 
@@ -345,3 +345,5 @@ export function selectRebornRun(runs,sha,path){
  demand(matches[0].status==="completed"&&matches[0].conclusion==="success","REBORN_CI_NOT_GREEN");
  return matches[0];
 }
+
+if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href)run().catch(e=>{console.error("RELEASE_STOP:",/^[A-Z0-9_ :()./-]+$/.test(e.message)?e.message:"UNEXPECTED_ERROR_REVIEW_WITHOUT_SECRETS");process.exitCode=1;});
