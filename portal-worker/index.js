@@ -7154,13 +7154,15 @@ async function oxStaffAssigned(env,session,includeItems=false){
  }catch{return {html:'<p>担当業務を取得できません。</p>',total:null,due:null,overdue:null};}
 }
 async function oxStaffHub(env,session,key){
- if(!staffPortalEnabled(env)||!productionReady(env)||!session||!await staffIdentity(env.DB,session))return json({error:"Forbidden"},403);
+ if(!staffPortalEnabled(env)||!productionReady(env)||!session)return json({error:"Forbidden"},403);
+ const identity=await staffIdentity(env.DB,session);if(!identity)return json({error:"Forbidden"},403);
+ if(!Object.hasOwn(OX_STAFF_HUBS,key))return json({error:"Not found"},404);
  const [mode,title]=OX_STAFF_HUBS[key],groups=await oxStaffCatalog(env,session);
  const assigned=key==="work"?await oxStaffAssigned(env,session,true):{html:""};
  const roles=key==="people"?(await env.DB.prepare("SELECT department_name,title FROM organization_active_appointments WHERE account_id=? ORDER BY department_order,sort_order,title LIMIT 201").bind(session.id).all()).results:[];
  if(roles.length>200)return json({error:"Organization capacity exceeded"},503);
- if(!await staffIdentity(env.DB,session))return json({error:"Forbidden"},403);
- return page(mode,"",200,'<div class="portal-hero"><small>STAFF PORTAL</small><h2>'+esc(title)+'</h2><p>現在の権限で利用できる業務を表示します。</p></div>'+assigned.html+(key==="people"?'<h2>所属部署・役職</h2>'+(roles.map(x=>'<article><strong>'+esc(x.department_name)+'</strong><p>'+esc(x.title)+'</p></article>').join("")||"<p>役職未設定</p>"):"")+(groups[key].length?oxAdminCards(groups[key]):"<p>現在利用できる機能はありません。</p>"),session.role,"staff",unifiedSearchLink(env,"staff"));
+ const latest=await staffIdentity(env.DB,session);if(!latest||latest.revision!==identity.revision)return json({error:"Forbidden"},403);
+ return page(mode,"",200,'<div class="rb-staff-home rb-support-work"><div class="rb-manager-detail-actions"><a href="/staff">STAFF PORTALへ戻る</a>'+Object.entries(OX_STAFF_HUBS).map(([k,[m,t]])=>'<a href="/staff/hub/'+k+'"'+(key===k?' aria-current="page"':'')+'>'+esc(t)+'</a>').join("")+'</div><div class="portal-hero"><small>STAFF PORTAL</small><h2>'+esc(title)+'</h2><p>現在の権限で利用できる業務を表示します。</p></div><section class="rb-staff-panel"><h2>利用できる機能</h2>'+(groups[key].length?oxAdminCards(groups[key]):"<p>現在利用できる機能はありません。</p>")+'</section>'+assigned.html+(key==="people"?'<h2>所属部署・役職</h2>'+(roles.map(x=>'<article><strong>'+esc(x.department_name)+'</strong><p>'+esc(x.title)+'</p></article>').join("")||"<p>役職未設定</p>"):"")+'</div>',session.role,"staff",unifiedSearchLink(env,"staff"));
 }
 async function staffPortalPage(env,session,chart=false,url=new URL("https://portal.invalid/staff/organization")){
  if(!staffPortalEnabled(env)||!productionReady(env)||!session)return json({error:"Forbidden"},403);
