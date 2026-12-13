@@ -218,24 +218,53 @@ function mxBreadcrumb(mode,title){
 }
 // MX15: browser-local settings, isolated per account; no credential or member profile stored.
 const MX_QUICK_SCRIPT=`(()=>{const root=document.querySelector("[data-mx-quick-key]");if(!root)return;const key="poppoo.mx.quick.v1."+root.dataset.mxQuickKey,boxes=Array.from(root.querySelectorAll("input[data-mx-choice]")),cards=Array.from(root.querySelectorAll("[data-mx-quick-id]")),status=root.querySelector("[data-mx-quick-status]");const apply=ids=>{boxes.forEach(b=>b.checked=ids.includes(b.value));cards.forEach(c=>c.hidden=!ids.includes(c.dataset.mxQuickId));};const defaults=()=>boxes.filter(b=>b.dataset.mxDefault==="1").map(b=>b.value);try{const raw=localStorage.getItem(key);if(raw){const saved=JSON.parse(raw);if(Array.isArray(saved)){const ids=saved.filter(id=>boxes.some(b=>b.value===id));if(ids.length)apply(ids);}}}catch{}root.querySelector("[data-mx-quick-save]").addEventListener("click",()=>{const ids=boxes.filter(b=>b.checked).map(b=>b.value);if(!ids.length){status.textContent="1つ以上選択してください。";return;}apply(ids);try{localStorage.setItem(key,JSON.stringify(ids));status.textContent="このブラウザーに保存しました。";}catch{status.textContent="表示を変更しました。ブラウザーに保存できませんでした。";}});root.querySelector("[data-mx-quick-reset]").addEventListener("click",()=>{apply(defaults());try{localStorage.removeItem(key);status.textContent="初期設定に戻しました。";}catch{status.textContent="表示を初期設定に戻しました。保存済み設定は削除できませんでした。";}});root.querySelector("[data-mx-quick-settings]").hidden=false;})();`;
-function mxQuickSection(env,accountKey){
+function mxQuickSection(env,accountKey,canRepeat=false){
  const items=[
- ["schedule","配信予定を登録",publicationReady(env)?"/schedule#mx-schedule-new":"/schedule",publicationReady(env)?"ソロ配信の公開登録":"公開登録停止中・予定確認",true],
+ ["schedule","配信予定を登録",publicationReady(env)?"/schedule#mx-schedule-new":"/schedule",publicationReady(env)?"ソロ配信の公開登録":"公開登録停止中・予定確認",!publicationReady(env)],
  ["events","イベント参加登録","/events","既存イベントを検索・参加",true],
  ["profile","プロフィール編集","/profile#mx-profile-editor","公開情報の変更申請",true],
  ["media","画像を提出",mediaIntakeEnabled(env)?"/media":"/avatars","アイコン・ヘッダー・アバター",true],
  ["activity","活動記録","/activity","活動・記念日の記録",true],
  ["applications","各種申請","/applications#mx-application-new","運営への申請",true],
- ["messages","個別メッセージ","/messages","運営との連絡",false],
+ ["messages","個別メッセージ","/messages","運営との連絡",true],
  ["notices","お知らせ","/notices","運営からの連絡",false],
  ["requests","申請状況","/member/requests","審査・差し戻しを確認",false]
  ];
+ if(canRepeat)items.push(["recurring","定時設定","/schedule/recurring","曜日と時間を変更",false]);
+ items.push(["account","アカウント設定","/account","ログイン情報を管理",false]);
  if(calendarEnabled(env))items.push(["calendar","カレンダー","/member/calendar","公開配信・イベント予定",false]);
  if(communicationCenterEnabled(env))items.push(["notifications","通知センター","/communication-center?view=unread","未確認通知",false]);
  if(memberSupportEnabled(env))items.push(["goals","活動目標","/member-support/goals","活動目標と進捗",false]);
  return '<section class="portal-section" aria-labelledby="member-quick-title" data-mx-quick-key="'+esc(accountKey)+'"><h2 id="member-quick-title">よく使う機能</h2><div class="mx-quick-grid">'+items.map(([id,label,url,description,selected])=>'<a data-mx-quick-id="'+id+'" class="portal-tile overview-shortcut" href="'+esc(url)+'"'+(selected?"":" hidden")+'><strong>'+esc(label)+'</strong><p>'+esc(description)+'</p></a>').join("")+'</div><details data-mx-quick-settings hidden><summary>よく使う機能をカスタマイズ</summary><p>このブラウザー・アカウントごとの設定です。他の端末には同期されません。</p><div class="mx-choice-grid">'+items.map(([id,label,,,selected])=>'<label><input type="checkbox" data-mx-choice data-mx-default="'+(selected?"1":"0")+'" value="'+id+'"'+(selected?" checked":"")+'>'+esc(label)+'</label>').join("")+'</div><button type="button" data-mx-quick-save>表示設定を保存</button><button type="button" data-mx-quick-reset>初期設定に戻す</button><p role="status" data-mx-quick-status></p></details></section>';
 }
 const MX_STYLE=`
+.mh-home{display:grid;gap:16px;grid-template-columns:minmax(0,1fr);overflow-wrap:anywhere}
+.mh-home>*{min-width:0}
+.mh-home .portal-section,.mh-home .portal-tile,.mh-home h2,.mh-home .mx-overview{margin:0}
+.mh-home h2{font-size:1.08rem;margin-bottom:12px}
+.mh-home .mh-name{font-size:clamp(1.15rem,2vw,1.6rem);margin:0}
+.mh-home .mh-stream{border-top:4px solid var(--blue);background:linear-gradient(155deg,var(--soft),var(--paper) 65%);scroll-margin-top:96px}
+.mh-stream h2 small{color:var(--muted);font-size:.78rem}
+.mh-time{display:block;font-size:clamp(1.2rem,2.2vw,1.8rem);font-variant-numeric:tabular-nums;line-height:1.4;margin:10px 0 4px}
+.mh-stream h3{font-size:1.05rem;margin:8px 0}
+.mh-home .mh-stream article{border:0;padding:0;background:transparent;box-shadow:none;margin:0}
+.mh-stream form{margin:8px 0}
+.mh-stream form[action="/schedule/live/adhoc"] button{background:var(--paper);color:var(--blue);border:1px solid var(--blue)}
+.mh-links{display:flex;flex-wrap:wrap;gap:8px;margin:14px 0}
+.mh-links a,.mh-watch{display:inline-flex;align-items:center;min-height:44px;border:1px solid var(--line);background:var(--paper);border-radius:12px;padding:8px 12px;font-weight:700;text-decoration:none}
+.mh-onair{display:inline-block;background:#a51b43;color:white;padding:6px 12px;border-radius:20px}
+.mh-stream ul{list-style:none;margin:0;padding:0}
+.mh-stream li{border-top:1px solid var(--line);padding:10px 0;font-size:.93rem}
+.mh-side{display:grid;gap:14px;align-content:start;min-width:0}
+.mh-home .mx-quick-grid a{border-inline-start:3px solid var(--blue);padding:12px}
+.mh-home .mx-quick-grid a:hover{background:var(--soft)}
+@media(min-width:981px){
+ .mh-home{grid-template-columns:minmax(0,1.55fr) minmax(0,1fr);align-items:start}
+ .mh-home .mh-name,.mh-home [data-mx-quick-key]{grid-column:1/-1}
+ .mh-home .portal-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@media(max-width:600px){.mh-home .mx-quick-grid p{display:none}.mh-home .mx-quick-grid a{display:flex;align-items:center;font-size:.92rem}}
+
 .mx-member .portal-header-actions{flex-wrap:wrap;gap:8px}.mx-member .portal-header-actions a{min-height:44px}.mx-member .portal-tile{overflow-wrap:anywhere}.mx-member .mx-quick-grid a:focus-visible,.mx-member .mx-bottom-nav a:focus-visible{outline-offset:-3px}.mx-member .mx-quick-grid a{min-height:64px}.mx-member .mx-choice-grid label{overflow-wrap:anywhere}@media(max-width:900px){html:has(body.mx-member){scroll-padding-bottom:calc(84px + env(safe-area-inset-bottom,0px))}.mx-member input:not([type=checkbox]):not([type=radio]),.mx-member select,.mx-member textarea{font-size:16px}.mx-member .portal-header-actions .portal-mode{display:none}.mx-member .portal-header-actions{justify-content:flex-end}.mx-member .mx-bottom-nav{padding-left:max(4px,env(safe-area-inset-left,0px));padding-right:max(4px,env(safe-area-inset-right,0px))}}@media(max-width:360px){.mx-member .mx-quick-grid,.mx-member .mx-choice-grid{gap:6px}.mx-member .mx-priority-list a{padding:8px;gap:6px}}@media(forced-colors:active){.mx-member .mx-bottom-nav a.is-active{outline:2px solid Highlight;outline-offset:-3px}}
 .mx-quick-grid [hidden],.mx-member [data-mx-quick-settings][hidden]{display:none!important}.mx-choice-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}.mx-choice-grid label{display:flex;align-items:center;gap:8px;margin:4px 0;min-height:44px}.mx-choice-grid input{flex:none}.mx-portal-link{display:inline-flex;align-items:center;min-height:44px;font-weight:700;text-decoration:none}.mx-quick-grid+details{margin-top:12px}
 .mx-breadcrumb{display:flex;align-items:center;flex-wrap:wrap;gap:8px;font-size:.85rem;margin-bottom:10px;color:var(--muted)}.mx-breadcrumb a{display:inline-flex;align-items:center;min-height:44px}.mx-request-status{display:flex;flex-wrap:wrap;gap:8px}.mx-request-status a{padding:8px 10px;border:1px solid var(--line);border-radius:8px;min-height:44px;display:inline-flex;align-items:center}.mx-member article:target{outline:2px solid var(--blue);outline-offset:3px;scroll-margin-top:16px}.mx-member h2[id]{scroll-margin-top:16px}
@@ -654,8 +683,9 @@ function page(mode,message="",status=200,content="",role="",context="",search=""
  return new Response('<!doctype html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1'+((mxMember||oxContext)?',viewport-fit=cover':'')+'"><meta name="robots" content="noindex,nofollow"><meta name="theme-color" content="'+(surface?REBORN_THEMES[surface][0]:"#142f56")+'"><title>'+esc(title)+' | POPPŌ '+portalName+'</title><style nonce="'+nonce+'">'+PORTAL_STYLE+(mxMember?MX_STYLE:oxContext?OX_STYLE:"")+PORTAL_HUB_STYLE+(surface?rebornStyle(surface):mode==="login"?LOGIN_STYLE:"")+'</style>'+(surface?'<script nonce="'+nonce+'">'+RB_THEME_INIT+'</script>':"")+'</head><body'+(mxMember?' class="mx-member"':oxContext?' class="ox-operations" data-ox-context="'+oxContext+'"':mode==="login"?' class="rb-login"':'')+(surface?' data-reborn="'+surface+'"':'')+'>'+body.replace(/(<form\b[^>]*\bmethod="post"[^>]*>)/g,'$1<input type="hidden" name="csrf" value="'+csrf+'">')+(surface?'<script nonce="'+nonce+'">'+REBORN_SWITCH_SCRIPT+'</script>':"")+(surface&&content.includes("data-rb-preview")?'<script nonce="'+nonce+'">'+REBORN_PREVIEW_SCRIPT+'</script>':"")+((mode==="messages"||mode==="adminMessages")?'<script nonce="'+nonce+'">'+CHAT_SCRIPT+'</script>':"")+(mediaForm?'<script nonce="'+nonce+'" src="/media/compress.js"></script>':"")+((mode==="home"||quickPrefs)?'<script nonce="'+nonce+'">'+MX_QUICK_SCRIPT+'</script>':"")+'</body></html>',{status,headers:{"Content-Type":"text/html; charset=utf-8","Cache-Control":"no-store","X-Robots-Tag":"noindex, nofollow","X-Content-Type-Options":"nosniff","Set-Cookie":"__Host-poppoo_csrf="+csrf+"; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=900","Referrer-Policy":"same-origin","Content-Security-Policy":"default-src 'none'; img-src 'self' https://rinseishirasu.github.io"+(mediaForm?" blob: data:":"")+"; style-src 'nonce-"+nonce+"'; "+((mode==="messages"||mode==="adminMessages"||mode==="home"||quickPrefs||mediaForm||surface)?"script-src 'nonce-"+nonce+"'; connect-src 'self'; ":"")+"form-action 'self'; frame-ancestors 'none'; base-uri 'none'"}});
 }
 const esc=value=>String(value??"").replace(/[&<>"']/g,ch=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[ch]));
+const publishedProfiles=data=>data.filter(t=>t?.published===true&&typeof t.id==="string"&&/^[A-Za-z0-9_-]{1,100}$/.test(t.id)&&typeof t.name==="string");
 async function publishedMembers(env){
- if(env&&publicationReady(env)){const {data}=await githubDataset(env,"talents");return data.filter(t=>t?.published===true&&typeof t.id==="string"&&/^[A-Za-z0-9_-]{1,100}$/.test(t.id)&&typeof t.name==="string");}
+ if(env&&publicationReady(env)){const {data}=await githubDataset(env,"talents");return publishedProfiles(data);}
  const response=await fetch("https://rinseishirasu.github.io/poppoo-official/data/talents.json",{headers:{"Accept":"application/json"},cache:"no-store"});
  if(!response.ok)throw Error("Member registry unavailable");
  const data=await response.json();if(!Array.isArray(data))throw Error("Member registry invalid");
@@ -666,7 +696,7 @@ export function mxNextSchedule(data,member,uniqueName,at=Date.now()){
  if(!Array.isArray(data)||!member)return null;
  let next=null,nextTime=Infinity;
  for(const p of data){
-  if(!scheduleRelated(p,member,uniqueName)||typeof p.date!=="string"||typeof p.time!=="string"||!/^\d{4}-\d{2}-\d{2}$/.test(p.date)||!/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(p.time))continue;
+  if(!scheduleRelated(p,member,uniqueName)||p.cancelled===true||p.recurrenceCancelled===true||typeof p.date!=="string"||typeof p.time!=="string"||!/^\d{4}-\d{2}-\d{2}$/.test(p.date)||!/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(p.time))continue;
   const local=Date.parse(p.date+"T"+p.time+":00Z");
   if(!Number.isFinite(local)||new Date(local).toISOString().slice(0,16)!==p.date+"T"+p.time)continue;
   const time=local-9*3600000;
@@ -674,17 +704,18 @@ export function mxNextSchedule(data,member,uniqueName,at=Date.now()){
  }
  return next;
 }
-async function mxSchedulePreview(env,member,uniqueName,registryError){
- const wrap=body=>'<section class="mx-next" aria-label="次回の配信予定"><small>次回の配信予定（日本時間）</small>'+body+'<a href="/schedule">配信予定を確認・管理</a></section>';
- if(!member)return wrap('<p>'+ (registryError?"公開プロフィールを取得できないため、予定を表示できません。":"公開プロフィール登録後に表示します。")+'</p>');
+async function mxSchedulePreview(env,session,member,uniqueName,registryError,canRepeat){
+ const fallback=message=>'<section class="portal-section mh-stream" id="live-control"><h2>配信スケジュール</h2><p>'+esc(message)+'</p><a href="/schedule">配信予定を確認・管理</a></section>';
+ if(!member)return fallback(registryError?"公開プロフィールを取得できないため、予定を表示できません。":"公開プロフィール登録後に表示します。");
  try{
-  let data;
-  if(publicationReady(env))data=(await githubDataset(env,"schedule")).data;
+  const canPublish=publicationReady(env);
+  let data,sha;
+  if(canPublish)({data,sha}=await githubDataset(env,"schedule"));
   else{const res=await fetch("https://rinseishirasu.github.io/poppoo-official/data/schedule.json",{headers:{"Accept":"application/json"},cache:"no-store"});if(!res.ok)throw Error();data=await res.json();}
   if(!Array.isArray(data))throw Error();
-  const next=mxNextSchedule(data,member,uniqueName);
-  return wrap(next?'<strong>'+esc(next.date.replace(/-/g,"/"))+' '+esc(next.time)+'〜</strong><p>'+esc(typeof next.title==="string"?next.title:"配信予定")+(scheduleIsCollab(next)?' <span class="portal-tag">コラボ</span>':"")+'</p>':'<p>開始時刻が登録された今後の公開予定はありません。</p>');
- }catch{return wrap('<p>配信予定を取得できませんでした。</p>');}
+  const {memberHomeSchedule}=await import("./member-home.mjs");
+  return await memberHomeSchedule({db:env.DB,session,member,uniqueName,data,revision:sha,canPublish,canRepeat,live:env.POPPOO_STREAMING_SESSION_ENABLED==="true",esc,scheduleRelated,scheduleIsCollab,soloOwner});
+ }catch{return fallback("配信予定を取得できませんでした。");}
 }
 // MX05–MX07: independent, read-only member destinations; original feature routes own every write.
 function mxHubCards(items,chooser=false){
@@ -805,7 +836,14 @@ async function memberDashboard(env,session){
  const base="https://rinseishirasu.github.io/poppoo-official/";
  let member=null,uniqueName=false,registryError=false,requests=null,unread=null,applications=null,messageUnread=null;
  try{messageUnread=await unreadMessages(db,session);}catch{}
- try{const members=await publishedMembers(env);member=members.find(m=>m.id===session.member_id)||null;uniqueName=!!member&&members.filter(m=>m.name===member.name).length===1;}catch{registryError=true;}
+ let registry=null,canRepeat=false;
+ try{
+  if(publicationReady(env))registry=(await githubDataset(env,"talents")).data;
+  const members=registry?publishedProfiles(registry):await publishedMembers(env);
+  member=members.find(m=>m.id===session.member_id)||null;
+  uniqueName=!!member&&members.filter(m=>m.name===member.name).length===1;
+ }catch{registryError=true;}
+ if(member&&registry)try{canRepeat=await recurringScheduleAccess(env,session,registry)}catch{}
  try{requests=(await db.prepare("SELECT status,COUNT(*) AS total FROM profile_requests WHERE account_id=? GROUP BY status").bind(session.id).all()).results;}catch{}
  try{unread=(await db.prepare(communicationEnabled(env)?"SELECT COUNT(*) AS total FROM portal_notices n LEFT JOIN notice_metadata m ON m.notice_id=n.id WHERE "+noticeVisibility+" AND NOT EXISTS(SELECT 1 FROM notice_reads r WHERE r.notice_id=n.id AND r.account_id=?)":"SELECT COUNT(*) AS total FROM portal_notices n WHERE n.published=1 AND NOT EXISTS(SELECT 1 FROM notice_reads r WHERE r.notice_id=n.id AND r.account_id=?)").bind(session.id).first())?.total??0;}catch{}
  try{applications=(await db.prepare("SELECT COUNT(*) AS total FROM member_applications WHERE account_id=? AND status='pending'").bind(session.id).first())?.total??0;}catch{}
@@ -821,10 +859,10 @@ async function memberDashboard(env,session){
   managerSummary='<section class="portal-tile"><h2>担当マネージャー</h2>'+(contacts||'<p>担当者の設定をお待ちください。</p>')+'<a href="/my-managers">担当者・連絡履歴を確認</a></section>';
   if(await db.prepare("SELECT account_id FROM management_active_staff WHERE account_id=?").bind(session.id).first())managerCenter='<article><h2>MANAGER CENTER</h2><a href="/manager">担当メンバーを確認</a></article>';
  }
- const [prioritySummary,nextSchedule]=await Promise.all([memberPrioritySummary(env,session,messageUnread,unread),mxSchedulePreview(env,member,uniqueName,registryError)]);
- const quick=mxQuickSection(env,await digest("mx-quick:"+session.id));
+ const [prioritySummary,nextSchedule]=await Promise.all([memberPrioritySummary(env,session,messageUnread,unread),mxSchedulePreview(env,session,member,uniqueName,registryError,canRepeat)]);
+ const quick=mxQuickSection(env,await digest("mx-quick:"+session.id),canRepeat);
  const profileSummary='<div class="portal-grid"><section class="portal-tile"><h3>公開プロフィール</h3>'+profile+'</section><section class="portal-tile"><h3>プロフィール申請状況</h3><p>審査待ち：'+esc(count("pending"))+'</p><p>差し戻し：'+esc(count("returned"))+'</p><p>下書き：'+esc(count("draft"))+'</p><a href="/profile">申請状況を確認</a><p><small>承認されるまで公式サイトに反映されません。</small></p></section></div>';
- const html='<div class="portal-hero mx-welcome"><small>MEMBER DASHBOARD</small><h2>おかえりなさい'+(member?'、'+esc(member.name)+'さん':'')+'</h2><p>あなたの配信活動を、ひとつの場所から。</p>'+nextSchedule+'</div>'+prioritySummary+quick+managerSummary+businessNavLink(env,"member")+'<details class="mx-overview"><summary>審査・通知の集計を確認</summary><div class="portal-metrics">'+metrics+'</div></details><p class="portal-notice">公開機能の利用は運営の案内に従ってください。</p>';
+ const html='<div class="mh-home"><h2 class="mh-name">おかえりなさい'+(member?'、'+esc(member.name)+'さん':'')+'</h2>'+nextSchedule+'<div class="mh-side">'+prioritySummary+managerSummary+'<details class="mx-overview"><summary>審査・通知の集計を確認</summary><div class="portal-metrics">'+metrics+'</div></details></div>'+quick+'</div>'+businessNavLink(env,"member");
  let surveyLink="";
  if(surveyEnabled(env)){
   const pending=await db.prepare("SELECT COUNT(*) AS total FROM communication_surveys s WHERE s.state='open' AND (s.deadline IS NULL OR s.deadline>unixepoch()) AND (s.recipient_id IS NULL OR s.recipient_id=?) AND NOT EXISTS(SELECT 1 FROM communication_survey_answers r WHERE r.survey_id=s.id AND r.account_id=?)").bind(session.id,session.id).first();
@@ -837,7 +875,7 @@ async function memberDashboard(env,session){
  const activityServices=(officialProjectsEnabled(env)?'<article><h2>公式企画</h2><a href="/projects">公式企画の募集・参加申請</a></article>':"")+calendarLink(env,"member")+(memberSupportEnabled(env)?'<article><h2>活動支援</h2><a href="/member-support">活動支援ダッシュボードを開く</a><p><a href="/activity/summary">'+(activityAnalyticsEnabled(env)?"ライバー活動分析":"月別の活動集計を見る")+'</a></p>'+(monthlyPlanEnabled(env)?'<p><a href="/member-support/plan">月間活動計画</a></p>':"")+'</article>':"")+(collabBoardEnabled(env)?'<article><h2>コラボ募集</h2><a href="/collab-board?view=open">募集中の企画</a>　<a href="/collab-board?view=mine">自分の募集</a>　<a href="/collab-board?view=joined">参加申請した募集</a></article>':"");
  const services=(lifecycleEnabled(env)?'<article><h2>加入・活動手続き</h2><a href="/lifecycle">受入状況・活動手続きを確認</a></article>':"")+(memberCardsEnabled(env)?'<article><h2>デジタルメンバー証</h2><a href="/account/card">自分のIDカードを確認</a></article>':"")+integrationLink+staffLink+managerCenter;
  
- const hub=(id,title,links,extra="")=>'<section class="portal-section mx-hub" id="'+id+'" aria-labelledby="'+id+'-title"><h2 id="'+id+'-title">'+esc(title)+'</h2><p><a href="/member/'+(id==="mx-other"?"more":id.slice(3))+'">'+esc(title)+'の一覧を開く</a></p><div class="mx-hub-links">'+links.map(([label,url])=>'<a href="'+esc(url)+'">'+esc(label)+'</a>').join("")+'</div>'+(extra?'<div class="portal-grid">'+extra+'</div>':"")+'</section>';
+ const hub=(id,title,links,extra="")=>'<section class="portal-section mx-hub" id="'+id+'" aria-labelledby="'+id+'-title"><h2 id="'+id+'-title">'+esc(title)+'</h2><div class="mx-hub-links">'+links.map(([label,url])=>'<a href="'+esc(url)+'">'+esc(label)+'</a>').join("")+'</div>'+(extra?'<div class="portal-grid">'+extra+'</div>':"")+'</section>';
  return page("home","",200,html+hub("mx-activity","配信活動",[["配信予定","/schedule"],["参加イベント","/events"],["活動記録・記念日","/activity"]],activityServices)+hub("mx-contact","連絡",[["運営からのお知らせ","/notices"],["個別メッセージ","/messages"],...(managementEnabled(env)&&productionReady(env)?[["担当マネージャー","/my-managers"]]:[])],centerLink+surveyLink)+hub("mx-profile","マイページ",[["プロフィール編集・申請","/profile"],["画像管理","/avatars"],...(mediaIntakeEnabled(env)?[["MEDIA CENTER","/media-center"]]:[]),...(memberCardsEnabled(env)?[["デジタルメンバー証","/account/card"]]:[])],profileSummary)+hub("mx-other","その他",[["申請状況","/member/requests"],["各種申請・履歴","/applications"],["差し戻し申請","/applications?status=returned"],["アカウント設定","/account"]],services)+'<p><a href="'+base+'" target="_blank" rel="noopener noreferrer">ぽっぽー公式サイト</a></p>',"","",unifiedSearchLink(env,"member"));
 }
 
@@ -2407,7 +2445,8 @@ const scheduleUuid=id=>typeof id==="string"&&/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{
 // Participation is independent of ownership: collabs are administered centrally.
 const scheduleParticipantIds=s=>[...new Set((Array.isArray(s?.memberIds)?s.memberIds:s?.memberId?[s.memberId]:[]).filter(id=>typeof id==="string"&&/^[A-Za-z0-9_-]+$/.test(id)))];
 const scheduleIsCollab=s=>s?.format==="collab"||scheduleParticipantIds(s).length+(Array.isArray(s?.guests)?s.guests.filter(g=>typeof g?.name==="string"&&g.name.trim()).length:0)>1;
-const scheduleOwned=(s,session)=>s?.scheduleSource==="member"&&s.published===true&&s.memberId===session.member_id&&scheduleUuid(s.id)&&!scheduleIsCollab(s)&&(s.format===undefined||s.format==="solo")&&(s.memberIds===undefined||(Array.isArray(s.memberIds)&&s.memberIds.length===1&&s.memberIds[0]===s.memberId))&&(s.guests===undefined||(Array.isArray(s.guests)&&s.guests.length===0));
+const scheduleOwned=(s,session)=>s?.scheduleSource==="member"&&soloOwner(s,session);
+const soloOwner=(s,session)=>["member","recurring"].includes(s?.scheduleSource)&&s.published===true&&s.memberId===session.member_id&&scheduleUuid(s.id)&&!scheduleIsCollab(s)&&(s.format===undefined||s.format==="solo")&&(s.memberIds===undefined||(Array.isArray(s.memberIds)&&s.memberIds.length===1&&s.memberIds[0]===s.memberId))&&(s.guests===undefined||(Array.isArray(s.guests)&&s.guests.length===0));
 const scheduleRelated=(s,member,uniqueName)=>s?.published===true&&(Array.isArray(s.memberIds)||s.memberId?scheduleParticipantIds(s).includes(member.id):uniqueName&&s.talent===member.name);
 async function buildScheduleCommit(env,head,data){
  const blob=await gitBlob(env,encodeGitHubJson(data));
@@ -2497,11 +2536,11 @@ async function submitCollab(env,session,form){
  return redirect("/applications");
 }
 const recurringScheduleEnabled=env=>env.PORTAL_STREAMING_RECURRING_ENABLED==="true"&&publicationReady(env);
-async function recurringScheduleAccess(env,session){
+async function recurringScheduleAccess(env,session,registry=null){
  if(!recurringScheduleEnabled(env)||session?.role!=="member"||!memberModeEnabled(env))return false;
  const active=await env.DB.prepare("SELECT id FROM accounts a WHERE a.id=? AND a.member_id=? AND a.role='member' AND a.status='active' AND COALESCE((SELECT state FROM member_lifecycle_history WHERE member_id=a.id ORDER BY revision DESC LIMIT 1),'active')='active'").bind(session.id,session.member_id).first();
  if(!active)return false;
- const {data}=await githubDataset(env,"talents"),matches=data.filter(x=>x?.id===session.member_id);
+ const data=registry??(await githubDataset(env,"talents")).data,matches=data.filter(x=>x?.id===session.member_id);
  return matches.length===1&&matches[0].published===true&&matches[0].isRetired!==true&&typeof matches[0].name==="string"&&!!matches[0].name.trim();
 }
 // Cron publication is a separate explicit opt-in. Keep it OFF until
@@ -2539,6 +2578,7 @@ async function runRecurringSchedulePublication(env){
  });
  if(result.status==="uncertain")console.warn("Recurring schedule publication requires verification");
 }
+const streamingReturn=form=>redirect(form.get("returnTo")==="home"?"/#live-control":"/schedule#live-control");
 async function mutateStreamingSession(env,session,form,path){
  if(env.POPPOO_STREAMING_SESSION_ENABLED!=="true")return json({error:"Not found"},404);
  if(!await recurringScheduleAccess(env,session))return json({error:"Forbidden"},403);
@@ -2548,7 +2588,7 @@ async function mutateStreamingSession(env,session,form,path){
  const store=await import("./streaming-session-store.mjs");
  if(path==="/schedule/live/adhoc"){
   if(form.getAll("requestId").length!==1)return json({error:"Invalid command"},400);
-  try{await store.startAdHocStreaming(env.DB,session,form.get("requestId"));return redirect("/schedule#live-control");}
+  try{await store.startAdHocStreaming(env.DB,session,form.get("requestId"));return streamingReturn(form);}
   catch{return page("schedule","配信を開始できませんでした。現在の状態を確認してください。",409,'<p><a href="/schedule#live-control">配信管理へ戻る</a></p>');}
  }
  const fields=["id","requestId","expectedRevision","revision"];
@@ -2561,7 +2601,7 @@ async function mutateStreamingSession(env,session,form,path){
    const active=await store.readActiveStreamingSession(env.DB,session);
    if(!active||active.scheduleId!==id)return json({error:"Session unavailable"},409);
    await store.changeStreamingSession(env.DB,session,{id,memberId:session.member_id,published:true},{state:path.endsWith("/end")?"ended":"extend",requestId:form.get("requestId"),expectedRevision:Number(form.get("expectedRevision")),minutes:Number(form.get("minutes"))});
-   return redirect("/schedule#live-control");
+   return streamingReturn(form);
   }catch{return page("schedule","配信状態を更新できませんでした。",409,'<p><a href="/schedule#live-control">配信管理へ戻る</a></p>');}
  }
  const head=await gitHead(env),[s,t]=await Promise.all([githubDataset(env,"schedule",head.sha),githubDataset(env,"talents",head.sha)]);
@@ -2581,7 +2621,7 @@ async function mutateStreamingSession(env,session,form,path){
  const {changeStreamingSession}=await import("./streaming-session-store.mjs");
  try{
  const result=await changeStreamingSession(env.DB,session,schedule,{state:path.endsWith("/start")?"started":path.endsWith("/end")?"ended":"extend",requestId:form.get("requestId"),expectedRevision:Number(form.get("expectedRevision")),minutes:path.endsWith("/extend")?Number(form.get("minutes")):undefined},now);
- return form.get("returnTo")==="schedule"?redirect("/schedule#live-control"):json({ok:true,...result});
+ return ["home","schedule"].includes(form.get("returnTo"))?streamingReturn(form):json({ok:true,...result});
  }catch{return json({error:"Streaming command unavailable or conflicting"},409);}
 }
 async function mutateStreamingUrl(env,session,form){
@@ -2606,7 +2646,7 @@ async function mutateStreamingUrl(env,session,form){
   }
   if(!await recurringScheduleAccess(env,session))return json({error:"Forbidden"},403);
   await urls.changeStreamingUrl(env.DB,session,{scheduleId:active.scheduleId,requestId:form.get("requestId"),sessionRevision:active.revision,expectedRevision:Number(form.get("urlRevision")),url:form.get("url")});
-  return redirect("/schedule#live-control");
+  return streamingReturn(form);
  }catch{return page("schedule","視聴URLを更新できませんでした。最新の配信状態を確認してください。",409,'<p><a href="/schedule#live-control">配信管理へ戻る</a></p>');}
 }
 async function mutateRecurringOccurrence(env,session,form){
