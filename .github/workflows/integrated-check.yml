@@ -5,6 +5,12 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+# Coalesce only explicitly disposable development pushes on the same branch.
+# Manual runs and release candidates retain unique groups (including reruns);
+# even pending production-candidate validation must not be replaced.
+concurrency:
+  group: ${{ github.event_name == 'push' && (startsWith(github.ref_name, 'development/ci-fast-') || github.ref_name == 'development/ci-performance-update') && format('poppoo-integrated-dev-{0}', github.ref) || format('poppoo-integrated-retain-{0}-{1}', github.run_id, github.run_attempt) }}
+  cancel-in-progress: ${{ github.event_name == 'push' && (startsWith(github.ref_name, 'development/ci-fast-') || github.ref_name == 'development/ci-performance-update') }}
 jobs:
   change-scope:
     runs-on: ubuntu-latest
