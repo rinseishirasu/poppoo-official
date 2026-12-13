@@ -835,6 +835,18 @@ html[data-rb-theme=dark] body[data-reborn]{
 [data-reborn] main :is(.admin-section-nav,.rb-manager-detail-actions) a{background:var(--soft);color:var(--blue);border-color:var(--line);border-radius:var(--rb-control-radius)}
 [data-reborn] main :is(.admin-section-nav,.rb-manager-detail-actions) a:hover{border-color:var(--blue)}
 [data-reborn] main .rb-manager-detail-actions>a[aria-current=page]{border-color:var(--blue)}
+/* 8-C: keep local overflow and anchor navigation usable at narrow widths. */
+[data-reborn] :is(.portal-header-actions,.portal-page-heading,.portal-grid,.portal-metrics,.rb-staff-grid)>*{min-width:0}
+[data-reborn] main :is(.rb-staff-panel,.portal-section,.rb-manager-detail-actions){max-inline-size:100%;min-inline-size:0}
+[data-reborn] main :is(.rb-manager-detail-actions,.admin-section-nav)>a{max-inline-size:100%;min-width:0;white-space:normal;overflow-wrap:anywhere}
+[data-reborn] main :is(h2,h3,section,div)[id]{scroll-margin-block-start:16px}
+[data-reborn] main .rb-system-table-scroll{overscroll-behavior-inline:contain}
+[data-reborn] main .rb-system-table-scroll table{display:table;max-width:none;overflow:visible}
+@media(max-width:720px){
+ [data-reborn] main :is(.rb-manager-detail-actions,.admin-section-nav)>a{flex:1 1 135px;justify-content:center;text-align:center}
+ [data-reborn] main :is(input,select,textarea):not([type=checkbox],[type=radio],[type=hidden]){font-size:16px}
+ [data-reborn] main pre{white-space:pre-wrap;overflow-wrap:anywhere}
+}
 @media(forced-colors:active){
  [data-reborn] .portal-nav a[aria-current=page]{border:2px solid Highlight}
  [data-reborn] :focus-visible{outline-color:Highlight}
