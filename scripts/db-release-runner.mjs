@@ -235,20 +235,21 @@ export function makePlanTransports({account,token,d1Token=token,githubToken,data
 // Single factory: no environment flag alone can authorize the third attempt.
 // Even direct calls must pass the pinned Git certification scope.
 // Separate fifth factory. No caller may bypass the compiled freeze.
-export function selectFifthApplyTransport({prepared,account,database,ledger,e,reviewedModules,rateGuard}){
+export function selectFifthApplyTransport({prepared,account,database,ledger,e,reviewedModules,rateGuard,proof}){
  assertFifthApplyFrozen();
  assertFifthProfile(e,{candidate:prepared.plan.candidate,mode:"apply",paused:"true"});
  demand(prepared.reapply===true&&!prepared.restart&&prepared.plan.baselineVersion===103&&prepared.plan.targetVersion===104&&e.GITHUB_SHA===prepared.plan.base,"DB_FIFTH_TRANSPORT_SCOPE");
  validateApplyCredentials(e);
  demand(rateGuard&&typeof rateGuard.send==="function"&&typeof rateGuard.requestJson==="function","DB_FIFTH_RATE_GUARD_REQUIRED");
+ consumeFifthPrelock({prepared,e,proof});
  return makeThirdAttemptTransports({account,workerToken:e.DB_WORKER_TOKEN,d1Token:e.DB_D1_TOKEN,githubToken:e.RELEASE_GITHUB_TOKEN,recoveryToken:e.DB_RECOVERY_TOKEN,prepared,database,ledger,runId:e.GITHUB_RUN_ID,fifth:true,key:e.DB_RECOVERY_KEY,repositoryId:Number(e.DB_RECOVERY_REPOSITORY_ID),reviewedModules,send:rateGuard.send,requestJson:rateGuard.requestJson});
 }
-export function selectApplyTransport({prepared,account,database,ledger,e,reviewedModules,rateGuard}){
+export function selectApplyTransport({prepared,account,database,ledger,e,reviewedModules,rateGuard,proof}){
  const args={account,workerToken:e.DB_WORKER_TOKEN,d1Token:e.DB_D1_TOKEN,githubToken:e.RELEASE_GITHUB_TOKEN,recoveryToken:e.DB_RECOVERY_TOKEN,prepared,database,ledger,runId:e.GITHUB_RUN_ID};
  // Independent transport boundary: reject any fifth request before constructing
  // a legacy transport. The future certified path needs its own preapply proof.
  if(e.DB_RELEASE_MAIL_GENERAL_FIFTH_APPLY!==undefined&&e.DB_RELEASE_MAIL_GENERAL_FIFTH_APPLY!=="false"){
-  return selectFifthApplyTransport({prepared,account,database,ledger,e,reviewedModules,rateGuard});
+  return selectFifthApplyTransport({prepared,account,database,ledger,e,reviewedModules,rateGuard,proof});
  }
  if(prepared.plan.targetVersion===104){
   demand(THIRD_ATTEMPT_SUSPENDED&&FOURTH_ATTEMPT_CERTIFIED&&e.DB_RELEASE_MAIL_GENERAL_FOURTH_APPLY==="true","DB_0104_APPLY_SUSPENDED_AFTER_RUN19");
@@ -296,6 +297,22 @@ export async function verifyFifthPreapply({prepared,readTransport,gh,controlCont
  demand(before.retained.epoch===after.retained.epoch&&before.retained.retained===8&&after.retained.retained===8,"DB_FIFTH_PREAPPLY_CONTROL_DRIFT");
  await verifyRemoteCandidate(readTransport.gh,prepared);
  return Object.freeze({historicalSettingsAuthenticated:4,retained:8,liveWrites:0,applyAuthorized:false});
+}
+// DR16-A06: a process-local proof binds the exact prepared object and run.
+const fifthPrelockProofs=new WeakMap();
+export async function certifyFifthPrelock({prepared,e,gh,readTransport,controlContext,history,reviewedModules,readHealth}){
+ assertFifthProfile(e,{candidate:prepared.plan.candidate,mode:"apply",paused:"true"});
+ demand(e.GITHUB_ACTIONS==="true"&&e.GITHUB_REPOSITORY===REPO&&e.GITHUB_ACTOR==="rinseishirasu"&&e.GITHUB_TRIGGERING_ACTOR===e.GITHUB_ACTOR&&e.GITHUB_SHA===prepared.plan.base&&/^[1-9][0-9]{0,19}$/.test(e.GITHUB_RUN_ID||"")&&history?.runId===e.GITHUB_RUN_ID&&controlContext?.runId===e.GITHUB_RUN_ID,"DB_FIFTH_PRELOCK_CONTEXT");
+ const certification=await verifyFifthRunnerCertification({prepared,gh});
+ const audit=await verifyFifthPreapply({prepared,readTransport,gh,controlContext,history,reviewedModules,readHealth});
+ demand(certification.verifiedRuns===2&&certification.applyAuthorized===false&&certification.liveWrites===0&&audit.historicalSettingsAuthenticated===4&&audit.retained===8&&audit.liveWrites===0&&audit.applyAuthorized===false,"DB_FIFTH_PRELOCK_AUDIT");
+ const proof=Object.freeze({base:prepared.plan.base,candidate:prepared.plan.candidate,runId:e.GITHUB_RUN_ID});
+ fifthPrelockProofs.set(proof,prepared);
+ return proof;
+}
+function consumeFifthPrelock({prepared,e,proof}){
+ demand(proof&&fifthPrelockProofs.get(proof)===prepared&&proof.base===prepared.plan.base&&proof.candidate===prepared.plan.candidate&&proof.runId===e.GITHUB_RUN_ID,"DB_FIFTH_PRELOCK_PROOF");
+ fifthPrelockProofs.delete(proof);
 }
 // Control DB operations use a distinct fixed-path client; no general D1 SQL.
 async function run(){
@@ -358,11 +375,12 @@ async function run(){
  }
  if(domainMailApplyProfile)assertDomainMailDormant(e,await readTransport.worker(WP+"/settings",{label:"DB_DOMAIN_DORMANT_SETTINGS"}));
  if(mailGeneral0104)assertMailGeneralDormant(await readTransport.worker(WP+"/settings",{label:"DB_MAIL_GENERAL_SETTINGS"}));
+ let fifthProof;
  if(fifthApply){
   const gh=(p,o)=>requestJson("https://api.github.com",e.RELEASE_GITHUB_TOKEN,"/repos/"+REPO+p,o);
   const controlContext={control:controlDatabase,database,runId:e.GITHUB_RUN_ID,cf:(p,o)=>requestJson("https://api.cloudflare.com/client/v4",e.DB_CONTROL_TOKEN,"/accounts/"+account+p,o)};
   const history={plan:prepared.plan,runId:e.GITHUB_RUN_ID,database,controlDatabase,key:e.DB_RECOVERY_KEY,repositoryId:Number(e.DB_RECOVERY_REPOSITORY_ID),recovery:makeFourthHistoryRecoveryRead({token:e.DB_RECOVERY_TOKEN,fifth:true})};
-  await verifyFifthPreapply({prepared,readTransport,gh,controlContext,history,reviewedModules,readHealth:health});
+  fifthProof=await certifyFifthPrelock({prepared,e,readTransport,gh,controlContext,history,reviewedModules,readHealth:health});
   console.log("DB_FIFTH_PREAPPLY_READ_ONLY_OK");
  }else if(detachedApply){
   await verifyFourthPlanEvidence(readTransport.gh);await verifyFourthAuditEvidence(readTransport.gh);
@@ -373,7 +391,7 @@ async function run(){
   await verifyRemoteCandidate(readTransport.gh,prepared);await assertFourthLockUnused(readTransport.gh);
   console.log("DB_FOURTH_PREAPPLY_READ_ONLY_OK");
  }
- const transport=mode==="plan"?readTransport:selectApplyTransport({prepared,account,database,ledger:inspection.ledger,e,reviewedModules,rateGuard});
+ const transport=mode==="plan"?readTransport:selectApplyTransport({prepared,account,database,ledger:inspection.ledger,e,reviewedModules,rateGuard,proof:fifthProof});
  if(mode==="apply")await verifyRecoveryAccess({key:e.DB_RECOVERY_KEY,repositoryId:Number(e.DB_RECOVERY_REPOSITORY_ID),gh:transport.recovery});
  let log=()=>{throw Error("DB_PLAN_LOG_FORBIDDEN");};
  if(mode==="apply"){
