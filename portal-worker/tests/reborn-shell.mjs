@@ -1,0 +1,97 @@
+// Offline fixtures use the production HTML renderer, with no database or remote services.
+import test from "node:test";
+import assert from "node:assert/strict";
+import {readFileSync} from "node:fs";
+import {streamingControlContent} from "../streaming-session-ui.mjs";
+const source=readFileSync(new URL("../index.js",import.meta.url),"utf8");
+const exportsForTests="\nexport {page,unifiedSearchLink,PORTAL_NAV,STAFF_NAV,MANAGER_NAV};";
+const {page,unifiedSearchLink,PORTAL_NAV,STAFF_NAV,MANAGER_NAV}=await import(
+ "data:text/javascript;base64,"+Buffer.from(source+exportsForTests).toString("base64")
+);
+const env={PORTAL_PRODUCTION_ENABLED:"true",PORTAL_UNIFIED_SEARCH_ENABLED:"true",PASSWORD_PEPPER:"0".repeat(64)};
+const surfaces=[
+ ["member","home","member","/","MEMBER PORTAL","/search",PORTAL_NAV.member],
+ ["manager","managerCenter","member","/manager","MANAGER CENTER","/manager/search",MANAGER_NAV],
+ ["staff","staffHome","member","/staff","STAFF PORTAL","/staff/search",STAFF_NAV],
+ ["admin","admin","admin","/admin","ADMIN CENTER","/admin/search",PORTAL_NAV.admin]
+];
+const cards='<div class="portal-hero"><small>POPPŌ</small><h2>本日の予定</h2></div><div class="portal-grid"><article>予定</article><article>連絡</article></div>';
+function fixture([key,mode,role],content=cards){
+ return page(mode,"",200,content,role,"",unifiedSearchLink(env,key));
+}
+for(const surface of surfaces){
+ const [key,mode,role,home,title,path,links]=surface;
+ test(key+" header, navigation, scoped styles and form protections",async()=>{
+  const response=fixture(surface),html=await response.text();
+  const header=html.match(/<header[^>]*>.*?<\/header>/s)[0];
+  assert.ok(html.includes('data-reborn="'+key+'"'));
+  assert.ok(header.includes('class="portal-brand" href="'+home+'"'));
+  assert.ok(header.includes(title)&&header.includes('href="/portals"'));
+  assert.equal(html.split('href="'+path+'"').length,2);
+  assert.ok(header.includes('href="'+path+'"'));
+  assert.equal((html.match(/action="\/logout"/g)||[]).length,1);
+  assert.match(header,/action="\/logout"><input type="hidden" name="csrf"/);
+  assert.ok(response.headers.get("Content-Security-Policy").includes("style-src 'nonce-"+html.match(/<style nonce="([^"]+)"/)[1]+"'"));
+  assert.equal(response.headers.get("cache-control"),"no-store");
+  for(const [,url] of links)assert.ok(html.includes('href="'+url+'"'),url);
+  assert.equal((html.match(/<a data-(?:mx|ox)-tab="/g)||[]).length,5);
+  assert.ok(!(await page(mode,"",200,"",role).text()).includes('href="'+path+'"'));
+  assert.equal(unifiedSearchLink({...env,PORTAL_MAINTENANCE:"true"},key),"");
+  assert.equal(unifiedSearchLink({...env,PORTAL_UNIFIED_SEARCH_ENABLED:"false"},key),"");
+ });
+}
+test("login, setup, recovery, and activation do not expose authenticated controls",async()=>{
+ for(const mode of ["login","setup","activate","mailRecovery","mailSetup"]){
+  const html=await page(mode).text();
+  assert.doesNotMatch(html,/data-reborn|href="\/portals"|action="\/logout"|data-ox-tab|data-mx-tab/);
+ }
+});
+test("a shared calendar keeps the authenticated staff or manager context",async()=>{
+ for(const key of ["staff","manager"])for(const role of ["admin","member"]){
+  const html=await page("portalCalendar","",200,"",role,key).text();
+  assert.ok(html.includes('data-reborn="'+key+'"'));
+  assert.ok(html.includes('class="portal-brand" href="/'+key+'"'));
+ }
+});
+const live=streamingControlContent({active:{scheduleId:"demo",revision:3,expiresAt:1800000000000},requestId:()=>"fixture",revision:"demo",viewing:{url:"",revision:0}});
+test("LIVE controls keep their independent protected actions",async()=>{
+ const html=await page("schedule","",200,live).text();
+ for(const action of ["extend","end","url"]){
+  assert.ok(html.includes('action="/schedule/live/'+action+'"><input type="hidden" name="csrf"'));
+ }
+ assert.match(html,/name="confirm" value="yes" required/);
+ assert.doesNotMatch(html,/href=""/);
+});
+if(process.env.REBORN_BROWSER==="1"){
+ test("responsive navigation works across both width boundaries",async()=>{
+  const {chromium}=await import("playwright");
+  const browser=await chromium.launch();
+  try{
+   const tab=await browser.newPage();
+   await tab.route("**/*",r=>r.abort());
+   for(const surface of surfaces){
+    await tab.setContent(await fixture(surface).text());
+    for(const width of [320,390,720,721,900,980,981,1440]){
+     await tab.setViewportSize({width,height:800});
+     const bottom=tab.locator(".mx-bottom-nav,.ox-bottom-nav");
+     assert.equal(await bottom.isVisible(),width<=720,surface[0]+" bottom "+width);
+     assert.equal(await tab.locator(".portal-desktop-menu").isVisible(),width>720);
+     assert.equal(await tab.locator(".portal-menu-toggle").isVisible(),width<=720);
+     assert.ok(await tab.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),surface[0]+" "+width);
+     const count=await tab.locator(".portal-grid").evaluate(el=>getComputedStyle(el).gridTemplateColumns.split(" ").length);
+     assert.equal(count,width<=980?1:2);
+     if(width<=720){
+      await tab.locator(".portal-menu-toggle summary").click();
+      assert.ok(await tab.locator(".portal-menu-toggle nav").isVisible());
+      assert.ok(await tab.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+      await tab.locator(".portal-menu-toggle summary").click();
+     }
+    }
+   }
+   await tab.setViewportSize({width:320,height:640});
+   await tab.setContent(await page("schedule","",200,live).text());
+   await tab.locator('form[action="/schedule/live/url"] button').evaluate(el=>el.scrollIntoView({block:"center"}));
+   assert.ok(await tab.evaluate(()=>document.querySelector('form[action="/schedule/live/url"] button').getBoundingClientRect().bottom<=document.querySelector(".mx-bottom-nav").getBoundingClientRect().top));
+  }finally{await browser.close()}
+ });
+}
