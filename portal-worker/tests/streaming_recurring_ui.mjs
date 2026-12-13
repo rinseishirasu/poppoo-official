@@ -1,0 +1,7 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {recurringRuleFormInput,recurringRulePageContent} from "../streaming-recurring-ui.mjs";
+const form=()=>{const f=new FormData();for(const [k,v] of Object.entries({id:"",revision:"0",duration:"90",enabled:"1",confirm:"yes",start_time:"23:30",title:"定時配信",valid_from:"2026-12-13",valid_until:""}))f.append(k,v);f.append("weekday","1");f.append("weekday","5");return f;};
+test("decode member-owned setting, no client supplied new ID",()=>{const v=recurringRuleFormInput(form(),"member-a");assert.equal(v.expectedRevision,0);assert.equal(v.input.id,"");assert.equal(v.input.memberId,"member-a");assert.deepEqual(v.input.weekdays,[1,5]);});
+test("reject duplicate fields, invalid dates, unchecked confirmation, invalid days",()=>{for(const [k,v] of [["id","bad"],["duration","1441"],["valid_from","2026-02-30"],["confirm","no"],["weekday","7"],["enabled","yes"]]){const f=form();f.set(k,v);assert.throws(()=>recurringRuleFormInput(f,"member-a"));}const f=form();f.append("title","duplicate");assert.throws(()=>recurringRuleFormInput(f,"member-a"));});
+test("HTML escape member title and provide proper save route",()=>{const r={...recurringRuleFormInput(form(),"member-a").input,id:"11111111-1111-4111-8111-111111111111",title:'<script>alert("x")</script>'};const html=recurringRulePageContent([r],"2026-12-13");assert.ok(html.includes('action="/schedule/recurring/save"'));assert.ok(html.includes("&lt;script&gt;"));assert.ok(!html.includes("<script>"));});
