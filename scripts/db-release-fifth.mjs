@@ -1,7 +1,8 @@
 // DR14-B: isolated fifth-attempt contract. No production wiring in this module.
 export const fifthAttemptRef="refs/tags/poppoo-db-release-attempt/0104-hf22-r5";
 export const fourthConsumedRef="refs/tags/poppoo-db-release-attempt/0104-hf22-r4";
-export const fifthApplyCertified=false;
+// DR16-B: enable exclusive runner admission; workflow and live proof gates remain independent.
+export const fifthApplyCertified=true;
 const sha=/^[a-f0-9]{40}$/;
 const demand=(ok,code)=>{if(!ok)throw Error(code);};
 export function assertFifthProfile(e,{candidate,mode,paused}){
@@ -89,9 +90,9 @@ export function createFifthLockAcquirer({candidate,gh}){
   return Object.freeze({...descriptor});
  };
 }
-export function createLiveFifthLockAcquirer(context){
- assertFifthApplyFrozen();
- return createFifthLockAcquirer(context);
+// No standalone live lock route: only the guarded adapter transport may acquire r5.
+export function createLiveFifthLockAcquirer(){
+ throw Error("DB_FIFTH_APPLY_FROZEN");
 }
 
  // DR14-G4: fixed identity from production run 25 and its approved commit.
@@ -172,9 +173,15 @@ export const fifthPlanEvidence=Object.freeze({
   Object.freeze({id:49053890216,number:27,job:150889146627})
  ])
 });
-export async function verifyFifthPlanEvidence(gh){
- const p=fifthPlanEvidence;
- demand(typeof gh==="function","DB_FIFTH_PLAN_EVIDENCE_CONTEXT");
+// DR16-B: the post-integration live PLAN is independent of the two earlier probes.
+export const fifthIntegratedPlanEvidence=Object.freeze({
+ base:"7dddf56f19cbd0955b03adbf8fa5dafda1ea4193",
+ candidate:"ae1eee372b2def3aa4a470591d39de6546968491",
+ workflowId:448232137,
+ runs:Object.freeze([Object.freeze({id:49057127390,number:28,job:150899821053})])
+});
+export async function verifyFifthPlanEvidence(gh,p=fifthPlanEvidence){
+ demand((p===fifthPlanEvidence||p===fifthIntegratedPlanEvidence)&&typeof gh==="function","DB_FIFTH_PLAN_EVIDENCE_CONTEXT");
  for(const pin of p.runs){
   const path="/actions/runs/"+pin.id;
   const run=await gh(path,{method:"GET",label:"DB_FIFTH_PLAN_EVIDENCE_RUN"});
@@ -188,7 +195,7 @@ export async function verifyFifthPlanEvidence(gh){
    demand(steps.length===1&&steps[0].status==="completed"&&steps[0].conclusion===conclusion,"DB_FIFTH_PLAN_EVIDENCE_STEP");
   }
  }
- return Object.freeze({verifiedRuns:2,base:p.base,candidate:p.candidate,applyAuthorized:false,liveWrites:0});
+ return Object.freeze({verifiedRuns:p.runs.length,base:p.base,candidate:p.candidate,applyAuthorized:false,liveWrites:0});
 }
 
 // DR16-A04: certification scope for descendants of the twice-probed pair.
@@ -212,4 +219,15 @@ export async function inspectFifthCertification({base,candidate,readGit,gh}){
  assertFifthCertificationScope(base,candidate,readGit);
  const evidence=await verifyFifthPlanEvidence(gh);
  return Object.freeze({base,candidate,verifiedRuns:evidence.verifiedRuns,applyAuthorized:false,liveWrites:0});
+}
+
+// Require both certification generations and identical raw application delta.
+export async function inspectFifthIntegratedCertification({base,candidate,readGit,gh}){
+ const original=await inspectFifthCertification({base,candidate,readGit,gh});
+ const p=fifthIntegratedPlanEvidence;
+ demand(readGit("merge-base",p.base,base)===p.base&&readGit("merge-base",p.candidate,candidate)===p.candidate,"DB_FIFTH_INTEGRATED_ANCESTRY");
+ const raw=(a,b)=>readGit("diff","--raw","--no-abbrev","--no-renames",a,b);
+ demand(raw(base,candidate)===raw(p.base,p.candidate),"DB_FIFTH_INTEGRATED_DELTA");
+ const integrated=await verifyFifthPlanEvidence(gh,p);
+ return Object.freeze({base,candidate,verifiedRuns:original.verifiedRuns+integrated.verifiedRuns,applyAuthorized:false,liveWrites:0});
 }

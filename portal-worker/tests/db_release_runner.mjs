@@ -282,10 +282,11 @@ test("DR10F explicit fourth-only authorization requires pinned scope, first disp
  assert.throws(()=>selectApplyTransport({prepared:{plan:{base:c.base,candidate:c.candidate,targetVersion:104},reapply:true},e:{...e,GITHUB_SHA:c.base}}),/APPLY_SUSPENDED/);
 });
 
-test("DR14-F fifth request cannot fall through to any existing runner path while frozen",()=>{
- const e={...env,DB_RELEASE_MAIL_GENERAL_0104:"true",DB_RELEASE_MAIL_GENERAL_REAPPLY:"true",DB_RELEASE_MAIL_GENERAL_FIFTH_APPLY:"true"};
+test("DR14-F fifth request cannot fall through to any existing runner path",()=>{
+ const e={...env,GITHUB_RUN_ID:"123456789",DB_RELEASE_MAIL_GENERAL_0104:"true",DB_RELEASE_MAIL_GENERAL_REAPPLY:"true",DB_RELEASE_MAIL_GENERAL_FIFTH_APPLY:"true"};
  const args={candidate,mode:"apply",paused:"true",thirdCertified:true,fourthCertified:true};
- assert.throws(()=>validateDbInvocation(e,args),/DB_FIFTH_APPLY_FROZEN/);
+ if(fifthApplyCertified)assert.doesNotThrow(()=>validateDbInvocation(e,args));
+ else assert.throws(()=>validateDbInvocation(e,args),/DB_FIFTH_APPLY_FROZEN/);
  for(const patch of [{GITHUB_RUN_ATTEMPT:"2"},{GITHUB_EVENT_NAME:"push"},{GITHUB_REF:"refs/heads/dev"},{DB_RELEASE_MAIL_GENERAL_FIFTH_APPLY:"yes"},{DB_RELEASE_MAIL_GENERAL_FOURTH_APPLY:"true"},{DB_RELEASE_DOMAIN_MAIL_APPLY:"true"},{DB_RELEASE_MAIL_GENERAL_DETACHED_PROBE:"true"}]){
   assert.throws(()=>validateDbInvocation({...e,...patch},args),/DB_FIFTH_/);
  }
@@ -313,26 +314,49 @@ test("DR14-G3 fifth probe is exclusive, trusted and read only",()=>{
 import "./db_release_fifth.mjs";
 
 import {verifyFifthRunnerCertification} from "../../scripts/db-release-runner.mjs";
-import {fifthPlanEvidence} from "../../scripts/db-release-fifth.mjs";
+import {fifthPlanEvidence,fifthIntegratedPlanEvidence,fifthApplyCertified} from "../../scripts/db-release-fifth.mjs";
 test("DR16-A05 runner certification only reads pinned PLAN metadata; never grants apply",async()=>{
- const p=fifthPlanEvidence,calls=[];
+ const p=fifthIntegratedPlanEvidence,calls=[];
  const prepared={reapply:true,restart:false,plan:{base:p.base,candidate:p.candidate,baselineVersion:103,targetVersion:104}};
  const readGit=(cmd,...a)=>cmd==="merge-base"?a[0]:a[0]==="--name-only"?"":"exact";
  const gh=async(path,o)=>{
   calls.push(path);assert.equal(o.method,"GET");assert.equal(o.body,undefined);
-  const pin=p.runs.find(x=>path==="/actions/runs/"+x.id||path==="/actions/runs/"+x.id+"/jobs");assert.ok(pin);
+  const group=[fifthPlanEvidence,fifthIntegratedPlanEvidence].find(g=>g.runs.some(x=>path==="/actions/runs/"+x.id||path==="/actions/runs/"+x.id+"/jobs"));assert.ok(group);
+  const pin=group.runs.find(x=>path==="/actions/runs/"+x.id||path==="/actions/runs/"+x.id+"/jobs");assert.ok(pin);
   if(path.endsWith("/jobs"))return {total_count:1,jobs:[{id:pin.job,run_id:pin.id,name:"release",status:"completed",conclusion:"success",steps:[["Trusted release tests without credentials","success"],["Read-only plan","success"],["Apply frozen candidate (explicitly enabled only)","skipped"],["Retain non-secret DB attempt journal","skipped"]].map(([name,conclusion])=>({name,conclusion,status:"completed"}))}]};
-  return {id:pin.id,run_number:pin.number,workflow_id:p.workflowId,name:"POPPOO production DB release",head_sha:p.base,head_branch:"main",event:"workflow_dispatch",run_attempt:1,status:"completed",conclusion:"success",actor:{login:"rinseishirasu"},triggering_actor:{login:"rinseishirasu"}};
+  return {id:pin.id,run_number:pin.number,workflow_id:group.workflowId,name:"POPPOO production DB release",head_sha:group.base,head_branch:"main",event:"workflow_dispatch",run_attempt:1,status:"completed",conclusion:"success",actor:{login:"rinseishirasu"},triggering_actor:{login:"rinseishirasu"}};
  };
  const result=await verifyFifthRunnerCertification({prepared,gh,readGit});
- assert.equal(result.verifiedRuns,2);assert.equal(result.applyAuthorized,false);assert.equal(result.liveWrites,0);assert.equal(calls.length,4);
+ assert.equal(result.verifiedRuns,3);assert.equal(result.applyAuthorized,false);assert.equal(result.liveWrites,0);assert.equal(calls.length,6);
  for(const patch of [{reapply:false},{restart:true},{plan:{...prepared.plan,baselineVersion:102}},{plan:{...prepared.plan,targetVersion:105}}]){
   await assert.rejects(verifyFifthRunnerCertification({prepared:{...prepared,...patch},gh,readGit}),/DB_FIFTH_RUNNER_CERT_SCOPE/);
  }
- assert.equal(calls.length,4);
- const e={...env,GITHUB_SHA:p.base,DB_RELEASE_MAIL_GENERAL_0104:"true",DB_RELEASE_MAIL_GENERAL_REAPPLY:"true",DB_RELEASE_MAIL_GENERAL_FIFTH_APPLY:"true"};
- assert.throws(()=>validateDbInvocation(e,{candidate:p.candidate,mode:"apply",paused:"true",thirdCertified:true,fourthCertified:true,fifthCertified:result}),/DB_FIFTH_APPLY_FROZEN/);
- assert.throws(()=>selectApplyTransport({prepared,e}),/DB_FIFTH_APPLY_FROZEN/);
+ assert.equal(calls.length,6);
+ for(const fault of ["missing","rerun","wrongBase","apply","job"]){
+  await assert.rejects(verifyFifthRunnerCertification({prepared,readGit,gh:async(path,o)=>{
+   if(!path.includes(String(p.runs[0].id)))return gh(path,o);
+   if(fault==="missing")throw Error("DB_FIFTH_PLAN_EVIDENCE_MISSING");
+   const data=await gh(path,o);
+   if(path.endsWith("/jobs")){
+    if(fault==="apply")data.jobs[0].steps.find(s=>s.name.startsWith("Apply frozen")).conclusion="success";
+    if(fault==="job")data.jobs[0].id=1;
+   }else{
+    if(fault==="rerun")data.run_attempt=2;
+    if(fault==="wrongBase")data.head_sha=fifthPlanEvidence.base;
+   }
+   return data;
+  }}),/DB_FIFTH_PLAN_EVIDENCE_/);
+ }
+ const e={...env,GITHUB_SHA:p.base,GITHUB_RUN_ID:"123456789",DB_RELEASE_MAIL_GENERAL_0104:"true",DB_RELEASE_MAIL_GENERAL_REAPPLY:"true",DB_RELEASE_MAIL_GENERAL_FIFTH_APPLY:"true",DB_WORKER_TOKEN:"fixture-worker",DB_D1_TOKEN:"fixture-d1",DB_CONTROL_TOKEN:"fixture-control",RELEASE_GITHUB_TOKEN:"fixture-gh",DB_RECOVERY_TOKEN:"fixture-recovery",DB_RECOVERY_KEY:"a".repeat(64),DB_RECOVERY_REPOSITORY_ID:"123"};
+ const args={candidate:p.candidate,mode:"apply",paused:"true",thirdCertified:true,fourthCertified:true};
+ if(fifthApplyCertified)assert.doesNotThrow(()=>validateDbInvocation(e,args));
+ else assert.throws(()=>validateDbInvocation(e,args),/DB_FIFTH_APPLY_FROZEN/);
+ let networkCalls=0;
+ const rateGuard={send:async()=>{networkCalls++;throw Error("UNEXPECTED_NETWORK");},requestJson:async()=>{networkCalls++;throw Error("UNEXPECTED_NETWORK");}};
+ for(const proof of [undefined,result,{base:p.base,candidate:p.candidate,runId:e.GITHUB_RUN_ID}]){
+  assert.throws(()=>selectApplyTransport({prepared,e,rateGuard,proof}),fifthApplyCertified?/DB_FIFTH_PRELOCK_PROOF/:/DB_FIFTH_APPLY_FROZEN/);
+ }
+ assert.equal(networkCalls,0);
 });
 
 import {createFifthPrelockRegistry} from "../../scripts/db-release-runner.mjs";
@@ -354,4 +378,17 @@ test("DR16-A06 one-use proof rejects forgery, cross-registry, cross-run and cand
  assert.throws(()=>registry.consume(input),/DB_FIFTH_PRELOCK_PROOF/);
  for(const bad of ["","0","-1","abc"])assert.throws(()=>registry.issue(prepared,bad),/DB_FIFTH_PRELOCK_CONTEXT/);
  assert.throws(()=>registry.issue({plan:{base:p.base,candidate:p.base}},runId),/DB_FIFTH_PRELOCK_CONTEXT/);
+});
+
+import {assertFifthAdmission} from "../../scripts/db-release-runner.mjs";
+test("DR16-B03 fifth admission is exclusive and trusted even before compiled freeze is lifted",()=>{
+ const e={...env,GITHUB_RUN_ID:"123456789",DB_RELEASE_MAIL_GENERAL_0104:"true",DB_RELEASE_MAIL_GENERAL_REAPPLY:"true",DB_RELEASE_MAIL_GENERAL_FIFTH_APPLY:"true"},args={candidate,mode:"apply",paused:"true"};
+ assert.equal(assertFifthAdmission(e,args),true);
+ for(const patch of [{GITHUB_ACTIONS:"false"},{GITHUB_REPOSITORY:"other/repo"},{GITHUB_ACTOR:"other"},{GITHUB_TRIGGERING_ACTOR:"other"},{GITHUB_RUN_ID:"0"},{GITHUB_RUN_ID:""},{GITHUB_RUN_ATTEMPT:"2"},{GITHUB_EVENT_NAME:"push"},{GITHUB_REF:"refs/heads/dev"},{DB_RELEASE_ENABLED:"false"},{DB_RELEASE_MAIL_GENERAL_0104:"false"},{DB_RELEASE_MAIL_GENERAL_REAPPLY:"false"},{DB_RELEASE_MAIL_GENERAL_FIFTH_APPLY:"false"},{DB_RELEASE_MAIL_GENERAL_FIFTH_APPLY:"yes"},{DB_RELEASE_MAIL_GENERAL_FIFTH_PROBE:"true"},{DB_RELEASE_MAIL_GENERAL_FOURTH_APPLY:"true"},{DB_RELEASE_MAIL_GENERAL_DETACHED_PROBE:"true"},{DB_RELEASE_MAIL_GENERAL_RECOVERY_PROBE:"true"},{DB_RELEASE_DOMAIN_MAIL_PLAN:"true"},{DB_RELEASE_DOMAIN_MAIL_APPLY:"true"}]){
+  assert.throws(()=>assertFifthAdmission({...e,...patch},args),/DB_FIFTH_/);
+ }
+ assert.throws(()=>assertFifthAdmission(e,{...args,mode:"plan"}),/DB_FIFTH_PROFILE/);
+ assert.throws(()=>assertFifthAdmission(e,{...args,paused:"false"}),/DB_FIFTH_PROFILE/);
+ if(fifthApplyCertified)assert.doesNotThrow(()=>validateDbInvocation(e,args));
+ else assert.throws(()=>validateDbInvocation(e,args),/DB_FIFTH_APPLY_FROZEN/);
 });
