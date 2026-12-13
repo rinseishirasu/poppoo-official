@@ -8,8 +8,8 @@ import {handleMediaIntake} from "../media-intake.mjs";
 import {mediaCenterPage} from "../media-center.mjs";
 import {streamingControlContent} from "../streaming-session-ui.mjs";
 const source=readFileSync(new URL("../index.js",import.meta.url),"utf8");
-const exportsForTests="\nexport {page,unifiedSearchLink,PORTAL_NAV,STAFF_NAV,MANAGER_NAV,handleRequest,mxPortalsPage,REBORN_SWITCH_SCRIPT,loginDestination,startForm,saveStart,BOOKMARKS,portalLogin,memberDashboard,streamingReturn,schedulePage,recurringSchedulePage,applySoloDuration,soloDuration,profilePage,profileRevisionV4,profileEditableFields,avatarPage,esc,json,activityPage,applicationsPage,eventsPage,saveEvent,eventMasterKey,COLLAB_PREFIX,noticesPage,messagesPage,communicationCenterPage,markCommunicationSeen,mutateMessages,accountPage,managerCenterPage,managementDetailPage,managementContactPage,managementFollowupsPage,handoverPage,monthlyPlanPage,staffPortalPage,departmentWorkPage};";
-const {page,unifiedSearchLink,PORTAL_NAV,STAFF_NAV,MANAGER_NAV,handleRequest,mxPortalsPage,REBORN_SWITCH_SCRIPT,loginDestination,startForm,saveStart,BOOKMARKS,portalLogin,memberDashboard,streamingReturn,schedulePage,recurringSchedulePage,applySoloDuration,soloDuration,profilePage,profileRevisionV4,profileEditableFields,avatarPage,esc,json,activityPage,applicationsPage,eventsPage,saveEvent,eventMasterKey,COLLAB_PREFIX,noticesPage,messagesPage,communicationCenterPage,markCommunicationSeen,mutateMessages,accountPage,managerCenterPage,managementDetailPage,managementContactPage,managementFollowupsPage,handoverPage,monthlyPlanPage,staffPortalPage,departmentWorkPage}=await import(
+const exportsForTests="\nexport {page,unifiedSearchLink,PORTAL_NAV,STAFF_NAV,MANAGER_NAV,handleRequest,mxPortalsPage,REBORN_SWITCH_SCRIPT,loginDestination,startForm,saveStart,BOOKMARKS,portalLogin,memberDashboard,streamingReturn,schedulePage,recurringSchedulePage,applySoloDuration,soloDuration,profilePage,profileRevisionV4,profileEditableFields,avatarPage,esc,json,activityPage,applicationsPage,eventsPage,saveEvent,eventMasterKey,COLLAB_PREFIX,noticesPage,messagesPage,communicationCenterPage,markCommunicationSeen,mutateMessages,accountPage,managerCenterPage,managementDetailPage,managementContactPage,managementFollowupsPage,handoverPage,monthlyPlanPage,staffPortalPage,departmentWorkPage,staffSupportDesk};";
+const {page,unifiedSearchLink,PORTAL_NAV,STAFF_NAV,MANAGER_NAV,handleRequest,mxPortalsPage,REBORN_SWITCH_SCRIPT,loginDestination,startForm,saveStart,BOOKMARKS,portalLogin,memberDashboard,streamingReturn,schedulePage,recurringSchedulePage,applySoloDuration,soloDuration,profilePage,profileRevisionV4,profileEditableFields,avatarPage,esc,json,activityPage,applicationsPage,eventsPage,saveEvent,eventMasterKey,COLLAB_PREFIX,noticesPage,messagesPage,communicationCenterPage,markCommunicationSeen,mutateMessages,accountPage,managerCenterPage,managementDetailPage,managementContactPage,managementFollowupsPage,handoverPage,monthlyPlanPage,staffPortalPage,departmentWorkPage,staffSupportDesk}=await import(
  "data:text/javascript;base64,"+Buffer.from(source.replace(/import\("\.\/((?:member-home|streaming-[a-z-]+)\.mjs)"\)/g,(_,name)=>'import("'+new URL("../"+name,import.meta.url).href+'")')+exportsForTests).toString("base64")
 );
 const env={PORTAL_PRODUCTION_ENABLED:"true",PORTAL_UNIFIED_SEARCH_ENABLED:"true",PASSWORD_PEPPER:"0".repeat(64)};
@@ -1443,6 +1443,62 @@ if(process.env.REBORN_BROWSER==="1"){
  for(const width of [320,390,600,720,980,981,1440]){
  await tab.setViewportSize({width,height:800});
  assert.ok(await tab.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),"staff overflow "+kind+" "+width);
+ }
+ }
+ }finally{await browser.close()}
+ });
+}
+
+async function staffDeskFixture({query="",revoked=false,changed=false,disabled=false,many=false}={}){
+ const account="10000000-0000-4000-8000-000000000001",other="10000000-0000-4000-8000-000000000002",member="10000000-0000-4000-8000-000000000003";
+ const ticket=n=>"20000000-0000-4000-8000-"+String(n).padStart(12,"0");
+ const db=new DatabaseSync(":memory:");
+ db.exec(`
+ CREATE TABLE member_support_requests(id TEXT,account_id TEXT,title TEXT,state TEXT,revision INTEGER,updated_at TEXT);
+ CREATE TABLE support_desk_delegate_access(request_id TEXT,account_id TEXT,mode TEXT,revision INTEGER,department_name TEXT);
+ CREATE TABLE member_support_request_messages(id TEXT,request_id TEXT,sender_id TEXT,body TEXT,created_at TEXT);
+ `);
+ try{
+ const r=db.prepare("INSERT INTO member_support_requests VALUES(?,?,?,?,?,?)"),g=db.prepare("INSERT INTO support_desk_delegate_access VALUES(?,?,?,?,?)");
+ for(const [n,title,state,mode,who] of [[1,"返信可能 <test>","open","reply",account],[2,"閲覧限定案件","in_progress","read",account],[3,"終了済案件","closed","reply",account],[4,"担当外秘密","open","reply",other]]){
+ r.run(ticket(n),member,title,state,2,"2026-12-01");g.run(ticket(n),who,mode,3,"運営部署");
+ db.prepare("INSERT INTO member_support_request_messages VALUES(?,?,?,?,?)").run("m"+n,ticket(n),member,title+" 本文 "+"X".repeat(300),"2026-12-01");
+ }
+ if(many)for(let i=10;i<65;i++){r.run(ticket(i),member,"追加案件"+i,"open",2,"2026-12-01");g.run(ticket(i),account,"reply",3,"運営部署");}
+ let reads=0;
+ const DB={prepare(q){return {bind(...args){return {async first(){
+ if(q.includes("FROM organization_active_staff s JOIN accounts"))return revoked||changed&&++reads>1?null:{account_id:account,revision:1};
+ if(q.startsWith("SELECT 1 FROM support_desk_delegate_access")&&changed)return null;
+ return db.prepare(q).get(...args)||null;
+ },async all(){return {results:db.prepare(q).all(...args)}}}}}}};
+ const e={...env,DB,PORTAL_MANAGEMENT_ENABLED:"true",PORTAL_ORGANIZATION_ENABLED:"true",PORTAL_STAFF_ENABLED:"true",PORTAL_MEMBER_SUPPORT_ENABLED:"true",PORTAL_SUPPORT_DESK_ENABLED:"true",PORTAL_SUPPORT_DELEGATION_ENABLED:disabled?"false":"true"};
+ return await staffSupportDesk(e,{id:account,role:"member"},new URL("https://portal.invalid/staff/support-desk?"+query.replace(/TICKET([0-9]+)/g,(_,n)=>ticket(n))));
+ }finally{db.close()}
+}
+test("6-C support desk filters current delegations, prioritizes replies and preserves pagination",async()=>{
+ const r=await staffDeskFixture();assert.equal(r.status,200);const html=await r.text();
+ assert.match(html,/未終了 2件/);assert.match(html,/返信可能 &lt;test&gt;/);assert.match(html,/閲覧限定案件/);assert.doesNotMatch(html,/終了済案件|担当外秘密/);
+ const read=await (await staffDeskFixture({query:"mode=read"})).text();assert.match(read,/閲覧限定案件/);assert.doesNotMatch(read,/返信可能 &lt;test&gt;/);
+ const closed=await (await staffDeskFixture({query:"view=closed"})).text();assert.match(closed,/終了済案件/);
+ const many=await (await staffDeskFixture({query:"view=open&mode=reply",many:true})).text();assert.match(many,/受付中 56件/);assert.match(many,/view=open&amp;mode=reply&amp;offset=50/);
+ for(const query of ["view=bad","mode=bad","mode=all&mode=read","offset=1e2"])assert.equal((await staffDeskFixture({query})).status,400);
+ assert.equal((await staffDeskFixture({revoked:true})).status,403);assert.equal((await staffDeskFixture({disabled:true})).status,403);
+});
+test("6-C ticket details separate read and reply permissions and reject revoked access",async()=>{
+ const reply=await (await staffDeskFixture({query:"id=TICKET1"})).text();assert.match(reply,/name="grant_revision" value="3"/);assert.match(reply,/返信する/);
+ const read=await (await staffDeskFixture({query:"id=TICKET2"})).text();assert.match(read,/閲覧のみ/);assert.doesNotMatch(read,/action="\/staff\/support-desk"/);
+ assert.equal((await staffDeskFixture({query:"id=TICKET4"})).status,404);
+ assert.equal((await staffDeskFixture({query:"id=TICKET1",changed:true})).status,404);
+ assert.equal((await staffDeskFixture({changed:true})).status,403);
+});
+if(process.env.REBORN_BROWSER==="1"){
+ test("6-C support list and detail fit mobile and desktop",async()=>{
+ const {chromium}=await import("playwright"),browser=await chromium.launch();
+ try{const tab=await browser.newPage();
+ for(const query of ["","id=TICKET1","id=TICKET2"]){
+ const r=await staffDeskFixture({query});assert.equal(r.status,200);await tab.setContent(await r.text());
+ for(const width of [320,390,600,720,981,1440]){
+ await tab.setViewportSize({width,height:800});assert.ok(await tab.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),"desk overflow "+query+" "+width);
  }
  }
  }finally{await browser.close()}
