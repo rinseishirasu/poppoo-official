@@ -1,0 +1,36 @@
+"""LIVE P3a: additive migration rehearsal using synthetic rows only."""
+import sqlite3
+from pathlib import Path
+from contextlib import closing
+
+root = Path(__file__).resolve().parents[1]
+with closing(sqlite3.connect(":memory:")) as db:
+    db.executescript((root / "install-v1.sql").read_text())
+    for p in sorted((root / "migrations").glob("*.sql")):
+        if 10 <= int(p.name[:4]) <= 106:
+            db.executescript(p.read_text())
+    before = tuple(db.iterdump())
+    db.executescript((root / "migrations/0107_streaming_session_history.sql").read_text())
+    assert db.execute("SELECT count(*) FROM streaming_session_history").fetchone() == (0,)
+    assert tuple(line for line in db.iterdump() if "streaming_session_" not in line) == before
+    insert = "INSERT INTO streaming_session_history VALUES(?,?,?,?,?,?,?,?)"
+    db.execute(insert, ("m","s",1,"a","req1","started",1000,2000))
+    db.execute(insert, ("m","s",2,"a","req2","ended",1500,None))
+    assert db.execute("SELECT state FROM streaming_session_history WHERE member_id=? AND schedule_id=? ORDER BY revision DESC LIMIT 1",("m","s")).fetchone()==("ended",)
+    for row in [
+        ("m","s",2,"a","req3","started",1500,3000),
+        ("m","s",3,"a","req1","started",1500,3000),
+        ("m","s",3,"a","req3","started",1500,None),
+        ("m","s",3,"a","req3","started",1500,1500),
+        ("m","s",3,"a","req3","ended",1500,3000),
+        ("m","s",0,"a","req3","ended",1500,None),
+    ]:
+        try:
+            db.execute(insert,row)
+        except sqlite3.IntegrityError:
+            pass
+        else:
+            raise AssertionError("invalid row accepted")
+    assert db.execute("PRAGMA integrity_check").fetchall()==[("ok",)]
+    assert not db.execute("PRAGMA foreign_key_check").fetchall()
+print("PASS LIVE P3a additive schema and constraints")
