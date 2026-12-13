@@ -1873,3 +1873,33 @@ test("7-G admin and CMS workspaces preserve unique section anchors and internal 
  for(const id of jumps)assert.equal(ids.filter(x=>x===id).length,1,name+" #"+id);
  }
 });
+
+if(process.env.REBORN_BROWSER==="1"){
+ test("8-B semantic surfaces use readable theme colors in all four portals",async()=>{
+ const {chromium}=await import("playwright"),browser=await chromium.launch();
+ try{
+ const tab=await browser.newPage({viewport:{width:1440,height:900}});
+ const content='<section class="rb-staff-panel"><h2>配色検証</h2><article>カード</article><div class="portal-metric"><strong>12</strong></div><div class="portal-metric overview-attention"><strong>要確認</strong></div><p class="portal-status is-error">エラー</p><div class="chat-incoming chat-bubble"><pre>受信</pre></div><div class="chat-own chat-bubble"><pre>送信</pre></div><nav class="rb-manager-detail-actions"><a href="#sample">移動</a></nav><label>入力<input aria-invalid="true"></label></section>';
+ for(const surface of surfaces){
+ const response=fixture(surface,content);
+ await tab.setContent(await response.text());
+ for(const theme of ["light","dark"]){
+ await tab.evaluate(theme=>document.documentElement.dataset.rbTheme=theme,theme);
+ const result=await tab.evaluate(()=>{
+ const rgb=value=>value.match(/[\d.]+/g).slice(0,3).map(Number);
+ const luminance=value=>rgb(value).map(v=>{v/=255;return v<=.04045?v/12.92:((v+.055)/1.055)**2.4}).reduce((a,v,i)=>a+v*[.2126,.7152,.0722][i],0);
+ const ratio=(fg,bg)=>{const a=luminance(fg),b=luminance(bg);return (Math.max(a,b)+.05)/(Math.min(a,b)+.05)};
+ const checks=[".rb-staff-panel",".rb-staff-panel article",".portal-metric strong",".overview-attention strong",".portal-status.is-error",".chat-incoming pre",".chat-own pre",".rb-manager-detail-actions a"];
+ return checks.map(selector=>{
+ const el=document.querySelector(selector),style=getComputedStyle(el);
+ let ancestor=el,bg=getComputedStyle(ancestor).backgroundColor;
+ while((bg==="rgba(0, 0, 0, 0)"||bg==="transparent")&&ancestor.parentElement){ancestor=ancestor.parentElement;bg=getComputedStyle(ancestor).backgroundColor}
+ return {selector,ratio:ratio(style.color,bg)};
+ });
+ });
+ for(const {selector,ratio} of result)assert.ok(ratio>=4.5,surface[0]+" "+theme+" "+selector+" contrast "+ratio);
+ }
+ }
+ }finally{await browser.close()}
+ });
+}
