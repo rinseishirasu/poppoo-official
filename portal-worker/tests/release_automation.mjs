@@ -260,3 +260,11 @@ test("Reborn dual CI rejects unrelated jobs attempts workflow paths and incomple
  assert.doesNotThrow(()=>verifyRebornRunPair({sha,portal,integrated}));
  for(const patch of [{run:{...integrated.run,path:portal.run.path}},{jobs:integrated.jobs.slice(1)},{jobs:integrated.jobs.map(j=>({...j,run_id:1}))},{jobs:integrated.jobs.map(j=>({...j,run_attempt:2}))},{jobs:integrated.jobs.map(j=>({...j,head_sha:"b".repeat(40)}))},{jobs:[...integrated.jobs,integrated.jobs[0]]}])assert.throws(()=>verifyRebornRunPair({sha,portal,integrated:{...integrated,...patch}}),/REBORN_CI_/);
 });
+
+import {selectRebornRun} from "../../scripts/release-automation.mjs";
+test("Reborn newest exact run must succeed, no fallback to older green run",()=>{
+ const sha="a".repeat(40),path=".github/workflows/portal-reborn-check.yml",run={id:1,run_number:1,run_attempt:1,head_sha:sha,head_branch:REBORN_BRANCH,path,event:"push",status:"completed",conclusion:"success"};
+ assert.equal(selectRebornRun([run],sha,path).id,1);
+ assert.throws(()=>selectRebornRun([run,{...run,id:2,run_number:2,status:"in_progress",conclusion:null}],sha,path),/NOT_GREEN/);
+ assert.throws(()=>selectRebornRun([{...run,path:"other"}],sha,path),/NOT_GREEN/);
+});
