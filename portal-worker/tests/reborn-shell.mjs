@@ -8,8 +8,8 @@ import {handleMediaIntake} from "../media-intake.mjs";
 import {mediaCenterPage} from "../media-center.mjs";
 import {streamingControlContent} from "../streaming-session-ui.mjs";
 const source=readFileSync(new URL("../index.js",import.meta.url),"utf8");
-const exportsForTests="\nexport {page,unifiedSearchLink,PORTAL_NAV,STAFF_NAV,MANAGER_NAV,handleRequest,mxPortalsPage,REBORN_SWITCH_SCRIPT,loginDestination,startForm,saveStart,BOOKMARKS,portalLogin,memberDashboard,streamingReturn,schedulePage,recurringSchedulePage,applySoloDuration,soloDuration,profilePage,profileRevisionV4,profileEditableFields,avatarPage,esc,json,activityPage,applicationsPage,eventsPage,saveEvent,eventMasterKey,COLLAB_PREFIX,noticesPage,messagesPage,communicationCenterPage,markCommunicationSeen,mutateMessages,accountPage,managerCenterPage,managementDetailPage,managementContactPage,managementFollowupsPage,handoverPage,monthlyPlanPage};";
-const {page,unifiedSearchLink,PORTAL_NAV,STAFF_NAV,MANAGER_NAV,handleRequest,mxPortalsPage,REBORN_SWITCH_SCRIPT,loginDestination,startForm,saveStart,BOOKMARKS,portalLogin,memberDashboard,streamingReturn,schedulePage,recurringSchedulePage,applySoloDuration,soloDuration,profilePage,profileRevisionV4,profileEditableFields,avatarPage,esc,json,activityPage,applicationsPage,eventsPage,saveEvent,eventMasterKey,COLLAB_PREFIX,noticesPage,messagesPage,communicationCenterPage,markCommunicationSeen,mutateMessages,accountPage,managerCenterPage,managementDetailPage,managementContactPage,managementFollowupsPage,handoverPage,monthlyPlanPage}=await import(
+const exportsForTests="\nexport {page,unifiedSearchLink,PORTAL_NAV,STAFF_NAV,MANAGER_NAV,handleRequest,mxPortalsPage,REBORN_SWITCH_SCRIPT,loginDestination,startForm,saveStart,BOOKMARKS,portalLogin,memberDashboard,streamingReturn,schedulePage,recurringSchedulePage,applySoloDuration,soloDuration,profilePage,profileRevisionV4,profileEditableFields,avatarPage,esc,json,activityPage,applicationsPage,eventsPage,saveEvent,eventMasterKey,COLLAB_PREFIX,noticesPage,messagesPage,communicationCenterPage,markCommunicationSeen,mutateMessages,accountPage,managerCenterPage,managementDetailPage,managementContactPage,managementFollowupsPage,handoverPage,monthlyPlanPage,staffPortalPage,departmentWorkPage};";
+const {page,unifiedSearchLink,PORTAL_NAV,STAFF_NAV,MANAGER_NAV,handleRequest,mxPortalsPage,REBORN_SWITCH_SCRIPT,loginDestination,startForm,saveStart,BOOKMARKS,portalLogin,memberDashboard,streamingReturn,schedulePage,recurringSchedulePage,applySoloDuration,soloDuration,profilePage,profileRevisionV4,profileEditableFields,avatarPage,esc,json,activityPage,applicationsPage,eventsPage,saveEvent,eventMasterKey,COLLAB_PREFIX,noticesPage,messagesPage,communicationCenterPage,markCommunicationSeen,mutateMessages,accountPage,managerCenterPage,managementDetailPage,managementContactPage,managementFollowupsPage,handoverPage,monthlyPlanPage,staffPortalPage,departmentWorkPage}=await import(
  "data:text/javascript;base64,"+Buffer.from(source.replace(/import\("\.\/((?:member-home|streaming-[a-z-]+)\.mjs)"\)/g,(_,name)=>'import("'+new URL("../"+name,import.meta.url).href+'")')+exportsForTests).toString("base64")
 );
 const env={PORTAL_PRODUCTION_ENABLED:"true",PORTAL_UNIFIED_SEARCH_ENABLED:"true",PASSWORD_PEPPER:"0".repeat(64)};
@@ -1372,6 +1372,77 @@ if(process.env.REBORN_BROWSER==="1"){
  for(const width of [320,390,600,720,981,1440]){
  await tab.setViewportSize({width,height:800});
  assert.ok(await tab.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),"support overflow "+kind+" "+width);
+ }
+ }
+ }finally{await browser.close()}
+ });
+}
+
+async function staffRebornFixture({kind="home",features=true,manager=false,revoked=false,changed=false,noWork=false,unknown=false,query=""}={}){
+ const id="10000000-0000-4000-8000-000000000001",other="10000000-0000-4000-8000-000000000002",dep="20000000-0000-4000-8000-000000000001",secret="20000000-0000-4000-8000-000000000002",today=new Date(Date.now()+9*3600000).toISOString().slice(0,10);
+ const db=new DatabaseSync(":memory:");
+ db.exec(`
+ CREATE TABLE department_work_access(account_id TEXT,department_id TEXT,kind TEXT);
+ CREATE TABLE organization_departments(id TEXT,name TEXT,sort_order INTEGER);
+ CREATE TABLE department_work_items(id TEXT,department_id TEXT,kind TEXT,title TEXT,partner TEXT,next_action TEXT,state TEXT,due_date TEXT,assignee_id TEXT,revision INTEGER,updated_at TEXT);
+ CREATE TABLE accounts(id TEXT,member_id TEXT);
+ CREATE TABLE administrator_authority(account_id TEXT,display_name TEXT);
+ CREATE TABLE staff_notice_current_access(account_id TEXT,acknowledged_at TEXT);
+ CREATE TABLE management_active_staff(account_id TEXT);
+ CREATE TABLE management_active_assignments(member_id TEXT,manager_id TEXT,slot TEXT,revision INTEGER);
+ CREATE TABLE management_contact_records(id TEXT,member_id TEXT,manager_id TEXT,slot TEXT,assignment_revision INTEGER,sender_id TEXT);
+ CREATE TABLE management_contact_reads(record_id TEXT);
+ `);
+ try{
+ db.prepare("INSERT INTO organization_departments VALUES(?,?,?)").run(dep,"広報 <test>",1);
+ db.prepare("INSERT INTO organization_departments VALUES(?,?,?)").run(secret,"別部署秘密",2);
+ db.prepare("INSERT INTO accounts VALUES(?,?)").run(id,"staff1");db.prepare("INSERT INTO accounts VALUES(?,?)").run(other,"staff2");
+ if(!noWork)db.prepare("INSERT INTO department_work_access VALUES(?,?,?)").run(id,dep,"task");
+ db.prepare("INSERT INTO department_work_access VALUES(?,?,?)").run(other,secret,"task");
+ const ins=db.prepare("INSERT INTO department_work_items VALUES(?,?,?,?,?,?,?,?,?,?,?)");
+ for(const [n,d,title,state,date,assignee] of [["1",dep,"自分の期限超過","open","2000-01-01",id],["2",dep,"自分の期限間近","doing",today,id],["3",dep,"未割当案件","open","",null],["4",dep,"完了済案件","done","2000-01-01",id],["5",secret,"別部署案件秘密","open","2000-01-01",id]])ins.run(n,d,"task",title,"","次の対応",state,date,assignee,1,today);
+ db.prepare("INSERT INTO staff_notice_current_access VALUES(?,NULL)").run(id);
+ if(manager){db.prepare("INSERT INTO management_active_staff VALUES(?)").run(id);db.prepare("INSERT INTO management_active_assignments VALUES(?,?,?,?)").run(other,id,"primary",1);}
+ let identityReads=0;
+ const DB={prepare(q){return {bind(...args){return {async first(){
+ if(q.includes("FROM organization_active_staff s JOIN accounts")){identityReads++;return revoked||changed&&identityReads>1?null:{account_id:id,revision:1,name:"運営 <test>",role:"member"};}
+ if(unknown&&q.includes("FROM staff_notice_current_access"))throw Error("offline");
+ return db.prepare(q).get(...args)||null;
+ },async all(){if(q.includes("FROM organization_active_appointments"))return {results:[{department_id:dep,department_name:"広報 <test>",title:"担当"}]};return {results:db.prepare(q).all(...args)}}}}}},async batch(statements){return Promise.all(statements.map(x=>x.all()))}};
+ const e={...env,DB,PORTAL_MANAGEMENT_ENABLED:"true",PORTAL_ORGANIZATION_ENABLED:"true",PORTAL_STAFF_ENABLED:"true",...(features?{PORTAL_DEPARTMENT_WORK_ENABLED:"true",PORTAL_STAFF_NOTICES_ENABLED:"true"}:{})};
+ return await (kind==="home"?staffPortalPage(e,{id,role:"member"}):departmentWorkPage(e,{id,role:"member"},new URL("https://portal.invalid/staff/work?department="+dep+"&kind=task"+query)));
+ }finally{db.close()}
+}
+test("6-A staff home orders priorities, scopes work and omits unavailable manager access",async()=>{
+ const r=await staffRebornFixture();assert.equal(r.status,200);const html=await r.text();
+ assert.match(html,/運営 &lt;test&gt;/);
+ const priority=html.match(/<section class="rb-staff-panel" id="rb-staff-priority">.*?<\/section>/s)[0];
+ assert.ok(priority.indexOf("期限超過の担当業務")<priority.indexOf("期限間近の担当業務"));
+ assert.match(priority,/未確認の運営連絡/);assert.doesNotMatch(html,/別部署案件秘密|id="rb-staff-manager"/);
+ assert.match(await (await staffRebornFixture({manager:true})).text(),/id="rb-staff-manager"/);
+ assert.match(await (await staffRebornFixture({unknown:true})).text(),/取得不可/);
+ assert.doesNotMatch(await (await staffRebornFixture({noWork:true})).text(),/期限超過の担当業務/);
+ assert.doesNotMatch(await (await staffRebornFixture({features:false})).text(),/未確認の運営連絡|期限超過の担当業務/);
+ for(const opts of [{revoked:true},{changed:true}])assert.equal((await staffRebornFixture(opts)).status,403);
+});
+test("6-B department work filters by owner and deadline without exposing other departments",async()=>{
+ const r=await staffRebornFixture({kind:"work",query:"&owner=mine&due=overdue"});assert.equal(r.status,200);const html=await r.text();
+ assert.match(html,/自分の期限超過/);assert.match(html,/該当 1件/);
+ assert.doesNotMatch(html,/自分の期限間近|未割当案件|完了済案件|別部署案件秘密/);
+ const unassigned=await (await staffRebornFixture({kind:"work",query:"&owner=unassigned&due=none"})).text();assert.match(unassigned,/未割当案件/);assert.doesNotMatch(unassigned,/自分の期限超過/);
+ const closed=await (await staffRebornFixture({kind:"work",query:"&closed=1"})).text();assert.match(closed,/完了済案件/);
+ for(const query of ["&owner=bad","&due=bad","&owner=mine&owner=all"])assert.equal((await staffRebornFixture({kind:"work",query})).status,400);
+ assert.equal((await staffRebornFixture({kind:"work",noWork:true})).status,403);
+});
+if(process.env.REBORN_BROWSER==="1"){
+ test("6-A/B staff home and work filters fit mobile and desktop",async()=>{
+ const {chromium}=await import("playwright"),browser=await chromium.launch();
+ try{const tab=await browser.newPage();
+ for(const kind of ["home","work"]){
+ const r=await staffRebornFixture({kind});assert.equal(r.status,200);await tab.setContent(await r.text());
+ for(const width of [320,390,600,720,980,981,1440]){
+ await tab.setViewportSize({width,height:800});
+ assert.ok(await tab.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),"staff overflow "+kind+" "+width);
  }
  }
  }finally{await browser.close()}
