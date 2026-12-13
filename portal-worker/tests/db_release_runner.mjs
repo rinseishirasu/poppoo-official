@@ -338,3 +338,27 @@ test("DR17-C workflow exposes only explicit fifth profile and keeps consumed att
  assert.throws(()=>validateDbInvocation(fifth,{candidate,mode:"apply",paused:"true",fifthCertified:true}),/DB_FIFTH_APPLY_FROZEN/);
  assert.throws(()=>validateDbInvocation({...fifth,DB_RELEASE_MAIL_GENERAL_FIFTH_APPLY:"false",DB_RELEASE_MAIL_GENERAL_FOURTH_APPLY:"true"},{candidate,mode:"apply",paused:"true",fourthCertified:true}),/APPLY_SUSPENDED/);
 });
+
+import {validateFifthCertifiedInvocation,selectFifthApplyTransport} from "../../scripts/db-release-runner.mjs";
+test("DR17-D fifth certified predicate permits only exact first trusted paused dispatch",()=>{
+ const e={...env,DB_RELEASE_MAIL_GENERAL_0104:"true",DB_RELEASE_MAIL_GENERAL_REAPPLY:"true",DB_RELEASE_MAIL_GENERAL_FIFTH_APPLY:"true"},args={candidate,mode:"apply",paused:"true",fifthCertified:true};
+ assert.equal(validateFifthCertifiedInvocation(e,args),true);
+ for(const k of ["DB_RELEASE_MAIL_GENERAL_0104","DB_RELEASE_MAIL_GENERAL_REAPPLY","DB_RELEASE_MAIL_GENERAL_FIFTH_APPLY","DB_RELEASE_ENABLED","GITHUB_ACTIONS"])assert.throws(()=>validateFifthCertifiedInvocation({...e,[k]:"false"},args),/DB_FIFTH_/);
+ for(const k of ["DB_RELEASE_MAIL_GENERAL_FIFTH_PROBE","DB_RELEASE_MAIL_GENERAL_FOURTH_APPLY","DB_RELEASE_MAIL_GENERAL_DETACHED_PROBE","DB_RELEASE_MAIL_GENERAL_RECOVERY_PROBE","DB_RELEASE_DOMAIN_MAIL_PLAN","DB_RELEASE_DOMAIN_MAIL_APPLY"])for(const v of ["true","yes"])assert.throws(()=>validateFifthCertifiedInvocation({...e,[k]:v},args),/DB_FIFTH_PROFILE_CONFLICT/);
+ for(const patch of [{GITHUB_ACTOR:"other"},{GITHUB_TRIGGERING_ACTOR:"other"},{GITHUB_REPOSITORY:"other/repo"},{GITHUB_RUN_ATTEMPT:"2"},{GITHUB_REF:"refs/heads/dev"},{GITHUB_EVENT_NAME:"push"}])assert.throws(()=>validateFifthCertifiedInvocation({...e,...patch},args),/DB_FIFTH_/);
+ for(const patch of [{mode:"plan"},{paused:"false"},{fifthCertified:false},{candidate:base}])assert.throws(()=>validateFifthCertifiedInvocation(e,{...args,...patch}),/DB_FIFTH_/);
+ let calls=0;const rateGuard={send:()=>{calls++;},requestJson:()=>{calls++;}};
+ assert.throws(()=>selectFifthApplyTransport({prepared:{plan:{base,candidate,baselineVersion:103,targetVersion:104},reapply:true},e,rateGuard}),/DB_FIFTH_APPLY_FROZEN/);
+ assert.equal(calls,0);
+});
+test("DR17-D live transport requires single-use private preapply proof and exact git scope",()=>{
+ const code=readReleaseWorkflow(new URL("../../scripts/db-release-runner.mjs",import.meta.url),"utf8");
+ const factory=code.slice(code.indexOf("export function selectFifthApplyTransport("),code.indexOf("export function selectApplyTransport("));
+ for(const s of ["assertFifthApplyFrozen()","assertFifthAttemptGitScope(prepared.plan.base,prepared.plan.candidate)","fifthPreapplyVerified.has(prepared)","fifthPreapplyVerified.delete(prepared)","makeThirdAttemptTransports("])assert.ok(factory.includes(s));
+ assert.ok(factory.indexOf("fifthPreapplyVerified.delete(prepared)")<factory.indexOf("makeThirdAttemptTransports("));
+ const live=code.slice(code.indexOf(" if(fifthApply){"),code.indexOf(" }else if(detachedApply){"));
+ assert.ok(live.indexOf("await verifyFifthPlanEvidence(gh)")>=0);
+ assert.ok(live.indexOf("await verifyFifthPreapply(")>live.indexOf("await verifyFifthPlanEvidence(gh)"));
+ assert.ok(live.indexOf("fifthPreapplyVerified.add(prepared)")>live.indexOf("await verifyFifthPreapply("));
+ assert.equal(code.split("fifthPreapplyVerified.add(prepared)").length,2);
+});

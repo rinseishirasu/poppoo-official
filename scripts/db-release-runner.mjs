@@ -100,6 +100,15 @@ export function assertFifthAttemptGitScope(base,candidate,readGit=git){
  demand(raw(base,candidate)===raw(c.base,c.candidate),"DB_FIFTH_CERT_DELTA");
  return true;
 }
+// Pure certification predicate; no transport or mutation capability.
+export function validateFifthCertifiedInvocation(e,{candidate,mode,paused,fifthCertified=false}){
+ assertFifthProfile(e,{candidate,mode,paused});
+ demand(e.GITHUB_ACTIONS==="true"&&e.GITHUB_REPOSITORY===REPO&&e.GITHUB_ACTOR==="rinseishirasu"&&e.GITHUB_TRIGGERING_ACTOR===e.GITHUB_ACTOR,"DB_FIFTH_TRUSTED_DISPATCH");
+ demand(fifthCertified===true,"DB_FIFTH_CERT_SCOPE");
+ return true;
+}
+// Only the private live runner can mark the exact prepared object after all read-only audits.
+const fifthPreapplyVerified=new WeakSet();
 export function validateDbInvocation(e,{candidate,mode,paused,thirdCertified=false,fourthCertified=false,fifthCertified=false}){
  if(e.DB_RELEASE_MAIL_GENERAL_FIFTH_PROBE!==undefined&&e.DB_RELEASE_MAIL_GENERAL_FIFTH_PROBE!=="false"){
   demand(e.DB_RELEASE_MAIL_GENERAL_FIFTH_PROBE==="true"&&mode==="plan"&&paused==="false"&&e.DB_RELEASE_MAIL_GENERAL_0104==="true"&&e.DB_RELEASE_MAIL_GENERAL_REAPPLY==="true","DB_FIFTH_PROBE_PROFILE");
@@ -110,7 +119,7 @@ export function validateDbInvocation(e,{candidate,mode,paused,thirdCertified=fal
  if(e.DB_RELEASE_MAIL_GENERAL_FIFTH_APPLY!==undefined&&e.DB_RELEASE_MAIL_GENERAL_FIFTH_APPLY!=="false"){
   assertFifthProfile(e,{candidate,mode,paused});
   assertFifthApplyFrozen();
-  demand(fifthCertified===true,"DB_FIFTH_CERT_SCOPE");
+  validateFifthCertifiedInvocation(e,{candidate,mode,paused,fifthCertified});
  }
  demand(e.DB_RELEASE_MAIL_GENERAL_FOURTH_APPLY!=="true"||(mode==="apply"&&e.DB_RELEASE_MAIL_GENERAL_0104==="true"&&e.DB_RELEASE_MAIL_GENERAL_REAPPLY==="true"&&e.DB_RELEASE_MAIL_GENERAL_DETACHED_PROBE!=="true"&&e.DB_RELEASE_MAIL_GENERAL_RECOVERY_PROBE!=="true"&&e.DB_RELEASE_DOMAIN_MAIL_PLAN!=="true"&&e.DB_RELEASE_DOMAIN_MAIL_APPLY!=="true"),"DB_FOURTH_APPLY_PROFILE_ONLY");
  demand(e.DB_RELEASE_MAIL_GENERAL_RECOVERY_PROBE!=="true"||(mode==="plan"&&e.DB_RELEASE_MAIL_GENERAL_0104==="true"&&e.DB_RELEASE_MAIL_GENERAL_REAPPLY==="true"&&e.DB_RELEASE_MAIL_GENERAL_DETACHED_PROBE==="true"&&paused==="false"),"DB_FOURTH_RECOVERY_PROBE_READ_ONLY");
@@ -250,7 +259,9 @@ export function makePlanTransports({account,token,d1Token=token,githubToken,data
 // Separate fifth factory. No caller may bypass the compiled freeze.
 export function selectFifthApplyTransport({prepared,account,database,ledger,e,reviewedModules,rateGuard}){
  assertFifthApplyFrozen();
- assertFifthProfile(e,{candidate:prepared.plan.candidate,mode:"apply",paused:"true"});
+ validateFifthCertifiedInvocation(e,{candidate:prepared.plan.candidate,mode:"apply",paused:"true",fifthCertified:assertFifthAttemptGitScope(prepared.plan.base,prepared.plan.candidate)});
+ demand(fifthPreapplyVerified.has(prepared),"DB_FIFTH_PREAPPLY_PROOF_REQUIRED");
+ fifthPreapplyVerified.delete(prepared);
  demand(prepared.reapply===true&&!prepared.restart&&prepared.plan.baselineVersion===103&&prepared.plan.targetVersion===104&&e.GITHUB_SHA===prepared.plan.base,"DB_FIFTH_TRANSPORT_SCOPE");
  validateApplyCredentials(e);
  demand(rateGuard&&typeof rateGuard.send==="function"&&typeof rateGuard.requestJson==="function","DB_FIFTH_RATE_GUARD_REQUIRED");
@@ -365,7 +376,9 @@ async function run(){
   const controlContext={control:controlDatabase,database,runId:e.GITHUB_RUN_ID,cf:(p,o)=>requestJson("https://api.cloudflare.com/client/v4",e.DB_CONTROL_TOKEN,"/accounts/"+account+p,o)};
   const history={plan:prepared.plan,runId:e.GITHUB_RUN_ID,database,controlDatabase,key:e.DB_RECOVERY_KEY,repositoryId:Number(e.DB_RECOVERY_REPOSITORY_ID),recovery:makeFourthHistoryRecoveryRead({token:e.DB_RECOVERY_TOKEN,fifth:true})};
   await verifyFifthPlanEvidence(gh);
-  await verifyFifthPreapply({prepared,readTransport,gh,controlContext,history,reviewedModules,readHealth:health});
+  const proof=await verifyFifthPreapply({prepared,readTransport,gh,controlContext,history,reviewedModules,readHealth:health});
+  demand(proof.historicalSettingsAuthenticated===4&&proof.retained===8&&proof.liveWrites===0&&proof.applyAuthorized===false,"DB_FIFTH_PREAPPLY_PROOF");
+  fifthPreapplyVerified.add(prepared);
   console.log("DB_FIFTH_PREAPPLY_READ_ONLY_OK");
  }else if(detachedApply){
   await verifyFourthPlanEvidence(readTransport.gh);await verifyFourthAuditEvidence(readTransport.gh);
