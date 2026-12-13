@@ -321,3 +321,20 @@ test("DR17-B exact PLAN 26 ancestry and certification-only paths; no business de
  const e={...env,DB_RELEASE_MAIL_GENERAL_0104:"true",DB_RELEASE_MAIL_GENERAL_REAPPLY:"true",DB_RELEASE_MAIL_GENERAL_FIFTH_APPLY:"true"};
  assert.throws(()=>validateDbInvocation(e,{candidate,mode:"apply",paused:"true",fifthCertified:true}),/DB_FIFTH_APPLY_FROZEN/);
 });
+
+// DR17-C: verify the exact pre-secret workflow gate and the independent runner freeze.
+import {readFileSync as readReleaseWorkflow} from "node:fs";
+test("DR17-C workflow exposes only explicit fifth profile and keeps consumed attempts blocked",()=>{
+ const workflow=readReleaseWorkflow(new URL("../../.github/workflows/production-db-release.yml",import.meta.url),"utf8");
+ const gate="      - name: Reject all consumed fourth attempts\n        if: inputs.mail_general_fourth_apply\n        run: exit 1\n      - name: Suspend all 0104 apply except explicit fifth profile\n        if: inputs.mode == 'apply' && inputs.mail_general_0104 && !inputs.mail_general_fifth_apply\n        run: exit 1\n      - name: Reject fifth apply outside exclusive certified profile\n        if: inputs.mail_general_fifth_apply && (inputs.mode != 'apply' || !inputs.mail_general_0104 || !inputs.mail_general_reapply || !inputs.writers_paused || inputs.mail_general_fourth_apply || inputs.mail_general_fifth_probe || inputs.mail_general_detached_probe || inputs.mail_general_recovery_probe || inputs.domain_mail_plan || inputs.domain_mail_apply || vars.POPPOO_DB_RELEASE_ENABLED != 'true')\n        run: exit 1";
+ assert.ok(workflow.includes(gate));
+ const apply=workflow.indexOf("      - name: Apply frozen candidate (explicitly enabled only)");
+ assert.ok(apply>workflow.indexOf(gate)&&workflow.indexOf(gate)>0);
+ assert.ok(workflow.includes("github.ref == 'refs/heads/main' && github.actor == 'rinseishirasu' && github.triggering_actor == github.actor && github.run_attempt == 1"));
+ assert.ok(workflow.includes("cancel-in-progress: false"));
+ assert.ok(workflow.slice(apply).includes('DB_RELEASE_DOMAIN_MAIL_PLAN: ${{ inputs.domain_mail_plan }}'));
+ assert.ok(workflow.slice(apply).includes('DB_RELEASE_ENABLED: ${{ vars.POPPOO_DB_RELEASE_ENABLED }}'));
+ const fifth={...env,DB_RELEASE_MAIL_GENERAL_0104:"true",DB_RELEASE_MAIL_GENERAL_REAPPLY:"true",DB_RELEASE_MAIL_GENERAL_FIFTH_APPLY:"true"};
+ assert.throws(()=>validateDbInvocation(fifth,{candidate,mode:"apply",paused:"true",fifthCertified:true}),/DB_FIFTH_APPLY_FROZEN/);
+ assert.throws(()=>validateDbInvocation({...fifth,DB_RELEASE_MAIL_GENERAL_FIFTH_APPLY:"false",DB_RELEASE_MAIL_GENERAL_FOURTH_APPLY:"true"},{candidate,mode:"apply",paused:"true",fourthCertified:true}),/APPLY_SUSPENDED/);
+});

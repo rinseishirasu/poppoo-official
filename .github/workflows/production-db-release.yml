@@ -28,7 +28,7 @@ on:
         type: boolean
         default: false
       mail_general_reapply:
-        description: "Reviewed recovery profile after three consumed locks; never rerun a job"
+        description: "Reviewed recovery profile after four consumed locks; never rerun a job"
         required: true
         type: boolean
         default: false
@@ -43,7 +43,7 @@ on:
         type: boolean
         default: false
       mail_general_fourth_apply:
-        description: "APPLY only: explicitly authorize fourth attempt r4 after PLAN 24; never rerun"
+        description: "Consumed fourth attempt r4; prohibited"
         required: true
         type: boolean
         default: false
@@ -53,7 +53,7 @@ on:
         type: boolean
         default: false
       mail_general_fifth_apply:
-        description: "Reserved fifth apply profile; currently hard-disabled"
+        description: "APPLY only: fifth attempt r5 after PLAN 26; runner certification and explicit enablement required"
         required: true
         type: boolean
         default: false
@@ -103,14 +103,14 @@ jobs:
       - name: Reject historical recovery probe outside detached read-only plan
         if: inputs.mail_general_recovery_probe && (inputs.mode != 'plan' || !inputs.mail_general_0104 || !inputs.mail_general_reapply || !inputs.mail_general_detached_probe || inputs.writers_paused)
         run: exit 1
-      - name: Suspend all 0104 apply after failed run 25
-        if: inputs.mode == 'apply' && inputs.mail_general_0104
+      - name: Reject all consumed fourth attempts
+        if: inputs.mail_general_fourth_apply
         run: exit 1
-      - name: Reject fourth attempt outside exact apply profile
-        if: inputs.mail_general_fourth_apply && (inputs.mode != 'apply' || !inputs.mail_general_0104 || !inputs.mail_general_reapply || !inputs.writers_paused || inputs.mail_general_detached_probe || inputs.mail_general_recovery_probe || inputs.domain_mail_plan || inputs.domain_mail_apply)
+      - name: Suspend all 0104 apply except explicit fifth profile
+        if: inputs.mode == 'apply' && inputs.mail_general_0104 && !inputs.mail_general_fifth_apply
         run: exit 1
-      - name: Reject fifth apply while frozen
-        if: inputs.mail_general_fifth_apply
+      - name: Reject fifth apply outside exclusive certified profile
+        if: inputs.mail_general_fifth_apply && (inputs.mode != 'apply' || !inputs.mail_general_0104 || !inputs.mail_general_reapply || !inputs.writers_paused || inputs.mail_general_fourth_apply || inputs.mail_general_fifth_probe || inputs.mail_general_detached_probe || inputs.mail_general_recovery_probe || inputs.domain_mail_plan || inputs.domain_mail_apply || vars.POPPOO_DB_RELEASE_ENABLED != 'true')
         run: exit 1
       - name: Reject fifth probe outside exclusive read-only profile
         if: inputs.mail_general_fifth_probe && (inputs.mode != 'plan' || !inputs.mail_general_0104 || !inputs.mail_general_reapply || inputs.writers_paused || inputs.mail_general_fourth_apply || inputs.mail_general_fifth_apply || inputs.mail_general_detached_probe || inputs.mail_general_recovery_probe || inputs.domain_mail_plan || inputs.domain_mail_apply)
@@ -152,6 +152,7 @@ jobs:
           DB_RELEASE_MAIL_GENERAL_FIFTH_APPLY: ${{ inputs.mail_general_fifth_apply }}
           WRITERS_PAUSED: ${{ inputs.writers_paused }}
           DB_RELEASE_ENABLED: ${{ vars.POPPOO_DB_RELEASE_ENABLED }}
+          DB_RELEASE_DOMAIN_MAIL_PLAN: ${{ inputs.domain_mail_plan }}
           DB_RELEASE_DOMAIN_MAIL_APPLY: ${{ inputs.domain_mail_apply }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           POPPOO_D1_DATABASE_ID: ${{ secrets.POPPOO_D1_DATABASE_ID }}
