@@ -8,8 +8,8 @@ import {handleMediaIntake} from "../media-intake.mjs";
 import {mediaCenterPage} from "../media-center.mjs";
 import {streamingControlContent} from "../streaming-session-ui.mjs";
 const source=readFileSync(new URL("../index.js",import.meta.url),"utf8");
-const exportsForTests="\nexport {page,unifiedSearchLink,PORTAL_NAV,STAFF_NAV,MANAGER_NAV,handleRequest,mxPortalsPage,REBORN_SWITCH_SCRIPT,loginDestination,startForm,saveStart,BOOKMARKS,portalLogin,memberDashboard,streamingReturn,schedulePage,recurringSchedulePage,applySoloDuration,soloDuration,profilePage,profileRevisionV4,profileEditableFields,avatarPage,esc,json,activityPage,applicationsPage,eventsPage,saveEvent,eventMasterKey,COLLAB_PREFIX,noticesPage,messagesPage,communicationCenterPage,markCommunicationSeen,mutateMessages,accountPage,managerCenterPage,managementDetailPage};";
-const {page,unifiedSearchLink,PORTAL_NAV,STAFF_NAV,MANAGER_NAV,handleRequest,mxPortalsPage,REBORN_SWITCH_SCRIPT,loginDestination,startForm,saveStart,BOOKMARKS,portalLogin,memberDashboard,streamingReturn,schedulePage,recurringSchedulePage,applySoloDuration,soloDuration,profilePage,profileRevisionV4,profileEditableFields,avatarPage,esc,json,activityPage,applicationsPage,eventsPage,saveEvent,eventMasterKey,COLLAB_PREFIX,noticesPage,messagesPage,communicationCenterPage,markCommunicationSeen,mutateMessages,accountPage,managerCenterPage,managementDetailPage}=await import(
+const exportsForTests="\nexport {page,unifiedSearchLink,PORTAL_NAV,STAFF_NAV,MANAGER_NAV,handleRequest,mxPortalsPage,REBORN_SWITCH_SCRIPT,loginDestination,startForm,saveStart,BOOKMARKS,portalLogin,memberDashboard,streamingReturn,schedulePage,recurringSchedulePage,applySoloDuration,soloDuration,profilePage,profileRevisionV4,profileEditableFields,avatarPage,esc,json,activityPage,applicationsPage,eventsPage,saveEvent,eventMasterKey,COLLAB_PREFIX,noticesPage,messagesPage,communicationCenterPage,markCommunicationSeen,mutateMessages,accountPage,managerCenterPage,managementDetailPage,managementContactPage};";
+const {page,unifiedSearchLink,PORTAL_NAV,STAFF_NAV,MANAGER_NAV,handleRequest,mxPortalsPage,REBORN_SWITCH_SCRIPT,loginDestination,startForm,saveStart,BOOKMARKS,portalLogin,memberDashboard,streamingReturn,schedulePage,recurringSchedulePage,applySoloDuration,soloDuration,profilePage,profileRevisionV4,profileEditableFields,avatarPage,esc,json,activityPage,applicationsPage,eventsPage,saveEvent,eventMasterKey,COLLAB_PREFIX,noticesPage,messagesPage,communicationCenterPage,markCommunicationSeen,mutateMessages,accountPage,managerCenterPage,managementDetailPage,managementContactPage}=await import(
  "data:text/javascript;base64,"+Buffer.from(source.replace(/import\("\.\/((?:member-home|streaming-[a-z-]+)\.mjs)"\)/g,(_,name)=>'import("'+new URL("../"+name,import.meta.url).href+'")')+exportsForTests).toString("base64")
 );
 const env={PORTAL_PRODUCTION_ENABLED:"true",PORTAL_UNIFIED_SEARCH_ENABLED:"true",PASSWORD_PEPPER:"0".repeat(64)};
@@ -1248,6 +1248,63 @@ if(process.env.REBORN_BROWSER==="1"){
      const panels=await tab.locator(".rb-manager-detail-grid>div,.rb-manager-detail-grid>section").evaluateAll(nodes=>nodes.map(n=>n.getBoundingClientRect().toJSON()));
      assert.equal(panels.length,2);
      assert.ok(width>=981?panels[1].x>=panels[0].right-1:panels[1].y>=panels[0].bottom-1,"detail layout "+role+" "+width);
+    }
+   }
+  }finally{await browser.close()}
+ });
+}
+
+async function managerContactFixture({view="all",actor="manager",changed=false,missing=false,features=true,extra=""}={}){
+ const manager="10000000-0000-4000-8000-000000000001",member="10000000-0000-4000-8000-000000000002",id=actor==="manager"?manager:member;
+ const scope={member_id:member,manager_id:manager,slot:"primary",revision:5};
+ const db=new DatabaseSync(":memory:");
+ db.exec(`
+ CREATE TABLE management_active_assignments(member_id TEXT,manager_id TEXT,slot TEXT,revision INTEGER);
+ CREATE TABLE management_contact_records(id TEXT,sender_id TEXT,kind TEXT,body TEXT,meeting_at TEXT,created_at TEXT,member_id TEXT,manager_id TEXT,slot TEXT,assignment_revision INTEGER);
+ CREATE TABLE management_contact_reads(record_id TEXT);
+ CREATE TABLE management_meeting_outcomes(record_id TEXT,state TEXT,note TEXT);
+ `);
+ try{
+ if(!missing)db.prepare("INSERT INTO management_active_assignments VALUES(?,?,?,?)").run(member,manager,"primary",5);
+ const insert=db.prepare("INSERT INTO management_contact_records VALUES(?,?,?,?,?,?,?,?,?,?)");
+ for(const r of [
+ ["r1",member,"message","本人からの未読 <test>",null,5],["r2",manager,"message","担当からの連絡",null,5],
+ ["r3",manager,"meeting","面談予定","2099-01-01T10:00",5],["r4",member,"message","過去担当の記録",null,4],
+ ["r5",member,"meeting_record","共有面談記録",null,5],["r6",member,"message","確認済みの連絡",null,5]
+ ])insert.run(...r.slice(0,5),"2026-12-01 00:00:00",member,manager,"primary",r[5]);
+ db.exec("INSERT INTO management_contact_reads VALUES('r6')");
+ const DB={prepare(q){const stmt=db.prepare(q);return {bind(...args){return {async first(){if(changed&&q.startsWith("SELECT 1 FROM management_active_assignments"))return null;return stmt.get(...args)||null},async all(){return {results:stmt.all(...args)}}}}}}};
+ return await managementContactPage({...env,DB,PORTAL_MANAGEMENT_ENABLED:"true",...(features?{PORTAL_MANAGEMENT_MEETING_OUTCOMES_ENABLED:"true",PORTAL_MANAGEMENT_FOLLOWUPS_ENABLED:"true"}:{})},{id,role:"member"},new URL("https://portal.invalid/management/contact?member="+member+"&manager="+manager+"&slot=primary&view="+view+extra));
+ }finally{db.close()}
+}
+test("management contact filters within current assignment and keeps manager-only meeting operations",async()=>{
+ const unread=await (await managerContactFixture({view:"unread"})).text();
+ assert.match(unread,/本人からの未読 &lt;test&gt;/);
+ assert.doesNotMatch(unread,/担当からの連絡|確認済みの連絡|過去担当の記録/);
+ assert.match(unread,/id="rb-mc-meeting"/);assert.match(unread,/name="revision" value="5"/);
+ const meetings=await (await managerContactFixture({view:"meetings"})).text();
+ assert.match(meetings,/面談予定/);assert.match(meetings,/共有面談記録/);assert.doesNotMatch(meetings,/本人からの未読/);
+ assert.match(meetings,/action="\/management\/meeting-outcome"/);
+ const member=await (await managerContactFixture({actor:"member",view:"unread"})).text();
+ assert.match(member,/担当からの連絡/);assert.doesNotMatch(member,/本人からの未読|id="rb-mc-meeting"|action="\/management\/meeting-outcome"/);
+ assert.match(member,/id="member-handover"/);
+ assert.equal((await managerContactFixture({changed:true})).status,404);
+ assert.equal((await managerContactFixture({missing:true})).status,404);
+ assert.equal((await managerContactFixture({extra:"&view=all"})).status,400);
+ assert.equal((await managerContactFixture({extra:"&offset=1e2"})).status,400);
+});
+if(process.env.REBORN_BROWSER==="1"){
+ test("shared management contact and meeting forms fit manager and member screens",async()=>{
+  const {chromium}=await import("playwright"),browser=await chromium.launch();
+  try{const tab=await browser.newPage();
+   for(const actor of ["manager","member"]){
+    await tab.setContent(await (await managerContactFixture({actor})).text());
+    for(const width of [320,390,720,980,981,1440]){
+     await tab.setViewportSize({width,height:800});
+     assert.ok(await tab.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),"contact overflow "+actor+" "+width);
+     const panels=await tab.locator(".rb-mc-grid>section,.rb-mc-grid>div").evaluateAll(nodes=>nodes.map(n=>n.getBoundingClientRect().toJSON()));
+     assert.equal(panels.length,2);
+     assert.ok(width>=981?panels[1].x>=panels[0].right-1:panels[1].y>=panels[0].bottom-1,"contact grid "+actor+" "+width);
     }
    }
   }finally{await browser.close()}
