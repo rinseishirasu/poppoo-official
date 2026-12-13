@@ -105,3 +105,31 @@ test("lifecycle transition atomically closes scheduled and ad hoc sessions witho
  assert.equal(sql.prepare("SELECT count(*) n FROM streaming_session_urls").get().n,1);
  assert.equal(sql.prepare("SELECT count(*) n FROM streaming_session_history WHERE member_id='member-a'").get().n,4);
 });
+
+test("account suspension, re-invitation, identity change and deletion cannot revive old streams",async t=>{
+ const {sql,db}=setup(t);
+ sql.exec(readFileSync(new URL("../migrations/0109_streaming_session_lifecycle.sql",import.meta.url),"utf8"));
+ sql.exec(readFileSync(new URL("../migrations/0110_streaming_session_account.sql",import.meta.url),"utf8"));
+ const now=Date.now()-1000;
+ const first=await startAdHocStreaming(db,a,"before-suspension",now);
+ const other=await startAdHocStreaming(db,b,"other-account",now);
+ const latest=id=>sql.prepare("SELECT state FROM streaming_session_history WHERE schedule_id=? ORDER BY revision DESC LIMIT 1").get(id).state;
+ sql.exec("UPDATE accounts SET status='suspended' WHERE id='a'");
+ assert.equal(latest(first.scheduleId),"ended");assert.equal(latest(other.scheduleId),"started");
+ sql.exec("UPDATE accounts SET status='active' WHERE id='a'");
+ assert.equal(await readActiveStreamingSession(db,a),null);
+ const second=await startAdHocStreaming(db,a,"before-invite",Date.now());
+ sql.exec("UPDATE accounts SET status='invited' WHERE id='a'");
+ assert.equal(latest(second.scheduleId),"ended");
+ sql.exec("UPDATE accounts SET status='active' WHERE id='a'");
+ const third=await startAdHocStreaming(db,a,"before-change",Date.now());
+ sql.exec("UPDATE accounts SET member_id='member-c' WHERE id='a'");
+ assert.equal(latest(third.scheduleId),"ended");
+ sql.exec("UPDATE accounts SET member_id='member-a' WHERE id='a'");
+ assert.equal(await readActiveStreamingSession(db,a),null);
+ const fourth=await startAdHocStreaming(db,a,"before-delete",Date.now());
+ sql.exec("DELETE FROM accounts WHERE id='a'");
+ assert.equal(latest(fourth.scheduleId),"ended");
+ assert.equal(latest(other.scheduleId),"started");
+ assert.equal(sql.prepare("SELECT count(*) n FROM streaming_session_history WHERE account_id='a'").get().n,8);
+});

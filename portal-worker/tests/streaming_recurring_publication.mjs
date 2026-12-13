@@ -31,3 +31,15 @@ test("D1 owner selection stops paused and departed accounts, resumes eligible ow
   assert.equal(sql.prepare("SELECT count(*) AS n FROM streaming_recurring_rules").get().n,2);
  }finally{sql.close();}
 });
+
+test("resume plans only future dates; preserves cancelled occurrences and exceptions",()=>{
+ const first=plan();
+ const cancelled={...first[0],id:"cancelled",published:false,recurrenceCancelled:true};
+ const resumed=Date.parse("2026-12-14T12:00:00+09:00");
+ const input={...snapshot,now:resumed,schedules:[...schedules,cancelled],owners:[{...owners[0],exceptions:[{ruleId:id,date:"2026-12-20"}]}]};
+ assert.deepEqual(recurringPublicationPlan({...input,owners:[{...input.owners[0],eligible:false}]}),[]);
+ const rows=recurringPublicationPlan(input);
+ assert.ok(rows.length>0);
+ assert.ok(rows.every(r=>Date.parse(r.date+"T"+r.time+":00+09:00")>=resumed&&r.recurrenceKey!==cancelled.recurrenceKey&&r.date!=="2026-12-20"));
+ assert.equal(input.schedules.at(-1),cancelled);
+});
