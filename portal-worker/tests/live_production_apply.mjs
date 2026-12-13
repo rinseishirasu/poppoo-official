@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {createHash} from "node:crypto";
 import {approvedBatches} from "../../scripts/db-release-execute.mjs";
-import {createLiveWriteBoundary,assertLiveAdmissionScope,verifyLiveIntegrationCertificate,applyProduction,liveIntegrationCertificate as c} from "../../scripts/live-production-apply.mjs";
+import {createLiveScopedWriteApi,createLiveReadTransports,createLiveWriteBoundary,assertLiveAdmissionScope,verifyLiveIntegrationCertificate,applyProduction,liveIntegrationCertificate as c} from "../../scripts/live-production-apply.mjs";
 import {livePlanCertificate as p} from "../../scripts/live-apply-certificate.mjs";
 const base="a".repeat(40),candidate="b".repeat(40);
 function gitFixture(fault=""){
@@ -65,7 +65,7 @@ function writeFixture(fault=""){
   return boundary.recovery(root+kind+"/"+candidate+"/"+runId+".json",{method:"PUT",body:{branch:"main",message:settings?"Store encrypted D1 pre-maintenance settings":"Store encrypted D1 recovery checkpoint",content:Buffer.from(JSON.stringify(envelope)).toString("base64")}});
  };
  const ready=async()=>{await boundary.lock();await record(true);await boundary.confirmMaintenance();await record(false);await boundary.confirmCheckpoint();};
- return {boundary,record,requests,calls,ready,io};
+ return {boundary,record,requests,calls,ready,io,plan,migrations,database,runId};
 }
 test("LIVE write boundary permits only ordered batches and confirmed checkpoint before publication",async()=>{
  const f=writeFixture();
@@ -99,4 +99,44 @@ for(const fault of ["lock","recovery","settings-readback-and-drained","checkpoin
  assert.throws(()=>f.boundary.writeBatch(f.requests[0]),/STAGE/);
  assert.throws(()=>f.boundary.publish(),/STAGE/);
  assert.deepEqual(f.calls,snapshot);
+});
+
+test("scoped LIVE API uses separate credentials and refuses ref drift before writes",async()=>{
+ const f=writeFixture(),calls=[],account="a".repeat(32),controlDatabase="22222222-3333-4444-5555-666666666666";
+ let main=base;
+ const requestJson=async(host,token,path,o)=>{
+  calls.push({host,token,path,method:o.method||"GET"});
+  if(path.endsWith("/git/ref/heads/main"))return {object:{sha:main}};
+  if(path.endsWith("/git/ref/heads/development/streaming-experience-update"))return {object:{sha:candidate}};
+  if(path.endsWith("/git/refs")&&o.method==="POST")return {ref:o.body.ref,object:{type:"commit",sha:o.body.sha}};
+  if(path.includes("/contents/")&&o.method==="PUT")return {content:{path:path.split("/contents/")[1],sha:"a".repeat(40)},commit:{sha:"b".repeat(40)}};
+  if(path==="/accounts/"+account+"/d1/database/"+f.database+"/query")return o.body.batch.map(()=>({success:true}));
+  if(path.endsWith("/git/refs/heads/main")&&o.method==="PATCH")return {object:{sha:o.body.sha}};
+  throw Error("unexpected API");
+ };
+ const args={account,controlDatabase,database:f.database,runId:f.runId,plan:f.plan,migrations:f.migrations,ledger:"absent",workerToken:"worker",d1Token:"d1",githubToken:"github",recoveryToken:"recovery",assertBoundary:async()=>{},requestJson};
+ assert.throws(()=>createLiveScopedWriteApi({...args,recoveryToken:"github"}),/SEPARATE_CREDENTIALS/);
+ const api=createLiveScopedWriteApi(args);
+ await api.lock();
+ const record=kind=>{
+  const settings=kind==="settings",env={version:settings?2:1,algorithm:"AES-256-GCM",runId:f.runId,candidate,nonce:"1".repeat(24),tag:"2".repeat(32),ciphertext:"YWJj"};
+  return api.recovery("/repos/rinseishirasu/poppoo-release-recovery/contents/"+kind+"/"+candidate+"/"+f.runId+".json",{method:"PUT",body:{branch:"main",message:settings?"Store encrypted D1 pre-maintenance settings":"Store encrypted D1 recovery checkpoint",content:Buffer.from(JSON.stringify(env)).toString("base64")}});
+ };
+ await record("settings");await api.confirmMaintenance();await record("checkpoints");await api.confirmCheckpoint();
+ for(const req of f.requests)await api.writeBatch(req);
+ await api.publish();
+ const writes=calls.filter(x=>x.method!=="GET");
+ assert.equal(writes.length,11);
+ assert.deepEqual(writes.map(x=>x.token),["github","recovery","recovery",...Array(7).fill("d1"),"github"]);
+ const drift=createLiveScopedWriteApi(args);
+ main="c".repeat(40);
+ const n=writes.length;
+ await assert.rejects(drift.lock(),/REF_DRIFT/);
+ assert.equal(calls.filter(x=>x.method!=="GET").length,n);
+});
+test("LIVE read API rejects writes to D1 or retained-control database",()=>{
+ const f=writeFixture();
+ const read=createLiveReadTransports({account:"a".repeat(32),database:f.database,controlDatabase:"22222222-3333-4444-5555-666666666666",workerToken:"worker",d1Token:"d1",githubToken:"github",requestJson:()=>{throw Error("unexpected API");}});
+ assert.throws(()=>read.db(f.requests[0].path,{method:"POST",body:f.requests[0].body}),/FORBIDDEN/);
+ assert.throws(()=>read.control("/d1/database/22222222-3333-4444-5555-666666666666/query",{method:"POST",body:{sql:"DELETE FROM release_invocations"}}),/READ_ONLY/);
 });
