@@ -37,7 +37,8 @@ for(const surface of surfaces){
   assert.match(header,/action="\/logout"><input type="hidden" name="csrf"/);
   assert.ok(response.headers.get("Content-Security-Policy").includes("style-src 'nonce-"+html.match(/<style nonce="([^"]+)"/)[1]+"'"));
   assert.equal(response.headers.get("cache-control"),"no-store");
-  for(const [,url] of links)assert.ok(html.includes('href="'+url+'"'),url);
+  const retired=new Set(["/member/activity","/member/contact","/member/profile","/admin/hub/review","/admin/hub/people","/admin/hub/work","/staff/hub/people"]);
+  for(const [,url] of links)assert.equal(html.includes('href="'+url+'"'),!retired.has(url),url);
   assert.equal((html.match(/<a data-(?:mx|ox)-tab="/g)||[]).length,5);
   assert.ok(!(await page(mode,"",200,"",role).text()).includes('href="'+path+'"'));
   assert.equal(unifiedSearchLink({...env,PORTAL_MAINTENANCE:"true"},key),"");
