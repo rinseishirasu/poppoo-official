@@ -1,6 +1,6 @@
 // Phase 3 core: injected production adapters are intentionally NOT wired yet.
 import {createHash} from "node:crypto";
-import {classifyAdditive} from "./db-release-plan.mjs";
+import {classifyReviewedMigration} from "./db-release-plan.mjs";
 import {validateBookmark} from "./db-release-inspect.mjs";
 const demand=(v,c)=>{if(!v)throw Error(c)};
 const SHA=/^[a-f0-9]{40}$/,DIGEST=/^[a-f0-9]{64}$/,UUID=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
@@ -13,7 +13,7 @@ export function approvedBatches(plan,migrations,ledger){
  const out=migrations.map((m,i)=>{
   const s=plan.steps[i],v=plan.baselineVersion+i+1;
   demand(m.version===v&&s.version===v&&m.name===s.name&&new RegExp("^"+String(v).padStart(4,"0")+"_[a-z0-9]+(?:_[a-z0-9]+)*\\.sql$").test(m.name)&&m.path==="portal-worker/migrations/"+m.name&&hash(m.sql)===m.digest&&m.digest===s.sha256&&DIGEST.test(s.schemaSha256||""),"DB_EXEC_MIGRATION_MISMATCH");
-  const statements=classifyAdditive(m.sql).map(x=>({sql:x.statement}));
+  const statements=classifyReviewedMigration(m).map(x=>({sql:x.statement}));
   // Existing ledger only; never silently create one or invent historical rows.
   if(ledger==="verified")statements.push({sql:"INSERT INTO d1_migrations(name) VALUES (?)",params:[m.name]});
   return {version:v,name:m.name,digest:m.digest,schemaSha256:s.schemaSha256,body:{batch:statements}};
