@@ -203,6 +203,8 @@
     "memberId": "rinsei_shirasu",
     "talent": "白栖 凜生",
     "published": true,
-    "scheduleSource": "member"
+    "scheduleSource": "member",
+    "endDate": "2026-12-13",
+    "endTime": "23:58"
   }
 ]
