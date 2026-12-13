@@ -2153,8 +2153,8 @@ async function recurringPublicationSnapshot(env){
  const store=await import("./streaming-recurring-store.mjs"),exceptions=await import("./streaming-recurring-exceptions.mjs");
  if(!await store.recurringRulesSchemaReady(env.DB)||!await exceptions.recurringExceptionsSchemaReady(env.DB))throw Error("Recurring schema unavailable");
  const head=await gitHead(env),[s,t]=await Promise.all([githubDataset(env,"schedule",head.sha),githubDataset(env,"talents",head.sha)]);
- const {readRecurringEligibleOwners}=await import("./streaming-recurring-publication.mjs");
- const active=await readRecurringEligibleOwners(env.DB);
+ const {readRecurringEligibleOwners,readInactiveRecurringRules}=await import("./streaming-recurring-publication.mjs");
+ const active=await readRecurringEligibleOwners(env.DB),inactiveRules=await readInactiveRecurringRules(env.DB,t.data);
  const owners=[];
  for(const session of active){
   const matches=t.data.filter(x=>x?.id===session.member_id);
@@ -2163,7 +2163,7 @@ async function recurringPublicationSnapshot(env){
   const dates=await exceptions.listRecurringExceptions(env.DB,session,jstDate());
   owners.push({memberId:session.member_id,eligible:true,rules,exceptions:dates.filter(e=>e.skipped).map(e=>({ruleId:e.ruleId,date:e.date}))});
  }
- return {head,registry:t.data,schedules:s.data,owners};
+ return {head,registry:t.data,schedules:s.data,owners,inactiveRules};
 }
 async function runRecurringSchedulePublication(env){
  if(!recurringAutoPublicationEnabled(env))return;

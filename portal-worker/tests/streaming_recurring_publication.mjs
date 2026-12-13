@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {recurringPublicationPlan,publishRecurringBatch,readRecurringEligibleOwners} from "../streaming-recurring-publication.mjs";
+import {recurringPublicationPlan,publishRecurringBatch,readRecurringEligibleOwners,planRecurringLifecycleCleanup,readInactiveRecurringRules} from "../streaming-recurring-publication.mjs";
 const now=Date.parse("2026-12-13T12:00:00+09:00"),id="11111111-1111-4111-8111-111111111111";
 const registry=[{id:"member-a",name:"A",published:true}],schedules=[{id:"manual",memberId:"member-a",date:"2026-12-14",time:"23:00",published:true,title:"Manual"}];
 const rules=[{id,memberId:"member-a",weekdays:[0,1],startTime:"23:00",durationMinutes:60,title:"Regular",enabled:true,revision:1,validFrom:"2026-12-13",validUntil:null}];
@@ -42,4 +42,38 @@ test("resume plans only future dates; preserves cancelled occurrences and except
  assert.ok(rows.length>0);
  assert.ok(rows.every(r=>Date.parse(r.date+"T"+r.time+":00+09:00")>=resumed&&r.recurrenceKey!==cancelled.recurrenceKey&&r.date!=="2026-12-20"));
  assert.equal(input.schedules.at(-1),cancelled);
+});
+
+test("inactive recurring cleanup retains past/manual/collab/other rows and never reopens cancelled rows",async()=>{
+ const generated=plan().map((s,i)=>({...s,id:"22222222-2222-4222-8222-"+String(i).padStart(12,"0")}));
+ const past={...generated[0],id:"33333333-3333-4333-8333-333333333333",date:"2026-12-12",recurrenceKey:id+":2026-12-12"};
+ const collab={...generated[0],id:"44444444-4444-4444-8444-444444444444",format:"collab",recurrenceKey:id+":2026-12-15"};
+ const all=[...schedules,...generated,past,collab];
+ const inactiveRules=[{ruleId:id,memberId:"member-a"}];
+ const clean=planRecurringLifecycleCleanup({schedules:all,inactiveRules,now});
+ assert.equal(clean.cancelled.length,generated.length);
+ assert.equal(clean.schedules.length,all.length);
+ assert.deepEqual(clean.schedules[0],schedules[0]);assert.equal(clean.schedules.at(-2),past);assert.equal(clean.schedules.at(-1),collab);
+ assert.ok(clean.schedules.slice(1,1+generated.length).every(s=>s.published===false&&s.recurrenceCancelled===true));
+ assert.equal(planRecurringLifecycleCleanup({schedules:clean.schedules,inactiveRules,now}).cancelled.length,0);
+ assert.equal(recurringPublicationPlan({...snapshot,schedules:clean.schedules,now}).length,0);
+ let prepared;const io={enabled:async()=>true,clock:()=>now,readSnapshot:async()=>({...snapshot,schedules:all,owners:[],inactiveRules}),prepare:async(h,rows)=>{prepared=rows;return "candidate"},publish:async()=>true};
+ assert.deepEqual(await publishRecurringBatch(io,now),{status:"published",count:generated.length});
+ assert.deepEqual(prepared,clean.schedules);
+});
+test("inactive rules derive from current D1 account authority and public registry",async()=>{
+ const {DatabaseSync}=await import("node:sqlite");const sql=new DatabaseSync(":memory:");
+ try{
+ sql.exec("CREATE TABLE accounts(id TEXT PRIMARY KEY,member_id TEXT,role TEXT,status TEXT);CREATE TABLE member_lifecycle_history(member_id TEXT,revision INTEGER,state TEXT);CREATE TABLE streaming_recurring_rules(rule_id TEXT,revision INTEGER,account_id TEXT,member_id TEXT);INSERT INTO accounts VALUES('a','member-a','member','active');");
+ sql.prepare("INSERT INTO streaming_recurring_rules VALUES(?,1,'a','member-a')").run(id);
+ const db={prepare:q=>({all:async()=>({results:sql.prepare(q).all()})})};
+ assert.deepEqual(await readInactiveRecurringRules(db,registry),[]);
+ sql.exec("INSERT INTO member_lifecycle_history VALUES('a',1,'paused')");
+ assert.deepEqual(await readInactiveRecurringRules(db,registry),[{ruleId:id,memberId:"member-a"}]);
+ sql.exec("INSERT INTO member_lifecycle_history VALUES('a',2,'active')");
+ assert.deepEqual(await readInactiveRecurringRules(db,registry),[]);
+ assert.equal((await readInactiveRecurringRules(db,[{...registry[0],isRetired:true}])).length,1);
+ sql.exec("DELETE FROM accounts WHERE id='a'");
+ assert.equal((await readInactiveRecurringRules(db,registry)).length,1);
+ }finally{sql.close();}
 });
