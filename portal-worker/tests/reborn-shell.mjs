@@ -5,9 +5,9 @@ import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
 import {streamingControlContent} from "../streaming-session-ui.mjs";
 const source=readFileSync(new URL("../index.js",import.meta.url),"utf8");
-const exportsForTests="\nexport {page,unifiedSearchLink,PORTAL_NAV,STAFF_NAV,MANAGER_NAV,handleRequest,mxPortalsPage,REBORN_SWITCH_SCRIPT,loginDestination,startForm,saveStart,BOOKMARKS,portalLogin,memberDashboard,streamingReturn};";
-const {page,unifiedSearchLink,PORTAL_NAV,STAFF_NAV,MANAGER_NAV,handleRequest,mxPortalsPage,REBORN_SWITCH_SCRIPT,loginDestination,startForm,saveStart,BOOKMARKS,portalLogin,memberDashboard,streamingReturn}=await import(
- "data:text/javascript;base64,"+Buffer.from(source.replace('import("./member-home.mjs")','import("'+new URL("../member-home.mjs",import.meta.url).href+'")')+exportsForTests).toString("base64")
+const exportsForTests="\nexport {page,unifiedSearchLink,PORTAL_NAV,STAFF_NAV,MANAGER_NAV,handleRequest,mxPortalsPage,REBORN_SWITCH_SCRIPT,loginDestination,startForm,saveStart,BOOKMARKS,portalLogin,memberDashboard,streamingReturn,schedulePage,recurringSchedulePage,applySoloDuration,soloDuration};";
+const {page,unifiedSearchLink,PORTAL_NAV,STAFF_NAV,MANAGER_NAV,handleRequest,mxPortalsPage,REBORN_SWITCH_SCRIPT,loginDestination,startForm,saveStart,BOOKMARKS,portalLogin,memberDashboard,streamingReturn,schedulePage,recurringSchedulePage,applySoloDuration,soloDuration}=await import(
+ "data:text/javascript;base64,"+Buffer.from(source.replace(/import\("\.\/((?:member-home|streaming-[a-z-]+)\.mjs)"\)/g,(_,name)=>'import("'+new URL("../"+name,import.meta.url).href+'")')+exportsForTests).toString("base64")
 );
 const env={PORTAL_PRODUCTION_ENABLED:"true",PORTAL_UNIFIED_SEARCH_ENABLED:"true",PASSWORD_PEPPER:"0".repeat(64)};
 const surfaces=[
@@ -83,7 +83,7 @@ const homeNow=Date.parse("2026-12-14T00:05:00+09:00");
 const homeId="aaaa0000-aaaa-4000-8000-000000000001",ruleId="bbbb0000-aaaa-4000-8000-000000000002";
 const slot={id:homeId,date:"2026-12-13",time:"23:55",endDate:"2026-12-14",endTime:"00:30",title:"夜の <test>",memberId:"member1",published:true,scheduleSource:"member"};
 const regular={...slot,scheduleSource:"recurring",recurrenceKey:ruleId+":2026-12-13",recurrenceAuthorityEpoch:2};
-async function homeFixture({rows=[slot],active="",url="",history=[],epoch=2,flags={},denied=false,failed=false}={}){
+async function homeFixture({screen="home",params=new URLSearchParams(),rows=[slot],active="",url="",history=[],epoch=2,flags={},denied=false,failed=false}={}){
  const savedFetch=globalThis.fetch,savedClock=Date.now,calls=[];
  const DB={prepare(sql){return {
   bind(...args){this.args=args;return this},
@@ -93,6 +93,8 @@ async function homeFixture({rows=[slot],active="",url="",history=[],epoch=2,flag
   },
   async all(){
    let results=[];
+   if(sql.includes("SELECT r.* FROM streaming_recurring_rules"))results=[{rule_id:ruleId,member_id:"member1",revision:2,weekdays_mask:65,start_time:"23:50",duration_minutes:40,title:"定時 <test>",enabled:1,valid_from:"2026-12-01",valid_until:null}];
+   if(sql.includes("SELECT e.* FROM streaming_recurring_exceptions"))results=[{rule_id:ruleId,occurrence_date:"2026-12-20",revision:1,skipped:1}];
    if(sql.includes("AS ruleId"))results=[{ruleId,memberId:"member1",epoch}];
    if(sql.startsWith("SELECT h.schedule_id")){
     if(failed)throw Error("offline");
@@ -110,12 +112,18 @@ async function homeFixture({rows=[slot],active="",url="",history=[],epoch=2,flag
  try{
   Date.now=()=>homeNow;
   globalThis.fetch=async url=>{
+   const path=new URL(url).pathname;
+   if(path.endsWith("/git/ref/heads/main"))return Response.json({object:{sha:"a".repeat(40)}});
+   if(path.includes("/git/commits/"))return Response.json({tree:{sha:"b".repeat(40)}});
    const name=new URL(url).pathname.split("/").pop();
    calls.push(name);
    const values=name==="talents.json"?[{id:"member1",published:true,name:"テスト <A>"}]:rows;
    return Response.json({sha:"c".repeat(40),encoding:"base64",content:Buffer.from(JSON.stringify(values)).toString("base64")});
   };
-  const result=await memberDashboard({...env,DB,PORTAL_PUBLICATION_ENABLED:"true",GITHUB_PUBLISH_TOKEN:"fixture",PORTAL_STREAMING_RECURRING_ENABLED:"true",POPPOO_STREAMING_SESSION_ENABLED:"true",...flags},{id:"account1",member_id:"member1",role:"member"});
+  const gateway={...env,DB,PORTAL_PUBLICATION_ENABLED:"true",GITHUB_PUBLISH_TOKEN:"fixture",PORTAL_STREAMING_RECURRING_ENABLED:"true",POPPOO_STREAMING_SESSION_ENABLED:"true",...flags},account={id:"account1",member_id:"member1",role:"member"};
+  if(screen==="schedule")return await (await schedulePage(gateway,account,false,params)).text();
+  if(screen==="recurring")return await (await recurringSchedulePage(gateway,account)).text();
+  const result=await memberDashboard(gateway,account);
   assert.deepEqual(calls,["talents.json","schedule.json"]);
   return await result.text();
  }finally{globalThis.fetch=savedFetch;Date.now=savedClock}
@@ -170,6 +178,55 @@ test("live form return paths are limited to home and schedule",()=>{
   assert.equal(res.status,303);
   assert.equal(res.headers.get("Location"),value==="home"?"/#live-control":"/schedule#live-control");
  }
+});
+const nextRegular={...regular,date:"2026-12-14",time:"00:25",endDate:"2026-12-14",endTime:"01:30",title:"定時の次枠",recurrenceKey:ruleId+":2026-12-14"};
+const nextSolo={...slot,id:"aaab0000-aaaa-4000-8000-000000000003",date:"2026-12-14",time:"16:00",endDate:"2026-12-14",endTime:"17:20",platform:"REALITY",title:"夕方の配信"};
+test("single stream end is derived from the submitted JST date and duration only",()=>{
+ const item={date:"2026-12-31",time:"23:50"};
+ assert.ok(applySoloDuration(item,new URLSearchParams("duration=35&endTime=19:10")));
+ assert.equal(item.endDate,"2027-01-01");assert.equal(item.endTime,"00:25");
+ assert.equal(soloDuration(item),35);
+ for(const d of ["0","-2","1441","1.5","1&duration=50"])assert.equal(applySoloDuration(item,new URLSearchParams("duration="+d)),false);
+ assert.ok(applySoloDuration(item,new URLSearchParams("duration=")));assert.equal(item.endDate,undefined);
+ assert.ok(applySoloDuration(item,new URLSearchParams()));assert.equal(item.endTime,undefined);
+});
+test("schedule combines recurring, manual and read-only events once, with guarded actions",async()=>{
+ const collab={...nextSolo,id:"other",title:"共同枠",memberId:"other",memberIds:["other","member1"],time:"13:00"};
+ const rows=[nextSolo,collab,nextRegular,{...slot,id:"cancelled",cancelled:true,title:"中止済み"}];
+ const html=await homeFixture({screen:"schedule",rows});
+ const list=html.split('id="mx-schedule-list"')[1].split('id="mx-schedule-new"')[0];
+ assert.equal(list.split("<h3>定時の次枠</h3>").length,2);
+ assert.ok(list.indexOf("定時の次枠")<list.indexOf("共同枠")&&list.indexOf("共同枠")<list.indexOf("夕方の配信"));
+ assert.doesNotMatch(list,/中止済み/);
+ assert.match(list,/コラボ<\/span> REALITY · 閲覧のみ/);
+ assert.equal(list.split('action="/schedule/delete"').length,2);
+ assert.match(list,/name="duration"[^>]+value="80"/);
+ for(const path of ["live/start","recurring/occurrence","save","delete","collab"])assert.ok(html.includes('action="/schedule/'+path+'"><input type="hidden" name="csrf"'),path);
+ assert.match(html,/href="\/schedule\/recurring"/);
+ assert.match(html,/name="confirm" value="yes" required/);
+ const copy=await homeFixture({screen:"schedule",rows,params:new URLSearchParams({template:nextSolo.id})});
+ assert.match(copy,/name="templateConfirm" value="yes" required/);
+});
+test("schedule shares the same recurring eligibility and session history as member home",async()=>{
+ for(const spec of [{history:[homeId]},{denied:true},{failed:true},{epoch:3}]){
+  const html=await homeFixture({screen:"schedule",rows:[nextRegular],...spec});
+  assert.doesNotMatch(html,/<form method="post" action="\/schedule\/live\/start"/);
+  if(spec.denied)assert.doesNotMatch(html,/href="\/schedule\/recurring"|action="\/schedule\/recurring\/occurrence"/);
+ }
+ const running=await homeFixture({screen:"schedule",rows:[nextRegular],active:homeId,url:"https://reality.app/viewer/123"});
+ assert.match(running,/href="https:\/\/reality.app\/viewer\/123"/);
+ assert.doesNotMatch(running,/action="\/schedule\/recurring\/occurrence"/);
+});
+test("recurring rules distinguish publication mode, exceptions, overnight ranges and revisions",async()=>{
+ const html=await homeFixture({screen:"recurring"});
+ assert.match(html,/自動公開は停止中/);
+ assert.match(html,/23:50 〜 翌日 00:30/);
+ assert.match(html,/定時 &lt;test&gt;/);
+ assert.match(html,/2026-12-20 \/ 除外中/);
+ assert.match(html,/name="exception_action" value="restore"/);
+ for(const action of ["save","exception"])assert.ok(html.includes('action="/schedule/recurring/'+action+'"><input type="hidden" name="csrf"'));
+ const on=await homeFixture({screen:"recurring",flags:{POPPOO_STREAMING_AUTO_PUBLICATION_ENABLED:"true"}});
+ assert.match(on,/自動公開は有効/);
 });
 const live=streamingControlContent({active:{scheduleId:"demo",revision:3,expiresAt:1800000000000},requestId:()=>"fixture",revision:"demo",viewing:{url:"",revision:0}});
 test("LIVE controls keep their independent protected actions",async()=>{
@@ -528,6 +585,28 @@ if(process.env.REBORN_BROWSER==="1"){
     }
    }
    await tab.setViewportSize({width:320,height:640});
+   for(const screen of ["schedule","recurring"]){
+    await tab.setContent(await homeFixture({screen,rows:[nextRegular,nextSolo]}));
+    for(const width of [320,390,720,980,981,1440]){
+     await tab.setViewportSize({width,height:800});
+     assert.ok(await tab.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),screen+" overflow "+width);
+     const panels=await tab.locator(".sc-grid>section").evaluateAll(nodes=>nodes.map(n=>n.getBoundingClientRect().toJSON()));
+     assert.equal(panels.length,2);
+     assert.ok(width>=981?panels[1].x>=panels[0].right-1:panels[1].y>=panels[0].bottom-1,screen+" grid "+width);
+    }
+    await tab.setViewportSize({width:320,height:720});
+    const recurring=screen==="recurring",editor=tab.locator(recurring?"#sc-new":"#mx-schedule-new");
+    if(recurring){
+     assert.equal(await editor.locator('[name="weekday"]').first().evaluate(el=>el.validity.customError),true);
+     await editor.locator('[name="weekday"][value="1"]').check();
+     assert.equal(await editor.locator('[name="weekday"]').first().evaluate(el=>el.validity.customError),false);
+    }
+    await editor.locator('input[type="time"]').fill("23:50");
+    await editor.locator('[name="duration"]').fill("40");
+    assert.ok((await editor.locator(".sc-preview").innerText()).includes("翌日 00:30"));
+    await tab.locator(".sc-card details summary").first().click();
+    assert.ok(await tab.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),screen+" editor overflow");
+   }
    for(const spec of [{rows:[regular]},{active:homeId,url:"https://reality.app/viewer/123"}]){
     await tab.setContent(await homeFixture(spec));
     for(const width of [320,390,980,981,1440]){
