@@ -75,7 +75,11 @@ const frozenBindings=b=>digest(JSON.stringify(b.filter(x=>!Object.hasOwn(strictC
 // rollback. Never accept differences outside the six reviewed controls.
 // Preserve the legacy frozenBindings digest for the encrypted old snapshot.
 export function resolveMailRollbackBindings(stored,detail,version){
- demand(reapplyWorkerVersionRead(WP+"/versions/"+version)&&detail?.id===version&&Array.isArray(stored)&&Array.isArray(detail.resources?.bindings),"DB_REAPPLY_VERSION_BINDINGS");
+ demand(reapplyWorkerVersionRead(WP+"/versions/"+version),"DB_REAPPLY_VERSION_BINDINGS");
+ return resolveExactVersionBindings(stored,detail,version);
+}
+function resolveExactVersionBindings(stored,detail,version){
+ demand(UUID.test(version||"")&&detail?.id===version&&Array.isArray(stored)&&Array.isArray(detail.resources?.bindings),"DB_REAPPLY_VERSION_BINDINGS");
  const active=detail.resources.bindings;
  for(const list of [stored,active]){
   demand(list.every(b=>typeof b?.name==="string"&&["plain_text","json","d1","kv_namespace","secret_text","send_email"].includes(b.type))&&new Set(list.map(b=>b.name)).size===list.length,"DB_REAPPLY_BINDING_SHAPE");
@@ -130,6 +134,9 @@ export async function requestWorkerMutation(account,token,path,{method,body,labe
 // module/metadata provenance, detached readback, and deploy stages are reviewed.
 export function planPinnedMaintenanceBindings(stored,detail,version){
  const resolved=resolveMailRollbackBindings(stored,detail,version);
+ return pinnedMaintenanceBindings(resolved,version);
+}
+function pinnedMaintenanceBindings(resolved,version){
  const planned=bindingList(resolved.bindings,strictControls).map(b=>b.type==="inherit"?{...b,version_id:version}:b);
  validateReleaseBindings(resolved.bindings,planned);
  demand(planned.length===resolved.bindings.length&&planned.every(b=>b.type==="inherit"?b.version_id===version:Object.hasOwn(strictControls,b.name)&&b.type==="plain_text"&&b.text===strictControls[b.name]),"DB_PINNED_BINDING_PLAN");
@@ -176,21 +183,32 @@ function deployedIdentity(live){
  demand(UUID.test(d?.id||"")&&a?.length===1&&a[0].percentage===100&&UUID.test(a[0].version_id||"")&&Array.isArray(live.versionIds)&&live.versionIds.every(x=>UUID.test(x))&&new Set(live.versionIds).size===live.versionIds.length&&live.versionIds.includes(a[0].version_id),"DB_DETACHED_DEPLOYMENT_STATE");
  return {deployment:d.id,version:a[0].version_id,versionIds:[...live.versionIds].sort()};
 }
-export function prepareDetachedMaintenance({stored,legacyDetail,betaDetail,reviewedModules,version}){
- const resolved=resolveMailRollbackBindings(stored,legacyDetail,version);
+export function prepareDetachedMaintenance(args){
+ return prepareExactMaintenance(args,resolveMailRollbackBindings(args.stored,args.legacyDetail,args.version));
+}
+function prepareExactMaintenance({betaDetail,reviewedModules,version},resolved){
  demand(betaDetail?.id===version,"DB_DETACHED_SOURCE_VERSION");
  const normal=controlSnapshot(resolved.bindings);
  checkDetachedBindings(betaDetail.bindings,resolved.bindings,normal);
  const proof=moduleProof(reviewedModules),actual=moduleProof(betaDetail.modules);
  demand(same(proof,actual),"DB_DETACHED_SOURCE_CODE_DRIFT");
- const metadata=versionMetadata(betaDetail),bindings=planPinnedMaintenanceBindings(stored,legacyDetail,version);
+ const metadata=versionMetadata(betaDetail),bindings=pinnedMaintenanceBindings(resolved,version);
  const body={...metadata,bindings,modules:reviewedModules.map(m=>({name:m.name,content_type:m.content_type,content_base64:m.content_base64}))};
  return {body,proof,metadata,normal,baseline:structuredClone(resolved.bindings)};
 }
 // One-shot simulated version creation and deployment. All writes are explicit
 // callbacks, no default network implementation and no automatic rollback/retry.
 export function makeDetachedMaintenanceTrial({stored,legacyDetail,betaDetail,reviewedModules,version,io}){
- const p=prepareDetachedMaintenance({stored,legacyDetail,betaDetail,reviewedModules,version});
+ return exactMaintenanceTrial({version,io},prepareDetachedMaintenance({stored,legacyDetail,betaDetail,reviewedModules,version}));
+}
+// LIVE offline-only: require independently observed active version, never a historical mail prefix.
+export function makeLiveDetachedMaintenanceTrial(args){
+ demand(UUID.test(args.version||"")&&args.activeVersion===args.version,"LIVE_MAINTENANCE_ACTIVE_VERSION");
+ const resolved=resolveExactVersionBindings(args.stored,args.legacyDetail,args.version);
+ demand(sameControls(resolved.storedControls,controlSnapshot(resolved.bindings)),"LIVE_MAINTENANCE_STORED_DRIFT");
+ return exactMaintenanceTrial(args,prepareExactMaintenance(args,resolved));
+}
+function exactMaintenanceTrial({version,io},p){
  demand(["readLive","readVersion","createVersion","deployVersion","readHealth","matchesHealth"].every(k=>typeof io?.[k]==="function"),"DB_DETACHED_IO");
  let used=false;
  return async()=>{
