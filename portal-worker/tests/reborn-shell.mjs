@@ -8,8 +8,8 @@ import {handleMediaIntake} from "../media-intake.mjs";
 import {mediaCenterPage} from "../media-center.mjs";
 import {streamingControlContent} from "../streaming-session-ui.mjs";
 const source=readFileSync(new URL("../index.js",import.meta.url),"utf8");
-const exportsForTests="\nexport {page,unifiedSearchLink,PORTAL_NAV,STAFF_NAV,MANAGER_NAV,handleRequest,mxPortalsPage,REBORN_SWITCH_SCRIPT,loginDestination,startForm,saveStart,BOOKMARKS,portalLogin,memberDashboard,streamingReturn,schedulePage,recurringSchedulePage,applySoloDuration,soloDuration,profilePage,profileRevisionV4,profileEditableFields,avatarPage,esc,json,activityPage,applicationsPage,eventsPage,saveEvent,eventMasterKey,COLLAB_PREFIX,noticesPage,messagesPage,communicationCenterPage,markCommunicationSeen,mutateMessages,accountPage,managerCenterPage,managementDetailPage,managementContactPage};";
-const {page,unifiedSearchLink,PORTAL_NAV,STAFF_NAV,MANAGER_NAV,handleRequest,mxPortalsPage,REBORN_SWITCH_SCRIPT,loginDestination,startForm,saveStart,BOOKMARKS,portalLogin,memberDashboard,streamingReturn,schedulePage,recurringSchedulePage,applySoloDuration,soloDuration,profilePage,profileRevisionV4,profileEditableFields,avatarPage,esc,json,activityPage,applicationsPage,eventsPage,saveEvent,eventMasterKey,COLLAB_PREFIX,noticesPage,messagesPage,communicationCenterPage,markCommunicationSeen,mutateMessages,accountPage,managerCenterPage,managementDetailPage,managementContactPage}=await import(
+const exportsForTests="\nexport {page,unifiedSearchLink,PORTAL_NAV,STAFF_NAV,MANAGER_NAV,handleRequest,mxPortalsPage,REBORN_SWITCH_SCRIPT,loginDestination,startForm,saveStart,BOOKMARKS,portalLogin,memberDashboard,streamingReturn,schedulePage,recurringSchedulePage,applySoloDuration,soloDuration,profilePage,profileRevisionV4,profileEditableFields,avatarPage,esc,json,activityPage,applicationsPage,eventsPage,saveEvent,eventMasterKey,COLLAB_PREFIX,noticesPage,messagesPage,communicationCenterPage,markCommunicationSeen,mutateMessages,accountPage,managerCenterPage,managementDetailPage,managementContactPage,managementFollowupsPage,handoverPage,monthlyPlanPage};";
+const {page,unifiedSearchLink,PORTAL_NAV,STAFF_NAV,MANAGER_NAV,handleRequest,mxPortalsPage,REBORN_SWITCH_SCRIPT,loginDestination,startForm,saveStart,BOOKMARKS,portalLogin,memberDashboard,streamingReturn,schedulePage,recurringSchedulePage,applySoloDuration,soloDuration,profilePage,profileRevisionV4,profileEditableFields,avatarPage,esc,json,activityPage,applicationsPage,eventsPage,saveEvent,eventMasterKey,COLLAB_PREFIX,noticesPage,messagesPage,communicationCenterPage,markCommunicationSeen,mutateMessages,accountPage,managerCenterPage,managementDetailPage,managementContactPage,managementFollowupsPage,handoverPage,monthlyPlanPage}=await import(
  "data:text/javascript;base64,"+Buffer.from(source.replace(/import\("\.\/((?:member-home|streaming-[a-z-]+)\.mjs)"\)/g,(_,name)=>'import("'+new URL("../"+name,import.meta.url).href+'")')+exportsForTests).toString("base64")
 );
 const env={PORTAL_PRODUCTION_ENABLED:"true",PORTAL_UNIFIED_SEARCH_ENABLED:"true",PASSWORD_PEPPER:"0".repeat(64)};
@@ -1308,5 +1308,72 @@ if(process.env.REBORN_BROWSER==="1"){
     }
    }
   }finally{await browser.close()}
+ });
+}
+
+async function supportWorkFixture({kind="cases",actor="manager",view="all",changed=false,missing=false,features=true,extra="",many=false}={}){
+ const manager="10000000-0000-4000-8000-000000000001",member="10000000-0000-4000-8000-000000000002",other="10000000-0000-4000-8000-000000000003";
+ const id=actor==="manager"?manager:actor==="member"?member:other;
+ const db=new DatabaseSync(":memory:");
+ db.exec(`
+ CREATE TABLE management_active_assignments(member_id TEXT,manager_id TEXT,slot TEXT,revision INTEGER);
+ CREATE TABLE management_review_cycles(member_id TEXT,manager_id TEXT,slot TEXT,assignment_revision INTEGER,interval_days INTEGER,anchor_date TEXT,revision INTEGER);
+ CREATE TABLE management_cases(id TEXT,title TEXT,body TEXT,state TEXT,note TEXT,revision INTEGER,updated_at TEXT,member_id TEXT,manager_id TEXT,slot TEXT,assignment_revision INTEGER);
+ CREATE TABLE management_handover_items(id TEXT,title TEXT,body TEXT,state TEXT,revision INTEGER,updated_at TEXT,created_at TEXT,member_id TEXT,manager_id TEXT,slot TEXT,assignment_revision INTEGER);
+ CREATE TABLE member_plan_current_shares(account_id TEXT,month TEXT,manager_id TEXT,slot TEXT,assignment_revision INTEGER,body TEXT,target_days INTEGER,plan_revision INTEGER);
+ `);
+ try{
+ if(!missing)db.prepare("INSERT INTO management_active_assignments VALUES(?,?,?,?)").run(member,manager,"primary",5);
+ db.prepare("INSERT INTO management_review_cycles VALUES(?,?,?,?,?,?,?)").run(member,manager,"primary",5,14,"2026-12-01",1);
+ const ci=db.prepare("INSERT INTO management_cases VALUES(?,?,?,?,?,?,?,?,?,?,?)"),hi=db.prepare("INSERT INTO management_handover_items VALUES(?,?,?,?,?,?,?,?,?,?,?)");
+ for(const [i,title,state,rev,slot] of [["1","受付案件 <test>","open",5,"primary"],["2","対応中案件","doing",5,"primary"],["3","完了案件","closed",5,"primary"],["4","旧相談秘密","open",4,"primary"],["5","別枠相談秘密","open",5,"deputy"]])ci.run(i,title,"長文"+"X".repeat(250),state,"",1,"2026-12-01",member,manager,slot,rev);
+ for(const [i,title,state,rev,slot] of [["1","確認待ち <test>","pending",5,"primary"],["2","対応中引継ぎ","acknowledged",5,"primary"],["3","完了引継ぎ","completed",5,"primary"],["4","取下げ秘密","withdrawn",5,"primary"],["5","旧引継ぎ秘密","pending",4,"primary"],["6","別枠引継ぎ秘密","pending",5,"deputy"]])hi.run(i,title,"長文"+"X".repeat(250),state,1,"2026-12-01","2026-12-01",member,manager,slot,rev);
+ if(many)for(let i=0;i<55;i++){ci.run("c"+i,"追加相談"+i,"body","open","",1,"2026-12-01",member,manager,"primary",5);hi.run("h"+i,"追加引継ぎ"+i,"body","pending",1,"2026-12-01","2026-12-01",member,manager,"primary",5);}
+ db.prepare("INSERT INTO member_plan_current_shares VALUES(?,?,?,?,?,?,?,?)").run(member,"2026-12",manager,"primary",5,"共有計画 <test> "+"X".repeat(250),12,1);
+ const DB={prepare(q){const stmt=db.prepare(q);return {bind(...args){return {async first(){if(changed&&q.startsWith("SELECT 1 FROM management_active_assignments"))return null;if(changed&&kind!=="cases"&&q.startsWith("SELECT member_id,manager_id,slot,revision")&&++scopeReads>1)return null;return stmt.get(...args)||null},async all(){return {results:stmt.all(...args)}}}}}}};
+ let scopeReads=0;
+ const e={...env,DB,PORTAL_MANAGEMENT_ENABLED:"true",...(features?{PORTAL_MANAGEMENT_FOLLOWUPS_ENABLED:"true",PORTAL_HANDOVER_ENABLED:"true",PORTAL_MONTHLY_PLAN_ENABLED:"true"}:{})};
+ const query="member="+member+"&manager="+manager+"&slot=primary&view="+view+extra;
+ if(kind==="plan")return await monthlyPlanPage(e,{id,role:"member"},new URL("https://portal.invalid/manager/plan?member="+member+"&slot=primary&month=2026-12"+extra),true);
+ return await (kind==="cases"?managementFollowupsPage:handoverPage)(e,{id,role:"member"},new URL("https://portal.invalid/management/"+(kind==="cases"?"followups":"handover")+"?"+query));
+ }finally{db.close()}
+}
+test("5-E consultation state filters count only current assignment, retain pagination and reject malformed requests",async()=>{
+ const r=await supportWorkFixture({view:"open",many:true});assert.equal(r.status,200);const html=await r.text();
+ assert.match(html,/受付案件 &lt;test&gt;|追加相談/);assert.match(html,/受付 56件/);assert.match(html,/view=open&amp;offset=50/);
+ assert.doesNotMatch(html,/旧相談秘密|別枠相談秘密|対応中案件|完了案件/);
+ assert.match(html,/href="\/manager\/detail\?member=/);assert.match(html,/name="action" value="cycle"/);
+ const member=await (await supportWorkFixture({actor:"member"})).text();assert.doesNotMatch(member,/name="action" value="cycle"|name="action" value="state"|href="\/manager\/detail\?member=/);
+ for(const opts of [{actor:"other"},{missing:true},{changed:true}])assert.equal((await supportWorkFixture(opts)).status,404);
+ for(const opts of [{view:"bad"},{extra:"&view=all"},{extra:"&offset=1e2"}])assert.equal((await supportWorkFixture(opts)).status,400);
+ assert.equal((await supportWorkFixture({features:false})).status,403);
+});
+test("5-E handover never reveals withdrawn or past items to manager and preserves member history",async()=>{
+ const r=await supportWorkFixture({kind:"handover",view:"pending",many:true});assert.equal(r.status,200);const html=await r.text();
+ assert.match(html,/確認待ち 56件/);assert.match(html,/view=pending&amp;offset=50/);assert.doesNotMatch(html,/取下げ秘密|旧引継ぎ秘密|別枠引継ぎ秘密|完了引継ぎ|対応中引継ぎ/);
+ assert.match(html,/href="\/manager\/detail\?member=/);
+ const owner=await (await supportWorkFixture({kind:"handover",actor:"member",view:"withdrawn"})).text();assert.match(owner,/取下げ秘密/);
+ assert.equal((await supportWorkFixture({kind:"handover",view:"withdrawn"})).status,400);
+ for(const opts of [{actor:"other"},{missing:true},{changed:true}])assert.equal((await supportWorkFixture({kind:"handover",...opts})).status,404);
+ assert.equal((await supportWorkFixture({kind:"handover",extra:"&view=all"})).status,400);
+ assert.equal((await supportWorkFixture({kind:"handover",features:false})).status,403);
+});
+test("5-E shared monthly plan uses current assignment and rechecks scope",async()=>{
+ const r=await supportWorkFixture({kind:"plan"});assert.equal(r.status,200);const html=await r.text();
+ assert.match(html,/共有計画 &lt;test&gt;/);assert.match(html,/12日/);assert.match(html,/href="\/manager\/detail\?member=/);
+ for(const opts of [{actor:"other"},{missing:true},{changed:true}])assert.equal((await supportWorkFixture({kind:"plan",...opts})).status,404);
+});
+if(process.env.REBORN_BROWSER==="1"){
+ test("5-E support workspaces fit mobile and desktop with long text",async()=>{
+ const {chromium}=await import("playwright"),browser=await chromium.launch();
+ try{const tab=await browser.newPage();
+ for(const kind of ["cases","handover","plan"]){
+ const r=await supportWorkFixture({kind});assert.equal(r.status,200);await tab.setContent(await r.text());
+ for(const width of [320,390,600,720,981,1440]){
+ await tab.setViewportSize({width,height:800});
+ assert.ok(await tab.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),"support overflow "+kind+" "+width);
+ }
+ }
+ }finally{await browser.close()}
  });
 }
