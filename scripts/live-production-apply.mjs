@@ -4,7 +4,9 @@ import {assertInvocation,assertGreen} from "./live-production-plan.mjs";
 import {livePlanCertificate as planCertificate,verifyLivePlanCertificate,assertLiveApplyFrozen} from "./live-apply-certificate.mjs";
 import {planFromGit} from "./db-release-plan.mjs";
 import {approvedBatches,assertExactBatch,assertBatchResults} from "./db-release-execute.mjs";
-import {assertRecoveryRequest} from "./db-release-adapter.mjs";
+import {assertRecoveryRequest,readReleaseInventory,releaseInventoryRead} from "./db-release-adapter.mjs";
+import {assertDbRead} from "./db-release-inspect.mjs";
+import {assertControlRead} from "./live-production-plan.mjs";
 import {git,request} from "./release-renewal.mjs";
 import {pathToFileURL} from "node:url";
 const demand=(v,c)=>{if(!v)throw Error(c)};
@@ -122,5 +124,41 @@ export function createLiveWriteBoundary({plan,migrations,ledger,database,runId,i
    demand(r?.object?.sha===plan.candidate,"LIVE_PUBLISH_UNCONFIRMED");
    stage="published";return r;
   });}
+ });
+}
+
+// Actual API connector for the read-only preflight. Credentials are supplied
+// only by a trusted caller; no write methods or arbitrary URL are exposed.
+export function createLiveReadTransports({account,database,controlDatabase,workerToken,d1Token,githubToken,requestJson=request}){
+ const uuid=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
+ demand(/^[a-f0-9]{32}$/.test(account||"")&&uuid.test(database||"")&&uuid.test(controlDatabase||"")&&database!==controlDatabase&&[workerToken,d1Token,githubToken].every(t=>typeof t==="string"&&t.length>0)&&typeof requestJson==="function","LIVE_READ_CONTEXT");
+ const wp="/workers/scripts/poppoo-member-portal",beta="/workers/workers/poppoo-member-portal";
+ const cf=(token,path,o)=>requestJson("https://api.cloudflare.com/client/v4",token,"/accounts/"+account+path,o);
+ const get=path=>cf(workerToken,path,{method:"GET",label:"LIVE_WORKER_READ"});
+ const inventory=async()=>{
+  const snapshot=async()=>{
+   const deployments=await get(wp+"/deployments"),ids=await readReleaseInventory(p=>{demand(releaseInventoryRead(p),"LIVE_READ_INVENTORY");return get(p);});
+   const deployment=deployments?.deployments?.[0],v=deployment?.versions;
+   demand(uuid.test(deployment?.id||"")&&v?.length===1&&v[0].percentage===100&&ids.includes(v[0].version_id),"LIVE_READ_ACTIVE_VERSION");
+   return {deployment,ids,active:v[0].version_id};
+  };
+  const a=await snapshot(),b=await snapshot();
+  demand(JSON.stringify(a)===JSON.stringify(b),"LIVE_READ_INVENTORY_DRIFT");
+  return b;
+ };
+ return Object.freeze({
+  db:(path,o={})=>{assertDbRead({path,method:o.method,body:o.body,id:database});return cf(path===wp+"/settings"?workerToken:d1Token,path,o);},
+  control:(path,o={})=>{assertControlRead(path,o,controlDatabase);return cf(d1Token,path,o);},
+  workerSnapshot:async()=>{
+   const before=await inventory();
+   const settings=await get(wp+"/settings"),legacy=await get(wp+"/versions/"+before.active),detail=await get(beta+"/versions/"+before.active+"?include=modules"),cron=await get(wp+"/schedules");
+   demand(legacy?.id===before.active&&detail?.id===before.active&&Array.isArray(settings?.bindings)&&Array.isArray(legacy.resources?.bindings)&&Array.isArray(detail.bindings)&&Array.isArray(detail.modules)&&Array.isArray(cron?.schedules)&&cron.schedules.length>0&&cron.schedules.every(s=>typeof s.cron==="string"),"LIVE_READ_WORKER_SHAPE");
+   const after=await inventory();demand(JSON.stringify(before)===JSON.stringify(after),"LIVE_READ_WORKER_DRIFT");
+   return {version:before.active,settings,legacy,detail,cron};
+  },
+  githubRefs:async()=>({
+   main:(await requestJson("https://api.github.com",githubToken,"/repos/rinseishirasu/poppoo-official/git/ref/heads/main",{method:"GET",label:"LIVE_GITHUB_READ"})).object?.sha,
+   candidate:(await requestJson("https://api.github.com",githubToken,"/repos/rinseishirasu/poppoo-official/git/ref/heads/"+branch,{method:"GET",label:"LIVE_GITHUB_READ"})).object?.sha
+  })
  });
 }
