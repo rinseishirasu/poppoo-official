@@ -8,8 +8,8 @@ import {handleMediaIntake} from "../media-intake.mjs";
 import {mediaCenterPage} from "../media-center.mjs";
 import {streamingControlContent} from "../streaming-session-ui.mjs";
 const source=readFileSync(new URL("../index.js",import.meta.url),"utf8");
-const exportsForTests="\nexport {page,unifiedSearchLink,PORTAL_NAV,STAFF_NAV,MANAGER_NAV,handleRequest,mxPortalsPage,REBORN_SWITCH_SCRIPT,loginDestination,startForm,saveStart,BOOKMARKS,portalLogin,memberDashboard,streamingReturn,schedulePage,recurringSchedulePage,applySoloDuration,soloDuration,profilePage,profileRevisionV4,profileEditableFields,avatarPage,esc,json,activityPage,applicationsPage,eventsPage,saveEvent,eventMasterKey,COLLAB_PREFIX,noticesPage,messagesPage,communicationCenterPage,markCommunicationSeen,mutateMessages,accountPage};";
-const {page,unifiedSearchLink,PORTAL_NAV,STAFF_NAV,MANAGER_NAV,handleRequest,mxPortalsPage,REBORN_SWITCH_SCRIPT,loginDestination,startForm,saveStart,BOOKMARKS,portalLogin,memberDashboard,streamingReturn,schedulePage,recurringSchedulePage,applySoloDuration,soloDuration,profilePage,profileRevisionV4,profileEditableFields,avatarPage,esc,json,activityPage,applicationsPage,eventsPage,saveEvent,eventMasterKey,COLLAB_PREFIX,noticesPage,messagesPage,communicationCenterPage,markCommunicationSeen,mutateMessages,accountPage}=await import(
+const exportsForTests="\nexport {page,unifiedSearchLink,PORTAL_NAV,STAFF_NAV,MANAGER_NAV,handleRequest,mxPortalsPage,REBORN_SWITCH_SCRIPT,loginDestination,startForm,saveStart,BOOKMARKS,portalLogin,memberDashboard,streamingReturn,schedulePage,recurringSchedulePage,applySoloDuration,soloDuration,profilePage,profileRevisionV4,profileEditableFields,avatarPage,esc,json,activityPage,applicationsPage,eventsPage,saveEvent,eventMasterKey,COLLAB_PREFIX,noticesPage,messagesPage,communicationCenterPage,markCommunicationSeen,mutateMessages,accountPage,managerCenterPage};";
+const {page,unifiedSearchLink,PORTAL_NAV,STAFF_NAV,MANAGER_NAV,handleRequest,mxPortalsPage,REBORN_SWITCH_SCRIPT,loginDestination,startForm,saveStart,BOOKMARKS,portalLogin,memberDashboard,streamingReturn,schedulePage,recurringSchedulePage,applySoloDuration,soloDuration,profilePage,profileRevisionV4,profileEditableFields,avatarPage,esc,json,activityPage,applicationsPage,eventsPage,saveEvent,eventMasterKey,COLLAB_PREFIX,noticesPage,messagesPage,communicationCenterPage,markCommunicationSeen,mutateMessages,accountPage,managerCenterPage}=await import(
  "data:text/javascript;base64,"+Buffer.from(source.replace(/import\("\.\/((?:member-home|streaming-[a-z-]+)\.mjs)"\)/g,(_,name)=>'import("'+new URL("../"+name,import.meta.url).href+'")')+exportsForTests).toString("base64")
 );
 const env={PORTAL_PRODUCTION_ENABLED:"true",PORTAL_UNIFIED_SEARCH_ENABLED:"true",PASSWORD_PEPPER:"0".repeat(64)};
@@ -1120,6 +1120,57 @@ if(process.env.REBORN_BROWSER==="1"){
     assert.ok(await form.locator('[name="current"]').isVisible());
     assert.equal(await form.locator('[name="password"]').getAttribute("minlength"),"20");
     assert.ok(await form.locator('button').isVisible());
+   }
+  }finally{await browser.close()}
+ });
+}
+
+async function managerFixture({changed=false,revoked=false,denied=false,empty=false,features=true,registryFailure=false,role="member"}={}){
+ const id="manager1",rows=empty?[]:[{public_id:"member1",member_id:"account1",manager_id:id,slot:"primary",revision:2,unread:2},{public_id:"member2",member_id:"account2",manager_id:id,slot:"secondary",revision:3,unread:0}];
+ let staffChecks=0;
+ const DB={prepare(query){return {bind(...args){assert.ok(args.includes(id));return {async first(){assert.match(query,/management_active_staff/);return denied||(++staffChecks>1&&revoked)?null:{account_id:id}},async all(){
+  if(query.includes("AS unread"))return {results:rows};
+  if(query.includes("AS upcoming"))return {results:empty?[]:[{member_id:"account1",slot:"primary",upcoming:1,overdue:1,next_at:"2099-01-02T18:00",last_held:null},{member_id:"account2",slot:"secondary",upcoming:1,overdue:0,next_at:"2099-01-01T18:00",last_held:null}]};
+  if(query.includes("management_cases"))return {results:empty?[]:[{member_id:"account1",slot:"primary",n:3,target:"2099-01-03"}]};
+  if(query.includes("SELECT member_id,slot,revision"))return {results:changed?rows.slice(1):rows};
+  throw Error("Unexpected manager query");
+ }}}}}};
+ const saved=globalThis.fetch;
+ try{
+  globalThis.fetch=async()=>{if(registryFailure)throw Error("offline");return Response.json([{id:"member1",name:"担当 <A>",published:true},{id:"member2",name:"担当B",published:true},{id:"other",name:"担当外",published:true}])};
+  return await managerCenterPage({...env,DB,PORTAL_MANAGEMENT_ENABLED:"true",...(features?{PORTAL_MANAGEMENT_MEETING_OUTCOMES_ENABLED:"true",PORTAL_MANAGEMENT_FOLLOWUPS_ENABLED:"true",PORTAL_MEMBER_SUPPORT_ENABLED:"true",PORTAL_HANDOVER_ENABLED:"true"}:{})},{id,role});
+ }finally{globalThis.fetch=saved}
+}
+test("manager dashboard shows ordered owner-scoped priorities, earliest meeting and existing anchors",async()=>{
+ const r=await managerFixture();assert.equal(r.status,200);
+ const html=await r.text(),priority=html.match(/<section id="rb-manager-priority".*?<\/section>/s)[0];
+ assert.ok(priority.indexOf("面談結果の登録")<priority.indexOf("未読の個別連絡"));
+ assert.ok(priority.indexOf("未読の個別連絡")<priority.indexOf("未完了の相談案件"));
+ assert.match(priority,/担当 &lt;A&gt;/);assert.match(priority,/member=account1&amp;manager=manager1&amp;slot=primary/);
+ assert.match(html,/<h2>次回の面談<\/h2><h3>担当B<\/h3>/);
+ assert.doesNotMatch(html,/担当外/);
+ for(const id of ["manager-contacts","ox-manager-inbox","ox-manager-meetings","ox-manager-cases","ox-manager-goals","ox-manager-handover","ox-manager-more"])assert.ok(html.includes('id="'+id+'"'),id);
+ assert.equal((await managerFixture({changed:true})).status,409);
+ assert.equal((await managerFixture({revoked:true})).status,403);
+ assert.equal((await managerFixture({denied:true})).status,403);
+ const disabled=await (await managerFixture({features:false})).text();
+ assert.doesNotMatch(disabled,/id="ox-manager-(?:cases|goals|handover)"|<h2>次回の面談/);
+ assert.match(await (await managerFixture({empty:true})).text(),/現在、確認が必要な項目はありません/);
+ assert.match(await (await managerFixture({registryFailure:true})).text(),/member1/);
+});
+if(process.env.REBORN_BROWSER==="1"){
+ test("manager home priority panels fit across desktop and mobile widths",async()=>{
+  const {chromium}=await import("playwright"),browser=await chromium.launch();
+  try{const tab=await browser.newPage();
+   for(const role of ["member","admin"]){
+    await tab.setContent(await (await managerFixture({role})).text());
+    for(const width of [320,390,720,980,981,1440]){
+     await tab.setViewportSize({width,height:800});
+     assert.ok(await tab.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),"manager overflow "+role+" "+width);
+     const panels=await tab.locator(".rb-manager-grid>section,.rb-manager-grid>div").evaluateAll(nodes=>nodes.map(n=>n.getBoundingClientRect().toJSON()));
+     assert.equal(panels.length,2);
+     assert.ok(width>=981?panels[1].x>=panels[0].right-1:panels[1].y>=panels[0].bottom-1,"manager layout "+role+" "+width);
+    }
    }
   }finally{await browser.close()}
  });
