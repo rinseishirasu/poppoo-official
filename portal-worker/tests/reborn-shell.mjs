@@ -907,13 +907,13 @@ function contactFixture(){
  CREATE TABLE direct_messages(seq INTEGER,id TEXT,member_account_id TEXT,sender_role TEXT,body TEXT,created_at TEXT,read_at TEXT);
  CREATE TABLE member_communication_seen(account_id TEXT,event_key TEXT,UNIQUE(account_id,event_key));
  INSERT INTO portal_notices VALUES
- ('normal','通常未読','通常本文','2026-12-01',1),('read','既読全体','既読本文','2026-12-01',1),('urgent','緊急 <test>','重要本文','2026-12-01',1),('hidden','非掲載全体','非掲載本文','2026-12-01',0);
- INSERT INTO notice_metadata VALUES ('urgent','urgent',1,1,NULL,NULL,1),('read','urgent',0,1,NULL,NULL,1);
+ ('normal','通常未読','通常本文','2026-12-01',1),('read','既読全体','既読本文','2026-12-01',1),('10000000-0000-4000-8000-000000000001','緊急 <test>','重要本文','2026-12-01',1),('hidden','非掲載全体','非掲載本文','2026-12-01',0);
+ INSERT INTO notice_metadata VALUES ('10000000-0000-4000-8000-000000000001','urgent',1,1,NULL,NULL,1),('read','urgent',0,1,NULL,NULL,1);
  INSERT INTO notice_reads VALUES ('read','account1','2026-12-02');
  INSERT INTO targeted_notices VALUES
- ('target1','本人個別','本人用本文','2026-12-01',1,'important',0,'account1',NULL,NULL,1),
- ('target2','他人個別','他人用本文','2026-12-01',1,'urgent',0,'outside',NULL,NULL,1),
- ('target3','掲載終了個別','終了本文','2026-12-01',1,'urgent',0,'account1',NULL,1,1);
+ ('20000000-0000-4000-8000-000000000001','本人個別','本人用本文','2026-12-01',1,'important',0,'account1',NULL,NULL,1),
+ ('20000000-0000-4000-8000-000000000002','他人個別','他人用本文','2026-12-01',1,'urgent',0,'outside',NULL,NULL,1),
+ ('20000000-0000-4000-8000-000000000003','掲載終了個別','終了本文','2026-12-01',1,'urgent',0,'account1',NULL,1,1);
  INSERT INTO direct_messages VALUES
  (1,'msg1','account1','admin','未読 <test>','2026-12-01',NULL),
  (2,'msg2','account1','admin','既読受信','2026-12-01','2026-12-02'),
@@ -937,8 +937,8 @@ test("notice filters select owned visible unread or important notices before the
   assert.match(priority,/action="\/notices\/read"><input type="hidden" name="csrf"/);
   assert.match(priority,/action="\/notices\/target-read"><input type="hidden" name="csrf"/);
   assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM notice_reads").get().n,1);
-  assert.equal((await notices("focus=target2&kind=target")).status,404);
-  assert.equal((await notices("focus=urgent&kind=global&view=unread")).status,400);
+  assert.equal((await notices("focus=20000000-0000-4000-8000-000000000002&kind=target")).status,404);
+  assert.equal((await notices("focus=10000000-0000-4000-8000-000000000001&kind=global&view=unread")).status,400);
   assert.equal((await notices("view=unread&view=all")).status,400);
   assert.equal((await notices("view=priority",false)).status,400);
   const legacy=await (await notices("view=unread",false)).text();
@@ -966,9 +966,9 @@ test("notification acknowledgement does not mark a notice body read",async()=>{
   const result=await communicationCenterPage(gateway,session,new URLSearchParams("view=unread"));
   assert.equal(result.status,200);
   const html=await result.text();
-  assert.match(html,/notices\?focus=urgent&amp;kind=global#mx-notice-global-urgent/);
+  assert.match(html,/notices\?focus=10000000-0000-4000-8000-000000000001&amp;kind=global#mx-notice-global-10000000-0000-4000-8000-000000000001/);
   assert.match(html,/action="\/communication-center\/read"><input type="hidden" name="csrf"/);
-  assert.equal((await markCommunicationSeen(gateway,session,new URLSearchParams({key:"global:urgent:1"}))).status,303);
+  assert.equal((await markCommunicationSeen(gateway,session,new URLSearchParams({key:"global:10000000-0000-4000-8000-000000000001"}))).status,303);
   assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM notice_reads").get().n,1);
   assert.match(await (await notices("view=priority")).text(),/重要本文/);
  }finally{sql.close()}
