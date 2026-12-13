@@ -5,8 +5,8 @@ import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
 import {streamingControlContent} from "../streaming-session-ui.mjs";
 const source=readFileSync(new URL("../index.js",import.meta.url),"utf8");
-const exportsForTests="\nexport {page,unifiedSearchLink,PORTAL_NAV,STAFF_NAV,MANAGER_NAV,handleRequest,mxPortalsPage,REBORN_SWITCH_SCRIPT,loginDestination,startForm,saveStart};";
-const {page,unifiedSearchLink,PORTAL_NAV,STAFF_NAV,MANAGER_NAV,handleRequest,mxPortalsPage,REBORN_SWITCH_SCRIPT,loginDestination,startForm,saveStart}=await import(
+const exportsForTests="\nexport {page,unifiedSearchLink,PORTAL_NAV,STAFF_NAV,MANAGER_NAV,handleRequest,mxPortalsPage,REBORN_SWITCH_SCRIPT,loginDestination,startForm,saveStart,BOOKMARKS,portalLogin};";
+const {page,unifiedSearchLink,PORTAL_NAV,STAFF_NAV,MANAGER_NAV,handleRequest,mxPortalsPage,REBORN_SWITCH_SCRIPT,loginDestination,startForm,saveStart,BOOKMARKS,portalLogin}=await import(
  "data:text/javascript;base64,"+Buffer.from(source+exportsForTests).toString("base64")
 );
 const env={PORTAL_PRODUCTION_ENABLED:"true",PORTAL_UNIFIED_SEARCH_ENABLED:"true",PASSWORD_PEPPER:"0".repeat(64)};
@@ -284,6 +284,42 @@ test("initial portal POST uses the existing authenticated and CSRF protected rou
  assert.equal((await handleRequest(request(""),{...loginModel,DB})).status,403);
  assert.equal((await handleRequest(request(token),{...loginModel,DB})).status,303);
 });
+test("browser bookmarks round-trip named screens without passing sensitive query values",async()=>{
+ const visit=path=>handleRequest(new Request("https://portal.invalid"+path,{headers:{Accept:"text/html"}}),loginModel);
+ for(const [key,[path,role]] of Object.entries(BOOKMARKS)){
+  const reply=await visit(path+"?secret=private&next=https://example.invalid");
+  assert.equal(reply.status,303,path);
+  const next=reply.headers.get("Location");
+  assert.equal(next,"/?open="+key,path);
+  const html=await (await visit(next)).text();
+  assert.ok(html.includes('action="/login?open='+key+'"'),path);
+  assert.ok(!html.includes("secret=private"));
+  const req=new Request("https://portal.invalid/login?open="+key);
+  const account={role:role==="member"?"member":"admin",id:"fixture"};
+  const dest=await loginDestination(loginModel,req,account,null);
+  assert.equal(dest,key==="recurring"?"/schedule":path,key);
+  const retry=await portalLogin(loginModel,new URL(req.url),"ログインを確認してください。",401).text();
+  assert.ok(retry.includes('action="/login?open='+key+'"'));
+ }
+});
+test("explicit bookmark beats saved preference but not CMS, role or entitlement checks",async()=>{
+ const saved=await saveStart(loginModel,admin,new URLSearchParams("start=manager"));
+ const request=query=>new Request("https://portal.invalid/login?"+query,{headers:{Cookie:saved.headers.get("Set-Cookie").split(";")[0]}});
+ const dest=(query,model=loginModel)=>loginDestination(model,request(query),admin);
+ assert.equal(await dest("open=reviews"),"/admin/reviews");
+ assert.equal(await dest("open=profile"),"/admin");
+ assert.equal(await dest("open=staffWork",{...loginModel,DB:dbFor("admin",false,true,true)}),"/admin");
+ for(const q of ["open=//example.invalid","open=constructor","open=__proto__","open=staff&open=reviews","open=%2Faccount%2Fswitch"]){
+  assert.equal(await dest(q),"/manager");
+ }
+ const cms="a".repeat(64);
+ assert.equal(await loginDestination(loginModel,request("open=reviews"),admin,cms),"/admin/events/connect?challenge="+cms);
+});
+test("legacy chooser is only a compatibility link, not a catalogue or quick action",()=>{
+ assert.equal(source.split('href="/portals"').length-1,1);
+ assert.ok(!source.includes('"ポータル一覧","/portals"'));
+ assert.ok(!source.includes('"/account/integration","/portals"'));
+});
 if(process.env.REBORN_BROWSER==="1"){
  test("responsive navigation works across both width boundaries",async()=>{
   const {chromium}=await import("playwright");
@@ -313,6 +349,7 @@ if(process.env.REBORN_BROWSER==="1"){
      await summary.click();
      const entry=picker.locator('.rb-switch a[href="/account/integration"]');
      await entry.waitFor({timeout:4000});
+     assert.equal(await picker.locator('.rb-switch a[href="/portals"]').isVisible(),false);
      assert.equal(await picker.locator(".rb-switch [data-rb-links] a").count(),4);
      assert.ok(await picker.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
      const rect=await entry.boundingBox();
