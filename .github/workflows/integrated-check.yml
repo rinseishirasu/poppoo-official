@@ -153,7 +153,7 @@ jobs:
       - run: node scripts/check-public-rc2.mjs
       - run: node scripts/check-i18n.mjs
 
-  public-browser:
+  public-browser-render:
     needs: change-scope
     if: needs.change-scope.outputs.scope != 'fast'
     runs-on: ubuntu-24.04
@@ -180,8 +180,54 @@ jobs:
       # A cache miss or cache service failure must not skip validation.
       - run: npx playwright install --with-deps chromium
       - run: node scripts/check-renewal-browser.mjs
+
+  chromium-media:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Restore exact Playwright package cache
+        uses: actions/cache@v4
+        continue-on-error: true
+        with:
+          path: ~/.npm
+          key: poppoo-npm-ubuntu2404-${{ runner.arch }}-node22-playwright-1.56.1-v1
+      - run: npm install --no-save --package-lock=false --prefer-offline playwright@1.56.1
+      - name: Restore exact Playwright browser cache
+        uses: actions/cache@v4
+        continue-on-error: true
+        with:
+          path: ~/.cache/ms-playwright
+          key: poppoo-browser-ubuntu2404-${{ runner.arch }}-playwright-1.56.1-chromium-v1
+      # Always resolve system dependencies and install missing browser binaries.
+      # A cache miss or cache service failure must not skip validation.
+      - run: npx playwright install --with-deps chromium
       - run: node scripts/check-media-compression-browser.mjs
-        if: ${{ !cancelled() }}
+
+  # Keep the existing release-required job name. A skipped or failed child
+  # can never be reported as a successful full public-browser check.
+  public-browser:
+    needs: [change-scope, public-browser-render, chromium-media]
+    if: ${{ always() && needs.change-scope.outputs.scope != 'fast' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Require full browser validation
+        env:
+          SCOPE_RESULT: ${{ needs.change-scope.result }}
+          SCOPE: ${{ needs.change-scope.outputs.scope }}
+          RENDER_RESULT: ${{ needs.public-browser-render.result }}
+          MEDIA_RESULT: ${{ needs.chromium-media.result }}
+        run: |
+          set -euo pipefail
+          test "$SCOPE_RESULT" = success
+          test "$SCOPE" = full
+          test "$RENDER_RESULT" = success
+          test "$MEDIA_RESULT" = success
+          echo PUBLIC_BROWSER_FULL_OK
 
   cache-build:
     needs: change-scope
