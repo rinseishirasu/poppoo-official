@@ -810,3 +810,8 @@
 .pop-streaming-note{font-size:.75rem;line-height:1.5;overflow-wrap:anywhere}
 .pop-streaming-watch{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:8px 12px;border-radius:8px;background:#17365d;color:#fff!important;font-size:.85rem;font-weight:700;text-decoration:none;max-width:100%;overflow-wrap:anywhere}
 .pop-streaming-watch:focus-visible{outline:3px solid currentColor;outline-offset:3px}
+
+/* Dedicated member-card slots are siblings of profile links, not nested links. */
+.pop-member-card>.pop-streaming-slot:not([hidden]){padding:0 12px 12px}
+.home-mosaic-caption>.pop-streaming-slot:not([hidden]){gap:3px;flex-direction:column;align-items:flex-start}
+.home-mosaic-caption .pop-streaming-note{font-size:.65rem}
