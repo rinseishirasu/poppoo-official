@@ -10,7 +10,7 @@ for(const b of buttons)b.addEventListener("click",()=>{
  if(b.classList.contains("admin-tab")&&!b.classList.contains("active"))return;
  show(b.classList.contains("admin-tab")?"editor":b.id.split("-")[1]);
 });
-document.addEventListener("click",e=>{const quick=e.target.closest("[data-cms-jump]");if(!quick)return;const button=[...document.querySelectorAll(".admin-tab")].find(b=>b.dataset.kind===quick.dataset.cmsJump);button?.click()});
+document.addEventListener("click",e=>{const tool=e.target.closest("[data-cms-tool]");if(tool){const name=tool.dataset.cmsTool;if(["preview","history","media","check"].includes(name))$("cms-"+name+"-open")?.click();return}const quick=e.target.closest("[data-cms-jump]");if(!quick)return;const button=[...document.querySelectorAll(".admin-tab")].find(b=>b.dataset.kind===quick.dataset.cmsJump);button?.click()});
 function closeTool(){const opener=$("cms-"+active+"-open");show(previous);if(sidebar.hidden)toggle.focus();else opener?.focus()}
 for(const n of ["preview","history","media","check"])$("cms-"+n+"-close").addEventListener("click",closeTool);
 document.addEventListener("keydown",e=>{if(e.key!=="Escape"||!["preview","history","media","check"].includes(active)||e.defaultPrevented)return;const close=$("cms-"+active+"-close");if(!close.disabled){e.preventDefault();close.click()}});
