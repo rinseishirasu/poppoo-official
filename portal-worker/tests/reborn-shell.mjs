@@ -483,7 +483,7 @@ test("disabled features and expired sessions cannot obtain optional destinations
  assert.equal((await menuRequest(dbFor(null))).status,303);
  assert.equal((await menuRequest(dbFor("other"))).status,403);
 });
-test("quick destinations point at existing pages and old category URLs stay in the main menu",async()=>{
+test("8-A direct navigation retains daily destinations and removes redundant sidebar hubs",async()=>{
  for(const [context,mode,id,url,legacy] of [
   ["member","schedule","activity","/schedule","/member/activity"],
   ["member","messages","contact","/messages","/member/contact"],
@@ -496,7 +496,11 @@ test("quick destinations point at existing pages and old category URLs stay in t
   const html=await page(mode,"",200,"",context==="admin"?"admin":"member").text();
   const attr=context==="member"?"mx":"ox";
   assert.ok(html.includes('data-'+attr+'-tab="'+id+'" href="'+url+'" class="is-active" aria-current="page"'),mode);
-  assert.ok(html.includes('<a href="'+legacy+'"'),mode);
+  const sidebar=html.match(/<aside\b[^>]*class="[^"]*portal-sidebar[^"]*"[^>]*>[\s\S]*?<\/aside>/)?.[0];
+  assert.ok(sidebar,mode+" sidebar");
+  assert.ok(sidebar.includes('<a href="'+url+'"'),mode+" direct sidebar");
+  assert.ok(!sidebar.includes('<a href="'+legacy+'"'),mode+" redundant sidebar");
+
   assert.ok(html.includes('class="mx-portal-link" href="/portals"'));
   assert.equal((html.match(/class="is-active" aria-current="page"/g)||[]).length,1);
  }
