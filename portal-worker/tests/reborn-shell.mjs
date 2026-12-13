@@ -8,8 +8,8 @@ import {handleMediaIntake} from "../media-intake.mjs";
 import {mediaCenterPage} from "../media-center.mjs";
 import {streamingControlContent} from "../streaming-session-ui.mjs";
 const source=readFileSync(new URL("../index.js",import.meta.url),"utf8");
-const exportsForTests="\nexport {page,unifiedSearchLink,PORTAL_NAV,STAFF_NAV,MANAGER_NAV,handleRequest,mxPortalsPage,REBORN_SWITCH_SCRIPT,loginDestination,startForm,saveStart,BOOKMARKS,portalLogin,memberDashboard,streamingReturn,schedulePage,recurringSchedulePage,applySoloDuration,soloDuration,profilePage,profileRevisionV4,profileEditableFields,avatarPage,esc,json,activityPage,applicationsPage,eventsPage,saveEvent,eventMasterKey,COLLAB_PREFIX,noticesPage,messagesPage,communicationCenterPage,markCommunicationSeen,mutateMessages,accountPage,managerCenterPage};";
-const {page,unifiedSearchLink,PORTAL_NAV,STAFF_NAV,MANAGER_NAV,handleRequest,mxPortalsPage,REBORN_SWITCH_SCRIPT,loginDestination,startForm,saveStart,BOOKMARKS,portalLogin,memberDashboard,streamingReturn,schedulePage,recurringSchedulePage,applySoloDuration,soloDuration,profilePage,profileRevisionV4,profileEditableFields,avatarPage,esc,json,activityPage,applicationsPage,eventsPage,saveEvent,eventMasterKey,COLLAB_PREFIX,noticesPage,messagesPage,communicationCenterPage,markCommunicationSeen,mutateMessages,accountPage,managerCenterPage}=await import(
+const exportsForTests="\nexport {page,unifiedSearchLink,PORTAL_NAV,STAFF_NAV,MANAGER_NAV,handleRequest,mxPortalsPage,REBORN_SWITCH_SCRIPT,loginDestination,startForm,saveStart,BOOKMARKS,portalLogin,memberDashboard,streamingReturn,schedulePage,recurringSchedulePage,applySoloDuration,soloDuration,profilePage,profileRevisionV4,profileEditableFields,avatarPage,esc,json,activityPage,applicationsPage,eventsPage,saveEvent,eventMasterKey,COLLAB_PREFIX,noticesPage,messagesPage,communicationCenterPage,markCommunicationSeen,mutateMessages,accountPage,managerCenterPage,managementDetailPage};";
+const {page,unifiedSearchLink,PORTAL_NAV,STAFF_NAV,MANAGER_NAV,handleRequest,mxPortalsPage,REBORN_SWITCH_SCRIPT,loginDestination,startForm,saveStart,BOOKMARKS,portalLogin,memberDashboard,streamingReturn,schedulePage,recurringSchedulePage,applySoloDuration,soloDuration,profilePage,profileRevisionV4,profileEditableFields,avatarPage,esc,json,activityPage,applicationsPage,eventsPage,saveEvent,eventMasterKey,COLLAB_PREFIX,noticesPage,messagesPage,communicationCenterPage,markCommunicationSeen,mutateMessages,accountPage,managerCenterPage,managementDetailPage}=await import(
  "data:text/javascript;base64,"+Buffer.from(source.replace(/import\("\.\/((?:member-home|streaming-[a-z-]+)\.mjs)"\)/g,(_,name)=>'import("'+new URL("../"+name,import.meta.url).href+'")')+exportsForTests).toString("base64")
 );
 const env={PORTAL_PRODUCTION_ENABLED:"true",PORTAL_UNIFIED_SEARCH_ENABLED:"true",PASSWORD_PEPPER:"0".repeat(64)};
@@ -1192,3 +1192,64 @@ test("manager roster filters assigned slots only, retains links and rejects inva
  for(const query of ["roster=all&roster=primary","roster=other","q=x&q=y","q="+"x".repeat(101)])assert.equal((await managerFixture({query})).status,400);
  assert.equal((await managerFixture({query:"q=member2",changed:true})).status,409);
 });
+
+async function managerDetailFixture({missing=false,changed=false,features=true,query=null,role="member",offline=false}={}){
+ const manager="10000000-0000-4000-8000-000000000001",member="10000000-0000-4000-8000-000000000002";
+ const scope={member_id:member,manager_id:manager,slot:"primary",revision:5};
+ const DB={prepare(sql){return {bind(...args){return {async first(){
+  if(sql.startsWith("SELECT member_id,manager_id,slot,revision")){assert.deepEqual(args,[member,manager,"primary"]);return missing?null:scope;}
+  assert.deepEqual(args,[member,manager,"primary",5]);
+  if(sql.includes("AS public_id"))return {public_id:"member1"};
+  if(sql.startsWith("SELECT 1 FROM management_active_assignments"))return changed?null:{ok:1};
+  throw Error("Unexpected detail query");
+ },async all(){
+  assert.match(sql,/management_shared_goals/);assert.deepEqual(args,[member,manager,"primary",5]);
+  return {results:[{title:"共有目標 <test>",unit:"回",current_value:3,target_value:5,deadline:"2099-01-03",state:"active"}]};
+ }}}}}};
+ const saved=globalThis.fetch;
+ try{
+  globalThis.fetch=async url=>{if(offline)throw Error("offline");
+   if(String(url).endsWith("/talents.json"))return Response.json([{id:"member1",name:"担当 <A>",published:true},{id:"other",name:"担当外",published:true}]);
+   if(String(url).endsWith("/schedule.json"))return Response.json([]);
+   if(String(url).endsWith("/events.json"))return Response.json([{memberId:"member1",title:"公開イベント",published:true},{memberId:"other",title:"担当外イベント",published:true},{memberId:"member1",title:"非公開イベント",published:false}]);
+   throw Error("Unexpected dataset");
+  };
+  return await managementDetailPage({...env,DB,PORTAL_MANAGEMENT_ENABLED:"true",...(features?{PORTAL_MEMBER_SUPPORT_ENABLED:"true",PORTAL_MONTHLY_PLAN_ENABLED:"true",PORTAL_MANAGEMENT_FOLLOWUPS_ENABLED:"true",PORTAL_HANDOVER_ENABLED:"true"}:{})},{id:manager,role},new URL("https://portal.invalid/manager/detail?"+(query??"member="+member+"&slot=primary")));
+ }finally{globalThis.fetch=saved}
+}
+test("manager detail keeps manager shell and shows only assignment-scoped shared or published data",async()=>{
+ const response=await managerDetailFixture();assert.equal(response.status,200);
+ const html=await response.text();
+ assert.match(html,/data-reborn="manager"/);assert.match(html,/担当 &lt;A&gt;/);
+ assert.match(html,/共有目標 &lt;test&gt;/);assert.match(html,/公開イベント/);
+ assert.doesNotMatch(html,/担当外イベント|非公開イベント/);
+ assert.match(html,/href="\/manager#manager-contacts"/);
+ assert.match(html,/href="\/management\/contact\?member=/);
+ assert.match(html,/href="\/management\/followups\?member=/);
+ assert.match(html,/href="\/management\/handover\?member=/);
+ assert.match(html,/href="\/manager\/plan\?member=/);
+ const disabled=await (await managerDetailFixture({features:false})).text();
+ assert.doesNotMatch(disabled,/id="rb-md-goals"|href="\/management\/(?:followups|handover)\?|href="\/manager\/plan\?/);
+ assert.equal((await managerDetailFixture({missing:true})).status,404);
+ assert.equal((await managerDetailFixture({changed:true})).status,404);
+ assert.equal((await managerDetailFixture({query:"member=x&member=y&slot=primary"})).status,400);
+ assert.match(await (await managerDetailFixture({offline:true})).text(),/公開予定を取得できません/);
+});
+if(process.env.REBORN_BROWSER==="1"){
+ test("manager detail workspace keeps the correct portal context at mobile and desktop widths",async()=>{
+  const {chromium}=await import("playwright"),browser=await chromium.launch();
+  try{const tab=await browser.newPage();
+   for(const role of ["member","admin"]){
+    await tab.setContent(await (await managerDetailFixture({role})).text());
+    assert.equal(await tab.locator("body").getAttribute("data-reborn"),"manager");
+    for(const width of [320,390,720,980,981,1440]){
+     await tab.setViewportSize({width,height:800});
+     assert.ok(await tab.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),"detail overflow "+role+" "+width);
+     const panels=await tab.locator(".rb-manager-detail-grid>div,.rb-manager-detail-grid>section").evaluateAll(nodes=>nodes.map(n=>n.getBoundingClientRect().toJSON()));
+     assert.equal(panels.length,2);
+     assert.ok(width>=981?panels[1].x>=panels[0].right-1:panels[1].y>=panels[0].bottom-1,"detail layout "+role+" "+width);
+    }
+   }
+  }finally{await browser.close()}
+ });
+}
