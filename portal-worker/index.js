@@ -828,6 +828,13 @@ html[data-rb-theme=dark] body[data-reborn]{
 [data-reborn] main :is(input,textarea,select):enabled:is(:user-invalid,[aria-invalid=true]){border-color:var(--rb-danger-border)}
 [data-reborn] main tbody tr:nth-child(even){background:var(--rb-row-alt)}
 [data-reborn] main tbody tr:focus-within{background:var(--soft)}
+[data-reborn] .portal-mode{background:var(--soft);color:var(--blue);border-color:var(--line)}
+[data-reborn] main .chat-incoming{background:var(--paper);color:var(--ink)}
+[data-reborn] main .chat-own{background:var(--soft);color:var(--ink)}
+[data-reborn] main .chat-bubble pre{background:transparent;color:inherit}
+[data-reborn] main :is(.admin-section-nav,.rb-manager-detail-actions) a{background:var(--soft);color:var(--blue);border-color:var(--line);border-radius:var(--rb-control-radius)}
+[data-reborn] main :is(.admin-section-nav,.rb-manager-detail-actions) a:hover{border-color:var(--blue)}
+[data-reborn] main .rb-manager-detail-actions>a[aria-current=page]{border-color:var(--blue)}
 @media(forced-colors:active){
  [data-reborn] .portal-nav a[aria-current=page]{border:2px solid Highlight}
  [data-reborn] :focus-visible{outline-color:Highlight}
