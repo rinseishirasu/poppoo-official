@@ -3,10 +3,12 @@ import test from "node:test";
 import {timingSafeEqual} from "node:crypto";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
+import {handleMediaIntake} from "../media-intake.mjs";
+import {mediaCenterPage} from "../media-center.mjs";
 import {streamingControlContent} from "../streaming-session-ui.mjs";
 const source=readFileSync(new URL("../index.js",import.meta.url),"utf8");
-const exportsForTests="\nexport {page,unifiedSearchLink,PORTAL_NAV,STAFF_NAV,MANAGER_NAV,handleRequest,mxPortalsPage,REBORN_SWITCH_SCRIPT,loginDestination,startForm,saveStart,BOOKMARKS,portalLogin,memberDashboard,streamingReturn,schedulePage,recurringSchedulePage,applySoloDuration,soloDuration};";
-const {page,unifiedSearchLink,PORTAL_NAV,STAFF_NAV,MANAGER_NAV,handleRequest,mxPortalsPage,REBORN_SWITCH_SCRIPT,loginDestination,startForm,saveStart,BOOKMARKS,portalLogin,memberDashboard,streamingReturn,schedulePage,recurringSchedulePage,applySoloDuration,soloDuration}=await import(
+const exportsForTests="\nexport {page,unifiedSearchLink,PORTAL_NAV,STAFF_NAV,MANAGER_NAV,handleRequest,mxPortalsPage,REBORN_SWITCH_SCRIPT,loginDestination,startForm,saveStart,BOOKMARKS,portalLogin,memberDashboard,streamingReturn,schedulePage,recurringSchedulePage,applySoloDuration,soloDuration,profilePage,profileRevisionV4,profileEditableFields,avatarPage,esc,json};";
+const {page,unifiedSearchLink,PORTAL_NAV,STAFF_NAV,MANAGER_NAV,handleRequest,mxPortalsPage,REBORN_SWITCH_SCRIPT,loginDestination,startForm,saveStart,BOOKMARKS,portalLogin,memberDashboard,streamingReturn,schedulePage,recurringSchedulePage,applySoloDuration,soloDuration,profilePage,profileRevisionV4,profileEditableFields,avatarPage,esc,json}=await import(
  "data:text/javascript;base64,"+Buffer.from(source.replace(/import\("\.\/((?:member-home|streaming-[a-z-]+)\.mjs)"\)/g,(_,name)=>'import("'+new URL("../"+name,import.meta.url).href+'")')+exportsForTests).toString("base64")
 );
 const env={PORTAL_PRODUCTION_ENABLED:"true",PORTAL_UNIFIED_SEARCH_ENABLED:"true",PASSWORD_PEPPER:"0".repeat(64)};
@@ -227,6 +229,85 @@ test("recurring rules distinguish publication mode, exceptions, overnight ranges
  for(const action of ["save","exception"])assert.ok(html.includes('action="/schedule/recurring/'+action+'"><input type="hidden" name="csrf"'));
  const on=await homeFixture({screen:"recurring",flags:{POPPOO_STREAMING_AUTO_PUBLICATION_ENABLED:"true"}});
  assert.match(on,/自動公開は有効/);
+});
+const pfSession={id:"account1",member_id:"member1",role:"member"};
+const pfMember={id:"member1",published:true,profileFormat:2,name:"配信者 <test>",iconImage:"assets/images/talents/icon.png",avatarImages:["assets/images/talents/dress.webp"],bio:"公開中の自己紹介",voiceIntro:"intro",links:[{label:"SNS",url:"https://example.org/"}]};
+async function profileFixture({state="returned",retry="",stale=false,legacy=false,patch={bio:"修正版 <test>"},screen="profile",old=[],media=[],selected=""}={}){
+ const row={id:homeId,status:state,base_revision:stale?"0".repeat(64):await profileRevisionV4(pfMember),patch_json:JSON.stringify(patch),review_note:"コメント <script>",updated_at:"2026-12-14 02:00:00"};
+ const DB={prepare(sql){return {
+  bind(...args){this.args=args;return this},
+  async first(){
+   if(sql.includes("FROM accounts"))return pfSession;
+   assert.match(sql,/FROM profile_requests WHERE account_id=/);
+   assert.deepEqual(this.args,["account1"]);
+   return ["draft","pending"].includes(state)?row:null;
+  },
+  async all(){
+   assert.equal(this.args[0],"account1");
+   if(sql.includes("FROM avatar_requests"))return {results:old};
+   if(sql.includes("FROM publication_jobs"))return {results:[]};
+   if(sql.includes("FROM media_requests"))return {results:media};
+   assert.match(sql,/FROM profile_requests WHERE account_id=/);
+   return {results:state?[row]:[]};
+  }
+ }}};
+ const gateway={...env,DB,PORTAL_PUBLICATION_ENABLED:"true",GITHUB_PUBLISH_TOKEN:"fixture",PORTAL_MEDIA_INTAKE_ENABLED:legacy?"false":"true",PORTAL_MEDIA_PUBLICATION_ENABLED:"true",MEDIA_KV:{put(){},get(){},delete(){}}};
+ const helpers={page,json,esc,mediaGit:{},publishedMembers:async()=>[pfMember],readSession:async()=>pfSession};
+ if(screen==="media"){
+  const url=new URL("https://portal.invalid/media?slot="+encodeURIComponent(selected));
+  return (await handleMediaIntake(new Request(url),gateway,url,pfSession,helpers)).text();
+ }
+ if(screen==="ledger")return (await mediaCenterPage(gateway,pfSession,new URL("https://portal.invalid/media-center"),helpers)).text();
+ const savedFetch=globalThis.fetch;
+ try{
+  globalThis.fetch=async()=>Response.json({sha:"a".repeat(40),encoding:"base64",content:Buffer.from(JSON.stringify([pfMember])).toString("base64")});
+  return (await (screen==="avatars"?avatarPage(gateway,pfSession):profilePage(gateway,pfSession,"",200,retry))).text();
+ }finally{globalThis.fetch=savedFetch}
+}
+const pfUpload={id:homeId,slot:"icon",revision:3,state:"submitted",kind:"icon",size_bytes:2048,expires_at:2200000000,storage:"temporary",updated_at:1800000000,released_at:null};
+test("editor groups retain every editable field, version, preview and review protections",async()=>{
+ const html=await profileFixture({state:"draft"});
+ for(const [key] of profileEditableFields(pfMember))assert.equal(html.split('name="'+key+'"').length,2,key);
+ for(const key of ["csrf","revision","request_id","draft_version","lookbook_revision","work_revision","links_edit","reality_membership_url","lookbook_title_0"])assert.ok(html.includes('name="'+key+'"'),key);
+ assert.match(html,/action="\/profile\/save" id="pf-form"><input type="hidden" name="csrf"/);
+ assert.match(html,/修正版 &lt;test&gt;/);
+ assert.match(html,/href="\/profile\/preview\?id=/);
+ assert.match(html,/href="\/media"/);
+ for(const spec of [{state:"pending"},{state:"draft",stale:true}]){
+  const blocked=await profileFixture(spec);
+  assert.doesNotMatch(blocked,/action="\/profile\/save"/);
+  assert.match(blocked,/action="\/profile\/withdraw"/);
+ }
+});
+test("returned edits require explicit owned, current and compatible content, and a fresh request",async()=>{
+ const current=await profileFixture({retry:homeId});
+ assert.match(current,/name="request_id" value=""/);
+ assert.match(current,/name="bio"[^>]*>修正版 &lt;test&gt;<\/textarea>/);
+ assert.match(current,/コメント &lt;script&gt;/);
+ for(const spec of [{retry:""},{retry:ruleId},{stale:true},{patch:{bio:"修正版",lookbook:{base:"old"}}},{patch:{bio:"修正版",roles:["admin"]}}]){
+  const html=await profileFixture({retry:homeId,...spec});
+  assert.match(html,/name="bio"[^>]*>公開中の自己紹介<\/textarea>/);
+ }
+});
+test("media preview, slot selection and submission use current eligibility and ownership",async()=>{
+ const html=await profileFixture({screen:"media",media:[pfUpload],old:[{slot:"avatar1"}],selected:"header"});
+ assert.match(html,/option value="header" selected/);
+ assert.match(html,/option value="avatar2"/);
+ assert.doesNotMatch(html,/option value="(icon|avatar1|avatar3)"/);
+ assert.match(html,/data-media-intake="true"><input type="hidden" name="csrf"/);
+ for(const item of ["data-compress","data-local-preview",'name="rights" value="yes" required','action="/media/withdraw"','name="revision" value="3"','/avatars?legacy=1#pf-legacy','/media/image?id='])assert.ok(html.includes(item),item);
+ const closed=await profileFixture({screen:"media",media:[{...pfUpload,state:"rejected"}]});
+ assert.doesNotMatch(closed,/src="\/media\/image\?id=/);
+ assert.match(closed,/同じ枠で再申請/);
+});
+test("legacy withdrawal and fallback uploads are retained and member ledger has no admin links",async()=>{
+ const old=await profileFixture({screen:"avatars",old:[{slot:"icon",id:homeId}]});
+ assert.match(old,/action="\/avatars\/withdraw"/);
+ assert.doesNotMatch(old,/action="\/avatars\/upload"/);
+ assert.match(await profileFixture({screen:"avatars",legacy:true}),/action="\/avatars\/upload"/);
+ const ledger=await profileFixture({screen:"ledger",media:[pfUpload]});
+ assert.match(ledger,/状態履歴/);
+ assert.doesNotMatch(ledger,/href="\/admin|<table/);
 });
 const live=streamingControlContent({active:{scheduleId:"demo",revision:3,expiresAt:1800000000000},requestId:()=>"fixture",revision:"demo",viewing:{url:"",revision:0}});
 test("LIVE controls keep their independent protected actions",async()=>{
@@ -585,6 +666,36 @@ if(process.env.REBORN_BROWSER==="1"){
     }
    }
    await tab.setViewportSize({width:320,height:640});
+   for(const screen of ["profile","media","ledger","avatars"]){
+    const html=await profileFixture({screen,media:[pfUpload],legacy:screen==="avatars"});
+    await tab.setContent(html);
+    for(const width of [320,390,720,980,981,1440]){
+     await tab.setViewportSize({width,height:820});
+     assert.ok(await tab.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),screen+" overflow "+width);
+     if(["profile","media"].includes(screen)){
+      const boxes=await tab.locator(".pf-columns>section").evaluateAll(nodes=>nodes.map(n=>n.getBoundingClientRect().toJSON()));
+      assert.equal(boxes.length,2);
+      assert.ok(width>=981?boxes[1].x>=boxes[0].right-1:boxes[1].y>=boxes[0].bottom-1,screen+" grid "+width);
+     }
+    }
+    await tab.setViewportSize({width:320,height:780});
+    if(screen==="profile"){
+     await tab.locator('[name="bio"]').fill("保持テスト");
+     for(const id of ["pf-activity","pf-links","pf-lookbook","pf-works"]){
+      await tab.locator("#"+id+">summary").click();
+      assert.ok(await tab.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),id+" overflow");
+     }
+     assert.equal(await tab.locator('[name="bio"]').inputValue(),"保持テスト");
+     assert.ok(await tab.locator('[name="lookbook_title_0"]').isVisible());
+     assert.equal(await tab.locator("#pf-form").evaluate(f=>new FormData(f).get("bio")),"保持テスト");
+    }
+    if(screen==="media"){
+     await tab.locator('[name="rights"]').check();
+     await tab.locator('a[data-pf-slot="header"]').click();
+     assert.equal(await tab.locator('select[name="slot"]').inputValue(),"header");
+     assert.equal(await tab.locator('[name="rights"]').isChecked(),false);
+    }
+   }
    for(const screen of ["schedule","recurring"]){
     await tab.setContent(await homeFixture({screen,rows:[nextRegular,nextSolo]}));
     for(const width of [320,390,720,980,981,1440]){
