@@ -37,3 +37,21 @@ test("wrong owner, nonpublic, paused and duplicate request blocked",async t=>{
  sql.exec("INSERT INTO member_lifecycle_history VALUES('a',1,'paused')");
  await assert.rejects(command(db,a,schedule,end,now),/conflict/);
 });
+
+test("extend active session, reject duplicate, expired and ended sessions",async t=>{
+ const {db}=setup(t);const first=await command(db,a,schedule,start,now);
+ const input={state:"extend",requestId:"extend1",expectedRevision:1,minutes:30};
+ const extended=await command(db,a,schedule,input,now+1000);
+ assert.equal(extended.expiresAt,first.expiresAt+30*60000);
+ assert.equal(extended.revision,2);
+ await assert.rejects(command(db,a,schedule,input,now+2000),/conflict/);
+ await assert.rejects(command(db,a,schedule,{...input,requestId:"expired",expectedRevision:2},extended.expiresAt),/conflict/);
+ await command(db,a,schedule,{...end,expectedRevision:2},now+3000);
+ await assert.rejects(command(db,a,schedule,{...input,requestId:"ended",expectedRevision:3},now+4000),/conflict/);
+});
+test("extension bounds and absolute 24h ceiling",async t=>{
+ const {db}=setup(t);await command(db,a,schedule,start,now);
+ for(const minutes of [0,14,121,1.5])await assert.rejects(command(db,a,schedule,{state:"extend",requestId:"bad",expectedRevision:1,minutes},now),/Invalid/);
+ for(let i=0;i<6;i++)await command(db,a,schedule,{state:"extend",requestId:"x"+i,expectedRevision:i+1,minutes:120},now+1000+i);
+ await assert.rejects(command(db,a,schedule,{state:"extend",requestId:"over",expectedRevision:7,minutes:15},now+2000),/conflict/);
+});
