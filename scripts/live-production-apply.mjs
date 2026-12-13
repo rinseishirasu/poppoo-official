@@ -16,7 +16,7 @@ import {createHash} from "node:crypto";
 import {pathToFileURL} from "node:url";
 const demand=(v,c)=>{if(!v)throw Error(c)};
 export const liveIntegrationCertificate=Object.freeze({head:"364c77bb077e02b2dcf97354a7ec25402f1775b8",runId:49084145230,number:921});
-const testedControls=Object.freeze([".github/workflows/integrated-check.yml","scripts/db-release-adapter.mjs","scripts/live-worker-transition.mjs","scripts/live-apply-preflight.mjs","portal-worker/tests/live_worker_transition.mjs"]);
+const testedControls=Object.freeze([".github/workflows/integrated-check.yml","scripts/db-release-execute.mjs","scripts/db-release-adapter.mjs","scripts/live-worker-transition.mjs","scripts/live-apply-preflight.mjs","portal-worker/tests/live_worker_transition.mjs"]);
 const admissionControls=Object.freeze(["scripts/live-apply-certificate.mjs","scripts/live-production-apply.mjs",".github/workflows/production-live-apply.yml","portal-worker/tests/live_production_apply.mjs"]);
 const controls=[...testedControls,...admissionControls];
 const branch="development/streaming-experience-update";
