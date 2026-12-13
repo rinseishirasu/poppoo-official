@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {createHash} from "node:crypto";
-import {assertCandidateScope,assertDomainMailPlanScope,executeIntegratedRelease} from "../../scripts/db-release-controller.mjs";
+import {assertCandidateScope,assertDomainMailPlanScope,executeIntegratedRelease,assertFrozenMailGeneralDelta,mailGeneralFrozenBase,mailGeneralFrozenCandidate,mailGeneralPublicBase} from "../../scripts/db-release-controller.mjs";
 const base="a".repeat(40),candidate="b".repeat(40),database="aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",sql="CREATE TABLE fixture (id INTEGER PRIMARY KEY);",digest=createHash("sha256").update(sql).digest("hex"),name="0097_fixture.sql",schema="1".repeat(64),initial="0".repeat(64);
 const migration={version:97,name,path:"portal-worker/migrations/"+name,sql,digest},prepared={plan:{base,candidate,baselineVersion:96,targetVersion:97,baselineSchemaSha256:initial,targetSchemaSha256:schema,steps:[{version:97,name,sha256:digest,schemaSha256:schema}]},migrations:[migration]};
 test("candidate only changes approved worker and append-only SQL files",()=>{
@@ -38,4 +38,24 @@ test("domain-mail exception is exact pinned blobs for planning only",()=>{
   assert.throws(()=>assertDomainMailPlanScope([...worker,...changed]),/BLOB_CHANGED/);
  }
  assert.throws(()=>assertDomainMailPlanScope([...worker,...extras,{path:"scripts/db-release-runner.mjs",status:"M",mode:"100644"}]),/SCOPE_FORBIDDEN/);
+});
+
+test("DR15-A5 public site exception pins exact four reviewed blobs and leaves frozen delta unchanged",()=>{
+ const pins={
+  "data/schedule.json":"11e5aa6fbacf09ed98b4005b5282e5960c595449",
+  "data/talents.json":"0e092dadbcdfddd0c5058e2442d1b6f713003dec",
+  "share-member-rinon.html":"f0b0551937d273f676f3955848975ade534207e8",
+  "sitemap.xml":"a8d285c8d60f61a0a6943321dddf8737dc6c9705"
+ };
+ const paths=Object.keys(pins), fixture=(fault="")=>(...args)=>{
+  const [cmd,...a]=args;
+  if(cmd==="merge-base")return fault==="ancestry"&&a[0]===mailGeneralPublicBase?"c".repeat(40):a[0];
+  if(cmd==="ls-tree"){const [ref,,p]=a;return (fault==="mode"?"100755":"100644")+" blob "+((fault==="base-blob"&&ref===base||fault==="candidate-blob"&&ref===candidate)?"0".repeat(40):pins[p])+"\t"+p;}
+  if(cmd==="diff"&&a[0]==="--name-only")return ["scripts/db-release-runner.mjs",...(fault==="partial"?paths.slice(1):fault==="extra"?[...paths,"data/unknown.json"]:fault==="legacy"?[]:paths)].join("\n");
+  if(cmd==="diff"&&a[0]==="--raw")return fault==="delta"&&a.includes(candidate)?"changed":"exact frozen delta";
+  throw Error("unexpected git request");
+ };
+ assert.doesNotThrow(()=>assertFrozenMailGeneralDelta(base,candidate,fixture()));
+ assert.doesNotThrow(()=>assertFrozenMailGeneralDelta(base,candidate,fixture("legacy")));
+ for(const [fault,error] of [["partial","PUBLIC_BASE"],["ancestry","PUBLIC_BASE"],["extra","BASE_DRIFT"],["base-blob","PUBLIC_BLOB_DRIFT"],["candidate-blob","PUBLIC_BLOB_DRIFT"],["mode","PUBLIC_BLOB_DRIFT"],["delta","DELTA_CHANGED"]])assert.throws(()=>assertFrozenMailGeneralDelta(base,candidate,fixture(fault)),new RegExp(error),fault);
 });
