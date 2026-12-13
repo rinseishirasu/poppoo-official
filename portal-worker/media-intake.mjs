@@ -46,7 +46,7 @@ async function memberPage(env,session,h,selected=""){
    const src=snapshot.paths[slot.startsWith("avatar")?Number(slot.slice(-1))-1:0];
    const pending=active.has(slot);
    if(!pending)available.add(slot);
-   const image=src?'<img src="https://rinseishirasu.github.io/poppoo-official/'+h.esc(src)+'" loading="lazy" referrerpolicy="no-referrer" alt="'+h.esc(label)+'">':'<p>未登録</p>';
+   const image=src?'<img src="https://poppoo.jp/'+h.esc(src)+'" loading="lazy" referrerpolicy="no-referrer" alt="'+h.esc(label)+'">':'<p>未登録</p>';
    const action=pending?'<span class="portal-tag">申請中</span>':'<a data-pf-slot="'+slot+'" href="/media?slot='+slot+'#pf-upload">'+(src?"差し替える":"画像を選ぶ")+'</a>';
    gallery.push('<div class="pf-photo" data-slot="'+slot+'"><strong>'+h.esc(label)+'</strong>'+image+action+'</div>');
   }

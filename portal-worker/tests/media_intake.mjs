@@ -57,3 +57,16 @@ assert.match(await (await call("/admin/media",admin)).text(),/プロフィール
 assert.ok(worker.includes('env.PORTAL_TEST_MODE==="true"&&env.PORTAL_PRODUCTION_ENABLED!=="true"&&memberModeEnabled(env)&&!!env.MEDIA_KV'));
 assert.ok(worker.includes('await import("./media-intake.mjs")'));
 console.log("PASS MM-C header intake, actual SQLite reservations, CSRF, validation, one active request, authorization, private preview, missing KV and withdrawal");
+
+// Published images must use the current public origin, not a CSP-blocked redirect.
+const fixturePaths=["assets/images/talents/public-member-icon.png","assets/images/talents/public-member-look-1.png","assets/images/talents/public-member-look-2.png"];
+h.publishedMembers=async()=>[{id:"public-member",published:true,iconImage:fixturePaths[0],avatarImages:fixturePaths.slice(1)}];
+const gallery=await (await call("/media")).text();
+for(const path of fixturePaths)assert.ok(gallery.includes('src="https://poppoo.jp/'+path+'"'),path);
+assert.ok(!gallery.includes('src="https://rinseishirasu.github.io/'));
+const publicAvatar=new Function(worker.slice(worker.indexOf("function publicAvatar("),worker.indexOf("async function avatarPage("))+";return publicAvatar")();
+assert.equal(publicAvatar(fixturePaths[1]),"https://poppoo.jp/"+fixturePaths[1]);
+assert.equal(publicAvatar("https://example.invalid/avatar.png"),"");
+assert.equal(publicAvatar("assets/images/talents/../private.png"),"");
+assert.ok(worker.includes("img-src 'self' https://rinseishirasu.github.io https://poppoo.jp"));
+console.log("PASS public profile image origin and restricted portal CSP");
