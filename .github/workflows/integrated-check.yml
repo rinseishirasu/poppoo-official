@@ -46,6 +46,7 @@ jobs:
           node-version: "22"
       - run: node scripts/ci-change-scope.mjs --self-test
       - run: node --test portal-worker/tests/streaming_recurrence.mjs
+      - run: node --experimental-sqlite --test portal-worker/tests/streaming_recurring_store.mjs
       - run: node --experimental-sqlite --test portal-worker/tests/mail_general_inventory.mjs
         if: ${{ hashFiles('portal-worker/tests/mail_general_inventory.mjs') != '' }}
       - run: node --experimental-sqlite --test portal-worker/tests/mail_route_attestations.mjs
