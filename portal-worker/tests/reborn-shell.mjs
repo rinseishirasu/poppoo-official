@@ -8,8 +8,8 @@ import {handleMediaIntake} from "../media-intake.mjs";
 import {mediaCenterPage} from "../media-center.mjs";
 import {streamingControlContent} from "../streaming-session-ui.mjs";
 const source=readFileSync(new URL("../index.js",import.meta.url),"utf8");
-const exportsForTests="\nexport {page,unifiedSearchLink,PORTAL_NAV,STAFF_NAV,MANAGER_NAV,handleRequest,mxPortalsPage,REBORN_SWITCH_SCRIPT,loginDestination,startForm,saveStart,BOOKMARKS,portalLogin,memberDashboard,streamingReturn,schedulePage,recurringSchedulePage,applySoloDuration,soloDuration,profilePage,profileRevisionV4,profileEditableFields,avatarPage,esc,json,activityPage,applicationsPage,eventsPage,saveEvent,eventMasterKey,COLLAB_PREFIX,noticesPage,messagesPage,communicationCenterPage,markCommunicationSeen,mutateMessages};";
-const {page,unifiedSearchLink,PORTAL_NAV,STAFF_NAV,MANAGER_NAV,handleRequest,mxPortalsPage,REBORN_SWITCH_SCRIPT,loginDestination,startForm,saveStart,BOOKMARKS,portalLogin,memberDashboard,streamingReturn,schedulePage,recurringSchedulePage,applySoloDuration,soloDuration,profilePage,profileRevisionV4,profileEditableFields,avatarPage,esc,json,activityPage,applicationsPage,eventsPage,saveEvent,eventMasterKey,COLLAB_PREFIX,noticesPage,messagesPage,communicationCenterPage,markCommunicationSeen,mutateMessages}=await import(
+const exportsForTests="\nexport {page,unifiedSearchLink,PORTAL_NAV,STAFF_NAV,MANAGER_NAV,handleRequest,mxPortalsPage,REBORN_SWITCH_SCRIPT,loginDestination,startForm,saveStart,BOOKMARKS,portalLogin,memberDashboard,streamingReturn,schedulePage,recurringSchedulePage,applySoloDuration,soloDuration,profilePage,profileRevisionV4,profileEditableFields,avatarPage,esc,json,activityPage,applicationsPage,eventsPage,saveEvent,eventMasterKey,COLLAB_PREFIX,noticesPage,messagesPage,communicationCenterPage,markCommunicationSeen,mutateMessages,accountPage};";
+const {page,unifiedSearchLink,PORTAL_NAV,STAFF_NAV,MANAGER_NAV,handleRequest,mxPortalsPage,REBORN_SWITCH_SCRIPT,loginDestination,startForm,saveStart,BOOKMARKS,portalLogin,memberDashboard,streamingReturn,schedulePage,recurringSchedulePage,applySoloDuration,soloDuration,profilePage,profileRevisionV4,profileEditableFields,avatarPage,esc,json,activityPage,applicationsPage,eventsPage,saveEvent,eventMasterKey,COLLAB_PREFIX,noticesPage,messagesPage,communicationCenterPage,markCommunicationSeen,mutateMessages,accountPage}=await import(
  "data:text/javascript;base64,"+Buffer.from(source.replace(/import\("\.\/((?:member-home|streaming-[a-z-]+)\.mjs)"\)/g,(_,name)=>'import("'+new URL("../"+name,import.meta.url).href+'")')+exportsForTests).toString("base64")
 );
 const env={PORTAL_PRODUCTION_ENABLED:"true",PORTAL_UNIFIED_SEARCH_ENABLED:"true",PASSWORD_PEPPER:"0".repeat(64)};
@@ -1064,5 +1064,63 @@ if(process.env.REBORN_BROWSER==="1"){
    assert.equal(posts,2);assert.deepEqual(posted,[key,key]);
    await input.fill("");
   }finally{globalThis.fetch=saved;fixture.sql.close();await browser.close()}
+ });
+}
+
+function accountFixture({role="member",secondary=false,enabled=true,active=true,pepper=true}={}){
+ const email="fixture@poppoo.jp",hash=secondary?"linked-secondary-disabled-v1":"pbkdf2-sha256$private-test-hash";
+ const DB={prepare(query){return {bind(...args){assert.deepEqual(args,["fixture"]);return {async first(){
+  if(query.includes("SELECT email,password_hash FROM accounts"))return active?{email,password_hash:hash}:null;
+  if(query.includes("account_links_active"))return {id:"linked"};
+  throw Error("Unexpected account query");
+ }}}}}};
+ const flags=enabled?{PORTAL_ACCOUNT_LINK_ENABLED:"true",PORTAL_ACCOUNT_LINK_AUTH_ENABLED:"true",POPPOO_MAIL_LOGIN_ENABLED:"true",POPPOO_MAIL_SETUP_ENABLED:"true",PORTAL_COMMUNICATION_ENABLED:"true",PORTAL_MEMBER_DISCORD_ENABLED:"true"}:{};
+ const gateway={...env,...flags,DB,...(!pepper?{PASSWORD_PEPPER:""}:{})};
+ return accountPage(gateway,{id:"fixture",role,member_id:"member1"},"",200,new Request("https://portal.invalid/account"));
+}
+test("account settings keep role-specific mail and password permissions and never render password hashes",async()=>{
+ const member=await (await accountFixture()).text();
+ assert.match(member,/現在のモード：メンバー/);
+ assert.match(member,/href="\/account\/mail"/);
+ assert.match(member,/href="\/account\/integration"/);
+ assert.match(member,/href="\/account\/discord"/);
+ assert.match(member,/action="\/account\/password"><input type="hidden" name="csrf"/);
+ assert.doesNotMatch(member,/private-test-hash/);
+ const admin=await (await accountFixture({role:"admin"})).text();
+ assert.match(admin,/現在のモード：管理者/);
+ assert.doesNotMatch(admin,/href="\/account\/discord"|href="\/account\/mail"|private-test-hash/);
+ const secondary=await (await accountFixture({secondary:true})).text();
+ assert.match(secondary,/統合ログインのパスワード変更は管理者モード/);
+ assert.doesNotMatch(secondary,/action="\/account\/password"|action="\/account\/start"|linked-secondary-disabled-v1/);
+ const disabled=await (await accountFixture({enabled:false})).text();
+ assert.doesNotMatch(disabled,/href="\/account\/(?:mail|discord|integration)"/);
+ assert.match(disabled,/現在利用できる連携設定はありません/);
+ const unavailable=await (await accountFixture({pepper:false})).text();
+ assert.doesNotMatch(unavailable,/action="\/account\/password"/);
+ assert.equal((await accountFixture({active:false})).status,303);
+});
+if(process.env.REBORN_BROWSER==="1"){
+ test("account settings panels and password fields stay accessible in all role widths",async()=>{
+  const {chromium}=await import("playwright"),browser=await chromium.launch();
+  try{
+   const tab=await browser.newPage();
+   for(const role of ["member","admin"]){
+    const response=await accountFixture({role});
+    await tab.setContent(await response.text());
+    for(const width of [320,390,720,980,981,1440]){
+     await tab.setViewportSize({width,height:800});
+     assert.ok(await tab.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),"account overflow "+role+" "+width);
+     const panels=await tab.locator(".rb-account-grid>div,.rb-account-grid>section").evaluateAll(nodes=>nodes.map(n=>n.getBoundingClientRect().toJSON()));
+     assert.equal(panels.length,2);
+     assert.ok(width>=981?panels[1].x>=panels[0].right-1:panels[1].y>=panels[0].bottom-1,"account layout "+role+" "+width);
+    }
+    await tab.setViewportSize({width:320,height:700});
+    await tab.locator('a[href="#rb-account-security"]').click();
+    const form=tab.locator('form[action="/account/password"]');
+    assert.ok(await form.locator('[name="current"]').isVisible());
+    assert.equal(await form.locator('[name="password"]').getAttribute("minlength"),"20");
+    assert.ok(await form.locator('button').isVisible());
+   }
+  }finally{await browser.close()}
  });
 }
