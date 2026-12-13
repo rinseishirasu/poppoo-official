@@ -1511,6 +1511,7 @@ async function staffCollaborationFixture({kind="org",query="",revoked=false,chan
  db.exec(`
  CREATE TABLE organization_departments(id TEXT,name TEXT,sort_order INTEGER);
  CREATE TABLE staff_meeting_access(account_id TEXT,department_id TEXT);
+ CREATE TABLE management_active_staff(account_id TEXT);
  CREATE TABLE staff_meeting_records(id TEXT,department_id TEXT,kind TEXT,meeting_date TEXT,title TEXT,body TEXT,created_at TEXT);
  `);
  try{
@@ -1520,7 +1521,7 @@ async function staffCollaborationFixture({kind="org",query="",revoked=false,chan
  const ins=db.prepare("INSERT INTO staff_meeting_records VALUES(?,?,?,?,?,?,?)");
  for(const [n,d,k,date,t] of [["1",dep,"agenda","2099-01-03","後の会議"],["2",dep,"agenda","2099-01-02","先の会議"],["3",dep,"agenda","2000-01-01","過去の議題"],["4",dep,"minutes","2000-01-01","議事録 <test>"],["5",other,"agenda","2099-01-01","別部署会議秘密"]])ins.run(n,d,k,date,t,"長文"+"X".repeat(300),"2026-12-01");
  let reads=0;
- const DB={prepare(q){return {bind(...args){return {async first(){
+ const DB={prepare(q){return {async all(){if(q.includes("SELECT d.id AS department_id,d.name AS department_name"))return {results:[{department_id:dep,department_name:"広報部",position_id:"p1",title:"広報担当",account_id:id,label:"Alice <test>"},{department_id:other,department_name:"運営部",position_id:"p2",title:"代表",account_id:"other",label:"Bob"}]};return {results:db.prepare(q).all()};},bind(...args){return {async first(){
  if(q.includes("FROM organization_active_staff s JOIN accounts")){reads++;return revoked||changed&&reads>1?null:{account_id:id,revision:1,name:"運営担当"};}
  if(changed&&q.startsWith("SELECT 1 FROM staff_meeting_access WHERE department_id="))return null;
  return db.prepare(q).get(...args)||null;
@@ -1544,7 +1545,7 @@ test("6-D organization search normalizes names and returns only matching departm
 });
 test("6-D meeting filters order upcoming agendas and reject out-of-scope records",async()=>{
  const r=await staffCollaborationFixture({kind:"meeting",query:"view=upcoming"});assert.equal(r.status,200);const html=await r.text();
- assert.ok(html.indexOf("先の会議")<html.indexOf("後の会議"));assert.match(html,/先の会議/);assert.doesNotMatch(html,/過去の議題|議事録 &lt;test&gt;|別部署会議秘密/);
+ assert.match(html,/<h3>先の会議<\/h3>/);assert.match(html,/<h3>後の会議<\/h3>/);assert.ok(html.indexOf("<h3>先の会議</h3>")<html.indexOf("<h3>後の会議</h3>"));assert.doesNotMatch(html,/過去の議題|議事録 &lt;test&gt;|別部署会議秘密/);
  const minutes=await (await staffCollaborationFixture({kind:"meeting",query:"view=minutes"})).text();assert.match(minutes,/議事録 &lt;test&gt;/);assert.doesNotMatch(minutes,/先の会議|別部署会議秘密/);
  for(const query of ["view=bad","view=all&view=minutes","offset=1e2"])assert.equal((await staffCollaborationFixture({kind:"meeting",query})).status,400);
  assert.equal((await staffCollaborationFixture({kind:"meeting",query:"department=OTHER"})).status,404);
