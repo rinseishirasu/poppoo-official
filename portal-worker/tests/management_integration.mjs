@@ -42,7 +42,7 @@ globalThis.fetch=async (input,options={})=>{
  if(p==="/git/refs/heads/main"&&method==="PATCH"){assert.equal(body.force,false);if(!ancestors(body.sha).includes(head))return makeJson({},422);if(failRefBefore){failRefBefore=false;throw Error("simulated timeout before update");}head=body.sha;if(ambiguous){ambiguous=false;throw Error("simulated timeout after update");}return makeJson({object:{sha:head}});}
  throw Error("Unexpected Git operation "+method+" "+p);
 };
-const src=read("index.js"),worker=(await import("data:text/javascript;base64,"+Buffer.from(src).toString("base64"))).default;
+const src=read("index.js").replace(/import\("\.\/((?:member-home|streaming-[a-z-]+)\.mjs)"\)/g,(_,name)=>'import("'+new URL(name,root).href+'")'),worker=(await import("data:text/javascript;base64,"+Buffer.from(src).toString("base64"))).default;
 const env={DB,PORTAL_MANAGEMENT_ENABLED:"true",PORTAL_COMMUNICATION_ENABLED:"true",PORTAL_SURVEYS_ENABLED:"true",PORTAL_COLLAB_BOARD_ENABLED:"true",PORTAL_COMMUNICATION_CENTER_ENABLED:"true",PORTAL_MEMBER_SUPPORT_ENABLED:"true",PORTAL_MEMBER_DISCORD_ENABLED:"true",MEMBER_DISCORD_ENCRYPTION_KEY:"a".repeat(64),PASSWORD_PEPPER:"d".repeat(64),PORTAL_PRODUCTION_ENABLED:"true",PORTAL_CMS_EVENTS_ENABLED:"true",PORTAL_PUBLICATION_ENABLED:"true",GITHUB_PUBLISH_TOKEN:"test_fixture"};
 const base="https://portal.example.invalid",site="https://rinseishirasu.github.io",headers=t=>({Origin:site,Authorization:"Bearer "+t});
 const req=(path,options={},e=env)=>worker.fetch(new Request(base+path,options),e);
@@ -238,7 +238,7 @@ globalThis.fetch=async url=>{
 {
  const uiCases=[
  ["/",memberToken,"MEMBER PORTAL","よく使う機能","/schedule"],
- ["/admin",parent,"ADMIN CENTER","審査・承認業務","/admin/reviews"],
+ ["/admin",parent,"ADMIN CENTER","審査内訳","/admin/reviews"],
  ["/staff",managerToken,"STAFF PORTAL","所属部署・役職","/staff/organization"],
  ["/manager",managerToken,"MANAGER CENTER","担当別の連絡","/manager"]
  ];
@@ -259,12 +259,12 @@ globalThis.fetch=async url=>{
    for(const id of context==="admin"?["admin-menu"]:context==="staff"?["ox-staff-work","ox-staff-contact","ox-staff-more"]:["manager-contacts","ox-manager-meetings","ox-manager-more"])ok(name+" OX reachable anchor "+id,html.includes('id="'+id+'"'));
   }
   if(memberLayout){
-   for(const [tab,href] of [["home","/"],["activity","/member/activity"],["contact","/member/contact"],["profile","/member/profile"],["other","/member/more"]]){
+   for(const [tab,href] of [["home","/"],["activity","/schedule"],["contact","/messages"],["profile","/profile"],["other","/member/more"]]){
     ok("MX member tab "+tab,html.includes('data-mx-tab="'+tab+'" href="'+href+'"'));
     if(tab!=="home")ok("MX member hub "+tab,html.includes('id="mx-'+tab+'"'));
    }
    ok("MX member mobile safe area",html.includes('env(safe-area-inset-bottom,0px)')&&html.includes('body.mx-member'));
-   ok("MX home upcoming schedule",html.includes('class="mx-next"')&&html.includes("次回の配信予定（日本時間）"));
+   ok("MX home upcoming schedule",html.includes('id="live-control"')&&html.includes("配信スケジュール")&&html.includes('href="/schedule"'));
    ok("MX home action ordering",html.indexOf('id="mx-priority"')<html.indexOf('id="member-quick-title"')&&html.indexOf('id="member-quick-title"')<html.indexOf('id="mx-profile"'));
    ok("MX home direct application",html.includes('href="/applications#mx-application-new"'));
    ok("MX home quick grid",html.includes('class="mx-quick-grid"')&&html.includes("画像を提出"));
@@ -302,7 +302,8 @@ globalThis.fetch=async url=>{
   const path="/member/"+slug,response=await view(path,memberToken,calendarEnv),html=await response.text();
   ok("MX independent "+slug+" status",response.status===200);
   ok("MX independent "+slug+" title",html.includes('<h1 id="portal-page-title">'+title+'</h1>'));
-  ok("MX independent "+slug+" current tab",html.includes('data-mx-tab="'+tab+'" href="'+path+'" class="is-active" aria-current="page"'));
+  const tabPath=slug==="more"?path:href;
+  ok("MX independent "+slug+" current tab",html.includes('data-mx-tab="'+tab+'" href="'+tabPath+'" class="is-active" aria-current="'+(slug==="more"?"page":"true")+'"'));
   ok("MX independent "+slug+" existing routes",html.includes('href="'+href+'"')&&html.includes('href="'+extra+'"'));
   ok("MX independent "+slug+" admin denied",(await view(path,parent,calendarEnv)).status===403);
   ok("MX independent "+slug+" unauthenticated redirect",(await view(path,"invalid",calendarEnv)).status===303);
@@ -370,7 +371,7 @@ globalThis.fetch=async url=>{
  ok("UI operations administrator cannot see system governance links",!opsHtml.includes('href="/admin/retention"')&&!opsHtml.includes('href="/admin/administrators"')&&!opsHtml.includes('href="/admin/system-monitor"'));
  for(const [key,href] of [["review","/admin/reviews"],["people","/admin/accounts"],["work","/admin/tasks"],["more","/admin/audit"]]){
   const path="/admin/hub/"+key,res=await view(path,parent,calendarEnv),html=await res.text();
-  ok("OX admin hub "+key,res.status===200&&html.includes('href="'+href+'"')&&html.includes('data-ox-context="admin"')&&html.includes('href="'+path+'"'));
+  ok("OX admin hub "+key,res.status===200&&html.includes('href="'+href+'"')&&html.includes('data-ox-context="admin"')&&html.includes('data-ox-tab="'+key+'" href="'+({review:"/admin/reviews",people:"/admin/accounts",work:"/admin/operations",more:path}[key])+'"'));
   ok("OX admin hub "+key+" member denied",(await view(path,memberToken,calendarEnv)).status===403);
   ok("OX admin hub "+key+" anonymous denied",(await view(path,"invalid",calendarEnv)).status===303);
  }
@@ -398,7 +399,7 @@ globalThis.fetch=async url=>{
  }
  const allManagerEnv={...calendarEnv,PORTAL_MANAGEMENT_MEETING_OUTCOMES_ENABLED:"true",PORTAL_MANAGEMENT_FOLLOWUPS_ENABLED:"true",PORTAL_HANDOVER_ENABLED:"true",PORTAL_MONTHLY_PLAN_ENABLED:"true"};
  const managerAllResponse=await view("/manager",managerToken,allManagerEnv),managerAll=await managerAllResponse.text();
- for(const anchor of ["manager-contacts","ox-manager-inbox","ox-manager-meetings","ox-manager-more","ox-manager-cases","ox-manager-goals","ox-manager-handover"]){
+ for(const anchor of ["manager-contacts","ox-manager-inbox","ox-manager-meetings","ox-manager-cases","ox-manager-goals","ox-manager-handover"]){
   ok("OX manager feature target "+anchor,managerAll.includes('id="'+anchor+'"')&&managerAll.includes('href="/manager#'+anchor+'"'));
  }
  const disabledManager=await (await view("/manager",managerToken,{...allManagerEnv,PORTAL_MANAGEMENT_FOLLOWUPS_ENABLED:"false",PORTAL_HANDOVER_ENABLED:"false",PORTAL_MEMBER_SUPPORT_ENABLED:"false",PORTAL_MONTHLY_PLAN_ENABLED:"false"})).text();
