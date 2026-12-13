@@ -2,7 +2,7 @@
 // production transport remains frozen until independently certified.
 import {assertInvocation,assertGreen} from "./live-production-plan.mjs";
 import {livePlanCertificate as planCertificate,verifyLivePlanCertificate,assertLiveApplyFrozen} from "./live-apply-certificate.mjs";
-import {planFromGit} from "./db-release-plan.mjs";
+import {planFromGit,inventory,pendingMigrations} from "./db-release-plan.mjs";
 import {createCloudflareRequestGuard} from "./db-release-runner.mjs";
 import {approvedBatches,assertExactBatch,assertBatchResults,executeMigrations,strictControls} from "./db-release-execute.mjs";
 import {assertRecoveryRequest,readReleaseInventory,releaseInventoryRead,makeLiveDetachedMaintenanceTrial,makeDetachedFollowupTrial} from "./db-release-adapter.mjs";
@@ -67,12 +67,13 @@ export async function prepareLiveAdmission({base,candidate,read,readGit=git,make
 async function run(){
  const e=process.env,[candidate,mode,...extra]=process.argv.slice(2),base=e.GITHUB_SHA;
  assertInvocation(e,candidate);
- demand(["admission","preflight"].includes(mode)&&!extra.length,"LIVE_ADMISSION_ONLY");
+ demand(["admission","preflight","apply"].includes(mode)&&!extra.length,"LIVE_ADMISSION_MODE");
  demand(git("rev-parse","HEAD")===base&&!git("status","--porcelain","--untracked-files=no")&&e.GITHUB_TOKEN,"LIVE_ADMISSION_CHECKOUT");
  const read=p=>request("https://api.github.com",e.GITHUB_TOKEN,"/repos/rinseishirasu/poppoo-official"+p,{label:"LIVE_ADMISSION_READ"});
  const admission=await prepareLiveAdmission({base,candidate,read});
  console.log("LIVE_ADMISSION_OK",JSON.stringify(admission));
  if(mode==="preflight")console.log("LIVE_PREFLIGHT_OK",JSON.stringify(await prepareTrustedLiveExecution({e,base,candidate,admission})));
+ if(mode==="apply")console.log("LIVE_APPLY_OK",JSON.stringify(await executeCertifiedLiveRelease({e,base,candidate,read})));
 }
 export function applyProduction(){assertLiveApplyFrozen();}
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href)run().catch(e=>{console.error("LIVE_ADMISSION_STOP",/^LIVE_[A-Z_]+$|^DB_[A-Z_]+$/.test(e.message)?e.message:"REVIEW_REQUIRED");process.exitCode=1;});
@@ -531,4 +532,46 @@ export async function prepareTrustedLiveExecution({e,base,candidate,admission,re
  const after=await control.status(),refs=await read.githubRefs();
  demand(after.owner===null&&after.retained===8&&after.epoch===before.epoch&&refs.main===base&&refs.candidate===candidate,"LIVE_TRUSTED_DRIFT");
  return {base,candidate,baseline:104,target:111,retained:8,liveWrites:0,applyAuthorized:false};
+}
+
+// Successful real production preflight, pinned to the exact reviewed main and
+// application candidate. It is necessary but not sufficient to authorize APPLY.
+export const livePreflightCertificate=Object.freeze({base:"35a301d53fa815c48c97984c5935bfcb29bc06e3",candidate:"67f426ae7d02e62edf6973b42f977b842dffbd44",runId:49086663374,number:22,jobId:150993562319});
+export async function verifyLivePreflightCertificate(read,base,candidate,readGit=git){
+ const c=livePreflightCertificate;
+ demand(readGit("merge-base",c.base,base)===c.base&&readGit("merge-base",c.candidate,candidate)===c.candidate,"LIVE_APPLY_PREFLIGHT_ANCESTRY");
+ const allowed=new Set(admissionControls);
+ const changed=(a,b)=>readGit("diff","--name-only","--no-renames",a,b).split("\n").filter(Boolean);
+ demand(changed(c.base,base).every(p=>allowed.has(p))&&changed(c.candidate,candidate).every(p=>allowed.has(p)),"LIVE_APPLY_PREFLIGHT_DRIFT");
+ const r=await read("/actions/runs/"+c.runId);
+ demand(r?.id===c.runId&&r.run_number===c.number&&r.head_sha===c.base&&r.head_branch==="main"&&r.path===".github/workflows/production-live-apply.yml"&&r.event==="workflow_dispatch"&&r.run_attempt===1&&r.status==="completed"&&r.conclusion==="success","LIVE_APPLY_PREFLIGHT_RUN");
+ const j=(await read("/actions/runs/"+c.runId+"/jobs")).jobs?.find(x=>x.id===c.jobId&&x.name==="admission"&&x.status==="completed"&&x.conclusion==="success");
+ demand(["LIVE admission safety tests","LIVE full production read-only preflight"].every(n=>j?.steps?.some(s=>s.name===n&&s.status==="completed"&&s.conclusion==="success")),"LIVE_APPLY_PREFLIGHT_JOB");
+ return true;
+}
+export function assertLiveApplyInvocation(e,candidate){
+ assertInvocation(e,candidate);
+ demand(e.DB_RELEASE_ENABLED==="true"&&e.LIVE_APPLY_CONFIRMATION==="APPLY LIVE 0111"&&e.GITHUB_WORKFLOW_REF==="rinseishirasu/poppoo-official/.github/workflows/production-live-apply.yml@refs/heads/main","LIVE_APPLY_EXPLICIT_AUTHORIZATION");
+}
+export async function executeCertifiedLiveRelease({e,base,candidate,read}){
+ assertLiveApplyInvocation(e,candidate);
+ demand(e.GITHUB_SHA===base&&git("rev-parse","HEAD")===base&&!git("status","--porcelain","--untracked-files=no"),"LIVE_APPLY_TRUSTED_CHECKOUT");
+ // Freshly verify every prerequisite in the same execution, never trust a
+ // caller-provided admission object or execute code from the candidate tree.
+ const admission=await prepareLiveAdmission({base,candidate,read});
+ await verifyLivePreflightCertificate(read,base,candidate);
+ const guard=createCloudflareRequestGuard(),requestJson=guard.requestJson;
+ await prepareTrustedLiveExecution({e,base,candidate,admission,requestJson});
+ const connection=liveConnection(e),plan=planFromGit(base,candidate);
+ const load=ref=>inventory(git("ls-tree","-r","--name-only",ref,"portal-worker/migrations").split("\n"),p=>{
+  demand(git("ls-tree",ref,"--",p).startsWith("100644 blob "),"LIVE_APPLY_MIGRATION_MODE");
+  return source(ref,p);
+ });
+ const migrations=pendingMigrations(load(base),load(candidate));
+ demand(migrations.length===7,"LIVE_APPLY_MIGRATIONS");
+ approvedBatches(plan,migrations,"absent");
+ const state=await prepareLiveStateChecks({connection,plan,requestJson});
+ const checks={...state,log:(event,data)=>console.log(event,data?JSON.stringify(data):"")};
+ const run=createLiveReleaseCoordinator({connection,plan,migrations,ledger:"absent",runId:e.GITHUB_RUN_ID,key:e.DB_RECOVERY_KEY,repositoryId:Number(e.DB_RECOVERY_REPOSITORY_ID),checks,requestJson});
+ return run();
 }
