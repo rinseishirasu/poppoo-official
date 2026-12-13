@@ -30,3 +30,20 @@ export async function readPublicStreaming(db,{schedules,talents,now,watchEnabled
  for(const o of operations.values())if(/^adhoc-[a-f0-9-]{36}$/.test(o.scheduleId)&&!ids.has(o.scheduleId))add({id:o.scheduleId,memberId:o.memberId,published:true});
  return {ok:true,generatedAt:now,streams:list};
 }
+
+// Cache only the public registry/schedule, never DB session or eligibility state.
+// Bounded isolate-local cache, single-flight refresh, no stale-on-error fallback.
+export function createStreamingDatasetLoader({ttl=15000,clock=Date.now}={}){
+ let value=null,expires=0,pending=null;
+ return async load=>{
+  if(value&&clock()<expires)return value;
+  if(pending)return pending;
+  value=null;
+  pending=Promise.resolve().then(load).then(next=>{
+   if(!Array.isArray(next?.schedules)||!Array.isArray(next?.talents))throw Error("Invalid datasets");
+   value=next;expires=clock()+ttl;return next;
+  }).finally(()=>{pending=null;});
+  return pending;
+ };
+}
+export const loadStreamingDatasets=createStreamingDatasetLoader();

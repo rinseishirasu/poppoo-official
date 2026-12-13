@@ -65,7 +65,22 @@ function publicFavoriteMembers(members,ids){const selected=new Set(validFavorite
  let streamingRows=[],streamingModule=null;
  const streamSlot=(t,tagOnly=false,scheduleId=null)=>typeof t?.id==="string"&&/^[A-Za-z0-9_-]{1,128}$/.test(t.id)&&(scheduleId===null||typeof scheduleId==="string"&&/^[A-Za-z0-9_-]{1,128}$/.test(scheduleId))?'<div class="pop-streaming-slot" data-stream-member="'+escapeHtml(t.id)+'"'+(scheduleId!==null?' data-stream-schedule="'+escapeHtml(scheduleId)+'"':'')+(tagOnly?' data-stream-tag-only="true"':'')+' hidden></div>':"";
  const scheduleStreamSlot=s=>typeof s.id==="string"&&typeof s.memberId==="string"?streamSlot({id:s.memberId},false,s.id):"";
- const paintStreaming=()=>{if(!streamingModule)return;for(const slot of document.querySelectorAll(".pop-streaming-slot[data-stream-member]")){streamingModule.renderStreamingSlot(slot,streamingRows,{memberId:slot.dataset.streamMember,scheduleId:slot.dataset.streamSchedule||null,allowWatch:slot.dataset.streamTagOnly!=="true"&&!slot.closest("a")});}};
+ const paintAdHocStreaming=()=>{
+  const scheduleRoot=document.querySelector("#schedule-list");
+  if(!scheduleRoot||!document.querySelector("#schedule-day"))return;
+  let section=document.getElementById("pop-adhoc-streaming");
+  const rows=streamingRows.filter(r=>r.state==="self-reported"&&/^adhoc-[a-f0-9-]{36}$/.test(r.scheduleId)).filter(r=>published(talents).some(t=>t.id===r.memberId&&t.isRetired!==true));
+  if(!rows.length){section?.remove();return;}
+  if(!section){section=document.createElement("section");section.id="pop-adhoc-streaming";section.className="pop-ui-panel";scheduleRoot.before(section);}
+  section.replaceChildren();
+  const title=document.createElement("h2");title.textContent=publicText("現在のゲリラ配信");section.append(title);
+  for(const row of rows){
+   const t=published(talents).find(t=>t.id===row.memberId);const article=document.createElement("article"),name=document.createElement("a");
+   name.href="talent.html?id="+encodeURIComponent(t.id);name.textContent=t.name;article.append(name);
+   const slot=document.createElement("div");slot.className="pop-streaming-slot";streamingModule.renderStreamingSlot(slot,[row],{memberId:row.memberId,scheduleId:row.scheduleId});article.append(slot);section.append(article);
+  }
+ };
+ const paintStreaming=()=>{if(!streamingModule)return;paintAdHocStreaming();for(const slot of document.querySelectorAll(".pop-streaming-slot[data-stream-member]")){streamingModule.renderStreamingSlot(slot,streamingRows,{memberId:slot.dataset.streamMember,scheduleId:slot.dataset.streamSchedule||null,allowWatch:slot.dataset.streamTagOnly!=="true"&&!slot.closest("a")});}};
  const talentCard=t=>{const src=safeExternalLink(t.iconImage),badges=newBadge(t)+categoryBadge(t)+cohortBadges(t)+roleBadges(t),status=publicStatus(t);return `<article class="card talent-card pop-member-card" style="--member-color:${memberColor(t)}"><a class="pop-member-link" href="talent.html?id=${encodeURIComponent(t.id)}"><div class="talent-art pop-member-art">${src?`<img src="${escapeHtml(src)}" alt="${escapeHtml(t.name)}" loading="lazy">`:`<span class="pop-member-placeholder" aria-hidden="true">${escapeHtml(t.name?.slice(0,1)||"P")}</span>`}<span class="pop-member-arrow" aria-hidden="true">↗</span></div><div class="card-body"><h3>${escapeHtml(t.name)}</h3>${badges?`<div class="talent-badges">${badges}</div>`:""}${statusBadge(t)}${t.catchphrase?`<p>${escapeHtml(t.catchphrase)}</p>`:""}<span class="pop-member-more">${publicText("プロフィールを見る →")}</span></div></a>${streamSlot(t)}${favoriteButton(t)}</article>`};
  const newsMemberIds=n=>Array.isArray(n.memberIds)?n.memberIds.filter(id=>typeof id==="string"&&id):[];
  const relatedNews=(items,id)=>published(items).filter(n=>newsMemberIds(n).includes(id)).sort((a,b)=>String(b.date||"").localeCompare(String(a.date||"")));

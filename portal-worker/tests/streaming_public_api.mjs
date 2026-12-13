@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {streamingPublicResponse,readPublicStreaming} from "../streaming-public-api.mjs";
+import {streamingPublicResponse,readPublicStreaming,createStreamingDatasetLoader} from "../streaming-public-api.mjs";
 import {DatabaseSync} from "node:sqlite";
 import {readFileSync} from "node:fs";
 test("public API denies disabled routes, foreign origins and writes; never caches",async()=>{
@@ -25,4 +25,14 @@ test("public snapshot includes only eligible active streams and minimal fields",
  assert.deepEqual((await readPublicStreaming(db,{...input,now:now+100})).streams,[]);
  sql.exec("INSERT INTO member_lifecycle_history VALUES('a',1,'paused')");
  assert.deepEqual((await readPublicStreaming(db,input)).streams,[]);
+});
+
+test("dataset loader coalesces requests, expires promptly and does not serve stale data on error",async()=>{
+ let now=1000,calls=0;const load=createStreamingDatasetLoader({ttl:15000,clock:()=>now});
+ const fixture={schedules:[],talents:[]};
+ const fetch=async()=>{calls++;return fixture};
+ assert.deepEqual(await Promise.all([load(fetch),load(fetch),load(fetch)]),[fixture,fixture,fixture]);assert.equal(calls,1);
+ now+=14999;await load(fetch);assert.equal(calls,1);
+ now+=1;await assert.rejects(load(async()=>{throw Error("offline")}),/offline/);
+ await load(fetch);assert.equal(calls,2);
 });

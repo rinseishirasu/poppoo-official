@@ -6893,9 +6893,12 @@ async function handleRequest(request,env){
  try{
  if(path==="/public/streaming"){
   const api=await import("./streaming-public-api.mjs");
-  return api.streamingPublicResponse(request,{enabled:recurringScheduleEnabled(env)&&env.POPPOO_STREAMING_PUBLIC_ENABLED==="true",load:async()=>{
-   const head=await gitHead(env),[s,t]=await Promise.all([githubDataset(env,"schedule",head.sha),githubDataset(env,"talents",head.sha)]);
-   return api.readPublicStreaming(env.DB,{schedules:s.data,talents:t.data,now:Date.now(),watchEnabled:env.POPPOO_STREAMING_SESSION_ENABLED==="true"&&env.POPPOO_STREAMING_WATCH_ENABLED==="true",sessionEnabled:env.POPPOO_STREAMING_SESSION_ENABLED==="true"});
+  return api.streamingPublicResponse(request,{enabled:env.PORTAL_MAINTENANCE!=="true"&&recurringScheduleEnabled(env)&&env.POPPOO_STREAMING_PUBLIC_ENABLED==="true",load:async()=>{
+   const datasets=await api.loadStreamingDatasets(async()=>{
+    const head=await gitHead(env),[s,t]=await Promise.all([githubDataset(env,"schedule",head.sha),githubDataset(env,"talents",head.sha)]);
+    return {schedules:s.data,talents:t.data};
+   });
+   return api.readPublicStreaming(env.DB,{...datasets,now:Date.now(),watchEnabled:env.POPPOO_STREAMING_SESSION_ENABLED==="true"&&env.POPPOO_STREAMING_WATCH_ENABLED==="true",sessionEnabled:env.POPPOO_STREAMING_SESSION_ENABLED==="true"});
   }});
  }
  if(path==="/cms/events"||path.startsWith("/cms/events/"))return await cmsEventAPI(request,env,url);
