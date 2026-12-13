@@ -799,3 +799,14 @@
 
 /* Phase 4-B: preserve textual collaboration labels and local favorites filter. */
 .schedule-favorite-control:not([hidden]){display:flex;align-items:center;flex-wrap:wrap;gap:12px;margin:0 0 16px}.schedule-favorite-control button[aria-pressed="true"]{outline:2px solid currentColor;outline-offset:2px;font-weight:800}.schedule-is-collab .schedule-collab-label{font-weight:800;border-width:2px}.schedule-is-collab .schedule-title{font-weight:800}.schedule-favorite-control[hidden]{display:none!important}
+
+/* LIVE P5c/d: explicit text labels as well as color. Dedicated slots only. */
+.pop-streaming-slot{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;min-width:0}
+.pop-streaming-slot[hidden]{display:none}
+.pop-streaming-tag{display:inline-flex;align-items:center;gap:6px;width:max-content;max-width:100%;padding:4px 9px;border-radius:999px;font-size:.75rem;font-weight:800;line-height:1.4;letter-spacing:.025em}
+.pop-streaming-tag::before{content:"";display:block;flex:0 0 7px;width:7px;height:7px;border-radius:50%;background:currentColor}
+.pop-streaming-tag.is-estimated{color:#784500;background:#fff1cc;border:1px solid #e3bb69}
+.pop-streaming-tag.is-reported{color:#a51b2a;background:#ffe6e9;border:1px solid #eaa5ad}
+.pop-streaming-note{font-size:.75rem;line-height:1.5;overflow-wrap:anywhere}
+.pop-streaming-watch{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:8px 12px;border-radius:8px;background:#17365d;color:#fff!important;font-size:.85rem;font-weight:700;text-decoration:none;max-width:100%;overflow-wrap:anywhere}
+.pop-streaming-watch:focus-visible{outline:3px solid currentColor;outline-offset:3px}

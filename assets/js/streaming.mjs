@@ -32,3 +32,32 @@ export function createStreamingClient({endpoint,fetcher=globalThis.fetch,doc=glo
  function visibility(){cancel();publish([]);if(running&&!doc.hidden)void refresh();}
  return {start(){if(running)return;running=true;doc.addEventListener("visibilitychange",visibility);if(!doc.hidden)void refresh();},stop(){if(!running)return;running=false;doc.removeEventListener("visibilitychange",visibility);cancel();publish([]);},refresh};
 }
+
+// Only a dedicated non-link slot should be used; never nest watch anchors
+// inside an existing member-card navigation anchor.
+export function selectStreamingRow(rows,memberId,scheduleId=null){
+ if(!id(memberId)||(scheduleId!==null&&!id(scheduleId))||!Array.isArray(rows))return null;
+ const matches=rows.filter(r=>r?.memberId===memberId&&(scheduleId===null||r.scheduleId===scheduleId));
+ const self=matches.filter(r=>r.state==="self-reported");
+ if(self.length===1)return {...self[0],watchUrl:watch(self[0].watchUrl)};
+ if(self.length>1)return {...self[0],watchUrl:null};
+ const estimated=matches.find(r=>r.state==="estimated");
+ return estimated?{...estimated,watchUrl:null}:null;
+}
+export function renderStreamingSlot(slot,rows,{memberId,scheduleId=null,allowWatch=true,doc=slot.ownerDocument}={}){
+ slot.replaceChildren();
+ const row=selectStreamingRow(rows,memberId,scheduleId);
+ slot.hidden=!row;
+ if(!row)return;
+ const tag=doc.createElement("span");
+ tag.className="pop-streaming-tag "+(row.state==="self-reported"?"is-reported":"is-estimated");
+ tag.textContent="Now Streaming";
+ const note=doc.createElement("span");note.className="pop-streaming-note";
+ note.textContent=row.state==="self-reported"?"本人申告による配信中":"配信予定に基づく推定";
+ slot.append(tag,note);
+ if(allowWatch===true&&row.state==="self-reported"&&row.watchUrl){
+  const link=doc.createElement("a");link.className="pop-streaming-watch";
+  link.href=row.watchUrl;link.target="_blank";link.rel="noopener noreferrer";
+  link.textContent="REALITYで視聴する";slot.append(link);
+ }
+}
