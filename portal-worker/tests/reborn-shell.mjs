@@ -4,8 +4,8 @@ import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
 import {streamingControlContent} from "../streaming-session-ui.mjs";
 const source=readFileSync(new URL("../index.js",import.meta.url),"utf8");
-const exportsForTests="\nexport {page,unifiedSearchLink,PORTAL_NAV,STAFF_NAV,MANAGER_NAV};";
-const {page,unifiedSearchLink,PORTAL_NAV,STAFF_NAV,MANAGER_NAV}=await import(
+const exportsForTests="\nexport {page,unifiedSearchLink,PORTAL_NAV,STAFF_NAV,MANAGER_NAV,handleRequest,mxPortalsPage,REBORN_SWITCH_SCRIPT};";
+const {page,unifiedSearchLink,PORTAL_NAV,STAFF_NAV,MANAGER_NAV,handleRequest,mxPortalsPage,REBORN_SWITCH_SCRIPT}=await import(
  "data:text/javascript;base64,"+Buffer.from(source+exportsForTests).toString("base64")
 );
 const env={PORTAL_PRODUCTION_ENABLED:"true",PORTAL_UNIFIED_SEARCH_ENABLED:"true",PASSWORD_PEPPER:"0".repeat(64)};
@@ -86,11 +86,149 @@ test("LIVE controls keep their independent protected actions",async()=>{
  assert.match(html,/name="confirm" value="yes" required/);
  assert.doesNotMatch(html,/href=""/);
 });
+const switchEnv={...env,PORTAL_MANAGEMENT_ENABLED:"true",PORTAL_ORGANIZATION_ENABLED:"true",PORTAL_STAFF_ENABLED:"true",PORTAL_ACCOUNT_LINK_ENABLED:"true",PORTAL_ACCOUNT_LINK_AUTH_ENABLED:"true"};
+function dbFor(role,staff,manager,linked){
+ return {prepare(sql){
+  return {bind(...args){return {async first(){
+   if(sql.includes("FROM sessions s"))return role?{id:"fixture",role,member_id:"private"}:null;
+   assert.deepEqual(args,["fixture"]);
+   if(sql.includes("organization_active_staff"))return staff?{name:"private"}:null;
+   if(sql.includes("management_active_staff"))return manager?{account_id:"fixture"}:null;
+   if(sql.includes("account_links_active"))return linked?{id:"private"}:null;
+   throw Error("Unexpected test query");
+  }}}};
+ }};
+}
+function menuRequest(DB,options={}){
+ return handleRequest(new Request("https://portal.invalid/portals?view=switcher",{headers:{Cookie:"__Host-poppoo_session="+"a".repeat(64)}}),{...switchEnv,...options,DB});
+}
+test("chooser matches full portal list for all 16 role combinations, without account fields",async()=>{
+ for(const role of ["member","admin"])for(let mask=0;mask<8;mask++){
+  const DB=dbFor(role,mask&1,mask&2,mask&4);
+  const response=await menuRequest(DB);
+  assert.equal(response.status,200);
+  assert.equal(response.headers.get("cache-control"),"no-store");
+  const {items}=await response.json();
+  const expected=[role==="member"?"/":"/admin"];
+  if(mask&1)expected.push("/staff");
+  if(mask&2)expected.push("/manager");
+  if(mask&4)expected.push("/account/integration");
+  assert.deepEqual(items.map(x=>x.href),expected);
+  const compatibility=await (await mxPortalsPage({...switchEnv,DB},{role,id:"fixture"})).text();
+  for(const {href,label} of items){
+   assert.ok(compatibility.includes('href="'+href+'"><strong>'+label+'</strong>'));
+  }
+  assert.doesNotMatch(JSON.stringify(items),/fixture|private|\/account\/switch/);
+ }
+});
+test("disabled features and expired sessions cannot obtain optional destinations",async()=>{
+ const DB=dbFor("member",true,true,true);
+ const response=await menuRequest(DB,{PORTAL_MANAGEMENT_ENABLED:"false",PORTAL_ACCOUNT_LINK_AUTH_ENABLED:"false"});
+ assert.deepEqual((await response.json()).items.map(x=>x.href),["/"]);
+ assert.equal((await menuRequest(dbFor(null))).status,303);
+ assert.equal((await menuRequest(dbFor("other"))).status,403);
+});
+test("quick destinations point at existing pages and old category URLs stay in the main menu",async()=>{
+ for(const [context,mode,id,url,legacy] of [
+  ["member","schedule","activity","/schedule","/member/activity"],
+  ["member","messages","contact","/messages","/member/contact"],
+  ["member","profile","profile","/profile","/member/profile"],
+  ["admin","reviews","review","/admin/reviews","/admin/hub/review"],
+  ["admin","adminAccounts","people","/admin/accounts","/admin/hub/people"],
+  ["admin","operations","work","/admin/operations","/admin/hub/work"],
+  ["staff","staffOrganization","people","/staff/organization","/staff/hub/people"]
+ ]){
+  const html=await page(mode,"",200,"",context==="admin"?"admin":"member").text();
+  const attr=context==="member"?"mx":"ox";
+  assert.ok(html.includes('data-'+attr+'-tab="'+id+'" href="'+url+'" class="is-active" aria-current="page"'),mode);
+  assert.ok(html.includes('<a href="'+legacy+'"'),mode);
+  assert.ok(html.includes('class="mx-portal-link" href="/portals"'));
+  assert.equal((html.match(/class="is-active" aria-current="page"/g)||[]).length,1);
+ }
+});
+test("switch script is scoped to authenticated layouts and respects nonce policy",async()=>{
+ for(const surface of surfaces){
+  const response=fixture(surface),html=await response.text();
+  const nonce=html.match(/<script nonce="([^"]+)">/)[1];
+  assert.ok(response.headers.get("Content-Security-Policy").includes("script-src 'nonce-"+nonce+"'"));
+  assert.ok(html.includes('nonce="'+nonce+'">'+REBORN_SWITCH_SCRIPT+'</script>'));
+ }
+ assert.ok(!(await page("login").text()).includes(REBORN_SWITCH_SCRIPT));
+});
+test("switcher only fetches on open, ignores stale replies and recovers from failure",async()=>{
+ const handlers={},root={open:false,addEventListener:(type,fn)=>handlers[type]=fn,querySelector:s=>elements[s]};
+ const elements={summary:{focus(){root.focused=true}},"[data-rb-links]":{replaceChildren(...links){this.links=links}},"[role=status]":{}};
+ const doc={querySelector:s=>s===".portal-brand"?{getAttribute:()=>"/"}:root,createElement:()=>({}),addEventListener(){}};
+ const win={addEventListener(){}};
+ let calls=0,reply;
+ const fetchMock=async url=>{assert.equal(url,"/portals?view=switcher");calls++;return reply};
+ new Function("document","window","fetch",REBORN_SWITCH_SCRIPT)(doc,win,fetchMock);
+ assert.equal(calls,0);
+ root.open=true;
+ let release;
+ reply=new Promise(done=>release=done);
+ const first=handlers.toggle();
+ root.open=false;await handlers.toggle();
+ root.open=true;
+ reply=await menuRequest(dbFor("member",true,false,false));
+ await handlers.toggle();
+ release(await menuRequest(dbFor("admin",true,true,true)));
+ await first;
+ const list=elements["[data-rb-links]"];
+ assert.deepEqual(list.links.map(x=>x.href),["/","/staff"]);
+ handlers.keydown({key:"Escape",preventDefault(){}});
+ assert.ok(root.focused&&!root.open);
+ assert.equal(list.links.length,0);
+ for(const failure of [new Response("",{status:503}),Response.json({items:[{label:"other",href:"https://example.invalid"}]})]){
+  reply=failure;root.open=true;await handlers.toggle();
+  assert.equal(list.links.length,0);
+  assert.match(elements["[role=status]"].textContent,/ポータル一覧/);
+ }
+});
 if(process.env.REBORN_BROWSER==="1"){
  test("responsive navigation works across both width boundaries",async()=>{
   const {chromium}=await import("playwright");
   const browser=await chromium.launch();
   try{
+   // Navigate to a synthetic origin so CSP, same-origin fetch and the error
+   // fallback are exercised exactly as delivered by the production renderer.
+   const picker=await browser.newPage();
+   let surface=surfaces[0],fail=false;
+   await picker.route("**/*",async route=>{
+    const url=new URL(route.request().url());
+    if(url.origin!=="https://portal.invalid")return route.abort();
+    if(url.pathname==="/portals"&&url.search==="?view=switcher"){
+     if(fail)return route.fulfill({status:503,body:""});
+     const menu=await menuRequest(dbFor(surface[2],true,true,true));
+     return route.fulfill({contentType:"application/json",body:await menu.text()});
+    }
+    if(url.pathname!=="/screen")return route.abort();
+    const html=fixture(surface);
+    return route.fulfill({contentType:"text/html; charset=utf-8",headers:{"Content-Security-Policy":html.headers.get("content-security-policy")},body:await html.text()});
+   });
+   for(surface of surfaces){
+    await picker.goto("https://portal.invalid/screen");
+    for(const width of [320,1440]){
+     await picker.setViewportSize({width,height:780});
+     const summary=picker.locator(".rb-switch summary");
+     await summary.click();
+     const entry=picker.locator('.rb-switch a[href="/account/integration"]');
+     await entry.waitFor({timeout:4000});
+     assert.equal(await picker.locator(".rb-switch [data-rb-links] a").count(),4);
+     assert.ok(await picker.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+     const rect=await entry.boundingBox();
+     assert.ok(rect&&rect.x>=0&&rect.x+rect.width<=width);
+     await entry.focus();
+     await picker.keyboard.press("Escape");
+     assert.ok(await summary.evaluate(el=>document.activeElement===el&&!el.parentElement.open));
+    }
+   }
+   fail=true;
+   await picker.locator(".rb-switch summary").click();
+   await picker.locator(".rb-switch [role=status]").filter({hasText:"取得できませんでした"}).waitFor({timeout:4000});
+   assert.ok(await picker.locator('.rb-switch a[href="/portals"]').isVisible());
+   assert.equal(await picker.locator(".rb-switch [data-rb-links] a").count(),0);
+   await picker.close();
    const tab=await browser.newPage();
    await tab.route("**/*",r=>r.abort());
    for(const surface of surfaces){
