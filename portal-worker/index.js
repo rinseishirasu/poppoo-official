@@ -2346,10 +2346,11 @@ async function oxAdminCatalog(env,session){
  if(system&&await scheduledNewsSchema(db)&&productionReady(env))links.push(["NEWS公開予約","NEWSの公開予約・状態確認","/admin/news-reservations"]);
  links.push(["お知らせ作成","メンバー向けお知らせを作成","/admin/operations#ox-notice-new"],["アカウント設定","本人の設定","/account"]);
  const shortcutGroups=[
+ ["公式サイト・CMS",["/admin/cms-media","/admin/news-reservations","/admin/media-center","/admin/projects"]],
  ["審査・承認業務",["/admin/approval-center","/admin/reviews","/admin/media-center","/admin/events","/admin/operations","/admin/projects","/admin/achievements","/admin/member-voice"]],
  ["メンバー・活動管理",["/admin/accounts","/admin/dossier","/admin/activity-report","/admin/calendar","/admin/lifecycle"]],
  ["運営業務・コミュニケーション",["/admin/action-center","/admin/tasks","/admin/recurring","/admin/messages","/admin/notifications","/admin/operations#ox-notice-new","/admin/member-support/requests","/admin/member-support/resources","/admin/surveys","/admin/collab-board","/admin/staff-notices"]],
- ["公式サイト・CMS",["/admin/cms-media","/admin/news-reservations","/admin/media-center","/admin/projects"]],
+
  ["組織・担当者管理",["/admin/management","/admin/organization","/admin/administrators","/admin/account-links"]],
  ["データ・システム管理",["/admin/mail","/admin/media-migration","/admin/inactive-governance","/admin/retention","/admin/audit","/admin/diagnostics","/admin/system-monitor","/admin/recovery-center","/admin/incidents"]],
  ["ポータル切替",["/staff","/manager","/account/integration","/account"]]
@@ -4099,7 +4100,7 @@ async function scheduledNewsPage(env,session){
  const create=publicationReady(env)?'<form method="post" action="'+newsReservationPath+'">'+hInput("action","reserve")+inputField("title","公開タイトル",150)+textField("summary","概要（任意）",500)+textField("body","本文",3000)+'<label>公開予定日時（日本時間）<input type="datetime-local" name="dueAt" required></label>'+confirm+'<button>NEWS公開を予約</button></form>':"";
  const cards=rows.map(r=>'<article><strong>'+esc(scheduledProjectLabels[r.state])+'</strong><p>'+esc(noticeDateInput(r.due_at).replace("T"," "))+' JST</p><h3>'+esc(r.title)+'</h3><pre>'+esc(r.body)+'</pre><p>'+esc(r.summary)+'</p>'+(r.reason?'<p>停止理由：'+esc(scheduledProjectReasons[r.reason]||"要確認")+'</p>':"")+(r.state==="processing"?'<p>候補SHA：'+esc(r.candidate_sha||"未記録")+'</p><p>復旧は保守・公開停止・復旧モードで15分経過後に実施してください。</p>':"")+((r.state==="queued"&&productionReady(env)||r.state==="processing"&&reconciliationReady(env))?'<form method="post" action="'+newsReservationPath+'">'+hInput("action",r.state==="queued"?"cancel":"recover")+hInput("id",r.id)+hInput("revision",r.revision)+confirm+'<button>'+(r.state==="queued"?"予約取消":"照合・復旧")+'</button></form>':"")+'</article>').join("");
  if(!await systemAdmin(db,session))return json({error:"Forbidden"},403);
- return page("admin","",200,adminBack+'<h2>NEWS公開予約管理</h2><p>新規テキスト記事のみ。画像・関連メンバー・既存記事更新は対象外。公開前の内容はD1に保持します。'+(await scheduledNewsReady(env)?"自動公開有効（定期実行とサイト反映には遅延があります）。":"自動公開停止中。")+'</p>'+create+cards,session.role);
+ return page("admin","",200,'<div class="rb-staff-home rb-support-work">'+adminBack+'<div class="portal-hero"><small>WEBSITE &amp; CMS</small><h2>NEWS公開予約管理</h2></div><nav class="rb-manager-detail-actions" aria-label="NEWS公開予約管理"><a href="#rb-news-status">公開設定</a><a href="#rb-news-create">新規予約</a><a href="#rb-news-list">予約・履歴</a></nav><section class="rb-staff-panel" id="rb-news-status"><h3>公開設定</h3><p>新規テキスト記事のみ。画像・関連メンバー・既存記事更新は対象外。公開前の内容はD1に保持します。</p><p class="portal-notice">'+(await scheduledNewsReady(env)?"自動公開有効（定期実行とサイト反映には遅延があります）。":"自動公開停止中。")+'</p></section><section class="rb-staff-panel" id="rb-news-create"><h3>新規予約</h3>'+(create||"<p>現在、新規公開予約はできません。</p>")+'</section><section class="rb-staff-panel" id="rb-news-list"><h3>予約・履歴（最大100件）</h3>'+(cards||"<p>公開予約はありません。</p>")+'</section></div>',session.role);
 }
 async function mutateScheduledNews(env,session,request,form){
  const db=env.DB;if(!await systemAdmin(db,session)||!await scheduledNewsSchema(db))return json({error:"Forbidden"},403);
