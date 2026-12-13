@@ -286,7 +286,100 @@ const PORTAL_HUB_STYLE=`
 @media(max-width:600px){.mx-quick-grid.portal-hub-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.mx-quick-grid.portal-chooser-grid{grid-template-columns:minmax(0,1fr)}}
 @media(max-width:360px){.mx-quick-grid.portal-hub-grid{grid-template-columns:minmax(0,1fr)}}
 `;
-function page(mode,message="",status=200,content="",role="",context=""){
+// PORTAL REBORN 2-A. Use the existing role and server-rendered navigation.
+// No client-side role selection or new session state.
+const REBORN_THEMES={
+ member:["#075ed6","#edf5ff"],
+ manager:["#006f68","#e5f6f3"],
+ staff:["#155c86","#e7f4fb"],
+ admin:["#5143b8","#f0eeff"]
+};
+function rebornHeader(context,name,logout,search){
+ const home={member:"/",manager:"/manager",staff:"/staff",admin:"/admin"}[context]||"/";
+ const actions=context?search+'<a class="mx-portal-link" href="/portals">ポータル一覧</a>'+logout:'<span class="portal-mode">'+name+'</span>';
+ return '<a class="portal-skip" href="#portal-main">本文へ移動</a>'+
+  '<header class="portal-header"><a class="portal-brand" href="'+home+'">'+
+  '<span class="portal-brand-mark" aria-hidden="true">P</span><span>POPPŌ<small>'+name+'</small></span></a>'+
+  '<div class="portal-header-actions">'+actions+'</div></header>';
+}
+function rebornStyle(context){
+ const [accent,tint]=REBORN_THEMES[context];
+ return `
+body[data-reborn]{
+ --blue:${accent};--soft:${tint};--ink:#152c4b;--muted:#526683;--line:#dbe4ef;
+ --rb-gap:clamp(12px,2vw,24px);--rb-radius:16px;
+ background:#f2f6fb;font-size:16px;
+}
+[data-reborn] .portal-header{
+ padding:12px max(16px,calc((100% - 1368px)/2),env(safe-area-inset-right),env(safe-area-inset-left));
+ gap:12px;background:var(--paper);border-top:4px solid var(--blue);
+}
+[data-reborn] .portal-brand{min-height:44px;font-size:1.15rem;line-height:1.3;gap:10px}
+[data-reborn] .portal-brand small{color:var(--blue);margin-top:3px;letter-spacing:.06em}
+[data-reborn] .portal-brand-mark{background:var(--blue);border-radius:14px 14px 14px 5px}
+[data-reborn] .portal-header-actions{min-width:0;gap:8px}
+[data-reborn] .portal-header-actions :is(a,button){
+ display:inline-flex;align-items:center;justify-content:center;min-height:44px;
+ border:1px solid var(--line);background:var(--paper);color:var(--ink);
+ font-size:.875rem;line-height:1.4;padding:8px 14px;border-radius:12px;
+ font-weight:650;text-decoration:none;overflow-wrap:anywhere;
+}
+[data-reborn] .portal-header-actions .mx-portal-link{background:var(--soft);color:var(--blue)}
+[data-reborn] .portal-header-actions :is(a,button):hover{color:var(--blue);border-color:currentColor}
+[data-reborn] .portal-shell{gap:var(--rb-gap);padding-block:var(--rb-gap)}
+[data-reborn] :is(.portal-sidebar,main){border-radius:var(--rb-radius);box-shadow:0 4px 16px #142f5606}
+[data-reborn] .portal-nav a{font-size:.9375rem;line-height:1.45;align-content:center}
+[data-reborn] .portal-nav a small{display:none}
+[data-reborn] .portal-nav a[aria-current=page]{background:var(--soft);color:var(--blue);border-color:transparent;border-left-color:currentColor}
+[data-reborn] .portal-nav-label{font-size:.75rem}
+[data-reborn] .portal-page-heading{display:flex;align-items:center;gap:12px;padding-bottom:14px;margin-bottom:16px}
+[data-reborn] .portal-page-heading::before{content:"";background:var(--blue);width:5px;height:1.5rem;flex:none;border-radius:4px}
+[data-reborn] .portal-page-heading small{display:none}
+[data-reborn] h1{margin:0;font-size:clamp(1.28rem,2.4vw,1.7rem)}
+[data-reborn] .portal-hero{background:linear-gradient(112deg,#132e50,var(--blue));border-radius:var(--rb-radius)}
+[data-reborn] .portal-hero>small{color:white}
+[data-reborn] .portal-hero .mx-next small{color:var(--muted)}
+[data-reborn] .portal-hero > p a{color:white}
+[data-reborn] .portal-hero a:focus-visible{color:var(--ink);background:white}
+[data-reborn] :is(button,input:not([type=checkbox],[type=radio]),select,textarea){border-radius:12px}
+[data-reborn] :is(a,button,summary,input,textarea,select):focus-visible{outline:3px solid var(--blue);outline-offset:2px}
+[data-reborn] :is(.mx-bottom-nav,.ox-bottom-nav) a:focus-visible{outline-offset:-3px}
+[data-reborn] :is(.mx-bottom-nav,.ox-bottom-nav) a{overflow-wrap:anywhere}
+@media(min-width:721px){
+ body[data-reborn]{padding-bottom:0}
+ body[data-reborn] :is(.mx-bottom-nav,.ox-bottom-nav),[data-reborn] .portal-menu-toggle{display:none}
+ [data-reborn] .portal-shell{grid-template-columns:clamp(192px,21vw,244px) minmax(0,1fr)}
+ [data-reborn] .portal-desktop-menu{display:block}
+ [data-reborn] .portal-sidebar{position:sticky;top:12px;max-height:calc(100vh - 24px);max-height:calc(100dvh - 24px);overflow:auto;padding:12px}
+ [data-reborn] .portal-nav,[data-reborn] .portal-nav-items{grid-template-columns:minmax(0,1fr)}
+ [data-reborn] .portal-nav-footer{display:block;min-height:44px}
+}
+@media(max-width:980px){
+ [data-reborn] main :is(.portal-grid,.overview-shortcuts){grid-template-columns:minmax(0,1fr)}
+ [data-reborn] main{padding:clamp(14px,2vw,20px)}
+ [data-reborn] main table{display:block;overflow-x:auto}
+}
+@media(max-width:720px){
+ body[data-reborn]{padding-bottom:calc(86px + env(safe-area-inset-bottom,0px))}
+ html:has(body[data-reborn]){scroll-padding-bottom:calc(92px + env(safe-area-inset-bottom,0px))}
+ [data-reborn] .portal-shell{padding-inline:max(10px,env(safe-area-inset-left)) max(10px,env(safe-area-inset-right))}
+ [data-reborn] .portal-sidebar{padding:4px 8px}
+ [data-reborn] .portal-menu-toggle summary{color:var(--blue);font-weight:700}
+ [data-reborn] :is(.mx-bottom-nav,.ox-bottom-nav) a{min-height:56px}
+}
+@media(max-width:540px){
+ [data-reborn] .portal-header{padding-block:8px;gap:6px}
+ [data-reborn] .portal-header-actions{width:100%;display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:5px}
+ [data-reborn] .portal-header-actions :is(a,button){width:100%;font-size:.8125rem;padding:6px 3px}
+ [data-reborn] .portal-header-actions form{min-width:0}
+ [data-reborn] .portal-brand{font-size:1rem}
+}
+@media(forced-colors:active){
+ [data-reborn] .portal-nav a[aria-current=page]{border:2px solid Highlight}
+ [data-reborn] :focus-visible{outline-color:Highlight}
+}`;
+}
+function page(mode,message="",status=200,content="",role="",context="",search=""){
  const nonce=randomToken(),csrf=randomToken(),kind=portalRole(mode,role),title=PORTAL_TITLES[mode]||"ポータル";
  const mediaForm=content.includes('data-media-intake="true"')||/<form\b[^>]*\baction="\/(?:avatars\/upload|events\/save|admin\/events\/(?:add|edit|master-image-save)|admin\/achievements\/image-save|admin\/member-support\/resources\/image-save|admin\/cms-media\/upload|admin\/media\/proxy-upload)"[^>]*>/.test(content);
  const setup=mode==="setup",auth=!kind,quickPrefs=kind&&content.includes('<section class="portal-section ox-quick" data-mx-quick-key=');
@@ -295,11 +388,12 @@ function page(mode,message="",status=200,content="",role="",context=""){
  const nav=kind?'<aside class="portal-sidebar"><details class="portal-menu-toggle"><summary>ポータルメニューを開く</summary><nav class="portal-nav" aria-label="モバイル用ポータルメニュー">'+portalNavGroups(kind,mode,context)+'</nav><a class="portal-nav-footer" href="https://rinseishirasu.github.io/poppoo-official/" target="_blank" rel="noopener noreferrer">公式HPを開く ↗</a></details><div class="portal-desktop-menu"><small>'+portalMenuModel(kind,mode,context).label+'</small><nav class="portal-nav" aria-label="ポータルメニュー">'+portalNavGroups(kind,mode,context)+'</nav><a class="portal-nav-footer" href="https://rinseishirasu.github.io/poppoo-official/" target="_blank" rel="noopener noreferrer">公式HPを開く ↗</a></div></aside>':"";
  const staffMode=context==="staff"||mode.startsWith("oxStaff")||["staffHome","staffOrganization","departmentWork"].includes(mode),managerMode=context==="manager"||mode==="managerCenter",portalName=managerMode?"MANAGER CENTER":staffMode?"STAFF PORTAL":kind==="admin"?"ADMIN CENTER":"MEMBER PORTAL";
  const mxMember=kind==="member"&&!staffMode&&!managerMode,oxContext=kind?(staffMode?"staff":managerMode?"manager":kind==="admin"?"admin":""):"";
- const header='<a class="portal-skip" href="#portal-main">本文へ移動</a><header class="portal-header"><a class="portal-brand" href="'+(managerMode?"/manager":staffMode?"/staff":kind==="admin"?"/admin":"/")+'"><span class="portal-brand-mark" aria-hidden="true">P</span><span>POPPŌ<small>'+portalName+'</small></span></a><div class="portal-header-actions"><span class="portal-mode">'+portalName+'</span>'+(kind?'<a class="mx-portal-link" href="/portals">ポータル一覧</a>':'')+logout+'</div></header>';
+ const surface=mxMember?"member":oxContext;
+ const header=rebornHeader(surface,portalName,logout,search);
  const heading='<div class="portal-page-heading"><small aria-hidden="true">'+esc(mode.toUpperCase())+'</small><h1 id="portal-page-title">'+esc(title)+'</h1></div>';
  const notice=message?'<p id="portal-feedback" class="portal-status'+(status>=400?' is-error':'')+'" role="'+(status>=400?'alert':'status')+'">'+esc(message)+'</p>':"";
  const body=header+'<div class="'+(auth?'portal-auth':'portal-shell')+'">'+nav+'<main id="portal-main" tabindex="-1" aria-labelledby="portal-page-title"'+(message?' aria-describedby="portal-feedback"':'')+'>'+(mxMember?mxBreadcrumb(mode,title):oxContext?oxBreadcrumb(oxContext,mode,title):'')+heading+notice+form+'</main></div><footer class="portal-footer">架空事務所 ぽっぽー / POPPŌ CREATOR COMMUNITY</footer>'+(mxMember?mxBottomNav(mode):oxContext?oxBottomNav(oxContext,mode):"");
- return new Response('<!doctype html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1'+((mxMember||oxContext)?',viewport-fit=cover':'')+'"><meta name="robots" content="noindex,nofollow"><meta name="theme-color" content="#142f56"><title>'+esc(title)+' | POPPŌ '+portalName+'</title><style nonce="'+nonce+'">'+PORTAL_STYLE+(mxMember?MX_STYLE:oxContext?OX_STYLE:"")+PORTAL_HUB_STYLE+'</style></head><body'+(mxMember?' class="mx-member"':oxContext?' class="ox-operations" data-ox-context="'+oxContext+'"':'')+'>'+body.replace(/(<form\b[^>]*\bmethod="post"[^>]*>)/g,'$1<input type="hidden" name="csrf" value="'+csrf+'">')+((mode==="messages"||mode==="adminMessages")?'<script nonce="'+nonce+'">'+CHAT_SCRIPT+'</script>':"")+(mediaForm?'<script nonce="'+nonce+'" src="/media/compress.js"></script>':"")+((mode==="home"||quickPrefs)?'<script nonce="'+nonce+'">'+MX_QUICK_SCRIPT+'</script>':"")+'</body></html>',{status,headers:{"Content-Type":"text/html; charset=utf-8","Cache-Control":"no-store","X-Robots-Tag":"noindex, nofollow","X-Content-Type-Options":"nosniff","Set-Cookie":"__Host-poppoo_csrf="+csrf+"; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=900","Referrer-Policy":"same-origin","Content-Security-Policy":"default-src 'none'; img-src 'self' https://rinseishirasu.github.io"+(mediaForm?" blob: data:":"")+"; style-src 'nonce-"+nonce+"'; "+((mode==="messages"||mode==="adminMessages"||mode==="home"||quickPrefs||mediaForm)?"script-src 'nonce-"+nonce+"'; connect-src 'self'; ":"")+"form-action 'self'; frame-ancestors 'none'; base-uri 'none'"}});
+ return new Response('<!doctype html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1'+((mxMember||oxContext)?',viewport-fit=cover':'')+'"><meta name="robots" content="noindex,nofollow"><meta name="theme-color" content="'+(surface?REBORN_THEMES[surface][0]:"#142f56")+'"><title>'+esc(title)+' | POPPŌ '+portalName+'</title><style nonce="'+nonce+'">'+PORTAL_STYLE+(mxMember?MX_STYLE:oxContext?OX_STYLE:"")+PORTAL_HUB_STYLE+(surface?rebornStyle(surface):"")+'</style></head><body'+(mxMember?' class="mx-member"':oxContext?' class="ox-operations" data-ox-context="'+oxContext+'"':'')+(surface?' data-reborn="'+surface+'"':'')+'>'+body.replace(/(<form\b[^>]*\bmethod="post"[^>]*>)/g,'$1<input type="hidden" name="csrf" value="'+csrf+'">')+((mode==="messages"||mode==="adminMessages")?'<script nonce="'+nonce+'">'+CHAT_SCRIPT+'</script>':"")+(mediaForm?'<script nonce="'+nonce+'" src="/media/compress.js"></script>':"")+((mode==="home"||quickPrefs)?'<script nonce="'+nonce+'">'+MX_QUICK_SCRIPT+'</script>':"")+'</body></html>',{status,headers:{"Content-Type":"text/html; charset=utf-8","Cache-Control":"no-store","X-Robots-Tag":"noindex, nofollow","X-Content-Type-Options":"nosniff","Set-Cookie":"__Host-poppoo_csrf="+csrf+"; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=900","Referrer-Policy":"same-origin","Content-Security-Policy":"default-src 'none'; img-src 'self' https://rinseishirasu.github.io"+(mediaForm?" blob: data:":"")+"; style-src 'nonce-"+nonce+"'; "+((mode==="messages"||mode==="adminMessages"||mode==="home"||quickPrefs||mediaForm)?"script-src 'nonce-"+nonce+"'; connect-src 'self'; ":"")+"form-action 'self'; frame-ancestors 'none'; base-uri 'none'"}});
 }
 const esc=value=>String(value??"").replace(/[&<>"']/g,ch=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[ch]));
 async function publishedMembers(env){
@@ -466,7 +560,7 @@ async function memberDashboard(env,session){
  const [prioritySummary,nextSchedule]=await Promise.all([memberPrioritySummary(env,session,messageUnread,unread),mxSchedulePreview(env,member,uniqueName,registryError)]);
  const quick=mxQuickSection(env,await digest("mx-quick:"+session.id));
  const profileSummary='<div class="portal-grid"><section class="portal-tile"><h3>公開プロフィール</h3>'+profile+'</section><section class="portal-tile"><h3>プロフィール申請状況</h3><p>審査待ち：'+esc(count("pending"))+'</p><p>差し戻し：'+esc(count("returned"))+'</p><p>下書き：'+esc(count("draft"))+'</p><a href="/profile">申請状況を確認</a><p><small>承認されるまで公式サイトに反映されません。</small></p></section></div>';
- const html='<div class="portal-hero mx-welcome"><small>MEMBER DASHBOARD</small><h2>おかえりなさい'+(member?'、'+esc(member.name)+'さん':'')+'</h2><p>あなたの配信活動を、ひとつの場所から。</p>'+nextSchedule+'</div>'+prioritySummary+quick+managerSummary+businessNavLink(env,"member")+unifiedSearchLink(env,"member")+'<details class="mx-overview"><summary>審査・通知の集計を確認</summary><div class="portal-metrics">'+metrics+'</div></details><p class="portal-notice">公開機能の利用は運営の案内に従ってください。</p>';
+ const html='<div class="portal-hero mx-welcome"><small>MEMBER DASHBOARD</small><h2>おかえりなさい'+(member?'、'+esc(member.name)+'さん':'')+'</h2><p>あなたの配信活動を、ひとつの場所から。</p>'+nextSchedule+'</div>'+prioritySummary+quick+managerSummary+businessNavLink(env,"member")+'<details class="mx-overview"><summary>審査・通知の集計を確認</summary><div class="portal-metrics">'+metrics+'</div></details><p class="portal-notice">公開機能の利用は運営の案内に従ってください。</p>';
  let surveyLink="";
  if(surveyEnabled(env)){
   const pending=await db.prepare("SELECT COUNT(*) AS total FROM communication_surveys s WHERE s.state='open' AND (s.deadline IS NULL OR s.deadline>unixepoch()) AND (s.recipient_id IS NULL OR s.recipient_id=?) AND NOT EXISTS(SELECT 1 FROM communication_survey_answers r WHERE r.survey_id=s.id AND r.account_id=?)").bind(session.id,session.id).first();
@@ -480,7 +574,7 @@ async function memberDashboard(env,session){
  const services=(lifecycleEnabled(env)?'<article><h2>加入・活動手続き</h2><a href="/lifecycle">受入状況・活動手続きを確認</a></article>':"")+(memberCardsEnabled(env)?'<article><h2>デジタルメンバー証</h2><a href="/account/card">自分のIDカードを確認</a></article>':"")+integrationLink+staffLink+managerCenter;
  
  const hub=(id,title,links,extra="")=>'<section class="portal-section mx-hub" id="'+id+'" aria-labelledby="'+id+'-title"><h2 id="'+id+'-title">'+esc(title)+'</h2><p><a href="/member/'+(id==="mx-other"?"more":id.slice(3))+'">'+esc(title)+'の一覧を開く</a></p><div class="mx-hub-links">'+links.map(([label,url])=>'<a href="'+esc(url)+'">'+esc(label)+'</a>').join("")+'</div>'+(extra?'<div class="portal-grid">'+extra+'</div>':"")+'</section>';
- return page("home","",200,html+hub("mx-activity","配信活動",[["配信予定","/schedule"],["参加イベント","/events"],["活動記録・記念日","/activity"]],activityServices)+hub("mx-contact","連絡",[["運営からのお知らせ","/notices"],["個別メッセージ","/messages"],...(managementEnabled(env)&&productionReady(env)?[["担当マネージャー","/my-managers"]]:[])],centerLink+surveyLink)+hub("mx-profile","マイページ",[["プロフィール編集・申請","/profile"],["画像管理","/avatars"],...(mediaIntakeEnabled(env)?[["MEDIA CENTER","/media-center"]]:[]),...(memberCardsEnabled(env)?[["デジタルメンバー証","/account/card"]]:[])],profileSummary)+hub("mx-other","その他",[["申請状況","/member/requests"],["各種申請・履歴","/applications"],["差し戻し申請","/applications?status=returned"],["アカウント設定","/account"]],services)+'<p><a href="'+base+'" target="_blank" rel="noopener noreferrer">ぽっぽー公式サイト</a></p>');
+ return page("home","",200,html+hub("mx-activity","配信活動",[["配信予定","/schedule"],["参加イベント","/events"],["活動記録・記念日","/activity"]],activityServices)+hub("mx-contact","連絡",[["運営からのお知らせ","/notices"],["個別メッセージ","/messages"],...(managementEnabled(env)&&productionReady(env)?[["担当マネージャー","/my-managers"]]:[])],centerLink+surveyLink)+hub("mx-profile","マイページ",[["プロフィール編集・申請","/profile"],["画像管理","/avatars"],...(mediaIntakeEnabled(env)?[["MEDIA CENTER","/media-center"]]:[]),...(memberCardsEnabled(env)?[["デジタルメンバー証","/account/card"]]:[])],profileSummary)+hub("mx-other","その他",[["申請状況","/member/requests"],["各種申請・履歴","/applications"],["差し戻し申請","/applications?status=returned"],["アカウント設定","/account"]],services)+'<p><a href="'+base+'" target="_blank" rel="noopener noreferrer">ぽっぽー公式サイト</a></p>',"","",unifiedSearchLink(env,"member"));
 }
 
 // Only these text fields may be requested by members. Identity, roles, publication and images are administrator-controlled.
@@ -1554,7 +1648,7 @@ const businessNavigationEnabled=env=>productionReady(env)&&env.PORTAL_BUSINESS_N
 const businessNavLink=(env,mode)=>businessNavigationEnabled(env)?'<p><a class="portal-link" href="/'+(mode==="member"?"":mode+"/")+'action-center">ACTION CENTER / 対応が必要な項目</a>'+(mode==="admin"||mode==="staff"?'　<a class="portal-link" href="/'+mode+'/approval-center">APPROVAL CENTER / 審査・承認</a>':"")+'</p>':"";
 const unifiedSearchEnabled=env=>productionReady(env)&&env.PORTAL_UNIFIED_SEARCH_ENABLED==="true";
 const unifiedSearchPath=mode=>"/"+(mode==="member"?"":mode+"/")+"search";
-const unifiedSearchLink=(env,mode)=>unifiedSearchEnabled(env)?'<p><a class="portal-link" href="'+unifiedSearchPath(mode)+'">SEARCH CENTER / 統合検索</a></p>':"";
+const unifiedSearchLink=(env,mode)=>unifiedSearchEnabled(env)?'<a class="portal-link" href="'+unifiedSearchPath(mode)+'">統合検索</a>':"";
 async function unifiedSearchPage(env,request,session,url,mode){
  const db=env.DB,allowed=async live=>!!live&&(mode==="admin"?live.role==="admin":mode==="member"?live.role==="member":mode==="staff"?staffPortalEnabled(env)&&!!await staffIdentity(db,live):managementEnabled(env)&&!!await db.prepare("SELECT 1 FROM management_active_staff WHERE account_id=?").bind(live.id).first());
  if(!unifiedSearchEnabled(env)||!await allowed(session))return json({error:"Forbidden"},403);
@@ -1691,7 +1785,7 @@ function oxAdminCards(links){return '<div class="overview-shortcuts">'+links.map
 async function oxAdminHub(env,session,key){
  const [mode,title,labels]=OX_ADMIN_HUBS[key],{links,shortcutGroups}=await oxAdminCatalog(env,session),map=new Map(links.map(row=>[row[2],row]));
  const sections=shortcutGroups.filter(([label])=>labels.includes(label)).map(([label,paths])=>{const items=paths.map(path=>map.get(path)).filter(Boolean);return items.length?'<section class="portal-section"><h2>'+esc(label)+'</h2>'+oxAdminCards(items)+'</section>':"";}).join("");
- return page(mode,"",200,'<div class="portal-hero"><small>ADMIN CENTER</small><h2>'+esc(title)+'</h2><p>現在の権限と機能設定で利用できる管理機能を表示します。</p></div>'+unifiedSearchLink(env,"admin")+sections,'admin');
+ return page(mode,"",200,'<div class="portal-hero"><small>ADMIN CENTER</small><h2>'+esc(title)+'</h2><p>現在の権限と機能設定で利用できる管理機能を表示します。</p></div>'+sections,'admin',"",unifiedSearchLink(env,"admin"));
 }
 function oxQuickSection(items,accountKey,context){
  return '<section class="portal-section ox-quick" data-mx-quick-key="'+esc(accountKey)+'"><h2>よく使う機能</h2><div class="mx-quick-grid">'+items.map(([id,label,url,description,selected])=>'<a data-mx-quick-id="'+esc(id)+'" class="portal-tile overview-shortcut" href="'+esc(url)+'"'+(selected?"":" hidden")+'><strong>'+esc(label)+'</strong><p>'+esc(description)+'</p></a>').join("")+'</div><details data-mx-quick-settings hidden><summary>よく使う機能をカスタマイズ</summary><p>このブラウザー・アカウント・ポータルごとの設定です。</p><div class="mx-choice-grid">'+items.map(([id,label,,,selected])=>'<label><input type="checkbox" data-mx-choice data-mx-default="'+(selected?"1":"0")+'" value="'+esc(id)+'"'+(selected?" checked":"")+'>'+esc(label)+'</label>').join("")+'</div><button type="button" data-mx-quick-save>表示設定を保存</button><button type="button" data-mx-quick-reset>初期設定に戻す</button><p role="status" data-mx-quick-status></p></details></section>';
@@ -1741,7 +1835,7 @@ async function adminOverview(env,session){
  const defaults=new Set([businessNavigationEnabled(env)?"/admin/approval-center":"/admin/reviews","/admin/accounts","/admin/operations#ox-notice-new","/admin/tasks","/admin/messages","/admin/dossier"]);
  const quickPrefs=oxQuickSection(links.map(([label,desc,href])=>[href,label,href,desc,defaults.has(href)]),await digest("ox-admin-quick:"+session.id),"admin");
  const maintenance=env.PORTAL_MAINTENANCE==="true";
- return page("admin","",200,businessNavLink(env,"admin")+unifiedSearchLink(env,"admin")+'<div class="portal-hero"><small>OPERATIONS DASHBOARD / '+esc(today)+' JST</small><h2>ぽっぽー運営ダッシュボード</h2><p>審査・連絡・運営タスクを、ひとつの場所から。</p></div>'+(maintenance?'<p class="portal-notice">メンテナンス中です。一部の操作・画面は利用できません。</p>':"")+'<p class="overview-status">ポータル：'+(productionReady(env)?"正式運用":"正式運用停止中")+' / Discord通知設定：'+(notificationEnabled(env)?"有効":"停止中・未設定")+' / 公開連携設定：'+(publicationReady(env)?"有効":"停止中・未設定")+'</p>'+quick+'<h2 id="admin-attention">対応が必要な項目</h2><div class="portal-metrics overview-metrics">'+metric("未審査・未処理（主要申請）",pending,businessNavigationEnabled(env)?"/admin/approval-center":"/admin/reviews",true)+metric("未読メッセージ",unread,"/admin/messages",true)+metric("未完了タスク",open,"/admin/tasks")+metric("期限超過",overdue,"/admin/tasks?status=active",true)+metric("本日期限",dueToday,"/admin/tasks?status=active",true)+metric("自分の担当タスク",assigned,"/admin/tasks")+metric("Discord要確認",failed,"/admin/notifications",true)+unassignedMetric+'</div>'+quickPrefs+'<div class="portal-grid" id="admin-review-tasks"><section class="portal-tile"><h2>審査内訳</h2><div class="overview-breakdown">'+metric("プロフィール・活動記録",profile,"/admin/reviews")+metric("画像審査（旧経路）",image,"/admin/reviews")+metric("参加イベント",eventPending,"/admin/events")+(mediaIntakeEnabled(env)?metric("画像審査（KV）",kvPending,"/admin/media-center"):"")+metric("コラボ配信申請",collab,"/admin/operations")+metric("その他の申請",applications===null||collab===null?null:Math.max(0,applications-collab),"/admin/operations")+'</div><p><a href="/admin/operations">各種申請管理へ</a></p></section><section class="portal-tile"><h2>期限が迫るタスク</h2>'+urgentHtml+'<p><a href="/admin/tasks?status=active">未完了タスク一覧へ</a></p></section></div><h2 id="admin-member-status">メンバーアカウント状況</h2><div class="portal-metrics">'+metric("有効",active,"/admin/accounts",false,"名")+metric("初回設定待ち",invited,"/admin/accounts",false,"名")+metric("利用停止",suspended,"/admin/accounts",false,"名")+'</div><h2 id="admin-menu">運営メニュー</h2>'+shortcuts+'<p class="overview-status">表示時点の集計です。取得不可は0件を意味しません。設定の有効表示は外部サービスへの接続成功を保証するものではありません。</p>');
+ return page("admin","",200,businessNavLink(env,"admin")+'<div class="portal-hero"><small>OPERATIONS DASHBOARD / '+esc(today)+' JST</small><h2>ぽっぽー運営ダッシュボード</h2><p>審査・連絡・運営タスクを、ひとつの場所から。</p></div>'+(maintenance?'<p class="portal-notice">メンテナンス中です。一部の操作・画面は利用できません。</p>':"")+'<p class="overview-status">ポータル：'+(productionReady(env)?"正式運用":"正式運用停止中")+' / Discord通知設定：'+(notificationEnabled(env)?"有効":"停止中・未設定")+' / 公開連携設定：'+(publicationReady(env)?"有効":"停止中・未設定")+'</p>'+quick+'<h2 id="admin-attention">対応が必要な項目</h2><div class="portal-metrics overview-metrics">'+metric("未審査・未処理（主要申請）",pending,businessNavigationEnabled(env)?"/admin/approval-center":"/admin/reviews",true)+metric("未読メッセージ",unread,"/admin/messages",true)+metric("未完了タスク",open,"/admin/tasks")+metric("期限超過",overdue,"/admin/tasks?status=active",true)+metric("本日期限",dueToday,"/admin/tasks?status=active",true)+metric("自分の担当タスク",assigned,"/admin/tasks")+metric("Discord要確認",failed,"/admin/notifications",true)+unassignedMetric+'</div>'+quickPrefs+'<div class="portal-grid" id="admin-review-tasks"><section class="portal-tile"><h2>審査内訳</h2><div class="overview-breakdown">'+metric("プロフィール・活動記録",profile,"/admin/reviews")+metric("画像審査（旧経路）",image,"/admin/reviews")+metric("参加イベント",eventPending,"/admin/events")+(mediaIntakeEnabled(env)?metric("画像審査（KV）",kvPending,"/admin/media-center"):"")+metric("コラボ配信申請",collab,"/admin/operations")+metric("その他の申請",applications===null||collab===null?null:Math.max(0,applications-collab),"/admin/operations")+'</div><p><a href="/admin/operations">各種申請管理へ</a></p></section><section class="portal-tile"><h2>期限が迫るタスク</h2>'+urgentHtml+'<p><a href="/admin/tasks?status=active">未完了タスク一覧へ</a></p></section></div><h2 id="admin-member-status">メンバーアカウント状況</h2><div class="portal-metrics">'+metric("有効",active,"/admin/accounts",false,"名")+metric("初回設定待ち",invited,"/admin/accounts",false,"名")+metric("利用停止",suspended,"/admin/accounts",false,"名")+'</div><h2 id="admin-menu">運営メニュー</h2>'+shortcuts+'<p class="overview-status">表示時点の集計です。取得不可は0件を意味しません。設定の有効表示は外部サービスへの接続成功を保証するものではありません。</p>',"","",unifiedSearchLink(env,"admin"));
 }
 
 // The original admin role is retained for existing operational routes.
@@ -5570,7 +5664,7 @@ async function managerCenterPage(env,session){
  const live=(await db.prepare("SELECT member_id,slot,revision FROM management_active_assignments WHERE manager_id=? ORDER BY member_id,slot LIMIT 501").bind(session.id).all()).results;
  const rosterKey=xs=>JSON.stringify(xs.map(x=>x.member_id+"|"+x.slot+"|"+x.revision).sort());
  if(rosterKey(live)!==rosterKey(rows))return json({error:"Assignment changed; reload"},409);
- return page("managerCenter","",200,'<div class="portal-hero"><small>MANAGER CENTER</small><h2>担当メンバー</h2><p>担当中 '+rows.length+' 名 ／ 主担当 '+rows.filter(x=>x.slot==="primary").length+' 名 ／ 未読連絡 '+rows.reduce((total,x)=>total+x.unread,0)+' 件</p></div><div class="portal-metrics">'+metrics+'</div>'+businessNavLink(env,"manager")+unifiedSearchLink(env,"manager")+calendarLink(env,"manager")+quick+inbox+'<section class="portal-section" id="ox-manager-meetings">'+(reviewTotal||'<h2>面談管理</h2><p>面談の登録・確認は担当別の連絡画面から行えます。</p>')+meetingLinks+'<p><a href="/manager#manager-contacts">担当別の面談を登録する</a></p></section><h2 id="manager-contacts">担当別の連絡・メンバー管理</h2>'+ (cards||'<p>担当メンバーはまだ設定されていません。</p>')+'<section class="portal-section" id="ox-manager-more"><h2>その他・メンバー支援</h2><div class="admin-section-nav">'+(cases?'<a href="/manager#ox-manager-cases">相談案件・定期面談</a>':"")+(support?'<a href="/manager#ox-manager-goals">活動目標・支援</a>':"")+(handovers?'<a href="/manager#ox-manager-handover">引継ぎ事項</a>':"")+'<a href="/portals">ポータル一覧</a><a href="/account">アカウント設定</a></div></section>'+cases+support+handovers+'<p><a href="'+(session.role==="admin"?"/admin":"/")+'">元のポータルへ戻る</a></p>',session.role);
+ return page("managerCenter","",200,'<div class="portal-hero"><small>MANAGER CENTER</small><h2>担当メンバー</h2><p>担当中 '+rows.length+' 名 ／ 主担当 '+rows.filter(x=>x.slot==="primary").length+' 名 ／ 未読連絡 '+rows.reduce((total,x)=>total+x.unread,0)+' 件</p></div><div class="portal-metrics">'+metrics+'</div>'+businessNavLink(env,"manager")+calendarLink(env,"manager")+quick+inbox+'<section class="portal-section" id="ox-manager-meetings">'+(reviewTotal||'<h2>面談管理</h2><p>面談の登録・確認は担当別の連絡画面から行えます。</p>')+meetingLinks+'<p><a href="/manager#manager-contacts">担当別の面談を登録する</a></p></section><h2 id="manager-contacts">担当別の連絡・メンバー管理</h2>'+ (cards||'<p>担当メンバーはまだ設定されていません。</p>')+'<section class="portal-section" id="ox-manager-more"><h2>その他・メンバー支援</h2><div class="admin-section-nav">'+(cases?'<a href="/manager#ox-manager-cases">相談案件・定期面談</a>':"")+(support?'<a href="/manager#ox-manager-goals">活動目標・支援</a>':"")+(handovers?'<a href="/manager#ox-manager-handover">引継ぎ事項</a>':"")+'<a href="/portals">ポータル一覧</a><a href="/account">アカウント設定</a></div></section>'+cases+support+handovers+'<p><a href="'+(session.role==="admin"?"/admin":"/")+'">元のポータルへ戻る</a></p>',session.role,"manager",unifiedSearchLink(env,"manager"));
 }
 async function managersForMember(db,memberId){
  return (await db.prepare("SELECT x.member_id,x.manager_id,x.slot,COALESCE(p.display_name,a.member_id,'運営マネージャー') AS label,(SELECT COUNT(*) FROM management_contact_records r WHERE r.member_id=x.member_id AND r.manager_id=x.manager_id AND r.slot=x.slot AND r.assignment_revision=x.revision AND r.sender_id<>? AND NOT EXISTS(SELECT 1 FROM management_contact_reads z WHERE z.record_id=r.id)) AS unread FROM management_active_assignments x JOIN accounts a ON a.id=x.manager_id LEFT JOIN administrator_authority p ON p.account_id=a.id WHERE x.member_id=? ORDER BY CASE x.slot WHEN 'primary' THEN 0 ELSE 1 END").bind(memberId,memberId).all()).results;
@@ -6192,7 +6286,7 @@ async function oxStaffHub(env,session,key){
  const roles=key==="people"?(await env.DB.prepare("SELECT department_name,title FROM organization_active_appointments WHERE account_id=? ORDER BY department_order,sort_order,title LIMIT 201").bind(session.id).all()).results:[];
  if(roles.length>200)return json({error:"Organization capacity exceeded"},503);
  if(!await staffIdentity(env.DB,session))return json({error:"Forbidden"},403);
- return page(mode,"",200,'<div class="portal-hero"><small>STAFF PORTAL</small><h2>'+esc(title)+'</h2><p>現在の権限で利用できる業務を表示します。</p></div>'+unifiedSearchLink(env,"staff")+assigned.html+(key==="people"?'<h2>所属部署・役職</h2>'+(roles.map(x=>'<article><strong>'+esc(x.department_name)+'</strong><p>'+esc(x.title)+'</p></article>').join("")||"<p>役職未設定</p>"):"")+(groups[key].length?oxAdminCards(groups[key]):"<p>現在利用できる機能はありません。</p>"),session.role,"staff");
+ return page(mode,"",200,'<div class="portal-hero"><small>STAFF PORTAL</small><h2>'+esc(title)+'</h2><p>現在の権限で利用できる業務を表示します。</p></div>'+assigned.html+(key==="people"?'<h2>所属部署・役職</h2>'+(roles.map(x=>'<article><strong>'+esc(x.department_name)+'</strong><p>'+esc(x.title)+'</p></article>').join("")||"<p>役職未設定</p>"):"")+(groups[key].length?oxAdminCards(groups[key]):"<p>現在利用できる機能はありません。</p>"),session.role,"staff",unifiedSearchLink(env,"staff"));
 }
 async function staffPortalPage(env,session,chart=false){
  if(!staffPortalEnabled(env)||!productionReady(env)||!session)return json({error:"Forbidden"},403);
@@ -6230,7 +6324,7 @@ async function staffPortalPage(env,session,chart=false){
  const mySummary=myWork.total===null?"":'<div class="portal-metrics"><a class="portal-metric" href="/staff/hub/work#ox-staff-assigned"><small>自分の未完了業務</small><strong>'+esc(myWork.total)+'件</strong></a><a class="portal-metric" href="/staff/hub/work#ox-staff-assigned"><small>期限間近</small><strong>'+esc(myWork.due)+'件</strong></a><a class="portal-metric" href="/staff/hub/work#ox-staff-assigned"><small>期限超過</small><strong>'+esc(myWork.overdue)+'件</strong></a></div>';
  const staffSections=section("ox-staff-contact","優先対応・運営連絡",staffNoticeLink+deadlineHtml+progressHtml)+section("ox-staff-work","部署業務・営業管理",workLink+requestLink+meetingLink)+section("ox-staff-more","資料・メンバー支援",resourceLink+supportDeskLink+calendarLink(env,"staff"));
  if(!await staffIdentity(db,session))return json({error:"Forbidden"},403);
- return page("staffHome","",200,'<div class="portal-hero"><small>STAFF PORTAL</small><h2>'+esc(identity.name)+' / 運営ダッシュボード</h2><p>担当業務とメンバー支援を確認する運営専用ポータルです。</p></div><div class="portal-metrics"><a class="portal-metric" href="/manager"><small>担当メンバー</small><strong>'+esc(stats.total)+'名</strong></a><a class="portal-metric" href="/manager"><small>主担当</small><strong>'+esc(stats.primary_count)+'名</strong></a><a class="portal-metric" href="/manager#manager-contacts"><small>未読担当連絡</small><strong>'+esc(unread.n)+'件</strong></a></div>'+mySummary+quickPrefs+'<h2>所属部署・役職</h2>'+(assigned||"<p>役職未設定</p>")+'<p><a href="/staff/permissions">自分の有効権限・付与元を診断</a></p>'+businessNavLink(env,"staff")+unifiedSearchLink(env,"staff")+staffSections+(memberCardsEnabled(env)?'<p><a href="/account/card">デジタル運営IDカード</a></p>':"")+'<div class="portal-grid"><a class="portal-tile overview-shortcut" href="/staff/organization"><strong>組織図</strong><p>有効な部署・役職・任命を確認</p></a><a class="portal-tile overview-shortcut" href="/manager"><strong>MANAGER CENTER</strong><p>担当者への連絡・面談・活動支援</p></a><a class="portal-tile overview-shortcut" href="/account"><strong>アカウント設定</strong><p>本人の設定</p></a></div><p><a href="'+(session.role==="admin"?"/admin":"/")+'">元のポータルへ戻る</a></p>',session.role);
+ return page("staffHome","",200,'<div class="portal-hero"><small>STAFF PORTAL</small><h2>'+esc(identity.name)+' / 運営ダッシュボード</h2><p>担当業務とメンバー支援を確認する運営専用ポータルです。</p></div><div class="portal-metrics"><a class="portal-metric" href="/manager"><small>担当メンバー</small><strong>'+esc(stats.total)+'名</strong></a><a class="portal-metric" href="/manager"><small>主担当</small><strong>'+esc(stats.primary_count)+'名</strong></a><a class="portal-metric" href="/manager#manager-contacts"><small>未読担当連絡</small><strong>'+esc(unread.n)+'件</strong></a></div>'+mySummary+quickPrefs+'<h2>所属部署・役職</h2>'+(assigned||"<p>役職未設定</p>")+'<p><a href="/staff/permissions">自分の有効権限・付与元を診断</a></p>'+businessNavLink(env,"staff")+staffSections+(memberCardsEnabled(env)?'<p><a href="/account/card">デジタル運営IDカード</a></p>':"")+'<div class="portal-grid"><a class="portal-tile overview-shortcut" href="/staff/organization"><strong>組織図</strong><p>有効な部署・役職・任命を確認</p></a><a class="portal-tile overview-shortcut" href="/manager"><strong>MANAGER CENTER</strong><p>担当者への連絡・面談・活動支援</p></a><a class="portal-tile overview-shortcut" href="/account"><strong>アカウント設定</strong><p>本人の設定</p></a></div><p><a href="'+(session.role==="admin"?"/admin":"/")+'">元のポータルへ戻る</a></p>',session.role,"staff",unifiedSearchLink(env,"staff"));
 }
 
 async function organizationAdminPage(env,session,params=new URLSearchParams()){
