@@ -282,10 +282,11 @@ test("DR10F explicit fourth-only authorization requires pinned scope, first disp
  assert.throws(()=>selectApplyTransport({prepared:{plan:{base:c.base,candidate:c.candidate,targetVersion:104},reapply:true},e:{...e,GITHUB_SHA:c.base}}),/APPLY_SUSPENDED/);
 });
 
-test("DR14-F fifth request cannot fall through to any existing runner path while frozen",()=>{
+test("DR17-E fifth request cannot fall through to any existing runner path without certification",()=>{
  const e={...env,DB_RELEASE_MAIL_GENERAL_0104:"true",DB_RELEASE_MAIL_GENERAL_REAPPLY:"true",DB_RELEASE_MAIL_GENERAL_FIFTH_APPLY:"true"};
  const args={candidate,mode:"apply",paused:"true",thirdCertified:true,fourthCertified:true};
- assert.throws(()=>validateDbInvocation(e,args),/DB_FIFTH_APPLY_FROZEN/);
+ assert.throws(()=>validateDbInvocation(e,args),/DB_FIFTH_CERT_SCOPE/);
+ assert.doesNotThrow(()=>validateDbInvocation(e,{...args,fifthCertified:true}));
  for(const patch of [{GITHUB_RUN_ATTEMPT:"2"},{GITHUB_EVENT_NAME:"push"},{GITHUB_REF:"refs/heads/dev"},{DB_RELEASE_MAIL_GENERAL_FIFTH_APPLY:"yes"},{DB_RELEASE_MAIL_GENERAL_FOURTH_APPLY:"true"},{DB_RELEASE_DOMAIN_MAIL_APPLY:"true"},{DB_RELEASE_MAIL_GENERAL_DETACHED_PROBE:"true"}]){
   assert.throws(()=>validateDbInvocation({...e,...patch},args),/DB_FIFTH_/);
  }
@@ -319,7 +320,8 @@ test("DR17-B exact PLAN 26 ancestry and certification-only paths; no business de
  assert.equal(assertFifthAttemptGitScope(base,candidate,fixture()),true);
  for(const fault of ["ancestry","missing","extra","delta"])assert.throws(()=>assertFifthAttemptGitScope(base,candidate,fixture(fault)),/DB_FIFTH_CERT_/);
  const e={...env,DB_RELEASE_MAIL_GENERAL_0104:"true",DB_RELEASE_MAIL_GENERAL_REAPPLY:"true",DB_RELEASE_MAIL_GENERAL_FIFTH_APPLY:"true"};
- assert.throws(()=>validateDbInvocation(e,{candidate,mode:"apply",paused:"true",fifthCertified:true}),/DB_FIFTH_APPLY_FROZEN/);
+ assert.doesNotThrow(()=>validateDbInvocation(e,{candidate,mode:"apply",paused:"true",fifthCertified:true}));
+ assert.throws(()=>validateDbInvocation(e,{candidate,mode:"apply",paused:"true",fifthCertified:false}),/DB_FIFTH_CERT_SCOPE/);
 });
 
 // DR17-C: verify the exact pre-secret workflow gate and the independent runner freeze.
@@ -335,7 +337,8 @@ test("DR17-C workflow exposes only explicit fifth profile and keeps consumed att
  assert.ok(workflow.slice(apply).includes('DB_RELEASE_DOMAIN_MAIL_PLAN: ${{ inputs.domain_mail_plan }}'));
  assert.ok(workflow.slice(apply).includes('DB_RELEASE_ENABLED: ${{ vars.POPPOO_DB_RELEASE_ENABLED }}'));
  const fifth={...env,DB_RELEASE_MAIL_GENERAL_0104:"true",DB_RELEASE_MAIL_GENERAL_REAPPLY:"true",DB_RELEASE_MAIL_GENERAL_FIFTH_APPLY:"true"};
- assert.throws(()=>validateDbInvocation(fifth,{candidate,mode:"apply",paused:"true",fifthCertified:true}),/DB_FIFTH_APPLY_FROZEN/);
+ assert.doesNotThrow(()=>validateDbInvocation(fifth,{candidate,mode:"apply",paused:"true",fifthCertified:true}));
+ assert.throws(()=>validateDbInvocation(fifth,{candidate,mode:"apply",paused:"true"}),/DB_FIFTH_CERT_SCOPE/);
  assert.throws(()=>validateDbInvocation({...fifth,DB_RELEASE_MAIL_GENERAL_FIFTH_APPLY:"false",DB_RELEASE_MAIL_GENERAL_FOURTH_APPLY:"true"},{candidate,mode:"apply",paused:"true",fourthCertified:true}),/APPLY_SUSPENDED/);
 });
 
@@ -348,7 +351,7 @@ test("DR17-D fifth certified predicate permits only exact first trusted paused d
  for(const patch of [{GITHUB_ACTOR:"other"},{GITHUB_TRIGGERING_ACTOR:"other"},{GITHUB_REPOSITORY:"other/repo"},{GITHUB_RUN_ATTEMPT:"2"},{GITHUB_REF:"refs/heads/dev"},{GITHUB_EVENT_NAME:"push"}])assert.throws(()=>validateFifthCertifiedInvocation({...e,...patch},args),/DB_FIFTH_/);
  for(const patch of [{mode:"plan"},{paused:"false"},{fifthCertified:false},{candidate:base}])assert.throws(()=>validateFifthCertifiedInvocation(e,{...args,...patch}),/DB_FIFTH_/);
  let calls=0;const rateGuard={send:()=>{calls++;},requestJson:()=>{calls++;}};
- assert.throws(()=>selectFifthApplyTransport({prepared:{plan:{base,candidate,baselineVersion:103,targetVersion:104},reapply:true},e,rateGuard}),/DB_FIFTH_APPLY_FROZEN/);
+ assert.throws(()=>selectFifthApplyTransport({prepared:{plan:{base,candidate,baselineVersion:103,targetVersion:104},reapply:true},e,rateGuard}),/DB_FIFTH_PREAPPLY_PROOF_REQUIRED/);
  assert.equal(calls,0);
 });
 test("DR17-D live transport requires single-use private preapply proof and exact git scope",()=>{

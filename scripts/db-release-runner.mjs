@@ -114,7 +114,7 @@ export function validateDbInvocation(e,{candidate,mode,paused,thirdCertified=fal
   demand(e.DB_RELEASE_MAIL_GENERAL_FIFTH_PROBE==="true"&&mode==="plan"&&paused==="false"&&e.DB_RELEASE_MAIL_GENERAL_0104==="true"&&e.DB_RELEASE_MAIL_GENERAL_REAPPLY==="true","DB_FIFTH_PROBE_PROFILE");
   for(const k of ["DB_RELEASE_MAIL_GENERAL_FIFTH_APPLY","DB_RELEASE_MAIL_GENERAL_FOURTH_APPLY","DB_RELEASE_MAIL_GENERAL_DETACHED_PROBE","DB_RELEASE_MAIL_GENERAL_RECOVERY_PROBE","DB_RELEASE_DOMAIN_MAIL_PLAN","DB_RELEASE_DOMAIN_MAIL_APPLY"])demand(e[k]===undefined||e[k]==="false","DB_FIFTH_PROBE_CONFLICT");
  }
- // DR17-B: keep the compiled freeze and require the exact PLAN 26-derived Git scope.
+ // DR17-E: certified fifth profile still requires exact PLAN 26-derived Git scope.
  // A fifth request must also pass every common trusted-dispatch check below.
  if(e.DB_RELEASE_MAIL_GENERAL_FIFTH_APPLY!==undefined&&e.DB_RELEASE_MAIL_GENERAL_FIFTH_APPLY!=="false"){
   assertFifthProfile(e,{candidate,mode,paused});
@@ -259,8 +259,8 @@ export function makePlanTransports({account,token,d1Token=token,githubToken,data
 // Separate fifth factory. No caller may bypass the compiled freeze.
 export function selectFifthApplyTransport({prepared,account,database,ledger,e,reviewedModules,rateGuard}){
  assertFifthApplyFrozen();
- validateFifthCertifiedInvocation(e,{candidate:prepared.plan.candidate,mode:"apply",paused:"true",fifthCertified:assertFifthAttemptGitScope(prepared.plan.base,prepared.plan.candidate)});
  demand(fifthPreapplyVerified.has(prepared),"DB_FIFTH_PREAPPLY_PROOF_REQUIRED");
+ validateFifthCertifiedInvocation(e,{candidate:prepared.plan.candidate,mode:"apply",paused:"true",fifthCertified:assertFifthAttemptGitScope(prepared.plan.base,prepared.plan.candidate)});
  fifthPreapplyVerified.delete(prepared);
  demand(prepared.reapply===true&&!prepared.restart&&prepared.plan.baselineVersion===103&&prepared.plan.targetVersion===104&&e.GITHUB_SHA===prepared.plan.base,"DB_FIFTH_TRANSPORT_SCOPE");
  validateApplyCredentials(e);

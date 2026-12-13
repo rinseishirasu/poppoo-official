@@ -1,7 +1,8 @@
 // DR14-B: isolated fifth-attempt contract. No production wiring in this module.
 export const fifthAttemptRef="refs/tags/poppoo-db-release-attempt/0104-hf22-r5";
 export const fourthConsumedRef="refs/tags/poppoo-db-release-attempt/0104-hf22-r4";
-export const fifthApplyCertified=false;
+// DR17-E: fifth-only certification. Live runner still requires exact Git scope, PLAN 26, fresh audit and r5 lock.
+export const fifthApplyCertified=true;
 const sha=/^[a-f0-9]{40}$/;
 const demand=(ok,code)=>{if(!ok)throw Error(code);};
 export function assertFifthProfile(e,{candidate,mode,paused}){
@@ -89,9 +90,8 @@ export function createFifthLockAcquirer({candidate,gh}){
   return Object.freeze({...descriptor});
  };
 }
-export function createLiveFifthLockAcquirer(context){
- assertFifthApplyFrozen();
- return createFifthLockAcquirer(context);
+export function createLiveFifthLockAcquirer(){
+ throw Error("DB_FIFTH_DIRECT_LOCK_FORBIDDEN");
 }
 
  // DR14-G4: fixed identity from production run 25 and its approved commit.
