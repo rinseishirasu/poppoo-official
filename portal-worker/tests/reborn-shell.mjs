@@ -1,5 +1,6 @@
 // Offline fixtures use the production HTML renderer, with no database or remote services.
 import test from "node:test";
+import {DatabaseSync} from "node:sqlite";
 import {timingSafeEqual} from "node:crypto";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
@@ -7,8 +8,8 @@ import {handleMediaIntake} from "../media-intake.mjs";
 import {mediaCenterPage} from "../media-center.mjs";
 import {streamingControlContent} from "../streaming-session-ui.mjs";
 const source=readFileSync(new URL("../index.js",import.meta.url),"utf8");
-const exportsForTests="\nexport {page,unifiedSearchLink,PORTAL_NAV,STAFF_NAV,MANAGER_NAV,handleRequest,mxPortalsPage,REBORN_SWITCH_SCRIPT,loginDestination,startForm,saveStart,BOOKMARKS,portalLogin,memberDashboard,streamingReturn,schedulePage,recurringSchedulePage,applySoloDuration,soloDuration,profilePage,profileRevisionV4,profileEditableFields,avatarPage,esc,json};";
-const {page,unifiedSearchLink,PORTAL_NAV,STAFF_NAV,MANAGER_NAV,handleRequest,mxPortalsPage,REBORN_SWITCH_SCRIPT,loginDestination,startForm,saveStart,BOOKMARKS,portalLogin,memberDashboard,streamingReturn,schedulePage,recurringSchedulePage,applySoloDuration,soloDuration,profilePage,profileRevisionV4,profileEditableFields,avatarPage,esc,json}=await import(
+const exportsForTests="\nexport {page,unifiedSearchLink,PORTAL_NAV,STAFF_NAV,MANAGER_NAV,handleRequest,mxPortalsPage,REBORN_SWITCH_SCRIPT,loginDestination,startForm,saveStart,BOOKMARKS,portalLogin,memberDashboard,streamingReturn,schedulePage,recurringSchedulePage,applySoloDuration,soloDuration,profilePage,profileRevisionV4,profileEditableFields,avatarPage,esc,json,activityPage,applicationsPage,eventsPage,saveEvent,eventMasterKey,COLLAB_PREFIX};";
+const {page,unifiedSearchLink,PORTAL_NAV,STAFF_NAV,MANAGER_NAV,handleRequest,mxPortalsPage,REBORN_SWITCH_SCRIPT,loginDestination,startForm,saveStart,BOOKMARKS,portalLogin,memberDashboard,streamingReturn,schedulePage,recurringSchedulePage,applySoloDuration,soloDuration,profilePage,profileRevisionV4,profileEditableFields,avatarPage,esc,json,activityPage,applicationsPage,eventsPage,saveEvent,eventMasterKey,COLLAB_PREFIX}=await import(
  "data:text/javascript;base64,"+Buffer.from(source.replace(/import\("\.\/((?:member-home|streaming-[a-z-]+)\.mjs)"\)/g,(_,name)=>'import("'+new URL("../"+name,import.meta.url).href+'")')+exportsForTests).toString("base64")
 );
 const env={PORTAL_PRODUCTION_ENABLED:"true",PORTAL_UNIFIED_SEARCH_ENABLED:"true",PASSWORD_PEPPER:"0".repeat(64)};
@@ -308,6 +309,127 @@ test("legacy withdrawal and fallback uploads are retained and member ledger has 
  const ledger=await profileFixture({screen:"ledger",media:[pfUpload]});
  assert.match(ledger,/状態履歴/);
  assert.doesNotMatch(ledger,/href="\/admin|<table/);
+});
+// Exercise member ownership, pagination and revision checks against SQLite, offline.
+function taskFixture(){
+ const sql=new DatabaseSync(":memory:");
+ sql.exec(`
+ CREATE TABLE accounts(id TEXT,role TEXT,status TEXT,member_id TEXT);
+ INSERT INTO accounts VALUES('account1','member','active','member1');
+ CREATE TABLE profile_requests(account_id TEXT,status TEXT);
+ CREATE TABLE member_activity(id TEXT,account_id TEXT,kind TEXT,event_date TEXT,title TEXT,description TEXT);
+ CREATE TABLE member_applications(id TEXT,account_id TEXT,kind TEXT,body TEXT,status TEXT,review_note TEXT,created_at TEXT DEFAULT CURRENT_TIMESTAMP,updated_at TEXT DEFAULT CURRENT_TIMESTAMP);
+ CREATE TABLE collab_publication_jobs(request_id TEXT,state TEXT);
+ CREATE TABLE event_masters(id TEXT,event_key TEXT,title TEXT,kind TEXT,organizer TEXT,starts_at TEXT,ends_at TEXT,url TEXT,revision INTEGER,merged_into TEXT);
+ CREATE TABLE participation_events(id TEXT,account_id TEXT,member_id TEXT,master_id TEXT,payload TEXT,state TEXT,note TEXT,revision INTEGER,was_public INTEGER,remove_requested INTEGER,commit_sha TEXT,actor_id TEXT,updated_at TEXT DEFAULT CURRENT_TIMESTAMP);
+ CREATE TABLE event_master_jobs(id TEXT,state TEXT,commit_sha TEXT,created_at TEXT);
+ `);
+ const db={prepare(query){
+  const statement=sql.prepare(query);
+  return {args:[],bind(...args){this.args=args;return this},async all(){return {success:true,results:statement.all(...this.args)}},async first(){return statement.get(...this.args)||null}};
+ }};
+ const gateway={...env,DB:db,PORTAL_MEMBER_SUPPORT_ENABLED:"true",PORTAL_ACTIVITY_EXPORT_ENABLED:"true",PORTAL_EXTENDED_EXPORT_ENABLED:"true"};
+ const call=async(screen,query="",admin=false)=>{
+  const saved=globalThis.fetch;
+  globalThis.fetch=async()=>Response.json([{...pfMember,birthday:"1月1日"}]);
+  const url=new URL("https://portal.invalid/"+screen+"?"+query);
+  try{
+   if(screen==="activity")return await activityPage(gateway,pfSession,url.searchParams);
+   if(screen==="applications")return await applicationsPage(db,pfSession,url.searchParams);
+   return await eventsPage(gateway,pfSession,admin,url);
+  }finally{globalThis.fetch=saved}
+ };
+ const html=async(...args)=>(await call(...args)).text();
+ const record=sql.prepare("INSERT INTO member_activity VALUES(?,?,?,?,?,?)");
+ record.run(homeId,"account1","anniversary","2026-12-01","記念日 <test>","自分用のメモ");
+ record.run(ruleId,"outside","activity","2026-12-13","別の所有者","");
+ const request=sql.prepare("INSERT INTO member_applications(id,account_id,kind,body,status,review_note) VALUES(?,?,?,?,?,?)");
+ request.run(homeId,"account1","pause","修正前 <test>","returned","期間を確認 <test>");
+ request.run(ruleId,"outside","resume","別の所有者","returned","");
+ const event=(id,title,start,end)=>({id,title,kind:"app",organizer:"REALITY",style:"normal",start,end,url:"",goal:"目標",message:"参加します",result:""});
+ const ended=event(homeId,"終了した企画","2020-12-01T00:00:00.000Z","2020-12-07T00:00:00.000Z");
+ const current=event(ruleId,"開催中 <test>","2020-12-01T00:00:00.000Z","2099-12-07T00:00:00.000Z");
+ const next=event("ccc00000-0000-4000-8000-000000000003","次のイベント","2099-11-01T00:00:00.000Z","2099-12-07T00:00:00.000Z");
+ for(const e of [ended,current,next])sql.prepare("INSERT INTO event_masters VALUES(?,?,?,?,?,?,?,?,1,NULL)").run(e.id,eventMasterKey(e),e.title,e.kind,e.organizer,e.start,e.end,e.url);
+ const insert=sql.prepare("INSERT INTO participation_events(id,account_id,member_id,master_id,payload,state,note,revision,was_public,remove_requested) VALUES(?,?,?,?,?,?,?,2,0,0)");
+ insert.run(homeId,"account1","member1",homeId,JSON.stringify(ended),"returned","結果を確認");
+ insert.run(ruleId,"account1","member1",ruleId,JSON.stringify(current),"pending","");
+ insert.run("outside","outside","outside",null,JSON.stringify({...current,title:"別の所有者"}),"returned","");
+ return {sql,html,call,gateway,record,request,next};
+}
+test("event catalogue deduplicates registration, maintains master revisions and leaves admin actions separate",async()=>{
+ const {sql,html,next}=taskFixture();
+ try{
+  const screen=await html("events","master="+ruleId);
+  assert.match(screen,/参加登録済み/);
+  assert.match(screen,/開催中 &lt;test&gt;/);
+  assert.doesNotMatch(screen,/別の所有者|結果を確認|action="\/admin\/events|既存イベントへの参加登録/);
+  const join=await html("events","master="+next.id);
+  assert.match(join,/既存イベントへの参加登録/);
+  assert.ok(join.includes('name="masterId" value="'+next.id+'"'));
+  assert.match(join,/name="masterRevision" value="1"/);
+  assert.match(join,/action="\/events\/save" enctype="multipart\/form-data"><input type="hidden" name="csrf"/);
+  assert.doesNotMatch(await html("events","master="+homeId),/既存イベントへの参加登録/);
+  const admin=await html("events","",true);
+  assert.match(admin,/action="\/admin\/events\/publish"/);
+  assert.doesNotMatch(admin,/action="\/events\/save"/);
+ }finally{sql.close()}
+});
+test("ended results persist with a revision guard and return to the exact member card",async()=>{
+ const {sql,html,gateway}=taskFixture();
+ try{
+  const returned=await html("events","status=returned");
+  assert.match(returned,/差し戻しを修正/);
+  assert.doesNotMatch(returned,/別の所有者|開催中 &lt;test&gt;/);
+  const history=await html("events","history=1");
+  assert.ok(history.indexOf('name="result"')>=0&&history.indexOf('name="result"')<history.indexOf('name="style"'));
+  const form=new URLSearchParams({id:homeId,revision:"2",masterId:homeId,masterRevision:"1",style:"normal",visibility:"public",goal:"達成",message:"参加しました",result:"完走"});
+  const save=()=>saveEvent(gateway,pfSession,form,"/events/save");
+  const result=await save();
+  assert.equal(result.status,303);
+  assert.equal(result.headers.get("Location"),"/events?history=1#event-"+homeId);
+  assert.match(await html("events","history=1"),/結果登録済み/);
+  assert.equal((await save()).status,409);
+  sql.exec("UPDATE participation_events SET state='publishing'");
+  assert.doesNotMatch(await html("events","history=1"),/action="\/events\/(save|withdraw)"/);
+ }finally{sql.close()}
+});
+test("activity publication stays explicit and private memos are excluded from anniversaries",async()=>{
+ const {sql,html,record,call}=taskFixture();
+ try{
+  const screen=await html("activity","kind=anniversary");
+  assert.match(screen,/詳細メモは非公開/);
+  assert.match(screen,/name="version" value="[a-f0-9]{64}"/);
+  assert.match(screen,/name="confirm" value="yes" required/);
+  assert.doesNotMatch(screen,/別の所有者/);
+  assert.equal((await call("activity","kind=other")).status,400);
+  assert.equal((await call("activity","offset=50&offset=0")).status,400);
+  for(let i=0;i<110;i++)record.run("record"+i,"account1","activity","2026-12-12","配信"+i,"");
+  assert.match(await html("activity"),/次の25件/);
+  assert.match(await html("activity","offset=100"),/記念日 &lt;test&gt;/);
+  sql.exec("INSERT INTO profile_requests VALUES('account1','draft')");
+  assert.doesNotMatch(await html("activity"),/action="\/activity\/publish"/);
+  assert.match(await html("activity"),/action="\/activity\/save"/);
+ }finally{sql.close()}
+});
+test("application retries are owner scoped, collab-aware and blocked at the pending cap",async()=>{
+ const {sql,html,request,call}=taskFixture();
+ try{
+  const retry=await html("applications","retry="+homeId);
+  assert.match(retry,/value="pause" selected/);
+  assert.match(retry,/required>修正前 &lt;test&gt;<\/textarea>/);
+  assert.doesNotMatch(await html("applications","retry="+ruleId),/別の所有者|value="resume" selected/);
+  assert.equal((await call("applications","retry="+homeId+"&retry="+ruleId)).status,400);
+  request.run(ruleId,"account1","other",COLLAB_PREFIX+"共同企画","returned","");
+  assert.match(await html("applications","kind=collab"),/href="\/schedule#sc-collab"/);
+  assert.doesNotMatch(await html("applications","retry="+ruleId),/required>\[POPP/);
+  for(let i=0;i<10;i++)request.run("pending"+i,"account1","resume","復帰","pending","");
+  sql.exec("INSERT INTO collab_publication_jobs VALUES('pending1','processing')");
+  const full=await html("applications");
+  assert.match(full,/上限の10件/);
+  assert.doesNotMatch(full,/action="\/applications\/submit"/);
+  assert.equal(full.split('action="/applications/withdraw"').length-1,9);
+ }finally{sql.close()}
 });
 const live=streamingControlContent({active:{scheduleId:"demo",revision:3,expiresAt:1800000000000},requestId:()=>"fixture",revision:"demo",viewing:{url:"",revision:0}});
 test("LIVE controls keep their independent protected actions",async()=>{
@@ -666,6 +788,35 @@ if(process.env.REBORN_BROWSER==="1"){
     }
    }
    await tab.setViewportSize({width:320,height:640});
+   const tasks=taskFixture();
+   try{
+    for(const [screen,query] of [["events","master="+tasks.next.id],["events","history=1"],["activity",""],["applications","retry="+homeId]]){
+     await tab.setContent(await tasks.html(screen,query));
+     for(const width of [320,390,720,980,981,1440]){
+      await tab.setViewportSize({width,height:820});
+      assert.ok(await tab.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),screen+" overflow "+width);
+      const panels=await tab.locator(".md-work .pf-columns>section").evaluateAll(nodes=>nodes.map(n=>n.getBoundingClientRect().toJSON()));
+      if(query!=="history=1"){
+       assert.equal(panels.length,2);
+       assert.ok(width>=981?panels[1].x>=panels[0].right-1:panels[1].y>=panels[0].bottom-1,screen+" grid "+width);
+      }
+     }
+     await tab.setViewportSize({width:320,height:780});
+     if(screen==="events"){
+      await tab.locator("#md-mine .md-card details summary").nth(1).click();
+      if(query==="history=1"){
+       await tab.locator('input[name="result"]').fill("完走");
+       assert.equal(await tab.locator('input[name="result"]').inputValue(),"完走");
+      }else assert.ok(await tab.locator("#md-join form").isVisible());
+     }
+     if(screen==="activity"){
+      await tab.locator("#md-records summary").first().click();
+      assert.ok(await tab.locator('#md-records input[name="title"]').isVisible());
+     }
+     if(screen==="applications")assert.equal(await tab.locator('[name="body"]').inputValue(),"修正前 <test>");
+     assert.ok(await tab.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),screen+" expanded overflow");
+    }
+   }finally{tasks.sql.close()}
    for(const screen of ["profile","media","ledger","avatars"]){
     const html=await profileFixture({screen,media:[pfUpload],legacy:screen==="avatars"});
     await tab.setContent(html);
