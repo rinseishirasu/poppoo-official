@@ -62,11 +62,27 @@ export function assertFrozenDomainMailDelta(base,candidate){
 export const mailGeneralFrozenBase="80af2f8f53f5ee7c81880fc488d42be2f7418045";
 export const mailGeneralFrozenCandidate="80ff0c8187b8bc8992f57669726291d8540e1203";
 const mailGeneralCertificationPaths=new Set(["scripts/db-release-controller.mjs","scripts/db-release-runner.mjs",".github/workflows/production-db-release.yml","portal-worker/tests/db_release_controller.mjs","portal-worker/tests/db_release_runner.mjs",".github/workflows/mail-general-release-rehearsal.yml","scripts/mail-general-preflight.mjs","portal-worker/tests/mail_general_preflight.mjs",".github/workflows/mail-general-preflight.yml","scripts/db-release-adapter.mjs","portal-worker/tests/db_release_adapter.mjs","scripts/db-release-control.mjs","portal-worker/tests/db_release_control.mjs","docs/DR11-run-25-incident.md","scripts/db-release-fifth.mjs","portal-worker/tests/db_release_fifth.mjs"]);
-export function assertFrozenMailGeneralDelta(base,candidate){
- demand(git("merge-base",mailGeneralFrozenBase,base)===mailGeneralFrozenBase,"DB_MAIL_GENERAL_BASE_ANCESTRY");
- const changed=git("diff","--name-only","--no-renames",mailGeneralFrozenBase,base).split("\n").filter(Boolean);
- demand(changed.every(p=>mailGeneralCertificationPaths.has(p)),"DB_MAIL_GENERAL_BASE_DRIFT");
- const raw=(a,b)=>git("diff","--raw","--no-abbrev","--no-renames",a,b);
+// DR15-A5: exactly the reviewed public-data snapshot already on main.
+export const mailGeneralPublicBase="9ac5176b31313470b4e0b35590b37745920f7a15";
+const mailGeneralPublicPins=Object.freeze({
+ "data/schedule.json":"11e5aa6fbacf09ed98b4005b5282e5960c595449",
+ "data/talents.json":"0e092dadbcdfddd0c5058e2442d1b6f713003dec",
+ "share-member-rinon.html":"f0b0551937d273f676f3955848975ade534207e8",
+ "sitemap.xml":"a8d285c8d60f61a0a6943321dddf8737dc6c9705"
+});
+export function assertFrozenMailGeneralDelta(base,candidate,readGit=git){
+ demand(readGit("merge-base",mailGeneralFrozenBase,base)===mailGeneralFrozenBase,"DB_MAIL_GENERAL_BASE_ANCESTRY");
+ const changed=readGit("diff","--name-only","--no-renames",mailGeneralFrozenBase,base).split("\n").filter(Boolean);
+ demand(changed.every(p=>mailGeneralCertificationPaths.has(p)||Object.hasOwn(mailGeneralPublicPins,p)),"DB_MAIL_GENERAL_BASE_DRIFT");
+ const publicChanges=changed.filter(p=>Object.hasOwn(mailGeneralPublicPins,p));
+ if(publicChanges.length){
+  demand(publicChanges.length===Object.keys(mailGeneralPublicPins).length&&readGit("merge-base",mailGeneralPublicBase,base)===mailGeneralPublicBase,"DB_MAIL_GENERAL_PUBLIC_BASE");
+  for(const [p,sha] of Object.entries(mailGeneralPublicPins)){
+   const expected="100644 blob "+sha+"\t"+p;
+   demand(readGit("ls-tree",base,"--",p)===expected&&readGit("ls-tree",candidate,"--",p)===expected,"DB_MAIL_GENERAL_PUBLIC_BLOB_DRIFT");
+  }
+ }
+ const raw=(a,b)=>readGit("diff","--raw","--no-abbrev","--no-renames",a,b);
  demand(raw(base,candidate)===raw(mailGeneralFrozenBase,mailGeneralFrozenCandidate),"DB_MAIL_GENERAL_DELTA_CHANGED");
 }
 export function prepareDbRelease(base,candidate,{domainMailPlanOnly=false,domainMailApplyProfile=false,mailGeneral0104=false}={}){
