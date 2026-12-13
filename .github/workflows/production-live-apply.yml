@@ -1,0 +1,57 @@
+name: POPPOO LIVE production APPLY admission (writes frozen)
+on:
+  workflow_dispatch:
+    inputs:
+      approved_commit:
+        description: "Exact green LIVE candidate SHA (admission only)"
+        required: true
+        type: string
+  push:
+    branches:
+      - development/streaming-experience-update
+    paths:
+      - scripts/live-production-apply.mjs
+      - scripts/live-apply-certificate.mjs
+      - portal-worker/tests/live_production_apply.mjs
+      - .github/workflows/production-live-apply.yml
+permissions:
+  contents: read
+  actions: read
+jobs:
+  admission-test:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: "22"
+      - name: LIVE admission safety tests
+        run: node --experimental-sqlite --test portal-worker/tests/live_production_apply.mjs
+  admission:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.actor == 'rinseishirasu' && github.triggering_actor == github.actor && github.run_attempt == 1
+    concurrency:
+      group: poppoo-production-release
+      cancel-in-progress: false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: "22"
+      - name: LIVE admission safety tests
+        run: node --experimental-sqlite --test portal-worker/tests/live_production_apply.mjs
+      - name: LIVE trusted-main admission (no writes)
+        env:
+          APPROVED_COMMIT: ${{ inputs.approved_commit }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node --experimental-sqlite scripts/live-production-apply.mjs "$APPROVED_COMMIT" admission
