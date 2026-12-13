@@ -8,8 +8,8 @@ import {handleMediaIntake} from "../media-intake.mjs";
 import {mediaCenterPage} from "../media-center.mjs";
 import {streamingControlContent} from "../streaming-session-ui.mjs";
 const source=readFileSync(new URL("../index.js",import.meta.url),"utf8");
-const exportsForTests="\nexport {page,unifiedSearchLink,PORTAL_NAV,STAFF_NAV,MANAGER_NAV,handleRequest,mxPortalsPage,REBORN_SWITCH_SCRIPT,loginDestination,startForm,saveStart,BOOKMARKS,portalLogin,memberDashboard,streamingReturn,schedulePage,recurringSchedulePage,applySoloDuration,soloDuration,profilePage,profileRevisionV4,profileEditableFields,avatarPage,esc,json,activityPage,applicationsPage,eventsPage,saveEvent,eventMasterKey,COLLAB_PREFIX,noticesPage,messagesPage,communicationCenterPage,markCommunicationSeen,mutateMessages,accountPage,managerCenterPage,managementDetailPage,managementContactPage,managementFollowupsPage,handoverPage,monthlyPlanPage,staffPortalPage,departmentWorkPage,staffSupportDesk,staffMeetingsPage,oxStaffHub,adminOverview,businessNavigationPage,reviewPage,adminPage,memberDossier,activityReport,tasksPage,operationsPage,recurringOperationsPage};";
-const {page,unifiedSearchLink,PORTAL_NAV,STAFF_NAV,MANAGER_NAV,handleRequest,mxPortalsPage,REBORN_SWITCH_SCRIPT,loginDestination,startForm,saveStart,BOOKMARKS,portalLogin,memberDashboard,streamingReturn,schedulePage,recurringSchedulePage,applySoloDuration,soloDuration,profilePage,profileRevisionV4,profileEditableFields,avatarPage,esc,json,activityPage,applicationsPage,eventsPage,saveEvent,eventMasterKey,COLLAB_PREFIX,noticesPage,messagesPage,communicationCenterPage,markCommunicationSeen,mutateMessages,accountPage,managerCenterPage,managementDetailPage,managementContactPage,managementFollowupsPage,handoverPage,monthlyPlanPage,staffPortalPage,departmentWorkPage,staffSupportDesk,staffMeetingsPage,oxStaffHub,adminOverview,businessNavigationPage,reviewPage,adminPage,memberDossier,activityReport,tasksPage,operationsPage,recurringOperationsPage}=await import(
+const exportsForTests="\nexport {page,unifiedSearchLink,PORTAL_NAV,STAFF_NAV,MANAGER_NAV,handleRequest,mxPortalsPage,REBORN_SWITCH_SCRIPT,loginDestination,startForm,saveStart,BOOKMARKS,portalLogin,memberDashboard,streamingReturn,schedulePage,recurringSchedulePage,applySoloDuration,soloDuration,profilePage,profileRevisionV4,profileEditableFields,avatarPage,esc,json,activityPage,applicationsPage,eventsPage,saveEvent,eventMasterKey,COLLAB_PREFIX,noticesPage,messagesPage,communicationCenterPage,markCommunicationSeen,mutateMessages,accountPage,managerCenterPage,managementDetailPage,managementContactPage,managementFollowupsPage,handoverPage,monthlyPlanPage,staffPortalPage,departmentWorkPage,staffSupportDesk,staffMeetingsPage,oxStaffHub,adminOverview,businessNavigationPage,reviewPage,adminPage,memberDossier,activityReport,tasksPage,operationsPage,recurringOperationsPage,cmsMediaPortalGet,scheduledNewsPage,officialProjectsPage,projectRecoveryPage};";
+const {page,unifiedSearchLink,PORTAL_NAV,STAFF_NAV,MANAGER_NAV,handleRequest,mxPortalsPage,REBORN_SWITCH_SCRIPT,loginDestination,startForm,saveStart,BOOKMARKS,portalLogin,memberDashboard,streamingReturn,schedulePage,recurringSchedulePage,applySoloDuration,soloDuration,profilePage,profileRevisionV4,profileEditableFields,avatarPage,esc,json,activityPage,applicationsPage,eventsPage,saveEvent,eventMasterKey,COLLAB_PREFIX,noticesPage,messagesPage,communicationCenterPage,markCommunicationSeen,mutateMessages,accountPage,managerCenterPage,managementDetailPage,managementContactPage,managementFollowupsPage,handoverPage,monthlyPlanPage,staffPortalPage,departmentWorkPage,staffSupportDesk,staffMeetingsPage,oxStaffHub,adminOverview,businessNavigationPage,reviewPage,adminPage,memberDossier,activityReport,tasksPage,operationsPage,recurringOperationsPage,cmsMediaPortalGet,scheduledNewsPage,officialProjectsPage,projectRecoveryPage}=await import(
  "data:text/javascript;base64,"+Buffer.from(source.replace(/import\("\.\/((?:member-home|streaming-[a-z-]+)\.mjs)"\)/g,(_,name)=>'import("'+new URL("../"+name,import.meta.url).href+'")')+exportsForTests).toString("base64")
 );
 const env={PORTAL_PRODUCTION_ENABLED:"true",PORTAL_UNIFIED_SEARCH_ENABLED:"true",PASSWORD_PEPPER:"0".repeat(64)};
@@ -1758,6 +1758,35 @@ if(process.env.REBORN_BROWSER==="1"){
  try{const tab=await browser.newPage();for(const kind of ["tasks","operations","recurring"]){
  const r=await adminTasksFixture({kind,system:true});assert.equal(r.status,200);await tab.setContent(await r.text());
  for(const width of [320,390,600,720,981,1440]){await tab.setViewportSize({width,height:800});assert.ok(await tab.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),"operations overflow "+kind+" "+width);}
+ }}finally{await browser.close()}
+ });
+}
+
+async function cmsRebornFixture(kind,{role="admin",system=true,enabled=true}={}){
+ const DB={prepare(sql){const first=async()=>sql.includes("SELECT 1 AS allowed WHERE")?(system?{allowed:1}:null):sql.includes("sqlite_master")?{n:3,ready:1}:null;
+ const all=async()=>({results:[]});return {first,all,bind(){return {first,all}}};}};
+ const e={...env,DB,PORTAL_OFFICIAL_PROJECTS_ENABLED:"true",PORTAL_MEDIA_INTAKE_ENABLED:enabled?"true":"false",PORTAL_MEDIA_PUBLICATION_ENABLED:"true",PORTAL_PUBLICATION_ENABLED:"true",GITHUB_PUBLISH_TOKEN:"fixture-only",MEDIA_KV:{get(){},put(){},delete(){}}};
+ const session={id:"10000000-0000-4000-8000-000000000001",role};
+ if(kind==="media")return cmsMediaPortalGet(e,session,new URL("https://portal.invalid/admin/cms-media"));
+ if(kind==="news")return scheduledNewsPage(e,session);
+ if(kind==="recovery")return projectRecoveryPage(e,session);
+ return officialProjectsPage(e,session,new URL("https://portal.invalid/admin/projects"),true);
+}
+test("7-E CMS sections and role restrictions",async()=>{
+ for(const [kind,anchors] of [["media",["rb-cms-upload","rb-cms-images","rb-cms-jobs","rb-cms-cleanup"]],["news",["rb-news-status","rb-news-create","rb-news-list"]],["projects",["rb-project-create","rb-project-list"]],["recovery",["rb-project-reservations","rb-project-recovery"]]]){
+ const r=await cmsRebornFixture(kind);assert.equal(r.status,200,kind);const html=await r.text();
+ for(const id of anchors)assert.ok(html.includes('id="'+id+'"'),id);
+ assert.equal((await cmsRebornFixture(kind,{role:"member"})).status,403);
+ if(kind!=="media")assert.equal((await cmsRebornFixture(kind,{system:false})).status,403);
+ }
+ assert.equal((await cmsRebornFixture("media",{enabled:false})).status,403);
+});
+if(process.env.REBORN_BROWSER==="1"){
+ test("7-E CMS portal workspaces fit mobile and desktop",async()=>{
+ const {chromium}=await import("playwright"),browser=await chromium.launch();
+ try{const tab=await browser.newPage();for(const kind of ["media","news","projects","recovery"]){
+ const r=await cmsRebornFixture(kind);assert.equal(r.status,200);await tab.setContent(await r.text());
+ for(const width of [320,390,720,981,1440]){await tab.setViewportSize({width,height:800});assert.ok(await tab.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),kind+" "+width);}
  }}finally{await browser.close()}
  });
 }
