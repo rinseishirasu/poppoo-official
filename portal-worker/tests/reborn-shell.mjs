@@ -485,6 +485,7 @@ test("disabled features and expired sessions cannot obtain optional destinations
  assert.equal((await menuRequest(dbFor(null))).status,303);
  assert.equal((await menuRequest(dbFor("other"))).status,403);
 });
+// Final release candidate: verify direct destinations while keeping legacy bookmarks compatible.
 test("8-A direct navigation retains daily destinations and removes redundant sidebar hubs",async()=>{
  for(const [context,mode,id,url,legacy] of [
   ["member","schedule","activity","/schedule","/member/activity"],
