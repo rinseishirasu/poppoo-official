@@ -1903,3 +1903,30 @@ if(process.env.REBORN_BROWSER==="1"){
  }finally{await browser.close()}
  });
 }
+
+if(process.env.REBORN_BROWSER==="1"){
+ test("8-C long content, local table scrolling and touch navigation survive breakpoint boundaries",async()=>{
+ const {chromium}=await import("playwright"),browser=await chromium.launch();
+ try{
+ const tab=await browser.newPage({hasTouch:true});
+ const long="長い管理項目"+"X".repeat(180);
+ const content='<nav class="rb-manager-detail-actions"><a href="#rb-layout-target">'+long+'</a><a href="#rb-layout-target">詳細を確認</a></nav><section class="rb-staff-panel" id="rb-layout-target"><h2>表示確認</h2><pre>'+long+'</pre><div class="rb-system-table-scroll" tabindex="0" role="region" aria-label="設定一覧"><table><thead><tr><th>機能</th><th>環境変数</th><th>状態</th></tr></thead><tbody><tr><td>設定</td><td>'+long+'</td><td>有効</td></tr></tbody></table></div><label>確認<input type="text" value="'+long+'"></label><button type="button">確認</button></section>';
+ for(const surface of surfaces){
+ await tab.setContent(await fixture(surface,content).text());
+ for(const width of [320,390,540,541,720,721,980,981,1440]){
+ await tab.setViewportSize({width,height:800});
+ const result=await tab.evaluate(()=>{
+ const wrapper=document.querySelector(".rb-system-table-scroll"),table=wrapper.querySelector("table"),link=document.querySelector(".rb-manager-detail-actions a"),input=document.querySelector("#rb-layout-target input"),r=link.getBoundingClientRect();
+ return {width:innerWidth,document:document.documentElement.scrollWidth,wrapper:wrapper.clientWidth,scroll:wrapper.scrollWidth,tableDisplay:getComputedStyle(table).display,linkWidth:r.width,linkHeight:r.height,font:getComputedStyle(input).fontSize,anchor:getComputedStyle(document.querySelector("#rb-layout-target")).scrollMarginBlockStart};
+ });
+ assert.ok(result.document<=width,surface[0]+" overflow "+width);
+ assert.equal(result.tableDisplay,"table");
+ assert.ok(result.linkWidth<=width&&result.linkHeight>=44,surface[0]+" touch target "+width);
+ assert.equal(result.anchor,"16px");
+ if(width<=720){assert.equal(result.font,"16px");}
+ if(width===320){assert.ok(result.scroll>result.wrapper,surface[0]+" local scroll");await tab.locator(".rb-system-table-scroll").evaluate(el=>{el.scrollLeft=100});assert.ok(await tab.locator(".rb-system-table-scroll").evaluate(el=>el.scrollLeft>0));}
+ }
+ }
+ }finally{await browser.close()}
+ });
+}
