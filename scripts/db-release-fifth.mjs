@@ -1,7 +1,8 @@
 // DR14-B: isolated fifth-attempt contract. No production wiring in this module.
 export const fifthAttemptRef="refs/tags/poppoo-db-release-attempt/0104-hf22-r5";
 export const fourthConsumedRef="refs/tags/poppoo-db-release-attempt/0104-hf22-r4";
-export const fifthApplyCertified=false;
+// DR16-B: enable exclusive runner admission; workflow and live proof gates remain independent.
+export const fifthApplyCertified=true;
 const sha=/^[a-f0-9]{40}$/;
 const demand=(ok,code)=>{if(!ok)throw Error(code);};
 export function assertFifthProfile(e,{candidate,mode,paused}){
