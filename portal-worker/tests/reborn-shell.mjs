@@ -8,8 +8,8 @@ import {handleMediaIntake} from "../media-intake.mjs";
 import {mediaCenterPage} from "../media-center.mjs";
 import {streamingControlContent} from "../streaming-session-ui.mjs";
 const source=readFileSync(new URL("../index.js",import.meta.url),"utf8");
-const exportsForTests="\nexport {page,unifiedSearchLink,PORTAL_NAV,STAFF_NAV,MANAGER_NAV,handleRequest,mxPortalsPage,REBORN_SWITCH_SCRIPT,loginDestination,startForm,saveStart,BOOKMARKS,portalLogin,memberDashboard,streamingReturn,schedulePage,recurringSchedulePage,applySoloDuration,soloDuration,profilePage,profileRevisionV4,profileEditableFields,avatarPage,esc,json,activityPage,applicationsPage,eventsPage,saveEvent,eventMasterKey,COLLAB_PREFIX};";
-const {page,unifiedSearchLink,PORTAL_NAV,STAFF_NAV,MANAGER_NAV,handleRequest,mxPortalsPage,REBORN_SWITCH_SCRIPT,loginDestination,startForm,saveStart,BOOKMARKS,portalLogin,memberDashboard,streamingReturn,schedulePage,recurringSchedulePage,applySoloDuration,soloDuration,profilePage,profileRevisionV4,profileEditableFields,avatarPage,esc,json,activityPage,applicationsPage,eventsPage,saveEvent,eventMasterKey,COLLAB_PREFIX}=await import(
+const exportsForTests="\nexport {page,unifiedSearchLink,PORTAL_NAV,STAFF_NAV,MANAGER_NAV,handleRequest,mxPortalsPage,REBORN_SWITCH_SCRIPT,loginDestination,startForm,saveStart,BOOKMARKS,portalLogin,memberDashboard,streamingReturn,schedulePage,recurringSchedulePage,applySoloDuration,soloDuration,profilePage,profileRevisionV4,profileEditableFields,avatarPage,esc,json,activityPage,applicationsPage,eventsPage,saveEvent,eventMasterKey,COLLAB_PREFIX,noticesPage,messagesPage,communicationCenterPage,markCommunicationSeen};";
+const {page,unifiedSearchLink,PORTAL_NAV,STAFF_NAV,MANAGER_NAV,handleRequest,mxPortalsPage,REBORN_SWITCH_SCRIPT,loginDestination,startForm,saveStart,BOOKMARKS,portalLogin,memberDashboard,streamingReturn,schedulePage,recurringSchedulePage,applySoloDuration,soloDuration,profilePage,profileRevisionV4,profileEditableFields,avatarPage,esc,json,activityPage,applicationsPage,eventsPage,saveEvent,eventMasterKey,COLLAB_PREFIX,noticesPage,messagesPage,communicationCenterPage,markCommunicationSeen}=await import(
  "data:text/javascript;base64,"+Buffer.from(source.replace(/import\("\.\/((?:member-home|streaming-[a-z-]+)\.mjs)"\)/g,(_,name)=>'import("'+new URL("../"+name,import.meta.url).href+'")')+exportsForTests).toString("base64")
 );
 const env={PORTAL_PRODUCTION_ENABLED:"true",PORTAL_UNIFIED_SEARCH_ENABLED:"true",PASSWORD_PEPPER:"0".repeat(64)};
@@ -137,6 +137,7 @@ test("home shows JST overnight slot, direct controls, CSRF, unread messages and 
  assert.match(html,/配信予定時間内/);
  assert.match(html,/夜の &lt;test&gt;/);
  assert.match(html,/未読の個別メッセージ<\/span><strong>2件/);
+ assert.ok(html.includes('href="/messages?view=unread#mx-message-thread"'));
  assert.match(html,/action="\/schedule\/live\/start"><input type="hidden" name="csrf"/);
  for(const token of ['href="/schedule#mx-schedule-new"','href="/schedule/recurring"','name="returnTo" value="home"','data-mx-quick-id="messages"','data-mx-quick-settings'])assert.ok(html.includes(token),token);
  assert.doesNotMatch(html,/Now Streaming|REALITYで視聴する/);
@@ -892,3 +893,83 @@ if(process.env.REBORN_BROWSER==="1"){
   }finally{await browser.close()}
  });
 }
+
+function contactFixture(){
+ const sql=new DatabaseSync(":memory:");
+ sql.exec(`
+ CREATE TABLE accounts(id TEXT,role TEXT,status TEXT,member_id TEXT);
+ INSERT INTO accounts VALUES('account1','member','active','member1'),('outside','member','active','outside');
+ CREATE TABLE portal_notices(id TEXT,title TEXT,body TEXT,created_at TEXT,published INTEGER);
+ CREATE TABLE notice_metadata(notice_id TEXT,priority TEXT,pinned INTEGER,window_published INTEGER,starts_at INTEGER,ends_at INTEGER,revision INTEGER);
+ CREATE TABLE notice_reads(notice_id TEXT,account_id TEXT,read_at TEXT);
+ CREATE TABLE targeted_notices(id TEXT,title TEXT,body TEXT,created_at TEXT,published INTEGER,priority TEXT,pinned INTEGER,recipient_id TEXT,starts_at INTEGER,ends_at INTEGER,revision INTEGER);
+ CREATE TABLE targeted_notice_reads(notice_id TEXT,read_at TEXT);
+ CREATE TABLE direct_messages(seq INTEGER,id TEXT,member_account_id TEXT,sender_role TEXT,body TEXT,created_at TEXT,read_at TEXT);
+ CREATE TABLE member_communication_seen(account_id TEXT,event_key TEXT,UNIQUE(account_id,event_key));
+ INSERT INTO portal_notices VALUES
+ ('normal','通常未読','通常本文','2026-12-01',1),('read','既読全体','既読本文','2026-12-01',1),('urgent','緊急 <test>','重要本文','2026-12-01',1),('hidden','非掲載全体','非掲載本文','2026-12-01',0);
+ INSERT INTO notice_metadata VALUES ('urgent','urgent',1,1,NULL,NULL,1),('read','urgent',0,1,NULL,NULL,1);
+ INSERT INTO notice_reads VALUES ('read','account1','2026-12-02');
+ INSERT INTO targeted_notices VALUES
+ ('target1','本人個別','本人用本文','2026-12-01',1,'important',0,'account1',NULL,NULL,1),
+ ('target2','他人個別','他人用本文','2026-12-01',1,'urgent',0,'outside',NULL,NULL,1),
+ ('target3','掲載終了個別','終了本文','2026-12-01',1,'urgent',0,'account1',NULL,1,1);
+ INSERT INTO direct_messages VALUES
+ (1,'msg1','account1','admin','未読 <test>','2026-12-01',NULL),
+ (2,'msg2','account1','admin','既読受信','2026-12-01','2026-12-02'),
+ (3,'msg3','account1','member','本人送信','2026-12-01',NULL),
+ (4,'msg4','outside','admin','他人メッセージ','2026-12-01',NULL);
+ `);
+ const db={prepare(query){const statement=sql.prepare(query);return {args:[],bind(...args){this.args=args;return this},async all(){return {success:true,results:statement.all(...this.args)}},async first(){return statement.get(...this.args)||null},async run(){return statement.run(...this.args)}}}};
+ const session={id:"account1",role:"member",member_id:"member1"},gateway={...env,DB:db};
+ const notices=(query="",enabled=true)=>noticesPage(db,session,enabled,new URLSearchParams(query));
+ const messages=async(query="")=>{const saved=globalThis.fetch;globalThis.fetch=async()=>Response.json([{id:"member1",name:"Member One",published:true}]);try{return await messagesPage(gateway,session,new URL("https://portal.invalid/messages?"+query))}finally{globalThis.fetch=saved}};
+ return {sql,session,gateway,notices,messages};
+}
+test("notice filters select owned visible unread or important notices before the limit and keep explicit read",async()=>{
+ const {sql,notices}=contactFixture();
+ try{
+  const unread=await (await notices("view=unread")).text();
+  assert.match(unread,/通常未読/);assert.match(unread,/緊急 &lt;test&gt;/);assert.match(unread,/本人個別/);
+  assert.doesNotMatch(unread,/既読全体|他人個別|掲載終了個別|非掲載全体/);
+  const priority=await (await notices("view=priority")).text();
+  assert.match(priority,/重要本文/);assert.match(priority,/本人用本文/);assert.doesNotMatch(priority,/通常本文|既読本文|他人用本文/);
+  assert.match(priority,/action="\/notices\/read"><input type="hidden" name="csrf"/);
+  assert.match(priority,/action="\/notices\/target-read"><input type="hidden" name="csrf"/);
+  assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM notice_reads").get().n,1);
+  assert.equal((await notices("focus=target2&kind=target")).status,404);
+  assert.equal((await notices("focus=urgent&kind=global&view=unread")).status,400);
+  assert.equal((await notices("view=unread&view=all")).status,400);
+  assert.equal((await notices("view=priority",false)).status,400);
+  const legacy=await (await notices("view=unread",false)).text();
+  assert.match(legacy,/通常未読/);assert.doesNotMatch(legacy,/本人個別|既読全体/);
+ }finally{sql.close()}
+});
+test("unread messages show only incoming unread for the current account and preserve reply and CSRF",async()=>{
+ const {sql,messages}=contactFixture();
+ try{
+  const html=await (await messages("view=unread")).text();
+  assert.match(html,/未読 &lt;test&gt;/);assert.doesNotMatch(html,/既読受信|本人送信|他人メッセージ/);
+  assert.match(html,/id="mx-message-thread"/);assert.match(html,/id="mx-message-compose"/);
+  assert.match(html,/action="\/messages\/read"><input type="hidden" name="csrf"/);
+  assert.match(html,/action="\/messages\/send"><input type="hidden" name="csrf"/);
+  assert.doesNotMatch(html,/action="\/messages\/read-all"/);
+  assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM direct_messages WHERE read_at IS NOT NULL").get().n,1);
+  assert.equal((await messages("view=unread&view=all")).status,400);
+  const all=await (await messages()).text();
+  assert.match(all,/既読受信/);assert.match(all,/本人送信/);assert.doesNotMatch(all,/他人メッセージ/);
+ }finally{sql.close()}
+});
+test("notification acknowledgement does not mark a notice body read",async()=>{
+ const {sql,gateway,session,notices}=contactFixture();
+ try{
+  const result=await communicationCenterPage(gateway,session,new URLSearchParams("view=unread"));
+  assert.equal(result.status,200);
+  const html=await result.text();
+  assert.match(html,/notices\?focus=urgent&amp;kind=global#mx-notice-global-urgent/);
+  assert.match(html,/action="\/communication-center\/read"><input type="hidden" name="csrf"/);
+  assert.equal((await markCommunicationSeen(gateway,session,new URLSearchParams({key:"global:urgent:1"}))).status,303);
+  assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM notice_reads").get().n,1);
+  assert.match(await (await notices("view=priority")).text(),/重要本文/);
+ }finally{sql.close()}
+});
