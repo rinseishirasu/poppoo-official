@@ -259,7 +259,83 @@ const SCHEDULE_PREVIEW=`(()=>{
   refresh();
  }
 })();`;
+const PROFILE_EDITOR_SCRIPT=`(()=>{
+ const root=document.querySelector(".pf-work");
+ if(!root)return;
+ const openPanel=()=>{
+  const panel=document.getElementById(location.hash.slice(1));
+  if(panel&&root.contains(panel)&&panel.matches("details.pf-panel")){
+   panel.open=true;
+   panel.scrollIntoView({block:"start"});
+  }
+ };
+ window.addEventListener("hashchange",openPanel);
+ root.querySelectorAll('.sc-nav a[href^="#pf-"]').forEach(link=>link.addEventListener("click",()=>{
+  if(location.hash===link.hash)openPanel();
+ }));
+ root.addEventListener("invalid",event=>{
+  for(let panel=event.target.closest("details");panel;panel=panel.parentElement?.closest("details"))panel.open=true;
+ },true);
+ openPanel();
+ for(const link of root.querySelectorAll("a[data-pf-slot]")){
+  link.addEventListener("click",event=>{
+   if(event.ctrlKey||event.metaKey||event.shiftKey||event.altKey)return;
+   const form=root.querySelector("form[data-media-intake]"),slot=form?.querySelector("select[name=slot]");
+   if(!slot||!Array.from(slot.options).some(o=>o.value===link.dataset.pfSlot))return;
+   event.preventDefault();
+   slot.value=link.dataset.pfSlot;
+   slot.dispatchEvent(new Event("change",{bubbles:true}));
+   slot.focus({preventScroll:true});
+   form.scrollIntoView({block:"start"});
+  });
+ }
+ root.addEventListener("change",event=>{
+  if(event.target.matches('select[name=slot],input[type=file]')){
+   const rights=event.target.form?.querySelector('input[name=rights]');
+   if(rights)rights.checked=false;
+  }
+ });
+})();`;
 const MX_STYLE=`
+.pf-work{min-width:0;overflow-wrap:anywhere}
+.pf-work :is(section,article,form,details,fieldset,div,label){min-width:0}
+.pf-work :is(section,details,article,form){scroll-margin-block:18px 100px}
+.pf-work :is(h2,h3){margin:0 0 10px;font-size:1.1rem}
+.pf-work .pf-lead{display:flex;align-items:center;gap:14px;flex-wrap:wrap;padding:16px;background:var(--soft);border-radius:16px;margin-bottom:16px}
+.pf-lead>img{height:64px;width:64px;object-fit:cover;border-radius:50%}
+.pf-lead p,.pf-work article p{margin:6px 0}
+.pf-columns,.pf-actions,.pf-pictures,.pf-fields{display:grid;grid-template-columns:minmax(0,1fr);gap:14px;align-items:start}
+.pf-work .pf-columns>section,.pf-work .pf-columns>aside{min-width:0;margin:0}
+.pf-fields{grid-template-columns:repeat(auto-fit,minmax(min(100%,205px),1fr));align-items:end}
+.pf-fields label{margin:0}
+.pf-fields label:has(textarea){grid-column:1/-1}
+.pf-fields textarea{min-height:100px}
+.pf-work summary{cursor:pointer;overflow-wrap:anywhere}
+.pf-work .pf-panel>summary{font-weight:750;min-height:44px;display:flex;align-items:center;justify-content:space-between;gap:8px}
+.pf-panel>summary::after{content:"＋";color:var(--blue)}
+.pf-panel[open]>summary::after{content:"−"}
+.pf-work .pf-panel[open]>summary{border-bottom:1px solid var(--line);margin-bottom:16px}
+.pf-actions{background:var(--paper);padding:10px 0;grid-template-columns:repeat(2,minmax(0,1fr));align-items:stretch}
+.pf-actions button[value=draft]{border:1px solid var(--blue);background:var(--soft);color:var(--blue)}
+.pf-work .pf-note{background:var(--soft);padding:12px;border-inline-start:3px solid var(--blue);border-radius:8px;white-space:pre-wrap}
+.pf-work article{margin:10px 0;background:var(--paper)}
+.pf-work pre{white-space:pre-wrap;overflow-wrap:anywhere}
+.pf-work .pf-pictures{grid-template-columns:repeat(auto-fit,minmax(min(100%,148px),1fr));align-items:stretch;gap:10px}
+.pf-pictures .pf-photo{background:var(--soft);padding:12px;border-radius:14px}
+.pf-work .avatar-preview[hidden]{display:none}
+.pf-work .avatar-preview{max-width:100%;max-height:240px;object-fit:contain;margin:8px auto}
+.pf-photo img{width:100%;height:124px;object-fit:contain}
+.pf-photo[data-slot=header]{grid-column:1/-1}
+.pf-work input,.pf-work select,.pf-work textarea{min-width:0;max-width:100%}
+.pf-work input[type=file]{font-size:.9rem;padding:8px 4px}
+.pf-work .pf-photo a,.pf-work .pf-retry{display:inline-flex;align-items:center;min-height:44px;font-weight:700}
+.pf-work .pf-upload{border:1px solid var(--line);border-top:4px solid var(--blue);border-radius:16px;padding:clamp(12px,2vw,20px)}
+.pf-work .pf-ledger{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr))}
+.pf-work .pf-ledger article{margin:0}
+.pf-work .pf-withdraw button{background:var(--paper);border:1px solid var(--line);color:var(--ink)}
+@media(min-width:981px){.pf-columns{grid-template-columns:minmax(0,1.5fr) minmax(0,1fr);gap:20px}.pf-columns.pf-media{grid-template-columns:repeat(2,minmax(0,1fr))}.pf-work .pf-actions{position:sticky;bottom:0;z-index:2}}
+@media(max-width:600px){.pf-work article{padding:12px}.pf-work .pf-actions{gap:8px}.pf-work .pf-actions button{padding:8px 4px}.pf-work .pf-pictures{grid-template-columns:repeat(2,minmax(0,1fr))}.pf-work .pf-photo{padding:8px}.pf-photo img{height:98px}}
+
 .sc-work{overflow-wrap:anywhere;min-width:0}
 .sc-work :is(section,details,article){min-width:0;scroll-margin-top:24px}
 .sc-work section:target{outline:2px solid var(--blue);outline-offset:4px;border-radius:12px}
@@ -731,7 +807,7 @@ function page(mode,message="",status=200,content="",role="",context="",search=""
  const heading='<div class="portal-page-heading"><small aria-hidden="true">'+esc(mode.toUpperCase())+'</small><h1 id="portal-page-title">'+esc(title)+'</h1></div>';
  const notice=message?'<p id="portal-feedback" class="portal-status'+(status>=400?' is-error':'')+'" role="'+(status>=400?'alert':'status')+'">'+esc(message)+'</p>':"";
  const body=header+'<div class="'+(auth?'portal-auth':'portal-shell')+'">'+(mode==="login"?LOGIN_INTRO:"")+nav+'<main id="portal-main" tabindex="-1" aria-labelledby="portal-page-title"'+(message?' aria-describedby="portal-feedback"':'')+'>'+(mxMember?mxBreadcrumb(mode,title):oxContext?oxBreadcrumb(oxContext,mode,title):'')+heading+notice+form+'</main></div><footer class="portal-footer">架空事務所 ぽっぽー / POPPŌ CREATOR COMMUNITY</footer>'+(mxMember?mxBottomNav(mode):oxContext?oxBottomNav(oxContext,mode):"");
- return new Response('<!doctype html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1'+((mxMember||oxContext)?',viewport-fit=cover':'')+'"><meta name="robots" content="noindex,nofollow"><meta name="theme-color" content="'+(surface?REBORN_THEMES[surface][0]:"#142f56")+'"><title>'+esc(title)+' | POPPŌ '+portalName+'</title><style nonce="'+nonce+'">'+PORTAL_STYLE+(mxMember?MX_STYLE:oxContext?OX_STYLE:"")+PORTAL_HUB_STYLE+(surface?rebornStyle(surface):mode==="login"?LOGIN_STYLE:"")+'</style>'+(surface?'<script nonce="'+nonce+'">'+RB_THEME_INIT+'</script>':"")+'</head><body'+(mxMember?' class="mx-member"':oxContext?' class="ox-operations" data-ox-context="'+oxContext+'"':mode==="login"?' class="rb-login"':'')+(surface?' data-reborn="'+surface+'"':'')+'>'+body.replace(/(<form\b[^>]*\bmethod="post"[^>]*>)/g,'$1<input type="hidden" name="csrf" value="'+csrf+'">')+(surface?'<script nonce="'+nonce+'">'+REBORN_SWITCH_SCRIPT+'</script>':"")+(surface&&content.includes("data-rb-preview")?'<script nonce="'+nonce+'">'+REBORN_PREVIEW_SCRIPT+'</script>':"")+((mode==="messages"||mode==="adminMessages")?'<script nonce="'+nonce+'">'+CHAT_SCRIPT+'</script>':"")+(mediaForm?'<script nonce="'+nonce+'" src="/media/compress.js"></script>':"")+(mode==="schedule"&&content.includes('class="sc-preview"')?'<script nonce="'+nonce+'">'+SCHEDULE_PREVIEW+'</script>':"")+((mode==="home"||quickPrefs)?'<script nonce="'+nonce+'">'+MX_QUICK_SCRIPT+'</script>':"")+'</body></html>',{status,headers:{"Content-Type":"text/html; charset=utf-8","Cache-Control":"no-store","X-Robots-Tag":"noindex, nofollow","X-Content-Type-Options":"nosniff","Set-Cookie":"__Host-poppoo_csrf="+csrf+"; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=900","Referrer-Policy":"same-origin","Content-Security-Policy":"default-src 'none'; img-src 'self' https://rinseishirasu.github.io"+(mediaForm?" blob: data:":"")+"; style-src 'nonce-"+nonce+"'; "+((mode==="messages"||mode==="adminMessages"||mode==="home"||quickPrefs||mediaForm||surface)?"script-src 'nonce-"+nonce+"'; connect-src 'self'; ":"")+"form-action 'self'; frame-ancestors 'none'; base-uri 'none'"}});
+ return new Response('<!doctype html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1'+((mxMember||oxContext)?',viewport-fit=cover':'')+'"><meta name="robots" content="noindex,nofollow"><meta name="theme-color" content="'+(surface?REBORN_THEMES[surface][0]:"#142f56")+'"><title>'+esc(title)+' | POPPŌ '+portalName+'</title><style nonce="'+nonce+'">'+PORTAL_STYLE+(mxMember?MX_STYLE:oxContext?OX_STYLE:"")+PORTAL_HUB_STYLE+(surface?rebornStyle(surface):mode==="login"?LOGIN_STYLE:"")+'</style>'+(surface?'<script nonce="'+nonce+'">'+RB_THEME_INIT+'</script>':"")+'</head><body'+(mxMember?' class="mx-member"':oxContext?' class="ox-operations" data-ox-context="'+oxContext+'"':mode==="login"?' class="rb-login"':'')+(surface?' data-reborn="'+surface+'"':'')+'>'+body.replace(/(<form\b[^>]*\bmethod="post"[^>]*>)/g,'$1<input type="hidden" name="csrf" value="'+csrf+'">')+(surface?'<script nonce="'+nonce+'">'+REBORN_SWITCH_SCRIPT+'</script>':"")+(surface&&content.includes("data-rb-preview")?'<script nonce="'+nonce+'">'+REBORN_PREVIEW_SCRIPT+'</script>':"")+((mode==="messages"||mode==="adminMessages")?'<script nonce="'+nonce+'">'+CHAT_SCRIPT+'</script>':"")+(mediaForm?'<script nonce="'+nonce+'" src="/media/compress.js"></script>':"")+((mode==="profile"||mode==="avatars")&&content.includes('class="pf-work"')?'<script nonce="'+nonce+'">'+PROFILE_EDITOR_SCRIPT+'</script>':"")+(mode==="schedule"&&content.includes('class="sc-preview"')?'<script nonce="'+nonce+'">'+SCHEDULE_PREVIEW+'</script>':"")+((mode==="home"||quickPrefs)?'<script nonce="'+nonce+'">'+MX_QUICK_SCRIPT+'</script>':"")+'</body></html>',{status,headers:{"Content-Type":"text/html; charset=utf-8","Cache-Control":"no-store","X-Robots-Tag":"noindex, nofollow","X-Content-Type-Options":"nosniff","Set-Cookie":"__Host-poppoo_csrf="+csrf+"; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=900","Referrer-Policy":"same-origin","Content-Security-Policy":"default-src 'none'; img-src 'self' https://rinseishirasu.github.io"+(mediaForm?" blob: data:":"")+"; style-src 'nonce-"+nonce+"'; "+((mode==="messages"||mode==="adminMessages"||mode==="home"||quickPrefs||mediaForm||surface)?"script-src 'nonce-"+nonce+"'; connect-src 'self'; ":"")+"form-action 'self'; frame-ancestors 'none'; base-uri 'none'"}});
 }
 const esc=value=>String(value??"").replace(/[&<>"']/g,ch=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[ch]));
 const publishedProfiles=data=>data.filter(t=>t?.published===true&&typeof t.id==="string"&&/^[A-Za-z0-9_-]{1,100}$/.test(t.id)&&typeof t.name==="string");
@@ -819,8 +895,8 @@ async function mxMemberHub(env,session,kind){
    content+='<section class="portal-tile"><h3>'+esc(member?.name||"公開プロフィール")+'</h3>'+(member?'<p>'+esc(member.catchphrase||"")+'</p><a href="https://rinseishirasu.github.io/poppoo-official/talent.html?id='+encodeURIComponent(member.id)+'" target="_blank" rel="noopener noreferrer">公式プロフィールを見る</a>':'<p>公開プロフィールが見つかりません。</p>')+'</section>';
   }catch{content+='<p class="portal-notice">公開プロフィールを取得できませんでした。</p>';}
   add("プロフィール編集・申請","/profile","公開情報の変更・審査状況");
-  add("画像管理","/avatars","画像・LOOKBOOKの管理");
-  if(mediaIntakeEnabled(env)){add("画像を提出","/media","プロフィール画像提出");add("MEDIA CENTER","/media-center","画像の状態・履歴");}
+  add("画像管理",mediaIntakeEnabled(env)?"/media":"/avatars","画像提出・公開画像・審査履歴");
+  if(mediaIntakeEnabled(env))add("MEDIA CENTER","/media-center","画像の状態・履歴検索");
   if(achievementBadgesEnabled(env))add("活動実績・記念バッジ","/achievements","獲得したバッジ");
   if(memberCardsEnabled(env))add("デジタルメンバー証","/account/card","本人のメンバー証");
  }else{
@@ -875,7 +951,7 @@ async function mxRequestsPage(env,session){
   ["参加イベント","/events",[
    ["承認待ち","SELECT COUNT(*) AS n FROM participation_events WHERE account_id=? AND state='pending'"],
    ["差し戻し","SELECT COUNT(*) AS n FROM participation_events WHERE account_id=? AND state='returned'"]]],
-  ["旧画像申請","/avatars",[["審査待ち","SELECT COUNT(*) AS n FROM avatar_requests WHERE account_id=?"]]]
+  ["旧画像申請","/avatars?legacy=1#pf-legacy",[["審査待ち","SELECT COUNT(*) AS n FROM avatar_requests WHERE account_id=?"]]]
  ];
  if(mediaIntakeEnabled(env))groups.push(["画像提出（MEDIA CENTER）","/media-center",[["審査待ち","SELECT COUNT(*) AS n FROM media_requests WHERE owner_id=? AND kind IN ('icon','header','lookbook') AND state='submitted' AND expires_at>unixepoch()"]]]);
  if(officialProjectsEnabled(env))groups.push(["公式企画","/projects",[["参加審査待ち","SELECT COUNT(*) AS n FROM official_project_entries e JOIN official_projects p ON p.id=e.project_id WHERE e.account_id=? AND e.state='pending' AND p.state<>'cancelled'"]]]);
@@ -927,7 +1003,7 @@ async function memberDashboard(env,session){
  const services=(lifecycleEnabled(env)?'<article><h2>加入・活動手続き</h2><a href="/lifecycle">受入状況・活動手続きを確認</a></article>':"")+(memberCardsEnabled(env)?'<article><h2>デジタルメンバー証</h2><a href="/account/card">自分のIDカードを確認</a></article>':"")+integrationLink+staffLink+managerCenter;
  
  const hub=(id,title,links,extra="")=>'<section class="portal-section mx-hub" id="'+id+'" aria-labelledby="'+id+'-title"><h2 id="'+id+'-title">'+esc(title)+'</h2><div class="mx-hub-links">'+links.map(([label,url])=>'<a href="'+esc(url)+'">'+esc(label)+'</a>').join("")+'</div>'+(extra?'<div class="portal-grid">'+extra+'</div>':"")+'</section>';
- return page("home","",200,html+hub("mx-activity","配信活動",[["配信予定","/schedule"],["参加イベント","/events"],["活動記録・記念日","/activity"]],activityServices)+hub("mx-contact","連絡",[["運営からのお知らせ","/notices"],["個別メッセージ","/messages"],...(managementEnabled(env)&&productionReady(env)?[["担当マネージャー","/my-managers"]]:[])],centerLink+surveyLink)+hub("mx-profile","マイページ",[["プロフィール編集・申請","/profile"],["画像管理","/avatars"],...(mediaIntakeEnabled(env)?[["MEDIA CENTER","/media-center"]]:[]),...(memberCardsEnabled(env)?[["デジタルメンバー証","/account/card"]]:[])],profileSummary)+hub("mx-other","その他",[["申請状況","/member/requests"],["各種申請・履歴","/applications"],["差し戻し申請","/applications?status=returned"],["アカウント設定","/account"]],services)+'<p><a href="'+base+'" target="_blank" rel="noopener noreferrer">ぽっぽー公式サイト</a></p>',"","",unifiedSearchLink(env,"member"));
+ return page("home","",200,html+hub("mx-activity","配信活動",[["配信予定","/schedule"],["参加イベント","/events"],["活動記録・記念日","/activity"]],activityServices)+hub("mx-contact","連絡",[["運営からのお知らせ","/notices"],["個別メッセージ","/messages"],...(managementEnabled(env)&&productionReady(env)?[["担当マネージャー","/my-managers"]]:[])],centerLink+surveyLink)+hub("mx-profile","マイページ",[["プロフィール編集・申請","/profile"],["画像管理",mediaIntakeEnabled(env)?"/media":"/avatars"],...(mediaIntakeEnabled(env)?[["MEDIA CENTER","/media-center"]]:[]),...(memberCardsEnabled(env)?[["デジタルメンバー証","/account/card"]]:[])],profileSummary)+hub("mx-other","その他",[["申請状況","/member/requests"],["各種申請・履歴","/applications"],["差し戻し申請","/applications?status=returned"],["アカウント設定","/account"]],services)+'<p><a href="'+base+'" target="_blank" rel="noopener noreferrer">ぽっぽー公式サイト</a></p>',"","",unifiedSearchLink(env,"member"));
 }
 
 // Only these text fields may be requested by members. Identity, roles, publication and images are administrator-controlled.
@@ -1203,7 +1279,7 @@ async function profileRequestPreview(env,request,session,url,admin){
  const records=[["achievements","achievements","活動実績"],["facts","anniversaries","記念日"]].map(([section,key,label])=>hidden.has(section)?"":'<section class="portal-tile"><h3>'+label+'</h3>'+((Array.isArray(n[key])?n[key]:[]).map(x=>'<p>'+esc(x?.date||"")+' / '+esc(x?.title||"")+'</p><pre>'+esc(x?.description||"")+'</pre>').join(""))+'</section>').join("");
  return page(mode,"",200,'<p><a href="'+back+'">元の画面へ戻る</a></p><div class="portal-hero"><small>PRIVATE PROFILE PREVIEW</small><h2>'+esc(n.name)+'</h2><p>保存済み申請 / '+esc(profileStatus[row.status])+'</p></div><p class="portal-notice">非公開プレビューです。公開HPのレイアウト・翻訳・画像・音源・配信予定の完全再現ではありません。表示される情報の参考確認のみで、承認・公開は行いません。</p><div class="portal-grid">'+groups.map(x=>field(...x)).join("")+links+looks+works+records+'</div>',session.role);
 }
-async function profilePage(env,session,message="",status=200){
+async function profilePage(env,session,message="",status=200,retryId=""){
  const db=env.DB;
  const member=(await publishedMembers(env)).find(m=>m.id===session.member_id);
  if(!member)return page("profile","公開プロフィールが見つかりません。",404,'<a href="/">ダッシュボードに戻る</a>');
@@ -1211,17 +1287,58 @@ async function profilePage(env,session,message="",status=200){
  const rows=(await db.prepare("SELECT id,base_revision,patch_json,status,review_note,updated_at FROM profile_requests WHERE account_id=? ORDER BY created_at DESC,id DESC LIMIT 30").bind(session.id).all()).results;
  const open=await db.prepare("SELECT id,base_revision,patch_json,status FROM profile_requests WHERE account_id=? AND status IN ('draft','pending') ORDER BY created_at DESC,id DESC LIMIT 1").bind(session.id).first();
  const draft=open?.status==="draft"?open:null;
- const patch=draft?JSON.parse(draft.patch_json):{};
+ const fields=profileEditableFields(member);
+ // A returned request can only seed a fresh form for its owner. Never edit review history.
+ const retryable=new Map();
+ if(!open){
+  for(const row of rows){
+   if(row.status!=="returned"||row.base_revision!==revision||!safeId(row.id))continue;
+   const data=JSON.parse(row.patch_json);
+   if(!data||typeof data!=="object"||Array.isArray(data)||!Object.keys(data).length||publicationRecordPatch(data))continue;
+   if(!Object.keys(data).every(k=>["links","lookbook","workChange"].includes(k)||fields.some(([key,,max])=>key===k&&profileFieldValid(k,data[k],max))))continue;
+   if(Object.hasOwn(data,"links")&&(!validateProfileLinks(data.links)||!validateProfileLinks(profileLinkBase(member))))continue;
+   if(Object.hasOwn(data,"lookbook")&&!await lookbookPatchRevisionMatches(member,data.lookbook))continue;
+   if(Object.hasOwn(data,"workChange")&&!await workPatchRevisionMatches(member,data.workChange))continue;
+   retryable.set(row.id,data);
+  }
+ }
+ const retry=retryable.get(retryId);
+ const patch=draft?JSON.parse(draft.patch_json):retry||{};
  const stale=draft&&(draft.base_revision!==revision||Object.hasOwn(patch,"lookbook")&&!await lookbookPatchRevisionMatches(member,patch.lookbook)||Object.hasOwn(patch,"workChange")&&!await workPatchRevisionMatches(member,patch.workChange));
- const values={...base,...Object.fromEntries(profileEditableFields(member).filter(([k,,max])=>Object.hasOwn(patch,k)&&profileFieldValid(k,patch[k],max)).map(([k])=>[k,patch[k]]))};
- const editor=open?.status==="pending"?'<p class="portal-notice">審査中の申請があります。取り下げるまで新規申請はできません。</p>':stale?'<p class="portal-notice">公開プロフィールが変更されています。下書きを取り下げてから編集し直してください。</p>':'<form method="post" action="/profile/save"><input type="hidden" name="revision" value="'+esc(revision)+'"><input type="hidden" name="request_id" value="'+esc(draft?.id||"")+'"><input type="hidden" name="draft_version" value="'+esc(draft?await digest(draft.patch_json):"")+'">'+profileEditableFields(member).map(field=>profileFieldEditor(field,values[field[0]])).join("")+profileLinksEditor(profileLinkBase(member),Object.hasOwn(patch,"links")?patch.links:profileLinkBase(member))+await lookbookEditor(member,patch.lookbook)+await worksEditor(member,patch.workChange)+'<p>変更内容はD1に保存され、公式サイトには反映されません。</p><button name="action" value="draft">下書き保存</button><p></p><button name="action" value="pending">審査へ提出</button></form>';
+ const values={...base,...Object.fromEntries(fields.filter(([k,,max])=>Object.hasOwn(patch,k)&&profileFieldValid(k,patch[k],max)).map(([k])=>[k,patch[k]]))};
+ const images=mediaIntakeEnabled(env)?"/media":"/avatars";
+ const panel=(id,label,body,expanded=false)=>'<details class="pf-panel" id="'+id+'"'+(expanded?' open':'')+'><summary>'+label+'</summary>'+body+'</details>';
+ const group=keys=>'<div class="pf-fields">'+fields.filter(([k])=>keys.includes(k)).map(field=>profileFieldEditor(field,values[field[0]])).join("")+'</div>';
+ let editor="";
+ if(open?.status==="pending")editor='<p class="portal-notice">審査中の申請があります。取り下げるまで新規申請はできません。</p>';
+ else if(stale)editor='<p class="portal-notice">公開プロフィールが変更されています。履歴で変更内容を確認し、下書きを取り下げてから編集し直してください。</p>';
+ else{
+  const intro=["nameEn","catchphrase","bio","likes","affiliationAgency","imageColor","birthday","debutDate"];
+  const activity=["activityStatus","tags","regularSchedule","fanName","oshiMark","streamTag","fanArtTag"];
+  const other=fields.filter(([k])=>!intro.includes(k)&&!activity.includes(k)).map(([k])=>k);
+  const note=retry?rows.find(r=>r.id===retryId).review_note:"";
+  const source=retry?'<p class="pf-note">差し戻された入力を読み込みました。修正後、新規申請として提出できます。'+(note?'<br>運営コメント　'+esc(note):"")+'</p>':retryId?'<p role="status" class="pf-note">前回の入力を読み込めません。最新のプロフィールまたは保存済みの下書きを表示しています。</p>':"";
+  editor=source+'<form method="post" action="/profile/save" id="pf-form"><input type="hidden" name="revision" value="'+esc(revision)+'"><input type="hidden" name="request_id" value="'+esc(draft?.id||"")+'"><input type="hidden" name="draft_version" value="'+esc(draft?await digest(draft.patch_json):"")+'">'+
+   panel("pf-basic","基本情報・自己紹介",group(intro),true)+
+   panel("pf-activity","配信活動・ファン情報",group(activity)+'<p>定期配信はプロフィールに掲載する紹介文です。配信時刻は<a href="/schedule">配信管理</a>で設定してください。</p>')+
+   panel("pf-links","公式リンク・メンバーシップ",profileLinksEditor(profileLinkBase(member),Object.hasOwn(patch,"links")?patch.links:profileLinkBase(member)))+
+   panel("pf-lookbook","LOOKBOOK・衣装情報",'<a class="portal-link" href="'+images+'">画像を提出・差し替え</a>'+await lookbookEditor(member,patch.lookbook))+
+   panel("pf-works","作品情報"+(other.length?"・ボイス":""),await worksEditor(member,patch.workChange)+(other.length?group(other):""))+
+   '<p>下書きは非公開です。審査に提出した内容は運営の承認後に公開されます。</p><div class="pf-actions" id="pf-save"><button name="action" value="draft">下書き保存</button><button name="action" value="pending">審査へ提出</button></div></form>';
+ }
  const history=rows.length?rows.map(row=>{
  const patch=JSON.parse(row.patch_json);
  const record=publicationRecordPatch(patch);
  const details=record?recordPatchDetail(record):profileHistoryFields.filter(([k])=>Object.hasOwn(patch,k)).map(([k,label])=>'<p><strong>'+esc(label)+'</strong></p><pre>'+esc(profilePatchText(k,patch[k]))+'</pre>').join("")+(Object.hasOwn(patch,"links")?'<h3>公式リンク</h3>'+profileLinksDetail(patch.links):"")+(Object.hasOwn(patch,"lookbook")?'<h3>LOOKBOOK（衣装情報）</h3>'+lookbookDetail(patch.lookbook?.entries):"")+(Object.hasOwn(patch,"workChange")?workPatchDetail(member,patch.workChange):"");
- return '<article><strong>'+esc(profileStatus[row.status]||row.status)+'</strong> <small>'+esc(displayJst(row.updated_at))+'</small><details data-rb-preview><summary>変更内容を見る</summary>'+details+'</details>'+(['draft','pending'].includes(row.status)?'<p><a href="/profile/preview?id='+encodeURIComponent(row.id)+'">非公開プレビュー</a></p>':"")+(row.review_note?'<p>運営コメント：'+esc(row.review_note)+'</p>':"")+(["draft","pending","returned"].includes(row.status)?'<form method="post" action="/profile/withdraw"><input type="hidden" name="id" value="'+esc(row.id)+'"><button>この申請を取り下げる</button></form>':"")+'</article>';
+ return '<article><strong>'+esc(profileStatus[row.status]||row.status)+'</strong> <small>'+esc(displayJst(row.updated_at))+'</small><details data-rb-preview><summary>変更内容を見る</summary>'+details+'</details>'+(['draft','pending'].includes(row.status)?'<p><a href="/profile/preview?id='+encodeURIComponent(row.id)+'">非公開プレビュー</a></p>':"")+(row.review_note?'<p class="pf-note">運営コメント　'+esc(row.review_note)+'</p>':"")+(retryable.has(row.id)?'<a class="pf-retry" href="/profile?retry='+encodeURIComponent(row.id)+'#mx-profile-editor">修正して再申請</a>':row.status==="returned"&&!open&&!record?'<p>公開内容や申請形式が変わったため、最新の情報から編集してください。</p>':"")+(["draft","pending","returned"].includes(row.status)?'<details class="pf-withdraw"><summary>取り下げ</summary><form method="post" action="/profile/withdraw"><input type="hidden" name="id" value="'+esc(row.id)+'"><button>この申請を取り下げる</button></form></details>':"")+'</article>';
  }).join(""):"<p>申請履歴はまだありません。</p>";
- return page("profile",message,status,'<p><a href="/">ダッシュボードに戻る</a></p><div class="portal-hero"><small>PROFILE REQUEST</small><h2>'+esc(member.name)+'</h2><p>プロフィールの変更内容を運営へ申請します。</p></div><p class="portal-notice">活動名（日本語等の主表記）・期生・役職・ぽっぽー加入日・公開設定・ボイス音源は運営管理です。英字表記は申請できます。画像は画像管理、活動実績・その他の記念日は活動記録から申請できます。ボイスの文字起こしは音源掲載済みの場合に編集できます。個人情報を入力しないでください。</p><h2 id="mx-profile-editor">プロフィール編集</h2>'+editor+'<h2 id="mx-profile-history">申請履歴（最新30件）</h2>'+history);
+ const icon=publicAvatar(member.iconImage);
+ const state=stale?"下書きの確認が必要":open?profileStatus[open.status]:retry?"修正中":rows.some(r=>r.status==="returned")?"差し戻しあり":"編集中の申請なし";
+ const preview=open&&!stale?'<a href="/profile/preview?id='+encodeURIComponent(open.id)+'">非公開プレビュー</a>':"";
+ const head='<div class="pf-lead">'+(icon?'<img src="'+esc(icon)+'" alt="" referrerpolicy="no-referrer">':"")+'<div><h2>'+esc(member.name)+'</h2><span class="portal-tag">'+esc(state)+'</span></div>'+preview+'</div>';
+ const nav='<nav class="sc-nav" aria-label="プロフィールの操作">'+(!stale&&open?.status!=="pending"?'<a href="#pf-basic">基本情報</a><a href="#pf-activity">配信・ファン</a><a href="#pf-links">SNS・リンク</a><a href="#pf-lookbook">LOOKBOOK</a><a href="#pf-works">作品</a><a href="#pf-save">保存・提出</a>':"")+'<a href="'+images+'">画像管理</a><a href="#mx-profile-history">申請履歴</a></nav>';
+ const help='<p>公開してよい情報だけを入力してください。</p><details><summary>運営が管理する項目・その他の申請</summary><p>活動名の主表記、期生、役職、加入日、公開設定、ボイス音源は運営が管理します。英字表記や掲載中のボイスの文字起こしは変更を申請できます。</p><a href="/activity">活動実績・記念日を申請</a></details>';
+ return page("profile",message,status,'<div class="pf-work">'+head+nav+'<div class="pf-columns"><section id="mx-profile-editor"><h2>プロフィール編集</h2>'+help+editor+'</section><section id="mx-profile-history"><h2>申請履歴 <small>最新30件</small></h2>'+history+'</section></div></div>');
 }
 async function saveProfile(env,session,form){
  const db=env.DB;
@@ -1347,16 +1464,19 @@ async function avatarPage(env,session){
  let rows;
  try{rows=(await db.prepare("SELECT slot,id,created_at FROM avatar_requests WHERE account_id=?").bind(session.id).all()).results;}
  catch{return page("avatars","画像管理の初期設定が未完了です。",503,'<a href="/">ダッシュボードに戻る</a>');}
- const gallery=(Array.isArray(member.avatarImages)&&member.avatarImages.length?member.avatarImages:[member.avatarImage]).map(publicAvatar).filter(Boolean);
- const current=[["アイコン",publicAvatar(member.iconImage)],...gallery.map((url,i)=>["アバター"+(i+1),url])].filter(([,url])=>url);
+ const gallery=normalizedMemberProfile(member).avatarImages.map(publicAvatar).filter(Boolean);
+ const current=[["アイコン",publicAvatar(member.iconImage)],["ヘッダー",publicAvatar(member.headerImage)],...gallery.map((url,i)=>["アバター"+(i+1),url])].filter(([,url])=>url);
  const published=current.length?current.map(([label,url])=>'<div class="portal-tile"><h3>'+esc(label)+'</h3><img class="avatar-preview" src="'+esc(url)+'" alt="'+esc(label)+'" referrerpolicy="no-referrer"></div>').join(""):"<p>公開画像はありません。</p>";
- const cards=AVATAR_SLOTS.map(([slot,label])=>{
+ const cards=AVATAR_SLOTS.filter(([slot])=>env.PORTAL_MEDIA_INTAKE_ENABLED!=="true"||rows.some(x=>x.slot===slot)).map(([slot,label])=>{
  const row=rows.find(x=>x.slot===slot);
- return '<section class="portal-tile"><h3>'+esc(label)+'</h3>'+(row?'<p>審査待ち・非公開</p><img class="avatar-preview" src="/avatars/image?slot='+slot+'&amp;v='+encodeURIComponent(row.id)+'" alt="提出画像"><form method="post" action="/avatars/withdraw"><input type="hidden" name="slot" value="'+slot+'"><input type="hidden" name="id" value="'+esc(row.id)+'"><button>提出を取り下げる</button></form>':'<p>未提出</p>')+(env.PORTAL_MEDIA_INTAKE_ENABLED==="true"?'<p>新規・差替え申請は新画像管理から行ってください。旧申請は取り下げまたは審査終了まで保持します。</p>':'<form method="post" enctype="multipart/form-data" action="/avatars/upload"><input type="hidden" name="slot" value="'+slot+'"><input type="hidden" name="previous" value="'+esc(row?.id||"")+'"><label>画像を選択（512KiB以下・縦横2048px以内）<input type="file" name="image" accept="image/png,image/jpeg,image/webp" required></label><button>'+(row?"画像を差し替える":"画像を提出する")+'</button></form>')+'</section>';
+ return '<section class="portal-tile"><h3>'+esc(label)+'</h3>'+(row?'<p>審査待ち・非公開</p><img class="avatar-preview" src="/avatars/image?slot='+slot+'&amp;v='+encodeURIComponent(row.id)+'" alt="提出画像"><form method="post" action="/avatars/withdraw"><input type="hidden" name="slot" value="'+slot+'"><input type="hidden" name="id" value="'+esc(row.id)+'"><button>提出を取り下げる</button></form>':'<p>未提出</p>')+(env.PORTAL_MEDIA_INTAKE_ENABLED==="true"?'<p>旧申請は取り下げまたは審査終了まで保持します。</p>':'<form method="post" enctype="multipart/form-data" action="/avatars/upload"><input type="hidden" name="slot" value="'+slot+'"><input type="hidden" name="previous" value="'+esc(row?.id||"")+'"><label>画像を選択（512KiB以下・縦横2048px以内）<input type="file" name="image" accept="image/png,image/jpeg,image/webp" required></label><button>'+(row?"画像を差し替える":"画像を提出する")+'</button></form>')+'</section>';
  }).join("");
  const reviewed=(await db.prepare("SELECT request_id,state,note,updated_at FROM publication_jobs WHERE account_id=? AND kind='avatar' AND state IN ('published','returned') ORDER BY updated_at DESC LIMIT 30").bind(session.id).all()).results;
  const history=reviewed.map(j=>'<article><strong>'+(j.state==="published"?"公開済み":"差し戻し")+'</strong><p><small>'+esc(displayJst(j.updated_at))+'</small></p><pre>'+esc(j.note||"")+'</pre></article>').join("")||"<p>審査履歴はありません。</p>";
- return page("avatars","",200,'<p><a href="/">ダッシュボードに戻る</a></p><div class="portal-hero"><small>AVATAR REQUEST</small><h2>'+esc(member.name)+'</h2><p>アイコンとアバターの提出・確認</p></div><p class="portal-notice">旧申請画像はD1に非公開保存されています。運営が内容を確認し承認した画像のみ公開されます。本人が権利を持つ画像のみ提出してください。位置情報などのメタデータを除去し、静止画に書き出してから提出してください。</p><h2>現在の公開画像</h2><p><a href="/profile">LOOKBOOKの衣装名・説明文を編集する</a></p><div class="portal-grid">' +published+'</div>'+(mediaIntakeEnabled(env)?'<p><a href="/media-center">MEDIA CENTER</a> / <a href="/media">プロフィール画像管理（KV）</a></p>':'')+'<h2>新しい画像の提出</h2><div class="portal-grid">'+cards+'</div><h2>画像の審査履歴</h2>'+history);
+ const modern=mediaIntakeEnabled(env),locked=env.PORTAL_MEDIA_INTAKE_ENABLED==="true";
+ const nav='<nav class="sc-nav" aria-label="画像管理の操作">'+(modern?'<a href="/media">画像管理へ戻る</a>':"")+'<a href="/profile#pf-lookbook">LOOKBOOKを編集</a><a href="#pf-legacy">提出画像</a><a href="#pf-reviewed">審査履歴</a></nav>';
+ const note=modern?'<p class="pf-note">新しい画像の提出・差し替えは<a href="/media#pf-upload">画像管理</a>で行ってください。</p>':locked?'<p>新規の画像提出は現在停止中です。</p>':'<p>権利を持つ静止画のみ提出してください。位置情報などのメタデータを除去してください。運営の承認後に公開されます。</p>';
+ return page("avatars","",200,'<div class="pf-work">'+nav+note+(modern?"":'<h2>現在の公開画像</h2><div class="pf-pictures">'+published+'</div>')+'<section id="pf-legacy"><h2>'+(locked?"旧申請の確認":"新しい画像の提出")+'</h2><div class="pf-ledger">'+(cards||'<p>審査中の提出画像はありません。</p>')+'</div></section><section id="pf-reviewed"><h2>画像の審査履歴</h2>'+history+'</section></div>');
 }
 async function uploadAvatar(env,session,form){
  if(env.PORTAL_MEDIA_INTAKE_ENABLED==="true")return json({error:"Legacy upload disabled; use /media"},409);
@@ -7631,9 +7751,10 @@ async function handleRequest(request,env){
  if(request.method==="GET"&&path==="/schedule/recurring"){const session=await readSession(db,cookie(request));if(!session)return loginEntry(path);step="schedule-read";return await recurringSchedulePage(env,session,null,url.searchParams.get("saved")==="1");}
  if(request.method==="GET"&&path==="/schedule"){const session=await readSession(db,cookie(request));if(!session)return loginEntry(path);if(session.role!=="member"||!memberModeEnabled(env))return json({error:"Forbidden"},403);step="schedule-read";return await schedulePage(env,session,url.searchParams.get("saved")==="1",url.searchParams);}
  if(request.method==="GET"&&["/profile/preview","/admin/review-preview"].includes(path))return await profileRequestPreview(env,request,await readSession(db,cookie(request)),url,path.startsWith("/admin/"));
- if(request.method==="GET"&&path==="/profile"){const session=await readSession(db,cookie(request));if(!session)return loginEntry(path);if(session.role!=="member"||!memberModeEnabled(env))return json({error:"Forbidden"},403);return await profilePage(env,session);}
+ if(request.method==="GET"&&path==="/profile"){const session=await readSession(db,cookie(request));if(!session)return loginEntry(path);if(session.role!=="member"||!memberModeEnabled(env))return json({error:"Forbidden"},403);return await profilePage(env,session,"",200,url.searchParams.get("retry")||"");}
  if(request.method==="GET"&&(path==="/avatars"||path==="/avatars/image")){
  const session=await readSession(db,cookie(request));if(!session)return loginEntry(path);if(session.role!=="member"||!memberModeEnabled(env))return json({error:"Forbidden"},403);
+ if(path==="/avatars"&&mediaIntakeEnabled(env)&&url.searchParams.get("legacy")!=="1")return redirect("/media");
  return path==="/avatars"?await avatarPage(env,session):await privateAvatar(db,session,url.searchParams.get("slot"),url.searchParams.get("v"));
  }
  if(request.method==="GET"&&path==="/activate"){if(!memberModeEnabled(env))return json({error:"Activation disabled"},404);return activationPage();}
