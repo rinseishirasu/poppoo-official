@@ -1,11 +1,12 @@
 // Offline fixtures use the production HTML renderer, with no database or remote services.
 import test from "node:test";
+import {timingSafeEqual} from "node:crypto";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
 import {streamingControlContent} from "../streaming-session-ui.mjs";
 const source=readFileSync(new URL("../index.js",import.meta.url),"utf8");
-const exportsForTests="\nexport {page,unifiedSearchLink,PORTAL_NAV,STAFF_NAV,MANAGER_NAV,handleRequest,mxPortalsPage,REBORN_SWITCH_SCRIPT};";
-const {page,unifiedSearchLink,PORTAL_NAV,STAFF_NAV,MANAGER_NAV,handleRequest,mxPortalsPage,REBORN_SWITCH_SCRIPT}=await import(
+const exportsForTests="\nexport {page,unifiedSearchLink,PORTAL_NAV,STAFF_NAV,MANAGER_NAV,handleRequest,mxPortalsPage,REBORN_SWITCH_SCRIPT,loginDestination,startForm,saveStart};";
+const {page,unifiedSearchLink,PORTAL_NAV,STAFF_NAV,MANAGER_NAV,handleRequest,mxPortalsPage,REBORN_SWITCH_SCRIPT,loginDestination,startForm,saveStart}=await import(
  "data:text/javascript;base64,"+Buffer.from(source+exportsForTests).toString("base64")
 );
 const env={PORTAL_PRODUCTION_ENABLED:"true",PORTAL_UNIFIED_SEARCH_ENABLED:"true",PASSWORD_PEPPER:"0".repeat(64)};
@@ -237,6 +238,52 @@ test("theme survives invalid preferences, OS changes, cross-tab updates and unav
  blocked=true;selectors[1].value="dark";selectors[1].change();
  assert.equal(root.dataset.rbTheme,"dark");assert.match(selectors[0].nextElementSibling.textContent,/保存できない/);
 });
+const loginModel={...switchEnv,DB:dbFor("admin",true,true,true),PORTAL_CMS_EVENTS_ENABLED:"true"};
+const admin={id:"fixture",role:"admin"};
+const loginRequest=cookie=>new Request("https://portal.invalid/login",{headers:{Cookie:cookie}});
+test("login redesign isolates login, preserves recovery and password manager fields",async()=>{
+ const html=await page("login","",200,'<a href="/account/recovery">再設定</a>').text();
+ for(const s of ['class="rb-login"','action="/login"','name="csrf"','autocomplete="username"','autocomplete="current-password"','href="/account/recovery"'])assert.ok(html.includes(s),s);
+ assert.doesNotMatch(await page("setup").text(),/rb-login/);
+});
+test("account preference persists only permitted destinations and retains CMS priority",async()=>{
+ for(const [start,path] of Object.entries({staff:"/staff",manager:"/manager",integration:"/account/integration",home:"/admin"})){
+  const res=await saveStart(loginModel,admin,new URLSearchParams({start}));
+  assert.equal(res.status,303);
+  const cookie=res.headers.get("set-cookie");
+  assert.match(cookie,/Secure; HttpOnly; SameSite=Strict; Path=\//);
+  if(start==="home")assert.match(cookie,/Max-Age=0/);
+  const req=loginRequest(cookie.split(";")[0]);
+  assert.equal(await loginDestination(loginModel,req,admin),path);
+  assert.equal(await loginDestination(loginModel,req,{id:"other",role:"member"}),"/");
+  assert.equal(await loginDestination({...loginModel,DB:dbFor("admin",false,false,false)},req,admin),"/admin");
+  assert.equal(await loginDestination(loginModel,req,admin,"a".repeat(64)),"/admin/events/connect?challenge="+"a".repeat(64));
+  if(start!=="home")assert.ok((await startForm(loginModel,admin,req,false)).includes('value="'+start+'" selected'));
+ }
+});
+test("start setting rejects stale permissions, duplicate fields and arbitrary URLs",async()=>{
+ for(const v of ["start=staff&start=manager","start=//example.invalid","start=constructor","start=/admin","start=__proto__"]){
+  assert.equal((await saveStart(loginModel,admin,new URLSearchParams(v))).status,400);
+ }
+ const denied={...loginModel,DB:dbFor("admin",false,false,false)};
+ assert.equal((await saveStart(denied,admin,new URLSearchParams("start=staff"))).status,403);
+ assert.equal((await saveStart(denied,null,new URLSearchParams("start=home"))).status,403);
+ assert.doesNotMatch(await startForm(loginModel,admin,loginRequest(""),true),/<form/);
+});
+test("initial portal POST uses the existing authenticated and CSRF protected route",async t=>{
+ if(!crypto.subtle.timingSafeEqual){
+  crypto.subtle.timingSafeEqual=timingSafeEqual;
+  t.after(()=>{delete crypto.subtle.timingSafeEqual});
+ }
+ const DB={prepare(sql){
+  if(sql.includes("login_limits"))return {bind:()=>({first:async()=>({attempts:1})})};
+  return loginModel.DB.prepare(sql);
+ }};
+ const token="d".repeat(64),origin="https://portal.invalid";
+ const request=csrf=>new Request(origin+"/account/start",{method:"POST",headers:{Origin:origin,Cookie:"__Host-poppoo_session="+token+"; __Host-poppoo_csrf="+token},body:new URLSearchParams({csrf,start:"manager"})});
+ assert.equal((await handleRequest(request(""),{...loginModel,DB})).status,403);
+ assert.equal((await handleRequest(request(token),{...loginModel,DB})).status,303);
+});
 if(process.env.REBORN_BROWSER==="1"){
  test("responsive navigation works across both width boundaries",async()=>{
   const {chromium}=await import("playwright");
@@ -303,6 +350,13 @@ if(process.env.REBORN_BROWSER==="1"){
    await picker.close();
    const tab=await browser.newPage();
    await tab.route("**/*",r=>r.abort());
+   for(const width of [320,390,720,721,1440]){
+    await tab.setViewportSize({width,height:800});
+    await tab.setContent(await page("login","メールアドレスまたはパスワードを確認してください。",401).text());
+    assert.ok(await tab.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+    assert.ok(await tab.locator('form[action="/login"] button').isVisible());
+    assert.equal(await tab.locator("input[type=password]").count(),1);
+   }
    for(const surface of surfaces){
     await tab.setContent(await fixture(surface).text());
     for(const width of [320,390,720,721,900,980,981,1440]){
