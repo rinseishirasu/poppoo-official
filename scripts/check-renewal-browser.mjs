@@ -24,15 +24,36 @@ try{
  await context.route("**/*",route=>route.request().url().startsWith(base+"/")?route.continue():route.abort());
  const page=await context.newPage(),errors=[];
  page.on("pageerror",e=>errors.push(e.message));
+ // Track the requests of the fixture page, including asynchronously loaded
+ // JSON, CSS and images. The public scripts load local datasets in chains.
+ // Do not substitute DOMContentLoaded alone for the previous network wait.
+ const pending=new Set();
+ let lastActivity=performance.now();
+ page.on("request",request=>{pending.add(request);lastActivity=performance.now()});
+ const complete=request=>{pending.delete(request);lastActivity=performance.now()};
+ page.on("requestfinished",complete);
+ page.on("requestfailed",complete);
+ const legacyWait=process.env.POPPOO_CI_LEGACY_WAIT==="1";
+ async function settleFixture(){
+  const deadline=performance.now()+30000;
+  // A short quiet window handles chained data fetches and layout updates.
+  // Keep a hard timeout and never proceed with outstanding requests.
+  while(pending.size||performance.now()-lastActivity<125){
+   if(performance.now()>=deadline)throw Error("Fixture requests did not settle: "+pending.size);
+   await new Promise(resolve=>setTimeout(resolve,25));
+  }
+ }
+ console.log("CI_BROWSER_WAIT="+(legacyWait?"networkidle":"load+local-settle"));
  async function open(file,width,lang="ja"){
   await page.setViewportSize({width,height:800});
   const url=new URL(file,base+"/");url.searchParams.set("lang",lang);
   // Force a new document for fixture changes, even when only the fragment differs.
   await page.goto("about:blank");
-  const response=await page.goto(url.href,{waitUntil:"networkidle"});
+  const response=await page.goto(url.href,{waitUntil:legacyWait?"networkidle":"load"});
   assert.equal(response.status(),200,file);
   await page.waitForFunction(()=>document.documentElement.dataset.poppooDesign==="renewal"&&!!document.querySelector("#site-header .nav")&&Array.from(document.styleSheets).some(s=>s.href?.endsWith("/design-system.css")));
   await page.evaluate(()=>document.fonts.ready);
+  if(!legacyWait)await settleFixture();
   const bounds=await page.evaluate(()=>({viewport:document.documentElement.clientWidth,scroll:document.documentElement.scrollWidth,header:document.querySelector("#site-header").getBoundingClientRect().width}));
   assert.ok(bounds.scroll<=bounds.viewport+2,JSON.stringify({file,width,lang,bounds}));
   assert.ok(bounds.header<=bounds.viewport+2,"header overflow");
