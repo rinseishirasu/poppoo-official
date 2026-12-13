@@ -1864,7 +1864,35 @@ async function messageUpdates(env,session,url){
  if(!await env.DB.prepare("SELECT id FROM accounts WHERE id=? AND role='member'").bind(id).first())return json({error:"Not found"},404);
  return json({version:await messageVersion(env.DB,id)});
 }
-const CHAT_SCRIPT="(()=>{const chat=document.querySelector('[data-chat-refresh]');if(!chat)return;const idle=()=>!document.hidden&&!document.querySelector('textarea[name=body]')?.value&&!['TEXTAREA','INPUT','BUTTON','SELECT'].includes(document.activeElement?.tagName);let busy=false;setInterval(async()=>{if(busy||!idle())return;busy=true;try{const r=await fetch(chat.dataset.chatRefresh,{credentials:'same-origin',cache:'no-store'});if(r.ok){const d=await r.json();if(d.version!==chat.dataset.version&&idle())location.reload();}}catch{}finally{busy=false;}},30000);})();";
+const CHAT_SCRIPT=`(()=>{
+ const chat=document.querySelector('[data-chat-refresh]');
+ const form=document.querySelector('form[data-chat-compose]');
+ let sending=false,refreshing=false;
+ const input=form?.querySelector('textarea[name=body]'),status=form?.querySelector('[data-chat-status]'),button=form?.querySelector('button[type=submit]');
+ if(form&&input&&status&&button){
+  window.addEventListener('beforeunload',e=>{if(input.value.trim()){e.preventDefault();e.returnValue='';}});
+  form.addEventListener('submit',async e=>{
+   e.preventDefault();if(sending)return;
+   if(!input.value.trim()){status.textContent='メッセージを入力してください。';input.focus();return;}
+   sending=true;button.disabled=true;input.readOnly=true;status.textContent='送信を確認しています…';
+   try{
+    const payload=new URLSearchParams(new FormData(form));
+    const expected=new URL(form.dataset.chatDestination,location.origin);
+    const response=await fetch(form.action,{method:'POST',body:payload,credentials:'same-origin',cache:'no-store',redirect:'follow'});
+    const final=new URL(response.url,location.origin);
+    if(response.ok&&response.redirected&&final.origin===location.origin&&final.pathname===expected.pathname&&final.search===expected.search){
+     input.value='';status.textContent='送信しました。';location.assign(expected.href);return;
+    }
+    status.textContent='送信を確認できませんでした。入力は保持されています。履歴を確認してから再送してください。';
+   }catch{
+    status.textContent='通信に失敗しました。入力は保持されています。送信済みの可能性があるため、履歴を確認してから再送してください。';
+   }finally{sending=false;button.disabled=false;input.readOnly=false;}
+  });
+ }
+ if(!chat)return;
+ const idle=()=>!sending&&!document.hidden&&!document.querySelector('textarea[name=body]')?.value&&!['TEXTAREA','INPUT','BUTTON','SELECT'].includes(document.activeElement?.tagName);
+ setInterval(async()=>{if(refreshing||!idle())return;refreshing=true;try{const r=await fetch(chat.dataset.chatRefresh,{credentials:'same-origin',cache:'no-store'});if(r.ok){const d=await r.json();if(d.version!==chat.dataset.version&&idle())location.reload();}}catch{}finally{refreshing=false;}},30000);
+})();`;
 // Resolve display names from the official public registry, never from submitted text.
 function chatMemberName(members,memberId){
  const matches=members.filter(m=>m.id===memberId);
@@ -1894,8 +1922,8 @@ async function messagesPage(env,session,url,draft=null){
  const rows=(await db.prepare("SELECT seq,id,sender_role,body,created_at,read_at FROM direct_messages WHERE member_account_id=? AND (? IS NULL OR seq<?)"+(view==="unread"?" AND sender_role=? AND read_at IS NULL":"")+" ORDER BY seq DESC LIMIT 51").bind(id,cursor===null?null:Number(cursor),cursor===null?null:Number(cursor),...(view==="unread"?[messageRecipientRole(session.role)]:[])).all()).results;
  const shown=rows.slice(0,50),base=messagePath(session.role,id)+(admin&&inbox==="unread"?"&inbox=unread":""),unreadBase=base+(admin?"&":"?")+"view=unread",viewBase=view==="unread"?unreadBase:base,activityName=chatMemberName(registry,target.member_id);
  const history=shown.slice().reverse().map(r=>'<article class="chat-bubble '+(r.sender_role===session.role?"chat-own":"chat-incoming")+'"><strong>'+esc(r.sender_role==="admin"?"ぽっぽー運営":activityName)+'</strong><pre>'+esc(r.body)+'</pre><small>'+esc(displayJst(r.created_at))+' / '+(r.read_at?"既読":"未読")+'</small>'+(r.sender_role===messageRecipientRole(session.role)&&!r.read_at?'<form method="post" action="'+(admin?"/admin/messages/read":"/messages/read")+'">'+hInput("member",id)+hInput("id",r.id)+'<button>既読にする</button></form>':"")+'</article>').join("");
- const compose=target.status==="active"?'<form method="post" action="'+(admin?"/admin/messages/send":"/messages/send")+'">'+hInput("member",id)+hInput("id",draft?.id||crypto.randomUUID())+hInput("keepDraft","yes")+textField("body","メッセージ（2000文字以内）",2000,draft?.body||"")+'<p>パスワード・招待コードなどの機密情報は入力しないでください。</p><button>送信する</button></form>':"<p>停止中・初回設定待ちのアカウントへの送信はできません。</p>";
- return page(mode,draft?"送信を確認できませんでした。内容を保持しています。送信済みの履歴を確認してから再送してください。":"",draft?409:200,'<div class="rb-contact-layout">'+header+'<div class="md-work">'+memberTaskTabs("メッセージの表示",[["all","すべて",base+"#mx-message-thread"],["unread","未読の受信",unreadBase+"#mx-message-thread"]],view)+memberTaskNav([["本文","#mx-message-thread"],["返信","#mx-message-compose"],...(admin?[["受信箱","#mx-message-inbox"]]:[]),...(!admin?[["お知らせ","/notices"]]:[])])+'<h2>'+esc(admin?activityName:"ぽっぽー運営")+'とのメッセージ</h2><p class="portal-notice">運営スタッフと対象メンバーのみ閲覧できます。添付・削除は未対応です。メンバーからの新着は運営Discordへ本文なしで通知します。</p>'+(cursor?'<p><a href="'+esc(viewBase)+'">最新のメッセージへ</a></p>':"")+(rows.length>50?'<p><a href="'+esc(viewBase+(viewBase.includes("?")?"&":"?")+"before="+shown[shown.length-1].seq)+'#mx-message-thread">以前のメッセージを表示</a></p>':"")+'<div class="chat-thread" id="mx-message-thread"'+(!cursor?' data-chat-refresh="'+esc(admin?"/admin/messages/updates?member="+encodeURIComponent(id):"/messages/updates")+'" data-version="'+esc(version)+'"':"")+'>'+(history||(view==="unread"?"<p>未読の受信メッセージはありません。</p>":"<p>メッセージはまだありません。</p>"))+'</div>'+(shown.length&&view==="all"?'<form method="post" action="'+(admin?"/admin/messages/read-all":"/messages/read-all")+'">'+hInput("member",id)+hInput("through",shown[0].seq)+'<button>ここまでの受信メッセージを一括既読</button></form>':"")+'<p><a href="'+esc(viewBase)+'">最新に更新</a>（最新画面は入力中を除き30秒ごとに確認）</p><section id="mx-message-compose" class="md-editor"><h3>返信・メッセージ作成</h3>'+compose+'</section></div></div>');
+ const compose=target.status==="active"?'<form method="post" data-chat-compose data-chat-destination="'+esc(messagePath(session.role,id))+'" action="'+(admin?"/admin/messages/send":"/messages/send")+'">'+hInput("member",id)+hInput("id",draft?.id||crypto.randomUUID())+hInput("keepDraft","yes")+textField("body","メッセージ（2000文字以内）",2000,draft?.body||"")+'<p>パスワード・招待コードなどの機密情報は入力しないでください。</p><p role="status" aria-live="polite" data-chat-status></p><button type="submit">送信する</button></form>':"<p>停止中・初回設定待ちのアカウントへの送信はできません。</p>";
+ return page(mode,draft?"送信を確認できませんでした。内容を保持しています。送信済みの履歴を確認してから再送してください。":"",draft?409:200,'<div class="rb-contact-layout">'+header+'<div class="md-work">'+memberTaskTabs("メッセージの表示",[["all","すべて",base+"#mx-message-thread"],["unread","未読の受信",unreadBase+"#mx-message-thread"]],view)+memberTaskNav([["本文","#mx-message-thread"],["返信","#mx-message-compose"],...(admin?[["受信箱","#mx-message-inbox"]]:[]),...(!admin?[["お知らせ","/notices"],...(communicationCenterEnabled(env)?[["通知センター","/communication-center?view=unread"]]:[])]:[])])+'<h2>'+esc(admin?activityName:"ぽっぽー運営")+'とのメッセージ</h2><p class="portal-notice">運営スタッフと対象メンバーのみ閲覧できます。添付・削除は未対応です。メンバーからの新着は運営Discordへ本文なしで通知します。</p>'+(cursor?'<p><a href="'+esc(viewBase)+'">最新のメッセージへ</a></p>':"")+(rows.length>50?'<p><a href="'+esc(viewBase+(viewBase.includes("?")?"&":"?")+"before="+shown[shown.length-1].seq)+'#mx-message-thread">以前のメッセージを表示</a></p>':"")+'<div class="chat-thread" id="mx-message-thread"'+(!cursor?' data-chat-refresh="'+esc(admin?"/admin/messages/updates?member="+encodeURIComponent(id):"/messages/updates")+'" data-version="'+esc(version)+'"':"")+'>'+(history||(view==="unread"?"<p>未読の受信メッセージはありません。</p>":"<p>メッセージはまだありません。</p>"))+'</div>'+(shown.length&&view==="all"?'<form method="post" action="'+(admin?"/admin/messages/read-all":"/messages/read-all")+'">'+hInput("member",id)+hInput("through",shown[0].seq)+'<button>ここまでの受信メッセージを一括既読</button></form>':"")+'<p><a href="'+esc(viewBase)+'">最新に更新</a>（最新画面は入力中を除き30秒ごとに確認）</p><section id="mx-message-compose" class="md-editor"><h3>返信・メッセージ作成</h3>'+compose+'</section></div></div>');
 }
 async function mutateMessages(env,session,form,path){
  const db=env.DB,admin=session.role==="admin",member=admin?form.get("member"):session.id,id=form.get("id");
@@ -4425,7 +4453,7 @@ async function targetedAdminPanel(db){
  const editor=(n)=>inputField("title","件名",150,n.title||"")+textField("body","本文",2000,n.body||"")+noticeFields(n)+'<label>掲載する<input type="checkbox" name="published" value="1"'+(n.published?' checked':'')+'></label>';
  return '<h2>個別連絡（指定メンバーのみ）</h2><form method="post" action="/admin/notice-target-save"><label>宛先<select name="recipient" required><option value="">選択してください</option>'+options+'</select></label>'+editor({})+'<button>個別連絡を作成</button></form>'+notices.results.map(n=>'<article><strong>'+esc(n.member_id)+'</strong><p>'+ (n.read_at?'既読：'+esc(displayJst(n.read_at)):'未読')+'</p><form method="post" action="/admin/notice-target-save">'+hInput("id",n.id)+hInput("revision",n.revision)+editor(n)+'<button>変更を保存</button></form>'+noticeDeleteForm('targeted',n)+'</article>').join("");
 }
-async function noticesPage(db,session,enabled=false,params=new URLSearchParams()){
+async function noticesPage(db,session,enabled=false,params=new URLSearchParams(),center=false){
  const focus=params.get("focus"),focusKind=params.get("kind"),view=params.get("view")??"all";
  if(!["all","unread","priority"].includes(view)||params.getAll("view").length>1||view==="priority"&&!enabled)return json({error:"Invalid notice filter"},400);
  if(focus!==null&&(!safeId(focus)||!["global","target"].includes(focusKind)||params.getAll("focus").length!==1||params.getAll("kind").length!==1||view!=="all"))return json({error:"Invalid notice"},400);
@@ -4440,7 +4468,7 @@ async function noticesPage(db,session,enabled=false,params=new URLSearchParams()
   return memberTaskCard(n.read_at?"read":"pending",tags+heading+'<small>'+esc(displayJst(n.created_at))+'</small>'+content,anchor);
  };
  const list=rows.map(n=>card(n,"global")).join(""),targeted=targetRows.map(n=>card(n,"target")).join("");
- const nav=memberTaskNav([["お知らせ","/notices"],["個別メッセージ","/messages"],...(enabled?[["アンケート","/surveys"]]:[])]);
+ const nav=memberTaskNav([["お知らせ","/notices"],["個別メッセージ","/messages"],...(enabled?[["アンケート","/surveys"]]:[]),...(center?[["通知センター","/communication-center?view=unread"]]:[])]);
  if(focus)return page("notices",list||targeted?"":"このお知らせは現在閲覧できません。",list||targeted?200:404,'<div class="md-work">'+nav+'<p><a href="/notices?view=unread">未読のお知らせへ</a>　<a href="/notices">すべてのお知らせへ</a></p>'+list+targeted+'</div>');
  const tabs=memberTaskTabs("お知らせの表示",[["all","すべて","/notices"],["unread","未読","/notices?view=unread"],...(enabled?[["priority","重要・緊急の未読","/notices?view=priority"]]:[])],view);
  return page("notices","",200,'<div class="md-work">'+nav+tabs+'<p class="portal-notice">運営からメンバーへの非公開のお知らせです。本文を開くだけでは既読になりません。</p>'+(enabled?'<h2>あなたへの個別連絡</h2>'+(targeted||'<p>該当する個別連絡はありません。</p>')+'<h2>全体連絡</h2>':'')+(list||"<p>該当するお知らせはありません。</p>")+'</div>');
@@ -7876,7 +7904,7 @@ async function handleRequest(request,env){
  if(request.method==="GET"&&path==="/activity/export")return await exportMemberActivity(env,await readSession(db,cookie(request)));
  if(request.method==="GET"&&["/activity","/notices","/applications"].includes(path)){
  const session=await readSession(db,cookie(request));if(!session)return loginEntry(path);if(session.role!=="member"||!memberModeEnabled(env))return json({error:"Forbidden"},403);
- return path==="/activity"?await activityPage(env,session,url.searchParams):path==="/notices"?await noticesPage(db,session,communicationEnabled(env),url.searchParams):await applicationsPage(db,session,url.searchParams);
+ return path==="/activity"?await activityPage(env,session,url.searchParams):path==="/notices"?await noticesPage(db,session,communicationEnabled(env),url.searchParams,communicationCenterEnabled(env)):await applicationsPage(db,session,url.searchParams);
  }
  if(request.method==="GET"&&path==="/admin/github-diagnostic"){
  step="github-diagnostic";
