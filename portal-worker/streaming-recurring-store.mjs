@@ -5,7 +5,7 @@ const owner=s=>s?.role==="member"&&typeof s.id==="string"&&s.id.length>0&&typeof
 const activeGuard="EXISTS(SELECT 1 FROM accounts a WHERE a.id=? AND a.member_id=? AND a.role='member' AND a.status='active' AND COALESCE((SELECT h.state FROM member_lifecycle_history h WHERE h.member_id=a.id ORDER BY h.revision DESC LIMIT 1),'active')='active')";
 const decode=r=>normalizeRecurringRule({id:r.rule_id,memberId:r.member_id,revision:r.revision,weekdays:Array.from({length:7},(_,i)=>i).filter(i=>r.weekdays_mask&(1<<i)),startTime:r.start_time,durationMinutes:r.duration_minutes,title:r.title,enabled:r.enabled===1,validFrom:r.valid_from,validUntil:r.valid_until});
 export async function recurringRulesSchemaReady(db){
- try{await db.prepare("SELECT rule_id,revision,account_id,member_id,weekdays_mask,start_time,duration_minutes,title,enabled,valid_from,valid_until,recorded_at FROM streaming_recurring_rules LIMIT 0").all();return true;}catch{return false;}
+ try{await db.prepare("SELECT revision_key,rule_id,revision,account_id,member_id,weekdays_mask,start_time,duration_minutes,title,enabled,valid_from,valid_until,recorded_at FROM streaming_recurring_rules LIMIT 0").all();return true;}catch{return false;}
 }
 export async function listRecurringRules(db,session){
  if(!owner(session))throw Error("Forbidden");
@@ -26,7 +26,7 @@ export async function saveRecurringRule(db,session,input,expectedRevision){
  const mask=r.weekdays.reduce((v,d)=>v|(1<<d),0);
  const guard=expectedRevision===0?"NOT EXISTS(SELECT 1 FROM streaming_recurring_rules WHERE rule_id=?) AND (SELECT COUNT(DISTINCT rule_id) FROM streaming_recurring_rules WHERE account_id=? AND member_id=?)<20":"EXISTS(SELECT 1 FROM streaming_recurring_rules WHERE rule_id=? AND revision=? AND account_id=? AND member_id=?) AND NOT EXISTS(SELECT 1 FROM streaming_recurring_rules WHERE rule_id=? AND revision>?)";
  const params=expectedRevision===0?[id,session.id,session.member_id]:[id,expectedRevision,session.id,session.member_id,id,expectedRevision];
- const result=await db.prepare("INSERT INTO streaming_recurring_rules(rule_id,revision,account_id,member_id,weekdays_mask,start_time,duration_minutes,title,enabled,valid_from,valid_until) SELECT ?,?,?,?,?,?,?,?,?,?,? WHERE "+activeGuard+" AND "+guard+" RETURNING 1 AS affected").bind(id,r.revision,session.id,session.member_id,mask,r.startTime,r.durationMinutes,r.title,r.enabled?1:0,r.validFrom,r.validUntil,session.id,session.member_id,...params).all();
+ const result=await db.prepare("INSERT INTO streaming_recurring_rules(revision_key,rule_id,revision,account_id,member_id,weekdays_mask,start_time,duration_minutes,title,enabled,valid_from,valid_until,recorded_at) SELECT ?,?,?,?,?,?,?,?,?,?,?,?,unixepoch() WHERE "+activeGuard+" AND "+guard+" RETURNING 1 AS affected").bind(id+':'+r.revision,id,r.revision,session.id,session.member_id,mask,r.startTime,r.durationMinutes,r.title,r.enabled?1:0,r.validFrom,r.validUntil,session.id,session.member_id,...params).all();
  if(result.results?.length!==1||result.results[0].affected!==1)throw Error("Recurring rule unavailable or revision conflict");
  return r;
 }
