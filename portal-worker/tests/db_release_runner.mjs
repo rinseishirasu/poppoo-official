@@ -334,3 +334,24 @@ test("DR16-A05 runner certification only reads pinned PLAN metadata; never grant
  assert.throws(()=>validateDbInvocation(e,{candidate:p.candidate,mode:"apply",paused:"true",thirdCertified:true,fourthCertified:true,fifthCertified:result}),/DB_FIFTH_APPLY_FROZEN/);
  assert.throws(()=>selectApplyTransport({prepared,e}),/DB_FIFTH_APPLY_FROZEN/);
 });
+
+import {createFifthPrelockRegistry} from "../../scripts/db-release-runner.mjs";
+test("DR16-A06 one-use proof rejects forgery, cross-registry, cross-run and candidate drift",()=>{
+ const p=fifthPlanEvidence,prepared={plan:{base:p.base,candidate:p.candidate}},runId="123456789";
+ const registry=createFifthPrelockRegistry(),other=createFifthPrelockRegistry(),proof=registry.issue(prepared,runId);
+ const input={prepared,runId,proof};
+ assert.ok(Object.isFrozen(proof));
+ for(const patch of [{proof:undefined},{proof:{...proof}},{proof:other.issue(prepared,runId)},{prepared:{...prepared}},{runId:"987654321"}]){
+  assert.throws(()=>registry.consume({...input,...patch}),/DB_FIFTH_PRELOCK_PROOF/);
+ }
+ prepared.plan.candidate="e".repeat(40);
+ assert.throws(()=>registry.consume(input),/DB_FIFTH_PRELOCK_PROOF/);
+ prepared.plan.candidate=p.candidate;
+ prepared.plan.base="f".repeat(40);
+ assert.throws(()=>registry.consume(input),/DB_FIFTH_PRELOCK_PROOF/);
+ prepared.plan.base=p.base;
+ assert.doesNotThrow(()=>registry.consume(input));
+ assert.throws(()=>registry.consume(input),/DB_FIFTH_PRELOCK_PROOF/);
+ for(const bad of ["","0","-1","abc"])assert.throws(()=>registry.issue(prepared,bad),/DB_FIFTH_PRELOCK_CONTEXT/);
+ assert.throws(()=>registry.issue({plan:{base:p.base,candidate:p.base}},runId),/DB_FIFTH_PRELOCK_CONTEXT/);
+});
