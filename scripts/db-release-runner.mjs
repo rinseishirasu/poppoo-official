@@ -299,20 +299,33 @@ export async function verifyFifthPreapply({prepared,readTransport,gh,controlCont
  return Object.freeze({historicalSettingsAuthenticated:4,retained:8,liveWrites:0,applyAuthorized:false});
 }
 // DR16-A06: a process-local proof binds the exact prepared object and run.
-const fifthPrelockProofs=new WeakMap();
+// Separate pure one-use registry for offline tests. The live instance is private.
+export function createFifthPrelockRegistry(){
+ const entries=new WeakMap();
+ return Object.freeze({
+  issue(prepared,runId){
+   demand(prepared?.plan&&SHA.test(prepared.plan.base||"")&&SHA.test(prepared.plan.candidate||"")&&prepared.plan.base!==prepared.plan.candidate&&/^[1-9][0-9]{0,19}$/.test(runId||""),"DB_FIFTH_PRELOCK_CONTEXT");
+   const proof=Object.freeze({base:prepared.plan.base,candidate:prepared.plan.candidate,runId});
+   entries.set(proof,prepared);
+   return proof;
+  },
+  consume({prepared,runId,proof}){
+   demand(proof&&entries.get(proof)===prepared&&proof.base===prepared.plan.base&&proof.candidate===prepared.plan.candidate&&proof.runId===runId,"DB_FIFTH_PRELOCK_PROOF");
+   entries.delete(proof);
+  }
+ });
+}
+const fifthPrelockProofs=createFifthPrelockRegistry();
 export async function certifyFifthPrelock({prepared,e,gh,readTransport,controlContext,history,reviewedModules,readHealth}){
  assertFifthProfile(e,{candidate:prepared.plan.candidate,mode:"apply",paused:"true"});
  demand(e.GITHUB_ACTIONS==="true"&&e.GITHUB_REPOSITORY===REPO&&e.GITHUB_ACTOR==="rinseishirasu"&&e.GITHUB_TRIGGERING_ACTOR===e.GITHUB_ACTOR&&e.GITHUB_SHA===prepared.plan.base&&/^[1-9][0-9]{0,19}$/.test(e.GITHUB_RUN_ID||"")&&history?.runId===e.GITHUB_RUN_ID&&controlContext?.runId===e.GITHUB_RUN_ID,"DB_FIFTH_PRELOCK_CONTEXT");
  const certification=await verifyFifthRunnerCertification({prepared,gh});
  const audit=await verifyFifthPreapply({prepared,readTransport,gh,controlContext,history,reviewedModules,readHealth});
  demand(certification.verifiedRuns===2&&certification.applyAuthorized===false&&certification.liveWrites===0&&audit.historicalSettingsAuthenticated===4&&audit.retained===8&&audit.liveWrites===0&&audit.applyAuthorized===false,"DB_FIFTH_PRELOCK_AUDIT");
- const proof=Object.freeze({base:prepared.plan.base,candidate:prepared.plan.candidate,runId:e.GITHUB_RUN_ID});
- fifthPrelockProofs.set(proof,prepared);
- return proof;
+ return fifthPrelockProofs.issue(prepared,e.GITHUB_RUN_ID);
 }
 function consumeFifthPrelock({prepared,e,proof}){
- demand(proof&&fifthPrelockProofs.get(proof)===prepared&&proof.base===prepared.plan.base&&proof.candidate===prepared.plan.candidate&&proof.runId===e.GITHUB_RUN_ID,"DB_FIFTH_PRELOCK_PROOF");
- fifthPrelockProofs.delete(proof);
+ fifthPrelockProofs.consume({prepared,runId:e.GITHUB_RUN_ID,proof});
 }
 // Control DB operations use a distinct fixed-path client; no general D1 SQL.
 async function run(){
