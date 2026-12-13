@@ -12,7 +12,7 @@ from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import urlsplit
 
-LOCAL = re.compile(r"(?:\./)?assets/(?:css/[A-Za-z0-9_./-]+\.css|js/[A-Za-z0-9_./-]+\.js)\Z")
+LOCAL = re.compile(r"(?:\./)?assets/(?:css/[A-Za-z0-9_./-]+\.css|js/[A-Za-z0-9_./-]+\.(?:mjs|js))\Z")
 ATTR = re.compile(r"""(?i)(\b(?:src|href)\s*=\s*)(["'])(.*?)\2""")
 DYNAMIC = re.compile(r'''(\.href\s*=\s*)(["'])(assets/css/[A-Za-z0-9_./-]+\.css)\2''')
 EXPECTED_DYNAMIC = {"assets/css/shared-renewal.css", "assets/css/design-system.css", "assets/css/appearance.css"}
@@ -76,7 +76,7 @@ def stamp(root):
     root = Path(root).resolve()
     if (root / ".git").exists():
         raise ValueError("Refusing to stamp a Git checkout; use an isolated artifact")
-    files = sorted([*root.glob("assets/css/**/*.css"), *root.glob("assets/js/**/*.js")])
+    files = sorted([*root.glob("assets/css/**/*.css"), *root.glob("assets/js/**/*.js"), *root.glob("assets/js/**/*.mjs")])
     if not files or not (root / "index.html").is_file():
         raise ValueError("Incomplete site artifact")
     # Include algorithm bytes to invalidate URLs if the transformation changes.
@@ -91,7 +91,13 @@ def stamp(root):
     if len(found) != len(EXPECTED_DYNAMIC) or set(found) != EXPECTED_DYNAMIC:
         raise ValueError("Dynamic CSS inventory changed; update and retest asset stamping")
     js = DYNAMIC.sub(lambda m: m.group(1) + m.group(2) + versioned_path(root, m.group(3), version) + m.group(2), js)
-    updates = {site: js}
+    pages = root / "assets/js/pages.js"
+    page_js = pages.read_text(encoding="utf-8")
+    marker = 'import("./streaming.mjs")'
+    if page_js.count(marker) != 1:
+        raise ValueError("Streaming module import inventory changed")
+    page_js = page_js.replace(marker, 'import("./streaming.mjs?v=' + version + '")')
+    updates = {site: js, pages: page_js}
     count = 0
     for page in sorted(root.glob("*.html")):
         original = page.read_text(encoding="utf-8")
