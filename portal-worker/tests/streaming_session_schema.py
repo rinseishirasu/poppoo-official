@@ -31,6 +31,14 @@ with closing(sqlite3.connect(":memory:")) as db:
             pass
         else:
             raise AssertionError("invalid row accepted")
+    # P4 additive upgrade preserves all existing rows and state history.
+    before_url = tuple(db.iterdump())
+    db.executescript((root / "migrations/0108_streaming_session_urls.sql").read_text())
+    assert tuple(line for line in db.iterdump() if "streaming_session_urls" not in line) == before_url
+    assert db.execute("SELECT count(*) FROM streaming_session_urls").fetchone() == (0,)
+    db.execute("PRAGMA foreign_keys=ON")
+    db.execute("INSERT INTO streaming_session_urls VALUES(?,?,?,?,?,?,?,?)", ("m","s",1,"a","url1",1,1000,"https://reality.app/viewer/123"))
+    assert db.execute("SELECT count(*) FROM streaming_session_urls").fetchone() == (1,)
     assert db.execute("PRAGMA integrity_check").fetchall()==[("ok",)]
     assert not db.execute("PRAGMA foreign_key_check").fetchall()
 print("PASS LIVE P3a additive schema and constraints")

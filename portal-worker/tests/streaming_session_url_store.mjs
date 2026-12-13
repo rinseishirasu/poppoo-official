@@ -31,3 +31,43 @@ test("URL history is owner-scoped, revision guarded and hidden after end or expi
  assert.equal(sql.prepare("SELECT count(*) n FROM streaming_session_urls").get().n,3);
  assert.equal(sql.prepare("PRAGMA foreign_key_check").all().length,0);
 });
+
+import {projectStreamingStatus} from "../streaming-public-projection.mjs";
+test("actual persisted state and latest URL project safely across complete session lifecycle",async t=>{
+ const sql=new DatabaseSync(":memory:");t.after(()=>sql.close());
+ sql.exec("PRAGMA foreign_keys=ON;CREATE TABLE accounts(id TEXT PRIMARY KEY,member_id TEXT,role TEXT,status TEXT);CREATE TABLE member_lifecycle_history(member_id TEXT,revision INTEGER,state TEXT);INSERT INTO accounts VALUES('a','member-a','member','active');");
+ for(const p of ["0107_streaming_session_history.sql","0108_streaming_session_urls.sql"])sql.exec(readFileSync(new URL("../migrations/"+p,import.meta.url),"utf8"));
+ const stmt=(q,p=[])=>({bind:(...v)=>stmt(q,v),all:async()=>({results:sql.prepare(q).all(...p)})});const db={prepare:q=>stmt(q)};
+ const a={id:"a",member_id:"member-a",role:"member"},now=Date.parse("2026-12-13T20:30:00+09:00");
+ const schedule={id:"scheduled",memberId:a.member_id,published:true,date:"2026-12-13",time:"20:00",endDate:"2026-12-13",endTime:"22:00"};
+ const snapshot=(s,at,watchEnabled=true)=>{
+  const h=sql.prepare("SELECT * FROM streaming_session_history WHERE member_id=? AND schedule_id=? ORDER BY revision DESC LIMIT 1").get(s.memberId,s.id);
+  const u=sql.prepare("SELECT * FROM streaming_session_urls WHERE member_id=? AND schedule_id=? ORDER BY revision DESC LIMIT 1").get(s.memberId,s.id);
+  const eligible=!!sql.prepare("SELECT 1 FROM accounts WHERE member_id=? AND role='member' AND status='active'").get(s.memberId);
+  return projectStreamingStatus({schedule:s,now:at,eligible,watchEnabled,operation:h?{memberId:h.member_id,scheduleId:h.schedule_id,state:h.state,revision:h.revision,recordedAt:h.recorded_at,expiresAt:h.expires_at}:null,viewing:u?{memberId:u.member_id,scheduleId:u.schedule_id,revision:u.revision,sessionRevision:u.session_revision,recordedAt:u.recorded_at,url:u.url}:null});
+ };
+ assert.deepEqual(snapshot(schedule,now),{state:"estimated",nowStreaming:true,watchUrl:null});
+ const started=await changeStreamingSession(db,a,schedule,{state:"started",expectedRevision:0,requestId:"start"},now);
+ assert.deepEqual(snapshot(schedule,now),{state:"self-reported",nowStreaming:true,watchUrl:null});
+ const input={scheduleId:schedule.id,sessionRevision:1,expectedRevision:0,requestId:"url1",url:"https://reality.app/viewer/123?s=fixture"};
+ await change(db,a,input,now+1);
+ assert.equal(snapshot(schedule,now+1).watchUrl,"https://reality.app/viewer/123");
+ assert.equal(snapshot(schedule,now+1,false).watchUrl,null);
+ const extended=await changeStreamingSession(db,a,schedule,{state:"extend",expectedRevision:1,requestId:"extend",minutes:30},now+2);
+ assert.equal(snapshot(schedule,started.expiresAt).watchUrl,"https://reality.app/viewer/123");
+ await change(db,a,{...input,sessionRevision:2,expectedRevision:1,requestId:"replace",url:"https://reality.app/viewer/456"},now+3);
+ assert.equal(snapshot(schedule,now+3).watchUrl,"https://reality.app/viewer/456");
+ await change(db,a,{...input,sessionRevision:2,expectedRevision:2,requestId:"remove",url:""},now+4);
+ assert.equal(snapshot(schedule,now+4).watchUrl,null);
+ await change(db,a,{...input,sessionRevision:2,expectedRevision:3,requestId:"restore"},now+5);
+ assert.equal(snapshot(schedule,extended.expiresAt).nowStreaming,false);
+ assert.equal(snapshot(schedule,extended.expiresAt).watchUrl,null);
+ sql.exec("UPDATE accounts SET status='suspended' WHERE id='a'");
+ assert.equal(snapshot(schedule,now+5).watchUrl,null);
+ sql.exec("UPDATE accounts SET status='active' WHERE id='a'");
+ await changeStreamingSession(db,a,schedule,{state:"ended",expectedRevision:2,requestId:"end"},now+6);
+ assert.deepEqual(snapshot(schedule,now+6),{state:"ended",nowStreaming:false,watchUrl:null});
+ const next=await startAdHocStreaming(db,a,"next",now+7);
+ assert.equal(snapshot({id:next.scheduleId,memberId:a.member_id,published:true},now+7).watchUrl,null);
+ assert.equal(sql.prepare("PRAGMA foreign_key_check").all().length,0);
+});
