@@ -90,10 +90,11 @@ export function createLiveWriteBoundary({plan,migrations,ledger,database,runId,i
    assertRecoveryRequest({path,method:o.method,body:o.body,candidate:plan.candidate,runId});
    if((o.method||"GET")==="GET")return io.recovery(path,o);
    const settings=path===root+"settings/"+plan.candidate+"/"+runId+".json";
+   const approved=structuredClone(o);
    demandStage(settings?"locked":"maintenance-confirmed");
    return once(async()=>{
     await io.assertBoundary(settings?"normal":"drained",104);
-    const r=await io.recovery(path,o);
+    const r=await io.recovery(path,approved);
     demand(r?.content?.path===path.slice(root.length)&&sha.test(r.content.sha||"")&&sha.test(r.commit?.sha||""),"LIVE_RECOVERY_UNCONFIRMED");
     stage=settings?"settings-created":"checkpoint-created";return r;
    });
@@ -161,4 +162,43 @@ export function createLiveReadTransports({account,database,controlDatabase,worke
    candidate:(await requestJson("https://api.github.com",githubToken,"/repos/rinseishirasu/poppoo-official/git/ref/heads/"+branch,{method:"GET",label:"LIVE_GITHUB_READ"})).object?.sha
   })
  });
+}
+
+// Scoped API construction only. The trusted CLI still does not call this
+// factory; no production write is authorized by importing the module.
+export function createLiveScopedWriteApi({account,database,controlDatabase,workerToken,d1Token,githubToken,recoveryToken,plan,migrations,ledger,runId,assertBoundary,requestJson=request}){
+ const credentials=[workerToken,d1Token,githubToken,recoveryToken];
+ demand(credentials.every(t=>typeof t==="string"&&t.length>0)&&new Set(credentials).size===4&&typeof assertBoundary==="function","LIVE_WRITE_SEPARATE_CREDENTIALS");
+ const pinnedPlan=structuredClone(plan),pinnedMigrations=structuredClone(migrations);
+ const reads=createLiveReadTransports({account,database,controlDatabase,workerToken,d1Token,githubToken,requestJson});
+ const ghRoot="/repos/rinseishirasu/poppoo-official";
+ const lockRef="refs/tags/poppoo-db-release-attempt/0111-live";
+ const exact=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
+ const cfRoot="/accounts/"+account;
+ const approved=approvedBatches(pinnedPlan,pinnedMigrations,ledger);
+ let submitted=0;
+ const boundary=createLiveWriteBoundary({plan:pinnedPlan,migrations:pinnedMigrations,ledger,database,runId,io:{
+  assertBoundary:async(stage,version)=>{
+   const refs=await reads.githubRefs();
+   demand(refs.main===pinnedPlan.base&&refs.candidate===pinnedPlan.candidate,"LIVE_WRITE_REF_DRIFT");
+   await assertBoundary(stage,version);
+   const after=await reads.githubRefs();
+   demand(after.main===refs.main&&after.candidate===refs.candidate,"LIVE_WRITE_REF_DRIFT");
+  },
+  gh:(path,o)=>{
+   demand((path==="/git/refs"&&o.method==="POST"&&exact(o.body,{ref:lockRef,sha:pinnedPlan.candidate}))||(path==="/git/refs/heads/main"&&o.method==="PATCH"&&exact(o.body,{sha:pinnedPlan.candidate,force:false})),"LIVE_WRITE_GITHUB_SCOPE");
+   return requestJson("https://api.github.com",githubToken,ghRoot+path,o);
+  },
+  recovery:(path,o)=>{
+   assertRecoveryRequest({path,method:o.method,body:o.body,candidate:pinnedPlan.candidate,runId});
+   return requestJson("https://api.github.com",recoveryToken,path,o);
+  },
+  d1:(path,o)=>{
+   demand(submitted<approved.length,"LIVE_WRITE_API_BATCH_LIMIT");
+   assertExactBatch({database,path,method:o.method,body:o.body,approved:approved[submitted]});
+   const body=structuredClone(approved[submitted++].body);
+   return requestJson("https://api.cloudflare.com/client/v4",d1Token,cfRoot+"/d1/database/"+database+"/query",{method:"POST",body,label:"LIVE_APPROVED_MIGRATION"});
+  }
+ }});
+ return boundary;
 }
