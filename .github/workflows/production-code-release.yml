@@ -12,6 +12,12 @@ on:
         type: choice
         options: [verify, plan, apply]
         default: verify
+      release_profile:
+        description: "Explicit reviewed release profile (verify uses hotfix)"
+        required: true
+        type: choice
+        options: [hotfix, reborn]
+        default: hotfix
       writers_paused:
         description: "I have paused other CMS/admin/GitHub writers"
         required: true
@@ -43,6 +49,7 @@ jobs:
         env:
           APPROVED_COMMIT: ${{ inputs.approved_commit }}
           RELEASE_MODE: ${{ inputs.mode }}
+          RELEASE_PROFILE: ${{ inputs.release_profile }}
           WRITERS_PAUSED: ${{ inputs.writers_paused }}
           RELEASE_ENABLED: ${{ vars.POPPOO_RELEASE_ENABLED }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}

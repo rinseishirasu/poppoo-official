@@ -227,3 +227,44 @@ test("compare stored settings before upload, deployed settings after it",async()
  await executeRelease({...f,checkSettings:async after=>{checks.push(!!after);}});
  assert.deepEqual(checks,[false,false,true,true,true]);
 });
+
+
+import {verifyRebornCandidate,verifyRebornCI,REBORN_PATHS,REBORN_BRANCH} from "../../scripts/release-automation.mjs";
+test("Reborn exact scope is isolated from HOTFIX and rejects public data and migration changes",()=>{
+ const files=REBORN_PATHS.map(p=>change(p));
+ assert.equal(verifyRebornCandidate(files,idx(23),idx(24)).branch,REBORN_BRANCH);
+ assert.throws(()=>verifyCandidate(files,idx(23),idx(24)),/SCOPE/);
+ for(const p of ["data/schedule.json","portal-worker/migrations/0112_x.sql","scripts/release-automation.mjs",".github/workflows/production-code-release.yml"])
+ assert.throws(()=>verifyRebornCandidate([...files.slice(0,-1),change(p)],idx(23),idx(24)),/SCOPE/);
+ assert.throws(()=>verifyRebornCandidate(files.slice(1),idx(23),idx(24)),/SCOPE/);
+ assert.throws(()=>verifyRebornCandidate(files,idx(23),idx(25)),/REVISION/);
+});
+test("Reborn CI requires exact SHA, branch, push, completed success and shell job",()=>{
+ const sha="a".repeat(40),run={head_sha:sha,head_branch:REBORN_BRANCH,event:"push",status:"completed",conclusion:"success"},jobs=[{name:"shell",conclusion:"success"}];
+ assert.doesNotThrow(()=>verifyRebornCI([run],jobs,sha));
+ for(const patch of [{head_sha:"b".repeat(40)},{head_branch:"main"},{event:"workflow_dispatch"},{status:"in_progress"},{conclusion:"cancelled"}])assert.throws(()=>verifyRebornCI([{...run,...patch}],jobs,sha),/NOT_GREEN/);
+ assert.throws(()=>verifyRebornCI([run],[],sha),/JOBS/);
+});
+
+
+import {verifyRebornProtectedTrees,verifyRebornRunPair} from "../../scripts/release-automation.mjs";
+test("Reborn protected tree equality rejects additions removals and blob or mode drift",()=>{
+ const before=["data/schedule.json","data/talents.json","portal-worker/install-v1.sql","portal-worker/wrangler.toml","portal-worker/migrations/0111_streaming_recurring_authority.sql"].map(path=>({path,type:"blob",mode:"100644",sha:"a".repeat(40)}));
+ assert.doesNotThrow(()=>verifyRebornProtectedTrees(before,[...before].reverse()));
+ for(const after of [before.slice(1),[...before,{...before[0],path:"data/new.json"}],before.map((e,i)=>i?e:{...e,sha:"b".repeat(40)}),[...before,before[0]],before.map((e,i)=>i?e:{...e,mode:"120000"})])assert.throws(()=>verifyRebornProtectedTrees(before,after),/REBORN_TREE_|REBORN_PROTECTED/);
+});
+test("Reborn dual CI rejects unrelated jobs attempts workflow paths and incomplete checks",()=>{
+ const sha="a".repeat(40);
+ const bundle=(id,path,names)=>({run:{id,path,head_sha:sha,head_branch:REBORN_BRANCH,event:"push",status:"completed",conclusion:"success",run_attempt:1},jobs:names.map(name=>({name,run_id:id,run_attempt:1,head_sha:sha,status:"completed",conclusion:"success"}))});
+ const portal=bundle(1,".github/workflows/portal-reborn-check.yml",["shell"]),integrated=bundle(2,".github/workflows/integrated-check.yml",["test","public-browser","cache-build","mobile-media"]);
+ assert.doesNotThrow(()=>verifyRebornRunPair({sha,portal,integrated}));
+ for(const patch of [{run:{...integrated.run,path:portal.run.path}},{jobs:integrated.jobs.slice(1)},{jobs:integrated.jobs.map(j=>({...j,run_id:1}))},{jobs:integrated.jobs.map(j=>({...j,run_attempt:2}))},{jobs:integrated.jobs.map(j=>({...j,head_sha:"b".repeat(40)}))},{jobs:[...integrated.jobs,integrated.jobs[0]]}])assert.throws(()=>verifyRebornRunPair({sha,portal,integrated:{...integrated,...patch}}),/REBORN_CI_/);
+});
+
+import {selectRebornRun} from "../../scripts/release-automation.mjs";
+test("Reborn newest exact run must succeed, no fallback to older green run",()=>{
+ const sha="a".repeat(40),path=".github/workflows/portal-reborn-check.yml",run={id:1,run_number:1,run_attempt:1,head_sha:sha,head_branch:REBORN_BRANCH,path,event:"push",status:"completed",conclusion:"success"};
+ assert.equal(selectRebornRun([run],sha,path).id,1);
+ assert.throws(()=>selectRebornRun([run,{...run,id:2,run_number:2,status:"in_progress",conclusion:null}],sha,path),/NOT_GREEN/);
+ assert.throws(()=>selectRebornRun([{...run,path:"other"}],sha,path),/NOT_GREEN/);
+});

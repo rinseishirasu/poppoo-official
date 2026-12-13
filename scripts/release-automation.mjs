@@ -198,6 +198,9 @@ export async function executeRelease({mode,sha,base,release,version,oldCron,main
 }
 async function run(){
  const [approved,mode,paused]=process.argv.slice(2),BASE=process.env.GITHUB_SHA,sha=mode==="verify"?BASE:approved;
+ const profile=process.env.RELEASE_PROFILE||"hotfix";
+ demand(["hotfix","reborn"].includes(profile)&&(mode!=="verify"||profile==="hotfix"),"RELEASE_PROFILE_INVALID");
+ const classify=profile==="reborn"?verifyRebornCandidate:verifyCandidate;
  validateInvocation({sha:approved,base:BASE,mode,paused,enabled:process.env.RELEASE_ENABLED,attempt:process.env.GITHUB_RUN_ATTEMPT,ref:process.env.GITHUB_REF,actor:process.env.GITHUB_ACTOR,trigger:process.env.GITHUB_TRIGGERING_ACTOR,actions:process.env.GITHUB_ACTIONS,event:process.env.GITHUB_EVENT_NAME,repository:process.env.GITHUB_REPOSITORY});
  demand(Number(process.versions.node.split(".")[0])>=22&&git("rev-parse","HEAD")===BASE&&!git("status","--porcelain","--untracked-files=no")&&git("merge-base",BASE,sha)===BASE,"CHECKOUT_INVALID");
  let local=[],release;
@@ -206,7 +209,12 @@ async function run(){
   release={previous:"renewal-hotfix"+current,target:"renewal-hotfix"+current,branch:"main"};
  }else{
   local=git("diff","--name-status","--no-renames",BASE,sha).split("\n").map(line=>{const [status,filename,...rest]=line.split("\t");demand(!rest.length&&["A","M"].includes(status),"RELEASE_LOCAL_SCOPE");return {filename,status:status==="A"?"added":"modified"}});
- release=verifyCandidate(local,source(BASE,"portal-worker/index.js"),source(sha,"portal-worker/index.js"));
+ release=classify(local,source(BASE,"portal-worker/index.js"),source(sha,"portal-worker/index.js"));
+ if(profile==="reborn"){
+  const tree=ref=>git("ls-tree","-r",ref,"--","data","portal-worker/migrations","portal-worker/install-v1.sql","portal-worker/wrangler.toml").split("\n").filter(Boolean).map(line=>{const m=/^([0-9]{6}) (blob|commit) ([a-f0-9]{40})\t(.+)$/.exec(line);demand(m,"REBORN_TREE_INVALID");return {mode:m[1],type:m[2],sha:m[3],path:m[4]}});
+  verifyRebornProtectedTrees(tree(BASE),tree(sha));
+  for(const p of [".github/workflows/integrated-check.yml",".github/workflows/portal-reborn-check.yml"])demand(source(BASE,p)===source(sha,p),"REBORN_CI_DEFINITION_CHANGED");
+ }
  if(release.branch===HF5_BRANCH)verifyPinnedHotfix5(BASE,sha);
  for(const f of local){const row=git("ls-tree",sha,"--",f.filename);demand(row.startsWith("100644 blob "),"RELEASE_FILE_MODE_INVALID");}
  }
@@ -223,12 +231,24 @@ async function run(){
  const candidateHead=async()=>(await gh("/git/ref/heads/"+release.branch,{label:"CANDIDATE_REF"})).object.sha;
  demand(await main()===BASE,"HOTFIX_MAIN_CHANGED");
  if(mode!=="verify"){
-  const runs=await gh("/actions/workflows/integrated-check.yml/runs?head_sha="+sha+"&event=push",{label:"CI_RUNS"});
+  if(profile==="reborn"){
+  const readBundle=async name=>{
+   const result=await gh("/actions/workflows/"+name+"/runs?head_sha="+sha+"&event=push",{label:"REBORN_CI_RUNS"});
+   const run=selectRebornRun(result.workflow_runs,sha,".github/workflows/"+name);
+   const response=await gh("/actions/runs/"+run.id+"/jobs?per_page=100",{label:"REBORN_CI_JOBS"});
+   demand(response.total_count===response.jobs?.length,"REBORN_CI_JOBS_INCOMPLETE");
+   return {run,jobs:response.jobs};
+  };
+  const portal=await readBundle("portal-reborn-check.yml"),integrated=await readBundle("integrated-check.yml");
+  verifyRebornRunPair({sha,portal,integrated});ci=integrated.run;
+ }else{
+ const runs=await gh("/actions/workflows/integrated-check.yml/runs?head_sha="+sha+"&event=push",{label:"CI_RUNS"});
  ci=runs.workflow_runs?.find(r=>r.head_sha===sha&&r.head_branch===release.branch&&r.status==="completed"&&r.conclusion==="success");demand(ci,"HOTFIX_CI_NOT_GREEN");
  const jobs=(await gh("/actions/runs/"+ci.id+"/jobs",{label:"CI_JOBS"})).jobs;
  demand(["test","public-browser","cache-build","mobile-media"].every(n=>jobs.some(j=>j.name===n&&j.conclusion==="success")),"HOTFIX_CI_JOBS_NOT_GREEN");
+ }
  demand(await main()===BASE&&await candidateHead()===sha,"HOTFIX_MAIN_CHANGED");
- const cmp=await gh("/compare/"+BASE+"..."+sha,{label:"HOTFIX_COMPARE"});demand(cmp.behind_by===0&&cmp.merge_base_commit?.sha===BASE&&cmp.ahead_by>0,"HOTFIX_ANCESTRY");verifyCandidate(cmp.files,source(BASE,"portal-worker/index.js"),source(sha,"portal-worker/index.js"));demand(JSON.stringify(cmp.files.map(f=>f.filename).sort())===JSON.stringify(local.map(f=>f.filename).sort()),"RELEASE_DIFF_MISMATCH");
+ const cmp=await gh("/compare/"+BASE+"..."+sha,{label:"HOTFIX_COMPARE"});demand(cmp.behind_by===0&&cmp.merge_base_commit?.sha===BASE&&cmp.ahead_by>0,"HOTFIX_ANCESTRY");classify(cmp.files,source(BASE,"portal-worker/index.js"),source(sha,"portal-worker/index.js"));demand(JSON.stringify(cmp.files.map(f=>f.filename).sort())===JSON.stringify(local.map(f=>f.filename).sort()),"RELEASE_DIFF_MISMATCH");
  demand(!git("diff","--name-only",BASE,sha,"portal-worker/migrations","portal-worker/install-v1.sql"),"HOTFIX_DB_CHANGE_FORBIDDEN");
  }
  const oldGate=gatePresent(source(BASE,"portal-worker/index.js")),targetGate=gatePresent(source(sha,"portal-worker/index.js"));
@@ -270,3 +290,58 @@ async function run(){
  });
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href)run().catch(e=>{console.error("RELEASE_STOP:",/^[A-Z0-9_ :()./-]+$/.test(e.message)?e.message:"UNEXPECTED_ERROR_REVIEW_WITHOUT_SECRETS");process.exitCode=1;});
+
+
+// Reborn is an explicitly selected, exact-scope code release. No generic exception.
+export const REBORN_BRANCH="dev/portal-reborn-01";
+export const REBORN_PATHS=Object.freeze(["admin.html","assets/js/admin-navigation.js","docs/portal-reborn/01-inventory.md","docs/portal-reborn/02-design.md","docs/portal-reborn/portal-reborn-detail.html","docs/portal-reborn/portal-reborn.html","portal-worker/index.js","portal-worker/media-center.mjs","portal-worker/media-intake.mjs","portal-worker/member-home.mjs","portal-worker/streaming-recurring-ui.mjs","portal-worker/streaming-session-ui.mjs","portal-worker/tests/reborn-shell.mjs","portal-worker/tests/regression.mjs","scripts/check-reborn-cms-navigation.mjs"]);
+export function verifyRebornCandidate(files,oldIndex,newIndex){
+ const old=revision(oldIndex),next=revision(newIndex);
+ demand(next===old+1,"REBORN_REVISION_INVALID");
+ demand(!gatePresent(oldIndex)||gatePresent(newIndex),"RELEASE_DB_GATE_REMOVED");
+ demand(!trackingPresent(oldIndex)||trackingPresent(newIndex),"RELEASE_DB_TRACKING_REMOVED");
+ demand(Array.isArray(files)&&files.length===REBORN_PATHS.length&&new Set(files.map(f=>f.filename)).size===files.length&&files.every(f=>REBORN_PATHS.includes(f.filename)&&["added","modified"].includes(f.status))&&files.some(f=>f.filename==="portal-worker/index.js"&&f.status==="modified"),"REBORN_SCOPE_UNEXPECTED");
+ return {previous:"renewal-hotfix"+old,target:"renewal-hotfix"+next,branch:REBORN_BRANCH};
+}
+export function verifyRebornCI(runs,jobs,sha){
+ demand(SHA.test(sha)&&Array.isArray(runs)&&Array.isArray(jobs)&&runs.some(r=>r.head_sha===sha&&r.head_branch===REBORN_BRANCH&&r.event==="push"&&r.status==="completed"&&r.conclusion==="success"),"REBORN_CI_NOT_GREEN");
+ demand(jobs.some(j=>j.name==="shell"&&j.conclusion==="success"),"REBORN_CI_JOBS_NOT_GREEN");
+}
+
+
+export function verifyRebornProtectedTrees(before,after){
+ const protect=p=>p.startsWith("data/")||p.startsWith("portal-worker/migrations/")||["portal-worker/install-v1.sql","portal-worker/wrangler.toml"].includes(p);
+ const map=entries=>{
+  demand(Array.isArray(entries),"REBORN_TREE_INVALID");
+  const result=new Map();
+  for(const e of entries){
+   if(!protect(e.path))continue;
+   demand(!result.has(e.path)&&e.type==="blob"&&e.mode==="100644"&&SHA.test(e.sha),"REBORN_TREE_INVALID");
+   result.set(e.path,e.sha);
+  }
+  demand(result.has("data/schedule.json")&&result.has("portal-worker/install-v1.sql")&&result.has("portal-worker/wrangler.toml")&&[...result.keys()].some(p=>p.startsWith("portal-worker/migrations/")),"REBORN_TREE_INCOMPLETE");
+  return result;
+ };
+ const a=map(before),b=map(after);
+ demand(a.size===b.size&&[...a].every(([p,sha])=>b.get(p)===sha),"REBORN_PROTECTED_TREE_DRIFT");
+}
+export function verifyRebornRunPair({sha,portal,integrated}){
+ demand(SHA.test(sha),"REBORN_CI_SHA_INVALID");
+ const check=(bundle,path,names)=>{
+  const {run,jobs}=bundle||{};
+  demand(run&&Number.isSafeInteger(run.id)&&run.id>0&&run.path===path&&run.head_sha===sha&&run.head_branch===REBORN_BRANCH&&run.event==="push"&&run.status==="completed"&&run.conclusion==="success"&&Number.isSafeInteger(run.run_attempt)&&run.run_attempt>0,"REBORN_CI_NOT_GREEN");
+  demand(Array.isArray(jobs)&&jobs.every(j=>j.run_id===run.id&&j.run_attempt===run.run_attempt&&j.head_sha===sha)&&names.every(n=>jobs.filter(j=>j.name===n&&j.status==="completed"&&j.conclusion==="success").length===1&&jobs.filter(j=>j.name===n).length===1),"REBORN_CI_JOBS_NOT_GREEN");
+ };
+ check(portal,".github/workflows/portal-reborn-check.yml",["shell"]);
+ check(integrated,".github/workflows/integrated-check.yml",["test","public-browser","cache-build","mobile-media"]);
+ demand(portal.run.id!==integrated.run.id,"REBORN_CI_RUN_DUPLICATE");
+}
+
+export function selectRebornRun(runs,sha,path){
+ demand(Array.isArray(runs)&&SHA.test(sha),"REBORN_CI_NOT_GREEN");
+ const matches=runs.filter(r=>r.head_sha===sha&&r.head_branch===REBORN_BRANCH&&r.path===path&&r.event==="push");
+ demand(matches.length>0&&matches.every(r=>Number.isSafeInteger(r.id)&&Number.isSafeInteger(r.run_number)&&Number.isSafeInteger(r.run_attempt)),"REBORN_CI_NOT_GREEN");
+ matches.sort((a,b)=>b.run_number-a.run_number||b.run_attempt-a.run_attempt);
+ demand(matches[0].status==="completed"&&matches[0].conclusion==="success","REBORN_CI_NOT_GREEN");
+ return matches[0];
+}
