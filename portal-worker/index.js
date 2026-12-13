@@ -6697,7 +6697,7 @@ async function staffNoticePage(env,session,url,admin){
  const priorityFilter='<form method="get" action="'+base+'">'+hInput("view",mode)+(id?hInput("id",id):"")+'<label>重要度<select name="priority">'+[["all","すべて"],...Object.entries(noticePriorityLabels)].map(([key,label])=>taskOption(key,label,priority)).join("")+'</select></label><button>絞り込む</button></form>';
  const link=base+"?view="+mode+"&priority="+priority+(id?"&id="+encodeURIComponent(id):"")+"&offset=";
  const pager=(offset?'<a href="'+esc(link+Math.max(0,offset-20))+'">前の20件</a> ':"")+(rows.length>20&&offset<100000?'<a href="'+esc(link+(offset+20))+'">次の20件</a>':"");
- return page(admin?"operations":"oxStaffNotices","",200,(admin?adminBack:'<p><a href="/staff">STAFF PORTALへ戻る</a></p>')+'<div class="portal-hero"><small>STAFF COMMUNICATION</small><h2>運営連絡・確認管理</h2><p>部署・役職の任命に基づく内部連絡です。</p></div>'+create+filters+priorityFilter+(id?'<p><a href="'+base+'">一覧へ戻る</a></p>':"")+(cards||"<p>対象の連絡はありません。</p>")+'<p>'+pager+'</p>',session.role);
+ return page(admin?"operations":"oxStaffNotices","",200,(admin?adminBack:'<div class="rb-staff-home rb-support-work"><div class="rb-manager-detail-actions"><a href="/staff">STAFF PORTALへ戻る</a><a href="/staff/hub/contact">運営連絡・会議</a></div>')+'<div class="portal-hero"><small>STAFF COMMUNICATION</small><h2>運営連絡・確認管理</h2><p>部署・役職の任命に基づく内部連絡です。</p></div>'+create+filters+priorityFilter+(id?'<p><a href="'+base+'">一覧へ戻る</a></p>':"")+(cards||"<p>対象の連絡はありません。</p>")+'<p>'+pager+'</p>'+(!admin?'</div>':""),session.role,admin?"":"staff",admin?"":unifiedSearchLink(env,"staff"));
 }
 async function saveStaffNotice(env,session,request,form,admin){
  if(!staffNoticesEnabled(env)||!session||(admin?!await systemAdmin(env.DB,session):!await staffIdentity(env.DB,session)))return json({error:"Forbidden"},403);
@@ -6730,16 +6730,17 @@ async function staffMeetingsPage(env,session,url){
  if(scopes.length>500)return json({error:"Meeting scope capacity exceeded"},503);
  const department=url.searchParams.get("department")??scopes[0].department_id,scope=scopes.find(x=>x.department_id===department);
  if(!scope)return json({error:"Not found"},404);
- const offset=url.searchParams.get("offset")??"0";
- if(!/^\d{1,6}$/.test(offset)||url.searchParams.getAll("department").length>1||url.searchParams.getAll("offset").length>1)return json({error:"Invalid filter"},400);
- const n=Number(offset),path=meetingPath(department);
- const rows=(await db.prepare("SELECT r.id,r.kind,r.meeting_date,r.title,r.body,r.created_at FROM staff_meeting_records r JOIN staff_meeting_access x ON x.department_id=r.department_id AND x.account_id=? WHERE r.department_id=? ORDER BY r.meeting_date DESC,r.created_at DESC,r.id DESC LIMIT 51 OFFSET ?").bind(session.id,department,n).all()).results;
+ const offset=url.searchParams.get("offset")??"0",view=url.searchParams.get("view")??"all";
+ if(!["all","upcoming","agenda","minutes"].includes(view)||url.searchParams.getAll("view").length>1||!/^\d{1,6}$/.test(offset)||url.searchParams.getAll("department").length>1||url.searchParams.getAll("offset").length>1)return json({error:"Invalid filter"},400);
+ const n=Number(offset),path=meetingPath(department),today=jstDate(),pagePath=path+"&view="+view;
+ const rows=(await db.prepare("SELECT r.id,r.kind,r.meeting_date,r.title,r.body,r.created_at FROM staff_meeting_records r JOIN staff_meeting_access x ON x.department_id=r.department_id AND x.account_id=? WHERE r.department_id=? AND (?='all' OR (?='upcoming' AND r.kind='agenda' AND r.meeting_date>=?) OR r.kind=?) ORDER BY CASE WHEN ?='upcoming' THEN r.meeting_date END ASC,r.meeting_date DESC,r.created_at DESC,r.id DESC LIMIT 51 OFFSET ?").bind(session.id,department,view,view,today,view,view,n).all()).results;
  if(!await db.prepare("SELECT 1 FROM staff_meeting_access WHERE department_id=? AND account_id=?").bind(department,session.id).first())return json({error:"Forbidden"},403);
  const links=scopes.map(x=>'<a href="'+meetingPath(x.department_id)+'">'+esc(x.name)+'</a>').join("　");
  const form='<form method="post" action="/staff/meetings">'+hInput("department",department)+hInput("id",crypto.randomUUID())+'<label>種類<select name="kind"><option value="agenda">会議予定・議題</option><option value="minutes">議事録・決定事項</option></select></label><label>会議日（JST）<input type="date" name="meeting_date" value="'+esc(jstDate())+'" required></label>'+inputField("title","会議名",150,"")+textField("body","議題・内容・決定事項",4000,"")+'<p>登録後は編集・削除できません。訂正は別の記録として追記してください。機密性の高い個人情報は記載しないでください。</p><button>記録を登録</button></form>';
  const cards=rows.slice(0,50).map(r=>'<article><small>'+esc(r.meeting_date)+' / '+esc(meetingKinds[r.kind])+'</small><h3>'+esc(r.title)+'</h3><p style="white-space:pre-wrap">'+esc(r.body)+'</p><small>登録：'+esc(displayJst(r.created_at))+'</small></article>').join("");
- const pager=(n?'<a href="'+path+'&amp;offset='+Math.max(0,n-50)+'">前の50件</a>　':"")+(rows.length>50&&n<=999949?'<a href="'+path+'&amp;offset='+(n+50)+'">次の50件</a>':"");
- return page("oxStaffMeetings","",200,'<p><a href="/staff">STAFF PORTALへ戻る</a></p><div class="portal-hero"><small>MEETING CENTER</small><h2>運営会議・議事録</h2><p>'+esc(scope.name)+'</p></div><p>'+links+'</p>'+form+'<h2>会議記録</h2>'+(cards||"<p>記録はありません。</p>")+'<p>'+pager+'</p>',session.role);
+ const pager=(n?'<a href="'+esc(pagePath)+'&amp;offset='+Math.max(0,n-50)+'">前の50件</a>　':"")+(rows.length>50&&n<=999949?'<a href="'+esc(pagePath)+'&amp;offset='+(n+50)+'">次の50件</a>':"");
+ const filters='<nav class="rb-manager-detail-actions" aria-label="会議記録の種類">'+[["all","すべて"],["upcoming","今後の会議"],["agenda","会議予定・議題"],["minutes","議事録・決定事項"]].map(([v,l])=>'<a href="'+esc(path+"&view="+v)+'"'+(v===view?' aria-current="page"':'')+'>'+esc(l)+'</a>').join("")+'</nav>';
+ return page("oxStaffMeetings","",200,'<div class="rb-staff-home rb-support-work"><div class="rb-manager-detail-actions"><a href="/staff">STAFF PORTALへ戻る</a><a href="/staff/hub/contact">運営連絡・会議</a></div><div class="portal-hero"><small>MEETING CENTER</small><h2>運営会議・議事録</h2><p>'+esc(scope.name)+'</p></div><nav class="rb-manager-detail-actions" aria-label="部署">'+links+'</nav><section class="rb-staff-panel"><details><summary>会議記録を登録</summary>'+form+'</details></section><section class="rb-staff-panel"><h2>会議記録</h2>'+filters+(cards||"<p>記録はありません。</p>")+'<p>'+pager+'</p></section></div>',session.role,"staff",unifiedSearchLink(env,"staff"));
 }
 async function saveStaffMeeting(env,session,request,form){
  if(!meetingsEnabled(env)||!session)return json({error:"Forbidden"},403);
@@ -6781,7 +6782,7 @@ async function staffRequestsPage(env,session,url){
  }).join("");
  const filters='<form method="get" action="/staff/requests"><label>状態<select name="state">'+Object.entries({all:"すべて",...staffRequestStates}).map(([key,label])=>'<option value="'+key+'"'+(state===key?" selected":"")+'>'+label+'</option>').join("")+'</select></label><button>表示</button></form>';
  const pager=(offset?'<a href="'+base+'&amp;offset='+Math.max(0,offset-50)+'">前の50件</a>　':"")+(rows.length>50&&offset<=999949?'<a href="'+base+'&amp;offset='+(offset+50)+'">次の50件</a>':"");
- return page("oxStaffRequests","",200,'<p><a href="/staff">STAFF PORTALへ戻る</a></p><div class="portal-hero"><small>REQUEST CENTER</small><h2>部署間業務依頼・承認</h2><p>内部承認であり、外部契約や支払いを行う機能ではありません。</p></div>'+forms+filters+(cards||"<p>該当する依頼はありません。</p>")+'<p>'+pager+'</p>',session.role);
+ return page("oxStaffRequests","",200,'<div class="rb-staff-home rb-support-work"><div class="rb-manager-detail-actions"><a href="/staff">STAFF PORTALへ戻る</a><a href="/staff/hub/work">担当業務</a></div><div class="portal-hero"><small>REQUEST CENTER</small><h2>部署間業務依頼・承認</h2><p>内部承認であり、外部契約や支払いを行う機能ではありません。</p></div>'+(forms?'<section class="rb-staff-panel"><h2>新規業務依頼</h2>'+forms+'</section>':"")+'<section class="rb-staff-panel"><h2>依頼・承認一覧</h2>'+filters+(cards||"<p>該当する依頼はありません。</p>")+'<p>'+pager+'</p></section></div>',session.role,"staff",unifiedSearchLink(env,"staff"));
 }
 async function saveStaffRequest(env,session,request,form){
  if(!requestsEnabled(env)||!session)return json({error:"Forbidden"},403);
@@ -7161,19 +7162,21 @@ async function oxStaffHub(env,session,key){
  if(!await staffIdentity(env.DB,session))return json({error:"Forbidden"},403);
  return page(mode,"",200,'<div class="portal-hero"><small>STAFF PORTAL</small><h2>'+esc(title)+'</h2><p>現在の権限で利用できる業務を表示します。</p></div>'+assigned.html+(key==="people"?'<h2>所属部署・役職</h2>'+(roles.map(x=>'<article><strong>'+esc(x.department_name)+'</strong><p>'+esc(x.title)+'</p></article>').join("")||"<p>役職未設定</p>"):"")+(groups[key].length?oxAdminCards(groups[key]):"<p>現在利用できる機能はありません。</p>"),session.role,"staff",unifiedSearchLink(env,"staff"));
 }
-async function staffPortalPage(env,session,chart=false){
+async function staffPortalPage(env,session,chart=false,url=new URL("https://portal.invalid/staff/organization")){
  if(!staffPortalEnabled(env)||!productionReady(env)||!session)return json({error:"Forbidden"},403);
  const db=env.DB,identity=await staffIdentity(db,session);
  if(!identity)return json({error:"Forbidden"},403);
  const roles=(await db.prepare("SELECT department_id,department_name,title FROM organization_active_appointments WHERE account_id=? ORDER BY department_order,sort_order,title LIMIT 201").bind(session.id).all()).results;
  if(roles.length>200)return json({error:"Organization capacity exceeded"},503);
  if(chart){
+ const q=(url.searchParams.get("q")??"").trim().normalize("NFKC");if(q.length>100||url.searchParams.getAll("q").length>1)return json({error:"Invalid search"},400);
+ const key=q.toLocaleLowerCase("ja"),match=v=>String(v??"").normalize("NFKC").toLocaleLowerCase("ja").includes(key);
  const rows=(await db.prepare("SELECT d.id AS department_id,d.name AS department_name,p.id AS position_id,p.title,v.account_id,COALESCE(a.member_id,h.display_name,'運営メンバー') AS label FROM organization_departments d LEFT JOIN organization_positions p ON p.department_id=d.id AND p.enabled=1 LEFT JOIN organization_active_appointments v ON v.position_id=p.id LEFT JOIN accounts a ON a.id=v.account_id LEFT JOIN administrator_authority h ON h.account_id=a.id WHERE d.enabled=1 ORDER BY d.sort_order,d.name,p.sort_order,p.title,label LIMIT 5001").all()).results;
  if(rows.length>5000)return json({error:"Organization capacity exceeded"},503);
- const departments=[...new Set(rows.map(x=>x.department_id))];
- const org=departments.map(id=>{const items=rows.filter(x=>x.department_id===id),positions=[...new Set(items.map(x=>x.position_id).filter(Boolean))];return '<section class="portal-tile"><h3>'+esc(items[0].department_name)+'</h3>'+ (positions.map(pid=>{const members=items.filter(x=>x.position_id===pid);return '<article><strong>'+esc(members[0].title)+'</strong><p>'+ (members.filter(x=>x.account_id).map(x=>esc(x.label)).join("、")||"未任命")+'</p></article>';}).join("")||"<p>役職未登録</p>")+'</section>';}).join("");
- if(!await staffIdentity(db,session))return json({error:"Forbidden"},403);
- return page("staffOrganization","",200,(organizationAdvanceEnabled(env)?'<p><a href="/staff/organization/hierarchy">部署階層図</a></p>':"")+'<p><a href="/staff">STAFF PORTALへ戻る</a></p><div class="portal-hero"><small>ORGANIZATION</small><h2>運営組織図</h2><p>現在有効な部署・役職・任命のみ表示します。</p></div><div class="portal-grid">'+(org||"<p>部署が設定されていません。</p>")+'</div>',session.role);
+ const departments=[...new Set(rows.map(x=>x.department_id))],visible=departments.filter(id=>!key||rows.some(x=>x.department_id===id&&[x.department_name,x.title,x.label].some(match)));
+ const org=visible.map(id=>{const items=rows.filter(x=>x.department_id===id),positions=[...new Set(items.map(x=>x.position_id).filter(Boolean))];return '<section class="portal-tile"><h3>'+esc(items[0].department_name)+'</h3>'+ (positions.map(pid=>{const members=items.filter(x=>x.position_id===pid);return '<article><strong>'+esc(members[0].title)+'</strong><p>'+ (members.filter(x=>x.account_id).map(x=>esc(x.label)).join("、")||"未任命")+'</p></article>';}).join("")||"<p>役職未登録</p>")+'</section>';}).join("");
+ const latest=await staffIdentity(db,session);if(!latest||latest.revision!==identity.revision)return json({error:"Forbidden"},403);
+ return page("staffOrganization","",200,'<div class="rb-staff-home rb-support-work"><div class="rb-manager-detail-actions"><a href="/staff">STAFF PORTALへ戻る</a><a href="/staff/hub/people">組織・役職</a><a href="/staff/permissions">自分の有効権限</a>'+(organizationAdvanceEnabled(env)?'<a href="/staff/organization/hierarchy">部署階層図</a>':"")+'</div><div class="portal-hero"><small>ORGANIZATION</small><h2>運営組織図</h2><p>現在有効な部署・役職・任命のみ表示します。</p></div><section class="rb-staff-panel"><form method="get" action="/staff/organization"><label>部署・役職・運営メンバーを検索<input name="q" maxlength="100" value="'+esc(q)+'"></label><button>検索</button> <a href="/staff/organization">条件を解除</a></form><p>表示 '+visible.length+' / '+departments.length+'部署（該当部署の組織構成を表示）</p></section><div class="portal-grid">'+(org||"<p>該当する部署はありません。</p>")+'</div></div>',session.role,"staff",unifiedSearchLink(env,"staff"));
  }
  const catalog=await oxStaffCatalog(env,session),paths=new Set(Object.values(catalog).flat().map(x=>x[2])),canManage=paths.has("/manager"),canWork=paths.has("/staff/work"),canNotice=paths.has("/staff/notices?view=unread");
  const [myWork,staffNoticeCount,stats,unread,progressHtml]=await Promise.all([
@@ -8039,7 +8042,7 @@ async function handleRequest(request,env){
  if(request.method==="GET"&&path==="/admin/management/history")return managementHistoryPage(env,await readSession(db,cookie(request)));
  if(request.method==="GET"&&["/staff/permissions","/admin/permissions"].includes(path))return permissionDiagnosisPage(env,request,await readSession(db,cookie(request)),url,path.startsWith("/admin/"));
  if(request.method==="GET"&&path.startsWith("/staff/hub/")){const key=path.slice("/staff/hub/".length);if(!Object.hasOwn(OX_STAFF_HUBS,key))return json({error:"Not found"},404);const session=await readSession(db,cookie(request));return session||!browserVisit(request)?await oxStaffHub(env,session,key):loginEntry(path);}
- if(request.method==="GET"&&["/staff","/staff/organization"].includes(path)){const session=await readSession(db,cookie(request));return session||!browserVisit(request)?staffPortalPage(env,session,path.endsWith("/organization")):loginEntry(path);}
+ if(request.method==="GET"&&["/staff","/staff/organization"].includes(path)){const session=await readSession(db,cookie(request));return session||!browserVisit(request)?staffPortalPage(env,session,path.endsWith("/organization"),url):loginEntry(path);}
  if(request.method==="GET"&&path==="/account/integration")return accountIntegrationPage(env,await readSession(db,cookie(request)));
  if(request.method==="GET"&&path==="/admin/account-links")return accountLinkAdminPage(env,await readSession(db,cookie(request)));
  if(request.method==="GET"&&path==="/admin/organization")return organizationAdminPage(env,await readSession(db,cookie(request)),new URL(request.url).searchParams);
