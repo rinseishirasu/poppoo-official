@@ -11,7 +11,9 @@ for(const b of buttons)b.addEventListener("click",()=>{
  show(b.classList.contains("admin-tab")?"editor":b.id.split("-")[1]);
 });
 document.addEventListener("click",e=>{const quick=e.target.closest("[data-cms-jump]");if(!quick)return;const button=[...document.querySelectorAll(".admin-tab")].find(b=>b.dataset.kind===quick.dataset.cmsJump);button?.click()});
-for(const n of ["preview","history","media","check"])$("cms-"+n+"-close").addEventListener("click",()=>show(previous));
+function closeTool(){const opener=$("cms-"+active+"-open");show(previous);if(sidebar.hidden)toggle.focus();else opener?.focus()}
+for(const n of ["preview","history","media","check"])$("cms-"+n+"-close").addEventListener("click",closeTool);
+document.addEventListener("keydown",e=>{if(e.key!=="Escape"||!["preview","history","media","check"].includes(active)||e.defaultPrevented)return;const close=$("cms-"+active+"-close");if(!close.disabled){e.preventDefault();close.click()}});
 $("cms-media-apply").addEventListener("click",()=>{if($("cms-media-status").textContent.startsWith("編集フォームに設定しました"))show("editor")});
 $("cms-history-restore").addEventListener("click",()=>{if(views.history.hidden)show("editor")});
 const toggle=$("cms-sidebar-toggle"),sidebar=$("cms-sidebar"),shell=document.querySelector(".cms-shell"),mobile=matchMedia("(max-width:760px)"),key="poppoo-cms-sidebar-collapsed";
