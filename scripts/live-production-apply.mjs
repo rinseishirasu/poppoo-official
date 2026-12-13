@@ -3,13 +3,15 @@
 import {assertInvocation,assertGreen} from "./live-production-plan.mjs";
 import {livePlanCertificate as planCertificate,verifyLivePlanCertificate,assertLiveApplyFrozen} from "./live-apply-certificate.mjs";
 import {planFromGit} from "./db-release-plan.mjs";
-import {approvedBatches,assertExactBatch,assertBatchResults,executeMigrations} from "./db-release-execute.mjs";
+import {approvedBatches,assertExactBatch,assertBatchResults,executeMigrations,strictControls} from "./db-release-execute.mjs";
 import {assertRecoveryRequest,readReleaseInventory,releaseInventoryRead,makeLiveDetachedMaintenanceTrial,makeDetachedFollowupTrial} from "./db-release-adapter.mjs";
 import {assertDbRead,validateBookmark} from "./db-release-inspect.mjs";
 import {persistSettings,persistCheckpoint,verifyRecoveryAccess} from "./db-release-recovery.mjs";
-import {createRetainedEightControl,retainedControlSql,waitForDrain} from "./db-release-control.mjs";
+import {createRetainedEightControl,retainedControlSql,waitForDrain,assertControlBinding} from "./db-release-control.mjs";
 import {assertControlRead} from "./live-production-plan.mjs";
-import {git,request} from "./release-renewal.mjs";
+import {git,request,source,schemaSql,signature,ensureNotBusy,bindingDigest,isPortalSender,normalHealth,health,waitPublished} from "./release-renewal.mjs";
+import {controlSnapshot} from "./release-automation.mjs";
+import {createHash} from "node:crypto";
 import {pathToFileURL} from "node:url";
 const demand=(v,c)=>{if(!v)throw Error(c)};
 export const liveIntegrationCertificate=Object.freeze({head:"364c77bb077e02b2dcf97354a7ec25402f1775b8",runId:49084145230,number:921});
@@ -150,7 +152,7 @@ export function createLiveReadTransports({account,database,controlDatabase,worke
   return b;
  };
  return Object.freeze({
-  db:(path,o={})=>{assertDbRead({path,method:o.method,body:o.body,id:database});return cf(path===wp+"/settings"?workerToken:d1Token,path,o);},
+  db:(path,o={})=>{if(!(path==="/d1/database/"+database+"/query"&&o.method==="POST"&&Object.keys(o.body||{}).join(",")==="sql"&&[liveCountsSql,liveReservedSql].includes(o.body.sql)))assertDbRead({path,method:o.method,body:o.body,id:database});return cf(path===wp+"/settings"?workerToken:d1Token,path,o);},
   control:(path,o={})=>{assertControlRead(path,o,controlDatabase);return cf(d1Token,path,o);},
   workerSnapshot:async()=>{
    const before=await inventory();
@@ -322,7 +324,7 @@ export function createLiveReleaseCoordinator({connection,plan,migrations,ledger,
   return true;
  }});
  const recovery={runId,key,repositoryId,gh:(p,o)=>writer.recovery(p,o)};
- const transition=async phase=>worker.transition(phase,await checks.workerInput(phase));
+ const transition=async phase=>{const result=await worker.transition(phase,await checks.workerInput(phase));await checks.transitionConfirmed?.(phase,result);return result;};
  return async()=>{
   demand(!used,"LIVE_COORDINATOR_ALREADY_ATTEMPTED");used=true;
   await verifyRecoveryAccess(recovery);
@@ -370,4 +372,125 @@ export function createLiveReleaseCoordinator({connection,plan,migrations,ledger,
   await checks.assertFinalHealth();
   return {status:"coordinated",target:111,batches:7,pagesRunId:pages.runId,retained:8};
  };
+}
+
+// Fixed, reviewed SELECTs also used by the existing release adapter.
+const liveCountsSql="SELECT role,status,COUNT(*) AS n FROM accounts GROUP BY role,status ORDER BY role,status";
+const liveReservedSql="SELECT COUNT(*) AS n FROM private_media_objects WHERE state='reserved'";
+const hash=s=>createHash("sha256").update(s).digest("hex");
+const eq=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
+const normalControlSet=c=>c&&Object.keys(c).length===6&&Object.keys(strictControls).every(k=>["true","false"].includes(c[k]))&&c.PORTAL_MAINTENANCE==="false"&&c.PORTAL_PRODUCTION_ENABLED==="true"&&c.PORTAL_PUBLICATION_ENABLED==="true"&&c.PORTAL_TEST_MODE==="false"&&c.PORTAL_RECOVERY_ENABLED==="false";
+const sameControlSet=(a,b)=>a&&b&&Object.keys(a).length===6&&Object.keys(b).length===6&&Object.keys(strictControls).every(k=>a[k]===b[k]);
+const liveModulesProof=modules=>{
+ demand(Array.isArray(modules)&&modules.length>=1&&modules.length<=100,"LIVE_STATE_MODULES");
+ const list=modules.map(m=>{
+  demand(/^(?:index\.js|[a-z0-9-]+\.mjs)$/.test(m.name||"")&&m.content_type==="application/javascript+module"&&typeof m.content_base64==="string","LIVE_STATE_MODULE_SHAPE");
+  const bytes=Buffer.from(m.content_base64,"base64");
+  demand(bytes.length>0&&bytes.toString("base64")===m.content_base64,"LIVE_STATE_MODULE_ENCODING");
+  return [m.name,hash(bytes)];
+ }).sort((a,b)=>a[0].localeCompare(b[0]));
+ demand(new Set(list.map(m=>m[0])).size===list.length&&list.some(m=>m[0]==="index.js"),"LIVE_STATE_MODULE_INVENTORY");
+ return list;
+};
+export function loadLiveReviewedModules(ref,readGit=git,readSource=source){
+ demand(/^[a-f0-9]{40}$/.test(ref||""),"LIVE_STATE_MODULE_REF");
+ const paths=readGit("ls-tree","-r","--name-only",ref,"portal-worker").split("\n").filter(p=>/^portal-worker\/(?:index\.js|[a-z0-9-]+\.mjs)$/.test(p));
+ demand(paths.length>=20&&paths.length<=100,"LIVE_STATE_REVIEWED_MODULES");
+ const modules=paths.map(p=>{
+  demand(readGit("ls-tree",ref,"--",p).startsWith("100644 blob "),"LIVE_STATE_MODULE_MODE");
+  return {name:p.split("/").pop(),content_type:"application/javascript+module",content_base64:Buffer.from(readSource(ref,p),"utf8").toString("base64")};
+ });
+ liveModulesProof(modules);return modules;
+}
+export async function prepareLiveStateChecks({connection,plan,readHealth=health,requestJson=request,readGit=git,readSource=source,probeGate=async()=>{
+ for(const p of ["/","/admin","/cms/events","/account"]){
+  const r=await fetch("https://poppoo-member-portal.rinsei-shirasu.workers.dev"+p,{cache:"no-store",redirect:"manual",signal:AbortSignal.timeout(15000)});
+  if(r.status!==503||(await r.json()).dbReleaseGateActive!==true)return false;
+ }
+ return true;
+}}){
+ const {database,controlDatabase,githubToken}=connection;
+ const read=createLiveReadTransports({...connection,requestJson}),base=plan.base,candidate=plan.candidate;
+ demand(plan.baselineVersion===104&&plan.targetVersion===111,"LIVE_STATE_SCOPE");
+ const oldModules=loadLiveReviewedModules(base,readGit,readSource),newModules=loadLiveReviewedModules(candidate,readGit,readSource);
+ const oldProof=liveModulesProof(oldModules),newProof=liveModulesProof(newModules);
+ demand(!eq(oldProof,newProof),"LIVE_STATE_CODE_UNCHANGED");
+ const path="/d1/database/"+database;
+ const rows=async sql=>{
+  const r=await read.db(path+"/query",{method:"POST",body:{sql},label:"LIVE_STATE_SELECT"});
+  demand(Array.isArray(r)&&r.length===1&&r[0]?.success===true&&r[0].meta?.served_by_primary===true&&Array.isArray(r[0].results),"LIVE_STATE_PRIMARY");
+  return r[0].results;
+ };
+ const initial=await read.workerSnapshot(),baseline=initial.detail.bindings,normal=controlSnapshot(baseline);
+ const checkBindings=(bindings,expected)=>{
+  assertControlBinding(bindings,controlDatabase,database);
+  demand(Array.isArray(bindings)&&bindings.length===baseline.length&&new Set(bindings.map(b=>b.name)).size===bindings.length&&bindings.filter(b=>b.type==="send_email"||b.name==="POPPOO_MAIL_SENDER").length===1&&bindings.some(isPortalSender)&&bindingDigest(bindings)===bindingDigest(baseline)&&sameControlSet(controlSnapshot(bindings),expected),"LIVE_STATE_BINDINGS");
+ };
+ demand(normalControlSet(normal)&&eq(liveModulesProof(initial.detail.modules),oldProof),"LIVE_STATE_INITIAL_WORKER");
+ checkBindings(initial.settings.bindings,normal);checkBindings(initial.legacy.resources.bindings,normal);checkBindings(baseline,normal);
+ const cron=x=>hash(JSON.stringify(x.schedules.map(s=>s.cron).sort()));
+ const cronDigest=cron(initial.cron),counts=await rows(liveCountsSql);
+ let activeVersion=initial.version,activeRevision="renewal-hotfix22",activeModules=oldModules,stage="normal";
+ const matches=(h,strict,revision,closed)=>h?.ok===true&&h.hotfixRevision===revision&&h.schemaReady===true&&h.featureConfigurationValid===true&&h.dbReleaseGateVersion===1&&h.dbReleaseTrackingVersion===1&&h.dbReleaseTrackingReady===true&&h.dbReleaseGateActive===strict&&h.dbReleaseTrackingClosed===closed&&(strict?(h.maintenanceEnabled===true&&h.productionEnabled===false&&h.publicationEnabled===false&&h.discordEnabled===false):normalHealth(h,normal));
+ const assertIntegrity=async()=>{
+  demand((await rows("PRAGMA foreign_key_check")).length===0&&eq(await rows(liveCountsSql),counts)&&(await rows("SELECT stopped FROM media_legacy_write_policy WHERE singleton=1"))[0]?.stopped===1,"LIVE_STATE_INTEGRITY");
+ };
+ const assertIdle=async()=>{await ensureNotBusy(rows);demand((await rows(liveReservedSql))[0]?.n===0,"LIVE_STATE_MEDIA_BUSY");};
+ const snapshot=async strict=>{
+  const x=await read.workerSnapshot();
+  demand(x.version===activeVersion&&cron(x.cron)===cronDigest&&eq(liveModulesProof(x.detail.modules),liveModulesProof(activeModules)),"LIVE_STATE_WORKER_DRIFT");
+  checkBindings(x.detail.bindings,strict?strictControls:normal);
+  checkBindings(x.legacy.resources.bindings,strict?strictControls:normal);
+  return x;
+ };
+ const assertState=async ({phase,schema,version,ledger})=>{
+  demand(["normal","maintenance"].includes(phase)&&ledger==="absent"&&Number.isInteger(version)&&version>=104&&version<=111,"LIVE_STATE_CONTEXT");
+  const strict=phase==="maintenance",closed=stage!=="normal";
+  const meta=await read.db(path,{label:"LIVE_STATE_DB_TARGET"});
+  demand(meta?.uuid===database&&meta.name==="poppoo-member-portal"&&meta.version==="production","LIVE_STATE_DB_TARGET");
+  await snapshot(strict);
+  demand(matches(await readHealth(),strict,activeRevision,closed),"LIVE_STATE_HEALTH");
+  if(strict)demand(await probeGate()===true,"LIVE_STATE_GATE_PROBE");
+  demand(hash(signature(await rows(schemaSql)))===schema&&(await rows("SELECT name FROM sqlite_master WHERE type='table' AND name='d1_migrations'")).length===0,"LIVE_STATE_SCHEMA_LEDGER");
+  await assertIntegrity();
+ };
+ const checks={
+  readHealth,assertState,assertIdle,assertIntegrity,
+  assertStrictGateDeployed:async()=>{demand(matches(await readHealth(),false,"renewal-hotfix22",false),"LIVE_STATE_BASE_HEALTH");},
+  normalSettings:async()=>{
+   await snapshot(false);demand(matches(await readHealth(),false,activeRevision,false),"LIVE_STATE_BASE_HEALTH");
+   return {database,base,candidate,workerVersion:activeVersion,bindingDigest:bindingDigest(baseline),cronDigest,controls:normal,checkedAt:new Date().toISOString()};
+  },
+  workerInput:async phase=>{
+   const x=await snapshot(phase!=="maintenance");
+   if(phase==="maintenance"){
+    checkBindings(x.settings.bindings,normal);
+    return {version:x.version,stored:x.settings.bindings,legacyDetail:x.legacy,betaDetail:x.detail,reviewedModules:oldModules,matchesHealth:(h,strict)=>matches(h,strict,"renewal-hotfix22",false)};
+   }
+   const revision=phase==="candidate"?"renewal-hotfix22":"renewal-hotfix23";
+   return {version:x.version,detail:x.detail,baseline,normal,sourceModules:activeModules,targetModules:newModules,matchesBefore:h=>matches(h,true,revision,true),matchesAfter:h=>matches(h,phase!=="exit","renewal-hotfix23",true)};
+  },
+  transitionConfirmed:async(phase,result)=>{
+   activeVersion=result.version;
+   if(phase!=="maintenance"){activeRevision="renewal-hotfix23";activeModules=newModules;}
+   stage=phase;
+   await snapshot(phase!=="exit");
+  },
+  waitPages:async sha=>{
+   demand(sha===candidate,"LIVE_STATE_PAGES_SCOPE");
+   const gh=(p,o)=>requestJson("https://api.github.com",githubToken,"/repos/rinseishirasu/poppoo-official"+p,o);
+   const main=async()=>(await read.githubRefs()).main;
+   const result=await waitPublished(gh,main,sha);
+   demand(result.head===candidate&&await main()===candidate,"LIVE_STATE_PAGES_DRIFT");return result;
+  },
+  assertFinalHealth:async()=>{
+   demand(stage==="exit"&&activeRevision==="renewal-hotfix23","LIVE_STATE_FINAL_STAGE");
+   await snapshot(false);
+   demand(matches(await readHealth(),false,activeRevision,false),"LIVE_STATE_FINAL_HEALTH");
+   demand(hash(signature(await rows(schemaSql)))===plan.targetSchemaSha256,"LIVE_STATE_FINAL_SCHEMA");
+   await assertIntegrity();
+  }
+ };
+ await checks.assertState({phase:"normal",schema:plan.baselineSchemaSha256,version:104,ledger:"absent"});await checks.assertIdle();
+ return Object.freeze(checks);
 }
