@@ -1,0 +1,32 @@
+name: Portal Reborn validation
+on:
+  push:
+    branches: ['dev/portal-reborn-01']
+    paths:
+      - 'portal-worker/**'
+      - '.github/workflows/portal-reborn-check.yml'
+permissions:
+  contents: read
+concurrency:
+  group: portal-reborn-dev-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  shell:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --check --input-type=module < portal-worker/index.js
+      - run: node portal-worker/tests/regression.mjs
+      - run: node --test portal-worker/tests/streaming_session_command_ui.mjs portal-worker/tests/reborn-shell.mjs
+      - run: npm install --no-save --package-lock=false --ignore-scripts playwright@1.56.1
+      - run: npx playwright install --with-deps chromium
+      - name: Verify role layouts and LIVE controls in Chromium
+        env:
+          REBORN_BROWSER: '1'
+        run: node --test portal-worker/tests/reborn-shell.mjs
