@@ -164,3 +164,21 @@ test("DR16-A03 verifies two pinned read-only runs and rejects altered evidence",
  for(let i=0;i<2;i++)for(const fault of ["apply","plan","duplicate","missing","count","job","workflow","base","rerun","failure","actor","trigger"])await assert.rejects(verifyFifthPlanEvidence(fixture(fault,i)),/DB_FIFTH_PLAN_EVIDENCE_/);
  assert.throws(assertFifthApplyFrozen,/DB_FIFTH_APPLY_FROZEN/);
 });
+
+import {assertFifthCertificationScope,inspectFifthCertification} from "../../scripts/db-release-fifth.mjs";
+test("DR16-A04 certification permits only controller descendants with identical application delta",async()=>{
+ const p=fifthPlanEvidence,base="c".repeat(40),candidate="d".repeat(40);
+ const fixture=(fault="")=>(...args)=>{
+  const [cmd,...a]=args;
+  if(cmd==="merge-base")return fault==="ancestry"&&a[0]===p.candidate?"e".repeat(40):a[0];
+  if(cmd==="diff"&&a[0]==="--name-only")return fault==="extra"?"data/talents.json":"scripts/db-release-fifth.mjs\nportal-worker/tests/db_release_fifth.mjs";
+  if(cmd==="diff"&&a[0]==="--raw")return fault==="delta"&&a.includes(candidate)?"changed":"exact";
+  throw Error("unexpected git read");
+ };
+ assert.equal(assertFifthCertificationScope(base,candidate,fixture()),true);
+ for(const [fault,code] of [["ancestry","ANCESTRY"],["extra","BASE_DRIFT"],["delta","DELTA"]])assert.throws(()=>assertFifthCertificationScope(base,candidate,fixture(fault)),new RegExp("DB_FIFTH_CERT_"+code));
+ assert.throws(()=>assertFifthCertificationScope(base,base,fixture()),/DB_FIFTH_CERT_SCOPE/);
+ let calls=0;
+ await assert.rejects(inspectFifthCertification({base,candidate,readGit:fixture("delta"),gh:async()=>{calls++;}}),/DB_FIFTH_CERT_DELTA/);
+ assert.equal(calls,0);
+});
