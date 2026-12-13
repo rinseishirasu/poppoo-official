@@ -10,10 +10,10 @@ const jstDay=now=>new Date(now+9*3600000).toISOString().slice(0,10);
 function validStart(s){
  return /^\d{4}-\d{2}-\d{2}$/.test(s.date)&&/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(s.time)&&Number.isFinite(startOf(s))&&jstDay(startOf(s))===s.date;
 }
-export async function memberHomeSchedule({db,session,member,uniqueName,data,revision,canPublish,canRepeat,live,now=Date.now(),esc,scheduleRelated,scheduleIsCollab,soloOwner}){
+export async function memberScheduleState({db,session,member,uniqueName,data,revision,canRepeat,live,now=Date.now(),scheduleRelated,soloOwner}){
  const counts=new Map();
  for(const s of data)if(s?.id)counts.set(s.id,1+(counts.get(s.id)||0));
- let rows=data.filter(s=>scheduleRelated(s,member,uniqueName)&&s.cancelled!==true&&s.recurrenceCancelled!==true&&validStart(s));
+ let rows=data.filter(s=>scheduleRelated(s,member,uniqueName)&&s.cancelled!==true&&s.recurrenceCancelled!==true);
  let warning="",active=null,viewing=null;
  if(rows.some(s=>s.scheduleSource==="recurring")){
   let epochs=[];
@@ -23,7 +23,7 @@ export async function memberHomeSchedule({db,session,member,uniqueName,data,revi
  const owned=s=>counts.get(s.id)===1&&soloOwner(s,session);
  const status=s=>estimateStreamingStatus(s,now);
  const available=s=>status(s)==="estimated"||startOf(s)>=now;
- let upcoming=rows.filter(available).sort((a,b)=>startOf(a)-startOf(b));
+ let upcoming=rows.filter(s=>validStart(s)&&available(s)).sort((a,b)=>startOf(a)-startOf(b));
  let controlling=live&&canRepeat&&!!revision&&member.id===session.member_id;
  if(controlling){
   try{
@@ -46,6 +46,12 @@ export async function memberHomeSchedule({db,session,member,uniqueName,data,revi
   }
  }
  const candidates=controlling&&!active?upcoming.filter(s=>owned(s)&&startOf(s)<=now+3600000&&["scheduled","estimated"].includes(status(s))):[];
+ return {rows,owned,upcoming,candidates,warning,controlling,active,viewing};
+}
+export async function memberHomeSchedule(options){
+ const {revision,canPublish,canRepeat,esc,scheduleIsCollab,now=Date.now()}=options;
+ const {rows,owned,upcoming,candidates,warning,controlling,active,viewing}=await memberScheduleState({...options,now});
+ const status=s=>estimateStreamingStatus(s,now);
  const first=active?rows.find(s=>s.id===active.scheduleId&&owned(s)):candidates[0]||upcoming[0];
  const label=s=>s.scheduleSource==="recurring"?"定時配信":scheduleIsCollab(s)?"コラボ":"配信予定";
  const title=s=>esc(typeof s.title==="string"&&s.title.trim()||label(s));
