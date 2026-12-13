@@ -1,11 +1,41 @@
 name: Integrated update isolated validation
 on:
   push:
-    branches: ['development/integrated-update', 'development/integrated-update-rc2', 'development/integrated-update-rc3', 'development/integrated-update-rc4', 'development/rc4-hotfix1', 'development/event-expiry-display', 'development/reality-membership-link', 'development/renewal-update', 'development/renewal-hotfix1', 'development/renewal-hotfix2', 'development/renewal-hotfix3', 'development/renewal-hotfix4', 'development/renewal-hotfix*', 'development/release-automation', 'development/release-automation-bootstrap', 'development/release-automation-v2', 'development/release-automation-v2-bootstrap', 'development/db-release-*', 'development/domain-mail-update', 'development/mail-general-release']
+    branches: ['development/integrated-update', 'development/integrated-update-rc2', 'development/integrated-update-rc3', 'development/integrated-update-rc4', 'development/rc4-hotfix1', 'development/event-expiry-display', 'development/reality-membership-link', 'development/renewal-update', 'development/renewal-hotfix1', 'development/renewal-hotfix2', 'development/renewal-hotfix3', 'development/renewal-hotfix4', 'development/renewal-hotfix*', 'development/release-automation', 'development/release-automation-bootstrap', 'development/release-automation-v2', 'development/release-automation-v2-bootstrap', 'development/db-release-*', 'development/domain-mail-update', 'development/mail-general-release', 'development/ci-performance-update', 'development/ci-fast-*']
   workflow_dispatch:
 permissions:
   contents: read
+# Coalesce only explicitly disposable development pushes on the same branch.
+# Manual runs and release candidates retain unique groups (including reruns);
+# even pending production-candidate validation must not be replaced.
+concurrency:
+  group: ${{ github.event_name == 'push' && (startsWith(github.ref_name, 'development/ci-fast-') || github.ref_name == 'development/ci-performance-update') && format('poppoo-integrated-dev-{0}', github.ref) || format('poppoo-integrated-retain-{0}-{1}', github.run_id, github.run_attempt) }}
+  cancel-in-progress: ${{ github.event_name == 'push' && (startsWith(github.ref_name, 'development/ci-fast-') || github.ref_name == 'development/ci-performance-update') }}
 jobs:
+  change-scope:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    outputs:
+      scope: ${{ steps.scope.outputs.scope }}
+    steps:
+      - uses: actions/checkout@v4
+        if: github.event_name == 'push' && startsWith(github.ref_name, 'development/ci-fast-')
+        with:
+          fetch-depth: 0
+      - id: scope
+        env:
+          FAST_REQUESTED: ${{ github.event_name == 'push' && startsWith(github.ref_name, 'development/ci-fast-') }}
+        run: |
+          set -euo pipefail
+          if [ "$FAST_REQUESTED" = true ]; then
+            if git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main && test -f scripts/ci-change-scope.mjs; then
+              node scripts/ci-change-scope.mjs
+            else
+              echo 'scope=full' >> "$GITHUB_OUTPUT"
+            fi
+          else
+            echo 'scope=full' >> "$GITHUB_OUTPUT"
+          fi
   test:
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -14,6 +44,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
+      - run: node scripts/ci-change-scope.mjs --self-test
       - run: node --experimental-sqlite --test portal-worker/tests/mail_general_inventory.mjs
         if: ${{ hashFiles('portal-worker/tests/mail_general_inventory.mjs') != '' }}
       - run: node --experimental-sqlite --test portal-worker/tests/mail_route_attestations.mjs
@@ -128,7 +159,9 @@ jobs:
       - run: node scripts/check-public-rc2.mjs
       - run: node scripts/check-i18n.mjs
 
-  public-browser:
+  public-browser-render:
+    needs: change-scope
+    if: ${{ !(github.event_name == 'push' && startsWith(github.ref_name, 'development/ci-fast-') && needs.change-scope.outputs.scope == 'fast') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     steps:
@@ -136,13 +169,85 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
-      - run: npm install --no-save --package-lock=false playwright@1.56.1
+      - name: Restore exact Playwright package cache
+        uses: actions/cache@v4
+        continue-on-error: true
+        with:
+          path: ~/.npm
+          key: poppoo-npm-ubuntu2404-${{ runner.arch }}-node22-playwright-1.56.1-v1
+      - run: npm install --no-save --package-lock=false --prefer-offline playwright@1.56.1
+      - name: Restore exact Playwright browser cache
+        uses: actions/cache@v4
+        continue-on-error: true
+        with:
+          path: ~/.cache/ms-playwright
+          key: poppoo-browser-ubuntu2404-${{ runner.arch }}-playwright-1.56.1-chromium-v1
+      # Always resolve system dependencies and install missing browser binaries.
+      # A cache miss or cache service failure must not skip validation.
       - run: npx playwright install --with-deps chromium
       - run: node scripts/check-renewal-browser.mjs
+        # Measured two-context runs were slower on hosted runners. Keep the
+        # parallel implementation available for local benchmarks, use serial CI.
+        env:
+          POPPOO_CI_SERIAL_BROWSER: '1'
+
+  chromium-media:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Restore exact Playwright package cache
+        uses: actions/cache@v4
+        continue-on-error: true
+        with:
+          path: ~/.npm
+          key: poppoo-npm-ubuntu2404-${{ runner.arch }}-node22-playwright-1.56.1-v1
+      - run: npm install --no-save --package-lock=false --prefer-offline playwright@1.56.1
+      - name: Restore exact Playwright browser cache
+        uses: actions/cache@v4
+        continue-on-error: true
+        with:
+          path: ~/.cache/ms-playwright
+          key: poppoo-browser-ubuntu2404-${{ runner.arch }}-playwright-1.56.1-chromium-v1
+      # Always resolve system dependencies and install missing browser binaries.
+      # A cache miss or cache service failure must not skip validation.
+      - run: npx playwright install --with-deps chromium
       - run: node scripts/check-media-compression-browser.mjs
-        if: ${{ !cancelled() }}
+
+  # Keep the existing release-required job name. A skipped or failed child
+  # can never be reported as a successful full public-browser check.
+  public-browser:
+    needs: [change-scope, test, public-browser-render, chromium-media, mobile-media, cache-build]
+    if: ${{ always() && !(github.event_name == 'push' && startsWith(github.ref_name, 'development/ci-fast-') && needs.change-scope.outputs.scope == 'fast') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Require full browser validation
+        env:
+          SCOPE_RESULT: ${{ needs.change-scope.result }}
+          SCOPE: ${{ needs.change-scope.outputs.scope }}
+          TEST_RESULT: ${{ needs.test.result }}
+          CACHE_RESULT: ${{ needs.cache-build.result }}
+          WEBKIT_RESULT: ${{ needs.mobile-media.result }}
+          RENDER_RESULT: ${{ needs.public-browser-render.result }}
+          MEDIA_RESULT: ${{ needs.chromium-media.result }}
+        run: |
+          set -euo pipefail
+          test "$SCOPE_RESULT" = success
+          test "$SCOPE" = full
+          test "$TEST_RESULT" = success
+          test "$CACHE_RESULT" = success
+          test "$WEBKIT_RESULT" = success
+          test "$RENDER_RESULT" = success
+          test "$MEDIA_RESULT" = success
+          echo PUBLIC_BROWSER_FULL_OK
 
   cache-build:
+    needs: change-scope
+    if: ${{ !(github.event_name == 'push' && startsWith(github.ref_name, 'development/ci-fast-') && needs.change-scope.outputs.scope == 'fast') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 8
     steps:
@@ -156,7 +261,21 @@ jobs:
           cd "$RUNNER_TEMP/poppoo-pages"
           python3 scripts/generate-seo.py
           python3 scripts/stamp-public-assets.py .
-      - run: npm install --no-save --package-lock=false playwright@1.56.1
+      - name: Restore exact Playwright package cache
+        uses: actions/cache@v4
+        continue-on-error: true
+        with:
+          path: ~/.npm
+          key: poppoo-npm-ubuntu2404-${{ runner.arch }}-node22-playwright-1.56.1-v1
+      - run: npm install --no-save --package-lock=false --prefer-offline playwright@1.56.1
+      - name: Restore exact Playwright browser cache
+        uses: actions/cache@v4
+        continue-on-error: true
+        with:
+          path: ~/.cache/ms-playwright
+          key: poppoo-browser-ubuntu2404-${{ runner.arch }}-playwright-1.56.1-chromium-v1
+      # Always resolve system dependencies and install missing browser binaries.
+      # A cache miss or cache service failure must not skip validation.
       - run: npx playwright install --with-deps chromium
       - run: node scripts/check-cache-build-browser.mjs "$RUNNER_TEMP/poppoo-pages"
 
@@ -221,7 +340,7 @@ jobs:
       - run: git diff --exit-code
 
   mobile-media:
-    if: startsWith(github.ref_name, 'development/renewal-hotfix') || github.ref_name == 'development/release-automation' || github.ref_name == 'development/release-automation-v2' || github.ref_name == 'development/release-automation-v2-bootstrap' || startsWith(github.ref_name, 'development/db-release-')
+    # Required in full and fast modes, including all manually dispatched runs.
     runs-on: ubuntu-24.04
     timeout-minutes: 8
     steps:
@@ -229,7 +348,21 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
-      - run: npm install --no-save --package-lock=false playwright@1.56.1
+      - name: Restore exact Playwright package cache
+        uses: actions/cache@v4
+        continue-on-error: true
+        with:
+          path: ~/.npm
+          key: poppoo-npm-ubuntu2404-${{ runner.arch }}-node22-playwright-1.56.1-v1
+      - run: npm install --no-save --package-lock=false --prefer-offline playwright@1.56.1
+      - name: Restore exact Playwright browser cache
+        uses: actions/cache@v4
+        continue-on-error: true
+        with:
+          path: ~/.cache/ms-playwright
+          key: poppoo-browser-ubuntu2404-${{ runner.arch }}-playwright-1.56.1-webkit-v1
+      # Always resolve system dependencies and install missing browser binaries.
+      # A cache miss or cache service failure must not skip validation.
       - run: npx playwright install --with-deps webkit
       - run: node scripts/check-media-compression-browser.mjs --webkit
 
