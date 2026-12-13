@@ -343,7 +343,7 @@ globalThis.fetch=async url=>{
  const managerHomeHtml=await (await view("/",managerToken,calendarEnv)).text();
  const prefKey=html=>html.match(/data-mx-quick-key="([a-f0-9]{64})"/)?.[1];
  ok("MX preference key per account",!!prefKey(memberHomeHtml)&&!!prefKey(managerHomeHtml)&&prefKey(memberHomeHtml)!==prefKey(managerHomeHtml));
- ok("MX preferences retain defaults",memberHomeHtml.includes('data-mx-quick-id="schedule"')&&memberHomeHtml.includes('data-mx-quick-id="messages" class="portal-tile overview-shortcut" href="/messages" hidden'));
+ ok("MX preferences retain Reborn defaults",memberHomeHtml.includes('data-mx-quick-id="schedule" class="portal-tile overview-shortcut" href="/schedule#mx-schedule-new" hidden')&&memberHomeHtml.includes('data-mx-quick-id="messages" class="portal-tile overview-shortcut" href="/messages"><strong>')&&memberHomeHtml.includes('data-mx-quick-id="notices" class="portal-tile overview-shortcut" href="/notices" hidden')&&memberHomeHtml.includes('data-mx-default="0" value="schedule"')&&memberHomeHtml.includes('data-mx-default="1" value="messages" checked')&&memberHomeHtml.includes('id="live-control"'));
  ok("MX preferences nonce and no server write",memberHomeHtml.includes('data-mx-quick-save')&&memberHomeHtml.includes('data-mx-quick-reset')&&memberHomeHtml.includes('localStorage.setItem')&&memberHomeResponse.headers.get("Content-Security-Policy").includes("script-src 'nonce-"));
  ok("MX header portal chooser",memberHomeHtml.includes('class="mx-portal-link" href="/portals"'));
  const contactHtml=await (await view("/member/contact",memberToken,calendarEnv)).text();
