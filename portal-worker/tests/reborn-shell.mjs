@@ -53,6 +53,30 @@ test("a shared calendar keeps the authenticated staff or manager context",async(
   assert.ok(html.includes('class="portal-brand" href="/'+key+'"'));
  }
 });
+test("member and admin detail screens retain role, headings and return links",async()=>{
+ for(const [surface,modes] of [
+  ["member",["schedule","events","activity","profile","avatars","messages","applications","mxRequests"]],
+  ["admin",["reviews","adminAccounts","adminEvents","operations","adminMessages","tasks","audit","dossier"]]
+ ]){
+  for(const mode of modes){
+   const html=await page(mode,"",200,"",surface).text();
+   assert.ok(html.includes('data-reborn="'+surface+'"'),mode);
+   assert.match(html,/<h1 id="portal-page-title">[^<]+<\/h1>/);
+   assert.ok(html.includes('href="#portal-main"'));
+   assert.ok(html.includes('id="portal-main" tabindex="-1"'));
+   assert.equal((html.match(/<a class="mx-portal-link" href="\/portals"/g)||[]).length,1);
+  }
+ }
+});
+test("member and admin sessions do not turn a manager or staff page into their own dashboard",async()=>{
+ for(const role of ["admin","member"]){
+  for(const [mode,context] of [["managerCenter","manager"],["oxStaffWork","staff"],["staffOrganization","staff"]]){
+   const html=await page(mode,"",200,"",role).text();
+   assert.ok(html.includes('data-reborn="'+context+'"'));
+   assert.ok(html.includes((role==="admin"?"ADMIN CENTER":"MEMBER PORTAL")+"へ戻る"));
+  }
+ }
+});
 const live=streamingControlContent({active:{scheduleId:"demo",revision:3,expiresAt:1800000000000},requestId:()=>"fixture",revision:"demo",viewing:{url:"",revision:0}});
 test("LIVE controls keep their independent protected actions",async()=>{
  const html=await page("schedule","",200,live).text();
