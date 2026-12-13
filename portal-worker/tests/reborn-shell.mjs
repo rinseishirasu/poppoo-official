@@ -1838,3 +1838,33 @@ if(process.env.REBORN_BROWSER==="1"){
  }}finally{await browser.close()}
  });
 }
+
+test("7-G admin menu contains unique direct shortcuts and restricts system-only destinations",async()=>{
+ for(const system of [false,true]){
+ const response=await adminRebornFixture({system});assert.equal(response.status,200);
+ const html=await response.text(),menu=html.split('id="admin-menu"')[1];assert.ok(menu);
+ const paths=[...menu.matchAll(/<a class="portal-tile overview-shortcut" href="([^"]+)"/g)].map(m=>m[1]);
+ assert.ok(paths.length>10);
+ assert.equal(paths.length,new Set(paths).size,"duplicate admin menu destinations");
+ for(const path of ["/admin/accounts","/admin/reviews","/admin/tasks","/admin/messages","/admin/dossier","/admin/audit","/admin/operations#ox-notice-new"])assert.ok(paths.includes(path),path);
+ for(const path of ["/admin/administrators","/admin/system-monitor","/admin/diagnostics","/admin/recovery-center","/admin/news-reservations"])assert.equal(paths.includes(path),system,path);
+ }
+});
+test("7-G admin and CMS workspaces preserve unique section anchors and internal jump targets",async()=>{
+ const pages=[
+ ["home",()=>adminRebornFixture({system:true})],
+ ["approval",()=>adminRebornFixture({kind:"approval",system:true})],
+ ["reviews",()=>adminRebornFixture({kind:"review"})],
+ ...["accounts","activity-report"].map(kind=>[kind,()=>adminPeopleFixture({kind,system:true})]),
+ ...["tasks","operations","recurring"].map(kind=>[kind,()=>adminTasksFixture({kind,system:true})]),
+ ...["media","news","projects","recovery"].map(kind=>["cms:"+kind,()=>cmsRebornFixture(kind)]),
+ ...Object.keys(systemRebornAnchors).map(kind=>["system:"+kind,()=>systemRebornFixture(kind)])
+ ];
+ for(const [name,render] of pages){
+ const response=await render();assert.equal(response.status,200,name);
+ const html=await response.text();
+ const ids=[...html.matchAll(/<[^>]+\sid="((?:rb-|ox-|admin-)[^"]+|assignments)"/g)].map(m=>m[1]);
+ const jumps=[...html.matchAll(/<a\b[^>]*\shref="#((?:rb-|ox-|admin-)[^"]+|assignments)"/g)].map(m=>m[1]);
+ for(const id of jumps)assert.equal(ids.filter(x=>x===id).length,1,name+" #"+id);
+ }
+});
