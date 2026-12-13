@@ -275,6 +275,18 @@ async function probeBlocked(){
  }
  return true;
 }
+// Fifth preapply is a read-only audit, not a certification or write permit.
+export async function verifyFifthPreapply({prepared,readTransport,gh,controlContext,history,reviewedModules,readHealth}){
+ demand(prepared?.reapply===true&&!prepared.restart&&prepared.plan.baselineVersion===103&&prepared.plan.targetVersion===104,"DB_FIFTH_PREAPPLY_SCOPE");
+ await verifyRemoteCandidate(readTransport.gh,prepared);
+ const before=await inspectFifthReadOnly({gh,controlContext});
+ const checked=await verifyDetachedReadOnly({worker:readTransport.worker,gh,readHealth,reviewedModules,history,fifth:true});
+ demand(checked.modules===35&&checked.bindings===29&&checked.liveWrites===0&&checked.historicalSettingsAuthenticated===4&&checked.fourthAttemptConfirmed===true,"DB_FIFTH_PREAPPLY_HISTORY");
+ const after=await inspectFifthReadOnly({gh,controlContext});
+ demand(before.retained.epoch===after.retained.epoch&&before.retained.retained===8&&after.retained.retained===8,"DB_FIFTH_PREAPPLY_CONTROL_DRIFT");
+ await verifyRemoteCandidate(readTransport.gh,prepared);
+ return Object.freeze({historicalSettingsAuthenticated:4,retained:8,liveWrites:0,applyAuthorized:false});
+}
 // Control DB operations use a distinct fixed-path client; no general D1 SQL.
 async function run(){
  const e=process.env,[candidate,mode,paused]=process.argv.slice(2);
@@ -308,6 +320,7 @@ async function run(){
  demand(UUID.test(database||"")&&UUID.test(controlDatabase||"")&&database!==controlDatabase&&CFID.test(account||""),"DB_RELEASE_TARGET_REQUIRED");
  const reapply=e.DB_RELEASE_MAIL_GENERAL_REAPPLY==="true",detachedProbe=e.DB_RELEASE_MAIL_GENERAL_DETACHED_PROBE==="true";
  const detachedApply=mode==="apply"&&mailGeneral0104,historyProbe=e.DB_RELEASE_MAIL_GENERAL_RECOVERY_PROBE==="true";
+ const fifthApply=detachedApply&&e.DB_RELEASE_MAIL_GENERAL_FIFTH_APPLY==="true";
  if(historyProbe)assertFourthAttemptGitScope(base,candidate);
  const planCredentials=mode==="plan"?selectPlanCredentials(e,historyProbe):null;
  const rateGuard=detachedApply?createCloudflareRequestGuard():null,requestJson=rateGuard?.requestJson??request;
@@ -316,7 +329,7 @@ async function run(){
  prepared.reapply=reapply;
  const reviewedModules=detachedProbe||detachedApply?loadReviewedModules(base):undefined;
  const readTransport=makePlanTransports({account,reapply,detachedProbe:detachedProbe||detachedApply,token:planCredentials?.worker??e.DB_WORKER_TOKEN,d1Token:planCredentials?.d1??e.DB_D1_TOKEN,githubToken:planCredentials?.github??e.RELEASE_GITHUB_TOKEN,database,base,candidate,branch:prepared.branch,requestJson,historyProbe:historyProbe||detachedApply});
- if(historyProbe||detachedApply)await assertFourthLockUnused(readTransport.gh);
+ if(historyProbe||(detachedApply&&!fifthApply))await assertFourthLockUnused(readTransport.gh);
  const ci=await verifyRemoteCandidate(readTransport.gh,prepared),baseline=baselineFromGit(base);
  const inspection=await inspectDatabase({cf:(p,o)=>{if(p===WP+"/settings")return readTransport.worker(p,o);if(mode==="plan")return readTransport.d1(p,o);assertDbRead({path:p,method:o.method,body:o.body,id:database});return requestJson("https://api.cloudflare.com/client/v4",e.DB_D1_TOKEN,"/accounts/"+account+p,o);},baseline,expectedDatabase:database,requireIdle:true,requirePrimary:true});
  demand(inspection.version===prepared.plan.baselineVersion,"DB_RELEASE_BASELINE_CHANGED");
@@ -328,7 +341,13 @@ async function run(){
  }
  if(domainMailApplyProfile)assertDomainMailDormant(e,await readTransport.worker(WP+"/settings",{label:"DB_DOMAIN_DORMANT_SETTINGS"}));
  if(mailGeneral0104)assertMailGeneralDormant(await readTransport.worker(WP+"/settings",{label:"DB_MAIL_GENERAL_SETTINGS"}));
- if(detachedApply){
+ if(fifthApply){
+  const gh=(p,o)=>requestJson("https://api.github.com",e.RELEASE_GITHUB_TOKEN,"/repos/"+REPO+p,o);
+  const controlContext={control:controlDatabase,database,runId:e.GITHUB_RUN_ID,cf:(p,o)=>requestJson("https://api.cloudflare.com/client/v4",e.DB_CONTROL_TOKEN,"/accounts/"+account+p,o)};
+  const history={plan:prepared.plan,runId:e.GITHUB_RUN_ID,database,controlDatabase,key:e.DB_RECOVERY_KEY,repositoryId:Number(e.DB_RECOVERY_REPOSITORY_ID),recovery:makeFourthHistoryRecoveryRead({token:e.DB_RECOVERY_TOKEN,fifth:true})};
+  await verifyFifthPreapply({prepared,readTransport,gh,controlContext,history,reviewedModules,readHealth:health});
+  console.log("DB_FIFTH_PREAPPLY_READ_ONLY_OK");
+ }else if(detachedApply){
   await verifyFourthPlanEvidence(readTransport.gh);await verifyFourthAuditEvidence(readTransport.gh);
   assertFourthIncidentReport(await inspectThirdAttemptReadOnly({worker:readTransport.worker,gh:readTransport.gh,readHealth:health}));
   const history={plan:prepared.plan,runId:e.GITHUB_RUN_ID,database,controlDatabase,key:e.DB_RECOVERY_KEY,repositoryId:Number(e.DB_RECOVERY_REPOSITORY_ID),recovery:makeFourthHistoryRecoveryRead({token:e.DB_RECOVERY_TOKEN})};
@@ -352,7 +371,7 @@ async function run(){
  const retainedControl=mailGeneral0104;
  const writerBarrier=(prepared.restart?restartControl:retainedControl?createRetainedEightControl:createControlClient)({control:controlDatabase,database,mode,runId:e.GITHUB_RUN_ID,cf:(p,o)=>requestJson("https://api.cloudflare.com/client/v4",controlToken,"/accounts/"+account+p,o)});
  if(retainedControl){const s=await writerBarrier.status();demand(s.owner===null&&s.retained===8&&s.totalActive===s.active+8,"DB_RETAINED_PREFLIGHT");console.log("DB_RETAINED_PREFLIGHT_OK",JSON.stringify({epoch:s.epoch,retained:s.retained,active:s.active}));}
- const io=await createDbAdapter({...prepared,retainedControl,detachedApply,fourth:detachedApply,reviewedModules,ledger:inspection.ledger,database,controlDatabase,runId:e.GITHUB_RUN_ID,...adapterRecoveryCredentials(e,mode),transport,readHealth:health,probeBlocked,writerBarrier,log});
+ const io=await createDbAdapter({...prepared,retainedControl,detachedApply,fourth:detachedApply&&!fifthApply,fifth:fifthApply,reviewedModules,ledger:inspection.ledger,database,controlDatabase,runId:e.GITHUB_RUN_ID,...adapterRecoveryCredentials(e,mode),transport,readHealth:health,probeBlocked,writerBarrier,log});
  if(prepared.restart){await writerBarrier.status();console.log("DB_RESTART_EXACT_EIGHT_CONFIRMED");}
  const result=await executeIntegratedRelease({mode,enabled:e.DB_RELEASE_ENABLED==="true",paused:paused==="true",prepared,ledger:inspection.ledger,database,io});
  if(detachedProbe){
