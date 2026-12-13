@@ -8,8 +8,8 @@ import {handleMediaIntake} from "../media-intake.mjs";
 import {mediaCenterPage} from "../media-center.mjs";
 import {streamingControlContent} from "../streaming-session-ui.mjs";
 const source=readFileSync(new URL("../index.js",import.meta.url),"utf8");
-const exportsForTests="\nexport {page,unifiedSearchLink,PORTAL_NAV,STAFF_NAV,MANAGER_NAV,handleRequest,mxPortalsPage,REBORN_SWITCH_SCRIPT,loginDestination,startForm,saveStart,BOOKMARKS,portalLogin,memberDashboard,streamingReturn,schedulePage,recurringSchedulePage,applySoloDuration,soloDuration,profilePage,profileRevisionV4,profileEditableFields,avatarPage,esc,json,activityPage,applicationsPage,eventsPage,saveEvent,eventMasterKey,COLLAB_PREFIX,noticesPage,messagesPage,communicationCenterPage,markCommunicationSeen,mutateMessages,accountPage,managerCenterPage,managementDetailPage,managementContactPage,managementFollowupsPage,handoverPage,monthlyPlanPage,staffPortalPage,departmentWorkPage,staffSupportDesk,staffMeetingsPage,oxStaffHub,adminOverview,businessNavigationPage,reviewPage,adminPage,memberDossier,activityReport,tasksPage,operationsPage,recurringOperationsPage,cmsMediaPortalGet,scheduledNewsPage,officialProjectsPage,projectRecoveryPage};";
-const {page,unifiedSearchLink,PORTAL_NAV,STAFF_NAV,MANAGER_NAV,handleRequest,mxPortalsPage,REBORN_SWITCH_SCRIPT,loginDestination,startForm,saveStart,BOOKMARKS,portalLogin,memberDashboard,streamingReturn,schedulePage,recurringSchedulePage,applySoloDuration,soloDuration,profilePage,profileRevisionV4,profileEditableFields,avatarPage,esc,json,activityPage,applicationsPage,eventsPage,saveEvent,eventMasterKey,COLLAB_PREFIX,noticesPage,messagesPage,communicationCenterPage,markCommunicationSeen,mutateMessages,accountPage,managerCenterPage,managementDetailPage,managementContactPage,managementFollowupsPage,handoverPage,monthlyPlanPage,staffPortalPage,departmentWorkPage,staffSupportDesk,staffMeetingsPage,oxStaffHub,adminOverview,businessNavigationPage,reviewPage,adminPage,memberDossier,activityReport,tasksPage,operationsPage,recurringOperationsPage,cmsMediaPortalGet,scheduledNewsPage,officialProjectsPage,projectRecoveryPage}=await import(
+const exportsForTests="\nexport {page,unifiedSearchLink,PORTAL_NAV,STAFF_NAV,MANAGER_NAV,handleRequest,mxPortalsPage,REBORN_SWITCH_SCRIPT,loginDestination,startForm,saveStart,BOOKMARKS,portalLogin,memberDashboard,streamingReturn,schedulePage,recurringSchedulePage,applySoloDuration,soloDuration,profilePage,profileRevisionV4,profileEditableFields,avatarPage,esc,json,activityPage,applicationsPage,eventsPage,saveEvent,eventMasterKey,COLLAB_PREFIX,noticesPage,messagesPage,communicationCenterPage,markCommunicationSeen,mutateMessages,accountPage,managerCenterPage,managementDetailPage,managementContactPage,managementFollowupsPage,handoverPage,monthlyPlanPage,staffPortalPage,departmentWorkPage,staffSupportDesk,staffMeetingsPage,oxStaffHub,adminOverview,businessNavigationPage,reviewPage,adminPage,memberDossier,activityReport,tasksPage,operationsPage,recurringOperationsPage,cmsMediaPortalGet,scheduledNewsPage,officialProjectsPage,projectRecoveryPage,administratorsPage,managementAdminPage,organizationAdminPage,adminSystemMonitor,adminRecoveryCenter,adminDiagnosticsPage,auditPage,configHistoryPage};";
+const {page,unifiedSearchLink,PORTAL_NAV,STAFF_NAV,MANAGER_NAV,handleRequest,mxPortalsPage,REBORN_SWITCH_SCRIPT,loginDestination,startForm,saveStart,BOOKMARKS,portalLogin,memberDashboard,streamingReturn,schedulePage,recurringSchedulePage,applySoloDuration,soloDuration,profilePage,profileRevisionV4,profileEditableFields,avatarPage,esc,json,activityPage,applicationsPage,eventsPage,saveEvent,eventMasterKey,COLLAB_PREFIX,noticesPage,messagesPage,communicationCenterPage,markCommunicationSeen,mutateMessages,accountPage,managerCenterPage,managementDetailPage,managementContactPage,managementFollowupsPage,handoverPage,monthlyPlanPage,staffPortalPage,departmentWorkPage,staffSupportDesk,staffMeetingsPage,oxStaffHub,adminOverview,businessNavigationPage,reviewPage,adminPage,memberDossier,activityReport,tasksPage,operationsPage,recurringOperationsPage,cmsMediaPortalGet,scheduledNewsPage,officialProjectsPage,projectRecoveryPage,administratorsPage,managementAdminPage,organizationAdminPage,adminSystemMonitor,adminRecoveryCenter,adminDiagnosticsPage,auditPage,configHistoryPage}=await import(
  "data:text/javascript;base64,"+Buffer.from(source.replace(/import\("\.\/((?:member-home|streaming-[a-z-]+)\.mjs)"\)/g,(_,name)=>'import("'+new URL("../"+name,import.meta.url).href+'")')+exportsForTests).toString("base64")
 );
 const env={PORTAL_PRODUCTION_ENABLED:"true",PORTAL_UNIFIED_SEARCH_ENABLED:"true",PASSWORD_PEPPER:"0".repeat(64)};
@@ -1786,6 +1786,54 @@ if(process.env.REBORN_BROWSER==="1"){
  const {chromium}=await import("playwright"),browser=await chromium.launch();
  try{const tab=await browser.newPage();for(const kind of ["media","news","projects","recovery"]){
  const r=await cmsRebornFixture(kind);assert.equal(r.status,200);await tab.setContent(await r.text());
+ for(const width of [320,390,720,981,1440]){await tab.setViewportSize({width,height:800});assert.ok(await tab.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),kind+" "+width);}
+ }}finally{await browser.close()}
+ });
+}
+
+async function systemRebornFixture(kind,{role="admin",system=true,assigner=system,enabled=true,unknown=false}={}){
+ const DB={prepare(sql){const first=async()=>{
+ if(sql.includes("SELECT 1 AS allowed WHERE"))return system?{allowed:1}:null;
+ if(sql.includes("FROM management_assignment_actors"))return assigner?{allowed:1}:null;
+ if(sql.includes("AS total")&&sql.includes("AS candidates"))return {total:1,candidates:0,missing:1};
+ if(sql.includes("COUNT(")){if(unknown&&sql.includes("FROM publication_jobs"))throw Error("fixture unavailable");return {n:sql.includes("FROM publication_jobs")?2:0};}
+ return null;
+ };const all=async()=>({results:[]});return {first,all,bind(){return {first,all}}};}};
+ const e={...env,DB,PORTAL_MANAGEMENT_ENABLED:enabled?"true":"false",PORTAL_ORGANIZATION_ENABLED:enabled?"true":"false",PORTAL_INCIDENT_CENTER_ENABLED:enabled?"true":"false",PORTAL_CONFIG_HISTORY_ENABLED:enabled?"true":"false"},session={id:"10000000-0000-4000-8000-000000000001",role};
+ if(kind==="administrators")return administratorsPage(e,session);
+ if(kind==="management")return managementAdminPage(e,session);
+ if(kind==="organization")return organizationAdminPage(e,session);
+ if(kind==="monitor")return adminSystemMonitor(e,session);
+ if(kind==="recovery")return adminRecoveryCenter(e,session);
+ if(kind==="diagnostics")return adminDiagnosticsPage(e,session);
+ if(kind==="config")return configHistoryPage(e,session);
+ return auditPage(DB,new URLSearchParams(),session);
+}
+const systemRebornAnchors={administrators:["rb-admin-invite","rb-admin-authority-list"],management:["rb-manager-roster","rb-manager-workload","assignments"],organization:["rb-org-chart","rb-org-departments","rb-org-staff","rb-org-history"],monitor:["rb-system-status","rb-system-features","rb-system-recovery"],recovery:["rb-recovery-mode","rb-recovery-jobs","rb-recovery-account","rb-recovery-procedure"],diagnostics:["rb-diagnostics-attention","rb-diagnostics-unknown","rb-diagnostics-clear","rb-diagnostics-disabled"],config:["rb-config-current","rb-config-record","rb-config-history"],audit:["rb-audit-filter","rb-audit-results"]};
+test("7-F system workspaces preserve section links and system authority",async()=>{
+ for(const [kind,anchors] of Object.entries(systemRebornAnchors)){
+ const r=await systemRebornFixture(kind);assert.equal(r.status,200,kind);const html=await r.text();
+ for(const id of anchors)assert.ok(html.includes('id="'+id+'"'),id);
+ if(kind!=="audit"){assert.equal((await systemRebornFixture(kind,{role:"member"})).status,403,kind);assert.equal((await systemRebornFixture(kind,{system:false})).status,403,kind);}
+ }
+ for(const kind of ["management","organization","config"])assert.equal((await systemRebornFixture(kind,{enabled:false})).status,403,kind);
+ const delegated=await systemRebornFixture("management",{system:false,assigner:true});assert.equal(delegated.status,200);assert.match(await delegated.text(),/統括責任者：担当割当のみ操作可能/);
+});
+test("7-F diagnostics distinguish positive, unavailable, zero and disabled results",async()=>{
+ const html=await (await systemRebornFixture("diagnostics",{unknown:true,enabled:false})).text();
+ const section=id=>html.match(new RegExp('id="rb-diagnostics-'+id+'">[\\s\\S]*?</section>'))?.[0]||"";
+ assert.match(section("unknown"),/プロフィール・画像の処理中ジョブ/);
+ assert.match(section("unknown"),/取得不可/);
+ assert.match(section("clear"),/0 件/);
+ assert.match(section("disabled"),/主担当マネージャー未割当/);
+ const positive=await (await systemRebornFixture("diagnostics")).text();
+ assert.match(positive,/2 件（要確認）/);
+});
+if(process.env.REBORN_BROWSER==="1"){
+ test("7-F system workspaces fit mobile and desktop",async()=>{
+ const {chromium}=await import("playwright"),browser=await chromium.launch();
+ try{const tab=await browser.newPage();for(const kind of Object.keys(systemRebornAnchors)){
+ const r=await systemRebornFixture(kind);assert.equal(r.status,200);await tab.setContent(await r.text());
  for(const width of [320,390,720,981,1440]){await tab.setViewportSize({width,height:800});assert.ok(await tab.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),kind+" "+width);}
  }}finally{await browser.close()}
  });
