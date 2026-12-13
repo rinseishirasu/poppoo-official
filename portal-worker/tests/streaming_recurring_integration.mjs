@@ -1,0 +1,20 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {recurringPublicationPlan} from "../streaming-recurring-publication.mjs";
+import {changeRecurringOccurrence} from "../streaming-recurring-occurrence.mjs";
+const member={id:"member-a",name:"A",published:true},rid="11111111-1111-4111-8111-111111111111",id="22222222-2222-4222-8222-222222222222";
+const now=Date.parse("2026-12-13T12:00:00+09:00");
+const rules=[{id:rid,memberId:member.id,weekdays:[0],startTime:"23:30",durationMinutes:90,title:"Regular",enabled:true,revision:1,validFrom:"2026-12-13",validUntil:null}];
+const manual={id:"manual",memberId:member.id,published:true,date:"2026-12-14",time:"18:00",title:"Manual"};
+const plan=(schedules,exceptions=[],eligible=true)=>recurringPublicationPlan({registry:[member],owners:[{memberId:member.id,rules,exceptions,eligible}],schedules,now});
+test("generate, edit, cancel and regenerate without resurrection or overwriting manual rows",()=>{
+ const first=plan([manual]);assert.equal(first.length,2);
+ const rows=[manual,...first.map((r,i)=>({...r,id:i===0?id:"33333333-3333-4333-8333-333333333333"}))];
+ assert.deepEqual(plan(rows),[]);
+ assert.equal(rows[1].endDate,"2026-12-14");
+ const edited=changeRecurringOccurrence({data:rows,member,rules,id,action:"edit",values:{date:"2026-12-14",time:"23:00",durationMinutes:120,title:"Special"},now});
+ assert.equal(edited[1].recurrenceKey,rows[1].recurrenceKey);assert.deepEqual(plan(edited),[]);
+ const cancelled=changeRecurringOccurrence({data:edited,member,rules,id,action:"cancel",now});
+ assert.equal(cancelled[1].published,false);assert.deepEqual(plan(cancelled),[]);assert.deepEqual(cancelled[0],manual);
+});
+test("exceptions and ineligible owners suppress generation",()=>{assert.equal(plan([manual],[{ruleId:rid,date:"2026-12-13"}]).length,1);assert.deepEqual(plan([manual],[],false),[]);});
