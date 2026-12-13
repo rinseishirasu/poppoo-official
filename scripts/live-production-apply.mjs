@@ -379,6 +379,9 @@ const liveCountsSql="SELECT role,status,COUNT(*) AS n FROM accounts GROUP BY rol
 const liveReservedSql="SELECT COUNT(*) AS n FROM private_media_objects WHERE state='reserved'";
 const hash=s=>createHash("sha256").update(s).digest("hex");
 const eq=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
+// The legacy bindingDigest excludes five flags, not all six release controls.
+// Compare non-control bindings independently from the normal/strict snapshot.
+const liveBindingDigest=b=>bindingDigest(b.filter(x=>!Object.hasOwn(strictControls,x.name)));
 const normalControlSet=c=>c&&Object.keys(c).length===6&&Object.keys(strictControls).every(k=>["true","false"].includes(c[k]))&&c.PORTAL_MAINTENANCE==="false"&&c.PORTAL_PRODUCTION_ENABLED==="true"&&c.PORTAL_PUBLICATION_ENABLED==="true"&&c.PORTAL_TEST_MODE==="false"&&c.PORTAL_RECOVERY_ENABLED==="false";
 const sameControlSet=(a,b)=>a&&b&&Object.keys(a).length===6&&Object.keys(b).length===6&&Object.keys(strictControls).every(k=>a[k]===b[k]);
 const liveModulesProof=modules=>{
@@ -424,7 +427,7 @@ export async function prepareLiveStateChecks({connection,plan,readHealth=health,
  const initial=await read.workerSnapshot(),baseline=initial.detail.bindings,normal=controlSnapshot(baseline);
  const checkBindings=(bindings,expected)=>{
   assertControlBinding(bindings,controlDatabase,database);
-  demand(Array.isArray(bindings)&&bindings.length===baseline.length&&new Set(bindings.map(b=>b.name)).size===bindings.length&&bindings.filter(b=>b.type==="send_email"||b.name==="POPPOO_MAIL_SENDER").length===1&&bindings.some(isPortalSender)&&bindingDigest(bindings)===bindingDigest(baseline)&&sameControlSet(controlSnapshot(bindings),expected),"LIVE_STATE_BINDINGS");
+  demand(Array.isArray(bindings)&&bindings.length===baseline.length&&new Set(bindings.map(b=>b.name)).size===bindings.length&&bindings.filter(b=>b.type==="send_email"||b.name==="POPPOO_MAIL_SENDER").length===1&&bindings.some(isPortalSender)&&liveBindingDigest(bindings)===liveBindingDigest(baseline)&&sameControlSet(controlSnapshot(bindings),expected),"LIVE_STATE_BINDINGS");
  };
  demand(normalControlSet(normal)&&eq(liveModulesProof(initial.detail.modules),oldProof),"LIVE_STATE_INITIAL_WORKER");
  checkBindings(initial.settings.bindings,normal);checkBindings(initial.legacy.resources.bindings,normal);checkBindings(baseline,normal);
@@ -459,7 +462,7 @@ export async function prepareLiveStateChecks({connection,plan,readHealth=health,
   assertStrictGateDeployed:async()=>{demand(matches(await readHealth(),false,"renewal-hotfix22",false),"LIVE_STATE_BASE_HEALTH");},
   normalSettings:async()=>{
    await snapshot(false);demand(matches(await readHealth(),false,activeRevision,false),"LIVE_STATE_BASE_HEALTH");
-   return {database,base,candidate,workerVersion:activeVersion,bindingDigest:bindingDigest(baseline),cronDigest,controls:normal,checkedAt:new Date().toISOString()};
+   return {database,base,candidate,workerVersion:activeVersion,bindingDigest:liveBindingDigest(baseline),cronDigest,controls:normal,checkedAt:new Date().toISOString()};
   },
   workerInput:async phase=>{
    const x=await snapshot(phase!=="maintenance");
