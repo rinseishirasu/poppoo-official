@@ -30,3 +30,13 @@ function exceptionHtml(rule,exceptions,today){
 export function recurringRulePageContent(rules,today,exceptions=[]){
  return '<p><a href="/schedule">配信予定に戻る</a></p><div class="portal-hero"><small>REGULAR STREAMING</small><h2>定時配信管理</h2><p>日本時間で設定します。現段階では設定の保存のみで、配信予定の公開は行いません。</p></div><h2>登録済みの定時配信</h2>'+(rules.map(r=>'<article><strong>'+esc(r.title)+'</strong><p>'+esc(r.weekdays.map(d=>dayNames[d]).join("・"))+'曜 '+esc(r.startTime)+' / '+esc(r.durationMinutes)+'分 / '+(r.enabled?"有効":"無効")+'</p><details><summary>設定変更</summary>'+formHtml(r,today)+'</details>'+(exceptions===null?"":exceptionHtml(r,exceptions,today))+'</article>').join("")||"<p>登録はありません。</p>")+'<h2>新規設定</h2>'+(rules.length<20?formHtml({},today):'<p>登録上限（20件）です。既存設定を編集してください。</p>');
 }
+
+export function recurringOccurrencePageContent(rows,revision){
+ const field=(name,type,v,attrs="")=>'<input name="'+name+'" type="'+type+'" value="'+esc(v)+'" '+attrs+'>';
+ const wrap=(r,action,body)=>'<form method="post" action="/schedule/recurring/occurrence">'+field("id","hidden",r.id)+field("revision","hidden",revision)+field("action","hidden",action)+body+'<label><input type="checkbox" name="confirm" value="yes" required>変更内容を確認しました</label><button>'+(action==="cancel"?"この予定を取り消す":"変更を公開")+'</button></form>';
+ return '<h2>自動生成された配信予定</h2><p>個別変更は定時配信の元設定に影響しません。取り消した予定は再生成されません。</p>'+(rows.map(r=>{
+  const duration=(Date.parse(r.endDate+"T"+r.endTime+":00+09:00")-Date.parse(r.date+"T"+r.time+":00+09:00"))/60000;
+  const body='<label>配信日'+field("date","date",r.date,"required")+'</label><label>開始時刻'+field("time","time",r.time,"required")+'</label><label>配信時間（分）'+field("duration","number",Number.isInteger(duration)&&duration>=15&&duration<=1440?duration:"",'min="15" max="1440" required')+'</label><label>配信タイトル'+field("title","text",r.title,'maxlength="150" required')+'</label>';
+  return '<article><strong>'+esc(r.date+" "+r.time+" "+r.title)+'</strong><details><summary>この予定だけ編集</summary>'+wrap(r,"edit",body)+'</details>'+wrap(r,"cancel","")+'</article>';
+ }).join("")||"<p>自動生成された今後の予定はありません。</p>");
+}
