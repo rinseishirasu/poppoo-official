@@ -3,9 +3,11 @@
 import {assertInvocation,assertGreen} from "./live-production-plan.mjs";
 import {livePlanCertificate as planCertificate,verifyLivePlanCertificate,assertLiveApplyFrozen} from "./live-apply-certificate.mjs";
 import {planFromGit} from "./db-release-plan.mjs";
-import {approvedBatches,assertExactBatch,assertBatchResults} from "./db-release-execute.mjs";
+import {approvedBatches,assertExactBatch,assertBatchResults,executeMigrations} from "./db-release-execute.mjs";
 import {assertRecoveryRequest,readReleaseInventory,releaseInventoryRead,makeLiveDetachedMaintenanceTrial,makeDetachedFollowupTrial} from "./db-release-adapter.mjs";
-import {assertDbRead} from "./db-release-inspect.mjs";
+import {assertDbRead,validateBookmark} from "./db-release-inspect.mjs";
+import {persistSettings,persistCheckpoint,verifyRecoveryAccess} from "./db-release-recovery.mjs";
+import {createRetainedEightControl,retainedControlSql,waitForDrain} from "./db-release-control.mjs";
 import {assertControlRead} from "./live-production-plan.mjs";
 import {git,request} from "./release-renewal.mjs";
 import {pathToFileURL} from "node:url";
@@ -263,4 +265,109 @@ export function createLiveWorkerApi({account,workerToken,authorize,readHealth,re
   }catch(e){stopped=true;throw e;}finally{busy=false;}
  };
  return Object.freeze({transition,status:()=>({completed:phaseIndex,stopped,busy,productionAuthorized:false})});
+}
+
+// Integrate the scoped API boundaries, durable recovery and retained-eight
+// barrier into one one-shot coordinator. The CLI intentionally remains frozen:
+// the caller's live-state proof and the exact bootstrap still require review.
+export function createLiveReleaseCoordinator({connection,plan,migrations,ledger,runId,key,repositoryId,checks,requestJson=request}){
+ const {account,database,controlDatabase,workerToken,d1Token,githubToken,recoveryToken}=connection;
+ const pinnedPlan=structuredClone(plan),pending=structuredClone(migrations);
+ demand(["assertState","assertStrictGateDeployed","assertIdle","assertIntegrity","normalSettings","workerInput","readHealth","waitPages","assertFinalHealth"].every(k=>typeof checks?.[k]==="function"),"LIVE_COORDINATOR_CHECKS");
+ const read=createLiveReadTransports({...connection,requestJson});
+ const controlPath="/d1/database/"+controlDatabase+"/query";
+ const control=createRetainedEightControl({control:controlDatabase,database,mode:"apply",runId,cf:(path,o={})=>{
+  if(path===controlPath&&o.method==="POST"&&[retainedControlSql.close,retainedControlSql.open].includes(o.body?.sql)){
+   const p=o.body.params;
+   demand(Object.keys(o.body).sort().join(",")==="params,sql"&&Array.isArray(p)&&p.length===3&&(o.body.sql===retainedControlSql.close?p[0]===runId:p[1]===runId),"LIVE_COORDINATOR_CONTROL_SCOPE");
+   return requestJson("https://api.cloudflare.com/client/v4",d1Token,"/accounts/"+account+path,o);
+  }
+  return read.control(path,o);
+ }});
+ let used=false,epoch=null,proof=null,settingsReceipt=null,checkpointReceipt=null,pages=null;
+ const schemaFor=v=>v===104?pinnedPlan.baselineSchemaSha256:pinnedPlan.steps.find(s=>s.version===v)?.schemaSha256;
+ const state=async(phase,version)=>{
+  const schema=schemaFor(version);demand(typeof schema==="string","LIVE_COORDINATOR_SCHEMA");
+  await checks.assertState({phase,schema,version,ledger});
+ };
+ const open=async()=>{
+  const s=await control.status();
+  demand(s.owner===null&&s.retained===8&&(epoch===null||s.epoch===epoch),"LIVE_COORDINATOR_OPEN_DRIFT");
+  return s;
+ };
+ const drained=async()=>{
+  demand(proof&&proof.epoch===epoch+1,"LIVE_COORDINATOR_CONTROL_PROOF");
+  const s=await control.verify(proof);
+  demand(s.closed===true&&s.active===0&&s.retained===8&&s.owner===runId,"LIVE_COORDINATOR_DRAIN");
+ };
+ const receipt=r=>r?.durable===true&&r.verified===true&&/^[a-f0-9]{64}$/.test(r.digest||"");
+ const assertBoundary=async(stage,version)=>{
+  if(stage==="normal"){await open();await state("normal",version);return;}
+  if(stage==="settings-readback-and-drained")demand(receipt(settingsReceipt),"LIVE_COORDINATOR_SETTINGS");
+  if(["checkpoint-readback-and-drained","migration-before","migration-after","candidate-maintenance"].includes(stage))demand(receipt(checkpointReceipt),"LIVE_COORDINATOR_CHECKPOINT");
+  await drained();await state("maintenance",version);await checks.assertIdle();await checks.assertIntegrity();
+ };
+ const writer=createLiveScopedWriteApi({...connection,plan:pinnedPlan,migrations:pending,ledger,runId,assertBoundary,requestJson});
+ const worker=createLiveWorkerApi({account,workerToken,requestJson,readHealth:checks.readHealth,authorize:async({phase})=>{
+  const refs=await read.githubRefs();
+  demand(refs.candidate===pinnedPlan.candidate&&refs.main===(phase==="exit"?pinnedPlan.candidate:pinnedPlan.base),"LIVE_COORDINATOR_REF_DRIFT");
+  if(phase==="maintenance"){
+   demand(writer.status().stage==="settings-created"&&receipt(settingsReceipt),"LIVE_COORDINATOR_SETTINGS");
+   await open();await state("normal",104);
+  }else{
+   demand(receipt(checkpointReceipt)&&writer.status().stage===(phase==="candidate"?"migrated":"published"),"LIVE_COORDINATOR_WORKER_STAGE");
+   if(phase==="exit")demand(pages?.head===pinnedPlan.candidate&&Number.isSafeInteger(pages.runId),"LIVE_COORDINATOR_PAGES");
+   await drained();await state("maintenance",111);await checks.assertIdle();await checks.assertIntegrity();
+  }
+  return true;
+ }});
+ const recovery={runId,key,repositoryId,gh:(p,o)=>writer.recovery(p,o)};
+ const transition=async phase=>worker.transition(phase,await checks.workerInput(phase));
+ return async()=>{
+  demand(!used,"LIVE_COORDINATOR_ALREADY_ATTEMPTED");used=true;
+  await verifyRecoveryAccess(recovery);
+  epoch=(await open()).epoch;
+  const io={
+   log:(...args)=>checks.log?.(...args),
+   assertState:async s=>{demand(s.schema===schemaFor(s.version)&&s.ledger===ledger,"LIVE_COORDINATOR_EXEC_STATE");await state(s.phase,s.version);},
+   assertStrictGateDeployed:checks.assertStrictGateDeployed,assertIdle:checks.assertIdle,
+   acquireLock:()=>writer.lock(),
+   enterMaintenance:async()=>{
+    const point=await checks.normalSettings();
+    demand(point?.database===database&&point.base===pinnedPlan.base&&point.candidate===pinnedPlan.candidate,"LIVE_COORDINATOR_SETTINGS_SCOPE");
+    settingsReceipt=await persistSettings({...recovery,point});
+    demand(receipt(settingsReceipt),"LIVE_COORDINATOR_SETTINGS");
+    await transition("maintenance");
+   },
+   assertMaintenance:async()=>{demand(worker.status().completed===1,"LIVE_COORDINATOR_MAINTENANCE");},
+   drainWriters:async()=>{
+    proof=await control.close(runId);demand(proof.epoch===epoch+1,"LIVE_COORDINATOR_EPOCH");
+    await waitForDrain({barrier:control,proof});
+    await writer.confirmMaintenance();
+   },
+   getRecoveryPoint:async()=>{
+    await drained();
+    const point=await read.db("/d1/database/"+database+"/time_travel/bookmark",{label:"LIVE_RECOVERY_BOOKMARK"});
+    return {bookmark:validateBookmark(point),checkedAt:new Date().toISOString()};
+   },
+   persistRecoveryPoint:async point=>{
+    checkpointReceipt=await persistCheckpoint({...recovery,point});
+    demand(receipt(checkpointReceipt),"LIVE_COORDINATOR_CHECKPOINT");await writer.confirmCheckpoint();return checkpointReceipt;
+   },
+   writeBatch:r=>writer.writeBatch(r),assertIntegrity:checks.assertIntegrity
+  };
+  const result=await executeMigrations({mode:"apply",enabled:true,paused:true,plan:pinnedPlan,migrations:pending,ledger,database,io});
+  demand(result.status==="migrated-maintenance-held"&&result.writes===7,"LIVE_COORDINATOR_MIGRATIONS");
+  await transition("candidate");await state("maintenance",111);await drained();
+  await writer.publish();
+  pages=await checks.waitPages(pinnedPlan.candidate);
+  demand(pages?.head===pinnedPlan.candidate&&Number.isSafeInteger(pages.runId)&&pages.runId>0,"LIVE_COORDINATOR_PAGES");
+  await transition("exit");
+  await state("normal",111);await drained();
+  await control.open(proof);
+  const final=await control.status();
+  demand(final.owner===null&&final.epoch===proof.epoch&&final.retained===8,"LIVE_COORDINATOR_REOPEN");
+  await checks.assertFinalHealth();
+  return {status:"coordinated",target:111,batches:7,pagesRunId:pages.runId,retained:8};
+ };
 }
