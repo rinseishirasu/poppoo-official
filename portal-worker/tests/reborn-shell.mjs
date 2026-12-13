@@ -8,8 +8,8 @@ import {handleMediaIntake} from "../media-intake.mjs";
 import {mediaCenterPage} from "../media-center.mjs";
 import {streamingControlContent} from "../streaming-session-ui.mjs";
 const source=readFileSync(new URL("../index.js",import.meta.url),"utf8");
-const exportsForTests="\nexport {page,unifiedSearchLink,PORTAL_NAV,STAFF_NAV,MANAGER_NAV,handleRequest,mxPortalsPage,REBORN_SWITCH_SCRIPT,loginDestination,startForm,saveStart,BOOKMARKS,portalLogin,memberDashboard,streamingReturn,schedulePage,recurringSchedulePage,applySoloDuration,soloDuration,profilePage,profileRevisionV4,profileEditableFields,avatarPage,esc,json,activityPage,applicationsPage,eventsPage,saveEvent,eventMasterKey,COLLAB_PREFIX,noticesPage,messagesPage,communicationCenterPage,markCommunicationSeen,mutateMessages,accountPage,managerCenterPage,managementDetailPage,managementContactPage,managementFollowupsPage,handoverPage,monthlyPlanPage,staffPortalPage,departmentWorkPage,staffSupportDesk,staffMeetingsPage,oxStaffHub};";
-const {page,unifiedSearchLink,PORTAL_NAV,STAFF_NAV,MANAGER_NAV,handleRequest,mxPortalsPage,REBORN_SWITCH_SCRIPT,loginDestination,startForm,saveStart,BOOKMARKS,portalLogin,memberDashboard,streamingReturn,schedulePage,recurringSchedulePage,applySoloDuration,soloDuration,profilePage,profileRevisionV4,profileEditableFields,avatarPage,esc,json,activityPage,applicationsPage,eventsPage,saveEvent,eventMasterKey,COLLAB_PREFIX,noticesPage,messagesPage,communicationCenterPage,markCommunicationSeen,mutateMessages,accountPage,managerCenterPage,managementDetailPage,managementContactPage,managementFollowupsPage,handoverPage,monthlyPlanPage,staffPortalPage,departmentWorkPage,staffSupportDesk,staffMeetingsPage,oxStaffHub}=await import(
+const exportsForTests="\nexport {page,unifiedSearchLink,PORTAL_NAV,STAFF_NAV,MANAGER_NAV,handleRequest,mxPortalsPage,REBORN_SWITCH_SCRIPT,loginDestination,startForm,saveStart,BOOKMARKS,portalLogin,memberDashboard,streamingReturn,schedulePage,recurringSchedulePage,applySoloDuration,soloDuration,profilePage,profileRevisionV4,profileEditableFields,avatarPage,esc,json,activityPage,applicationsPage,eventsPage,saveEvent,eventMasterKey,COLLAB_PREFIX,noticesPage,messagesPage,communicationCenterPage,markCommunicationSeen,mutateMessages,accountPage,managerCenterPage,managementDetailPage,managementContactPage,managementFollowupsPage,handoverPage,monthlyPlanPage,staffPortalPage,departmentWorkPage,staffSupportDesk,staffMeetingsPage,oxStaffHub,adminOverview,businessNavigationPage,reviewPage};";
+const {page,unifiedSearchLink,PORTAL_NAV,STAFF_NAV,MANAGER_NAV,handleRequest,mxPortalsPage,REBORN_SWITCH_SCRIPT,loginDestination,startForm,saveStart,BOOKMARKS,portalLogin,memberDashboard,streamingReturn,schedulePage,recurringSchedulePage,applySoloDuration,soloDuration,profilePage,profileRevisionV4,profileEditableFields,avatarPage,esc,json,activityPage,applicationsPage,eventsPage,saveEvent,eventMasterKey,COLLAB_PREFIX,noticesPage,messagesPage,communicationCenterPage,markCommunicationSeen,mutateMessages,accountPage,managerCenterPage,managementDetailPage,managementContactPage,managementFollowupsPage,handoverPage,monthlyPlanPage,staffPortalPage,departmentWorkPage,staffSupportDesk,staffMeetingsPage,oxStaffHub,adminOverview,businessNavigationPage,reviewPage}=await import(
  "data:text/javascript;base64,"+Buffer.from(source.replace(/import\("\.\/((?:member-home|streaming-[a-z-]+)\.mjs)"\)/g,(_,name)=>'import("'+new URL("../"+name,import.meta.url).href+'")')+exportsForTests).toString("base64")
 );
 const env={PORTAL_PRODUCTION_ENABLED:"true",PORTAL_UNIFIED_SEARCH_ENABLED:"true",PASSWORD_PEPPER:"0".repeat(64)};
@@ -1572,6 +1572,70 @@ if(process.env.REBORN_BROWSER==="1"){
  for(const width of [320,390,600,720,981,1440]){
  await tab.setViewportSize({width,height:800});
  assert.ok(await tab.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),"collaboration overflow "+kind+" "+width);
+ }
+ }
+ }finally{await browser.close()}
+ });
+}
+
+async function adminRebornFixture({kind="home",system=false,unknown=false,zero=false,revoked=false,role="admin",query="",maintenance=false}={}){
+ const id="10000000-0000-4000-8000-000000000001",session={id,role};
+ const DB={prepare(sql){
+ const first=async()=>{
+ if(sql.includes("FROM sessions s"))return revoked?null:session;
+ if(sql.includes("SELECT 1 AS allowed WHERE"))return system?{allowed:1}:null;
+ if(sql.includes("sqlite_master"))return {n:system?3:0};
+ if(sql.includes("AS open_count"))return {open_count:zero?0:5,overdue:zero?0:2,due_today:zero?0:1,assigned:zero?0:3};
+ if(sql.includes("AS pending")&&sql.includes("AS collab"))return {pending:zero?0:3,collab:zero?0:1};
+ if(sql.includes("AS active")&&sql.includes("AS invited"))return {active:12,invited:2,suspended:1};
+ if(unknown&&sql.includes("avatar_requests"))throw Error("offline");
+ if(sql.includes("COUNT("))return {n:zero?0:1};
+ throw Error("Unexpected admin query: "+sql);
+ };
+ const all=async()=>({results:[]});
+ return {first,all,bind(){return {first,all}}};
+ }};
+ const e={...env,DB,PORTAL_BUSINESS_NAVIGATION_ENABLED:"true",...(maintenance?{PORTAL_MAINTENANCE:"true"}:{})};
+ if(kind==="home")return await adminOverview(e,session);
+ if(kind==="review"){
+ const saved=globalThis.fetch;try{globalThis.fetch=async()=>Response.json([]);return await reviewPage(e);}finally{globalThis.fetch=saved}
+ }
+ const url=new URL("https://portal.invalid/admin/approval-center?"+query),request=new Request(url,{headers:{Cookie:"__Host-poppoo_session="+"a".repeat(64)}});
+ return await businessNavigationPage(e,request,session,url,"admin",true);
+}
+test("7-A admin home prioritizes work, preserves unknown counts and system-only links",async()=>{
+ const r=await adminRebornFixture();assert.equal(r.status,200);const html=await r.text();
+ const panel=html.match(/<section class="rb-staff-panel" id="rb-admin-priority">.*?<\/section>/s)[0];
+ assert.ok(panel.indexOf("期限超過の運営タスク")<panel.indexOf("未審査・未処理の主要申請"));
+ assert.match(panel,/Discord通知の要確認/);assert.doesNotMatch(html,/href="\/admin\/system-monitor"/);
+ assert.match(await (await adminRebornFixture({system:true})).text(),/href="\/admin\/system-monitor"/);
+ assert.match(await (await adminRebornFixture({unknown:true})).text(),/取得不可/);
+ assert.match(await (await adminRebornFixture({zero:true})).text(),/現在、優先対応として表示する項目はありません/);
+ assert.equal((await adminRebornFixture({role:"member"})).status,403);
+});
+test("7-B approval filters keep recovery separate, distinguish unknown and check live access",async()=>{
+ const r=await adminRebornFixture({kind:"approval",query:"category=approval"});assert.equal(r.status,200);const html=await r.text();
+ assert.match(html,/id="rb-approval-approval"/);assert.doesNotMatch(html,/id="rb-approval-recovery"/);
+ assert.match(html,/href="\/admin\/reviews#rb-review-profile"/);assert.match(html,/href="\/admin\/reviews#rb-review-images"/);
+ const recovery=await (await adminRebornFixture({kind:"approval",query:"category=recovery"})).text();
+ assert.match(recovery,/id="rb-approval-recovery"/);assert.doesNotMatch(recovery,/id="rb-approval-approval"|href="\/admin\/news-reservations"/);
+ assert.match(recovery,/href="\/admin\/reviews#ox-review-history"/);
+ assert.match(await (await adminRebornFixture({kind:"approval",system:true})).text(),/href="\/admin\/news-reservations"/);
+ assert.match(await (await adminRebornFixture({kind:"approval",unknown:true})).text(),/取得不可/);
+ for(const query of ["category=bad","category=all&category=approval","view=bad"])assert.equal((await adminRebornFixture({kind:"approval",query})).status,400);
+ for(const opts of [{revoked:true},{role:"member"},{maintenance:true}])assert.equal((await adminRebornFixture({kind:"approval",...opts})).status,403);
+ const review=await (await adminRebornFixture({kind:"review"})).text();
+ for(const id of ["rb-review-profile","rb-review-images","ox-review-history"])assert.ok(review.includes('id="'+id+'"'));
+});
+if(process.env.REBORN_BROWSER==="1"){
+ test("7-A/B admin home and approval workspaces fit mobile and desktop",async()=>{
+ const {chromium}=await import("playwright"),browser=await chromium.launch();
+ try{const tab=await browser.newPage();
+ for(const kind of ["home","approval","review"]){
+ const r=await adminRebornFixture({kind});assert.equal(r.status,200);await tab.setContent(await r.text());
+ for(const width of [320,390,600,720,981,1440]){
+ await tab.setViewportSize({width,height:800});
+ assert.ok(await tab.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),"admin overflow "+kind+" "+width);
  }
  }
  }finally{await browser.close()}
