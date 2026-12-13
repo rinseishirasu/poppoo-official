@@ -115,8 +115,9 @@ ok("manager closes case",(await fpost({...caseState,revision:"2",state:"closed",
 ok("closed case cannot reopen",(await fpost({...caseState,revision:"3"})).status===409);
 ok("manager sees scoped review target",(await (await view("/manager",managerToken,followEnv)).text()).includes("2028-03-02"));
 const managerDashboard=await (await view("/manager",managerToken)).text();
-ok("manager summary links to current private contacts",managerDashboard.includes("主担当 1 名 ／ 未読連絡 1 件")&&managerDashboard.includes('id="manager-contacts"'));
-for(const anchor of ["manager-contacts","ox-manager-inbox","ox-manager-meetings","ox-manager-more"])ok("OX manager reachable section "+anchor,managerDashboard.includes('id="'+anchor+'"')&&managerDashboard.includes('href="/manager#'+anchor+'"'));
+ok("manager summary links to current private contacts",managerDashboard.includes('<a class="portal-metric" href="/manager#manager-contacts"><small>主担当（担当枠）</small><strong>1件</strong>')&&managerDashboard.includes('<a class="portal-metric" href="/manager#ox-manager-inbox"><small>未読連絡</small><strong>1件</strong>')&&managerDashboard.includes('id="manager-contacts"'));
+for(const anchor of ["manager-contacts","ox-manager-inbox","ox-manager-meetings"])ok("Reborn manager reachable section "+anchor,managerDashboard.includes('id="'+anchor+'"')&&managerDashboard.includes('href="/manager#'+anchor+'"'));
+ok("Reborn manager settings link remains reachable",managerDashboard.includes('id="ox-manager-more"')&&managerDashboard.includes('href="/account"'));
 ok("OX manager quick preference",managerDashboard.includes('data-mx-quick-key=')&&managerDashboard.includes('data-mx-quick-save'));
 ok("OX manager scoped feature sections",(await (await view("/manager",managerToken,followEnv)).text()).includes('id="ox-manager-cases"'));
 const memberHome=await (await view("/",memberToken)).text();
