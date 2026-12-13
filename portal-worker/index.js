@@ -2146,6 +2146,61 @@ async function recurringScheduleAccess(env,session){
  const {data}=await githubDataset(env,"talents"),matches=data.filter(x=>x?.id===session.member_id);
  return matches.length===1&&matches[0].published===true&&matches[0].isRetired!==true&&typeof matches[0].name==="string"&&!!matches[0].name.trim();
 }
+// Cron publication is a separate explicit opt-in. Keep it OFF until
+// lifecycle cleanup and the final release are validated.
+const recurringAutoPublicationEnabled=env=>recurringScheduleEnabled(env)&&env.POPPOO_STREAMING_AUTO_PUBLICATION_ENABLED==="true";
+async function recurringPublicationSnapshot(env){
+ const store=await import("./streaming-recurring-store.mjs"),exceptions=await import("./streaming-recurring-exceptions.mjs");
+ if(!await store.recurringRulesSchemaReady(env.DB)||!await exceptions.recurringExceptionsSchemaReady(env.DB))throw Error("Recurring schema unavailable");
+ const head=await gitHead(env),[s,t]=await Promise.all([githubDataset(env,"schedule",head.sha),githubDataset(env,"talents",head.sha)]);
+ const active=await env.DB.prepare("SELECT DISTINCT a.id,a.member_id,a.role FROM accounts a JOIN streaming_recurring_rules r ON r.account_id=a.id AND r.member_id=a.member_id WHERE a.role='member' AND a.status='active' AND COALESCE((SELECT state FROM member_lifecycle_history WHERE member_id=a.id ORDER BY revision DESC LIMIT 1),'active')='active' ORDER BY a.member_id,a.id LIMIT 201").all();
+ if(active.results.length>200)throw Error("Recurring owner inventory requires review");
+ const owners=[];
+ for(const session of active.results){
+  const matches=t.data.filter(x=>x?.id===session.member_id);
+  if(matches.length!==1||matches[0].published!==true||matches[0].isRetired===true)continue;
+  const rules=await store.listRecurringRules(env.DB,session);
+  const dates=await exceptions.listRecurringExceptions(env.DB,session,jstDate());
+  owners.push({memberId:session.member_id,eligible:true,rules,exceptions:dates.filter(e=>e.skipped).map(e=>({ruleId:e.ruleId,date:e.date}))});
+ }
+ return {head,registry:t.data,schedules:s.data,owners};
+}
+async function runRecurringSchedulePublication(env){
+ if(!recurringAutoPublicationEnabled(env))return;
+ const {publishRecurringBatch}=await import("./streaming-recurring-publication.mjs");
+ const result=await publishRecurringBatch({
+  enabled:()=>recurringAutoPublicationEnabled(env),
+  readSnapshot:()=>recurringPublicationSnapshot(env),
+  prepare:(head,rows)=>buildScheduleCommit(env,head,rows),
+  clock:()=>Date.now(),
+  publish:async(candidate,expectedHead)=>{
+   if(!recurringAutoPublicationEnabled(env)||(await gitHead(env)).sha!==expectedHead)return false;
+   const result=await gitCall(env,"/git/refs/heads/main","PATCH",{sha:candidate,force:false});
+   return result.object?.sha===candidate;
+  }
+ });
+ if(result.status==="uncertain")console.warn("Recurring schedule publication requires verification");
+}
+async function mutateRecurringOccurrence(env,session,form){
+ if(!await recurringScheduleAccess(env,session))return json({error:"Forbidden"},403);
+ const store=await import("./streaming-recurring-store.mjs"),occurrence=await import("./streaming-recurring-occurrence.mjs");
+ if(!await store.recurringRulesSchemaReady(env.DB))return json({error:"Recurring schema unavailable"},503);
+ const head=await gitHead(env),[s,t]=await Promise.all([githubDataset(env,"schedule",head.sha),githubDataset(env,"talents",head.sha)]);
+ const matches=t.data.filter(m=>m.id===session.member_id);
+ if(matches.length!==1||matches[0].published!==true||matches[0].isRetired===true||form.get("revision")!==s.sha)return json({error:"Schedule changed or unavailable"},409);
+ const fields=["id","action","confirm","revision"];
+ if(fields.some(k=>form.getAll(k).length!==1||typeof form.get(k)!=="string")||form.get("confirm")!=="yes")return json({error:"Invalid occurrence request"},400);
+ const rules=await store.listRecurringRules(env.DB,session),action=form.get("action");
+ if(action==="edit"&&["date","time","duration","title"].some(k=>form.getAll(k).length!==1||typeof form.get(k)!=="string"))return json({error:"Invalid occurrence fields"},400);
+ let next;
+ try{next=occurrence.changeRecurringOccurrence({data:s.data,member:matches[0],rules,id:form.get("id"),action,values:{date:form.get("date"),time:form.get("time"),durationMinutes:Number(form.get("duration")),title:form.get("title")},now:Date.now()});}
+ catch{return json({error:"Occurrence unavailable or conflicting"},409);}
+ const commit=await buildScheduleCommit(env,head,next);
+ if(!await recurringScheduleAccess(env,session)||(await gitHead(env)).sha!==head.sha||JSON.stringify(await store.listRecurringRules(env.DB,session))!==JSON.stringify(rules))return json({error:"Publication conflict; reload schedule"},409);
+ try{const result=await gitCall(env,"/git/refs/heads/main","PATCH",{sha:commit,force:false});if(result.object?.sha!==commit)throw Error("Unconfirmed ref");}
+ catch{return page("schedule","公開結果を確認できませんでした。最新の配信予定を確認してください。",409,'<p><a href="/schedule">配信予定を再読み込み</a></p>');}
+ return redirect("/schedule");
+}
 async function recurringSchedulePage(env,session,form=null,saved=false,exception=false){
  if(!await recurringScheduleAccess(env,session))return json({error:"Forbidden"},403);
  const store=await import("./streaming-recurring-store.mjs");
@@ -2189,8 +2244,16 @@ async function schedulePage(env,session,success=false,params=new URLSearchParams
  const templateNotice=templateId?(candidate?'<p class="portal-notice">テンプレートから作成した入力候補です。配信日を指定し、必要に応じて各項目を変更してください。</p>':'<p class="portal-notice" role="status">テンプレートを取得できませんでした。新規登録フォームをご利用ください。</p>'):"";
  const form=enabled?(recurringScheduleEnabled(env)?'<p><a href="/schedule/recurring">定時配信管理を開く</a></p>':"")+templatePicker+templateNotice+'<form method="post" action="/schedule/save">'+revision+scheduleFields(candidate||{})+(candidate?'<input type="hidden" name="templateId" value="'+esc(templateId)+'"><label><input type="checkbox" name="templateConfirm" value="yes" required>候補内容と配信日を確認しました</label>':"")+'<button>配信予定を公開登録</button></form>':'<p class="portal-notice">公開登録・更新は現在停止しています。</p>';
  const rows=owned.slice().sort((a,b)=>String(a.date).localeCompare(String(b.date))||String(a.time).localeCompare(String(b.time))).map(s=>'<article><strong>'+esc(s.date)+' '+esc(s.time)+' '+esc(s.title)+'</strong><p>'+esc(s.platform||"")+'</p>'+(enabled?'<details><summary>編集する</summary><form method="post" action="/schedule/save">'+revision+'<input type="hidden" name="id" value="'+esc(s.id)+'">'+scheduleFields(s)+'<button>変更を公開</button></form></details><form method="post" action="/schedule/delete">'+revision+'<input type="hidden" name="id" value="'+esc(s.id)+'"><label><input type="checkbox" name="confirm" value="yes" required>この配信予定を削除する</label><button>公開予定を削除</button></form>':"")+'</article>').join("");
+ let recurringRows="";
+ if(enabled&&recurringScheduleEnabled(env)&&await recurringScheduleAccess(env,session)){
+  const store=await import("./streaming-recurring-store.mjs"),occurrence=await import("./streaming-recurring-occurrence.mjs"),ui=await import("./streaming-recurring-ui.mjs");
+  if(await store.recurringRulesSchemaReady(env.DB)){
+   const rules=await store.listRecurringRules(env.DB,session);
+   recurringRows=ui.recurringOccurrencePageContent(data.filter(s=>occurrence.ownRecurringOccurrence(s,session.member_id,rules)&&Date.parse(s.date+"T"+s.time+":00+09:00")>Date.now()),sha);
+  }
+ }
  const old=legacy.map(s=>'<article>'+esc(s.date)+' '+esc(s.time)+' '+esc(s.title)+'<p>'+(scheduleIsCollab(s)?"コラボ配信 / ":"")+'運営登録・閲覧のみ</p></article>').join("");
- return page("schedule",success?"GitHubへの更新が完了しました。公式サイトへの配信には反映時間がかかる場合があります。":"",200,'<p><a href="/">ダッシュボードに戻る</a></p><div class="portal-hero"><small>SCHEDULE</small><h2>'+esc(member.name)+'</h2><p>本人の配信予定を管理します。</p></div><h2 id="mx-schedule-new">ソロ配信の新規登録</h2>'+form+collabForm(member,members)+'<p><a href="/applications">コラボ配信の申請状況・取り下げ</a></p><h2 id="mx-schedule-list">本人の登録済み予定</h2>'+(rows||"<p>登録はありません。</p>")+'<h2>既存の公開予定（運営管理）</h2>'+(old||"<p>該当する予定はありません。</p>"));
+ return page("schedule",success?"GitHubへの更新が完了しました。公式サイトへの配信には反映時間がかかる場合があります。":"",200,'<p><a href="/">ダッシュボードに戻る</a></p><div class="portal-hero"><small>SCHEDULE</small><h2>'+esc(member.name)+'</h2><p>本人の配信予定を管理します。</p></div><h2 id="mx-schedule-new">ソロ配信の新規登録</h2>'+form+collabForm(member,members)+'<p><a href="/applications">コラボ配信の申請状況・取り下げ</a></p><h2 id="mx-schedule-list">本人の登録済み予定</h2>'+(rows||"<p>登録はありません。</p>")+recurringRows+'<h2>既存の公開予定（運営管理）</h2>'+(old||"<p>該当する予定はありません。</p>"));
 }
 async function mutateSchedule(env,session,form,path){
  if(!publicationReady(env))return json({error:"Publication disabled"},403);
@@ -6934,7 +6997,7 @@ async function handleRequest(request,env){
  if(request.method==="GET"&&path==="/admin/administrators"){const session=await readSession(db,cookie(request));return administratorsPage(env,session);}
  if(request.method==="GET"&&path.startsWith("/admin/hub/")){const key=path.slice("/admin/hub/".length);if(!Object.hasOwn(OX_ADMIN_HUBS,key))return json({error:"Not found"},404);const session=await readSession(db,cookie(request));if(!session)return redirect("/");if(session.role!=="admin")return json({error:"Forbidden"},403);return await oxAdminHub(env,session,key);}
  if(request.method==="GET"&&(path==="/admin"||path==="/admin/accounts")){const session=await readSession(db,cookie(request));if(!session)return redirect("/");if(session.role!=="admin")return json({error:"Forbidden"},403);return path==="/admin"?await adminOverview(env,session):await adminPage(db,"",200,memberModeEnabled(env),"",productionReady(env)&&await systemAdmin(db,session),env.POPPOO_MAIL_LOGIN_ENABLED==="true"); }
- if(request.method!=="POST"||!["/lifecycle/detail","/admin/lifecycle/detail","/setup","/login","/logout","/account/recovery","/account/mail","/admin/mail/test","/admin/mail/reconcile","/admin/mail/common","/admin/mail/migrate","/admin/accounts","/admin/suspend","/admin/invite","/admin/account-delete","/admin/administrators","/admin/account-links","/admin/account-links/recovery","/staff/work","/staff/work/note","/staff/meetings","/staff/requests","/staff/resources","/staff/notices","/admin/staff-notices","/projects","/admin/projects","/admin/projects/recovery","/admin/news-reservations","/member-support/reflections","/account/link","/account/switch","/admin/organization","/admin/management","/management/contact","/management/meeting-outcome","/management/followups","/management/goals","/activate","/profile/save","/profile/withdraw","/avatars/upload","/avatars/withdraw","/schedule/save","/schedule/delete","/schedule/collab","/schedule/recurring/save","/schedule/recurring/exception","/activity/save","/activity/delete","/activity/publish","/notices/read","/notices/target-read","/collab-board/create","/collab-board/edit","/collab-board/join","/collab-board/withdraw","/collab-board/review","/collab-board/state","/admin/collab-board/state","/surveys/answer","/admin/surveys/create","/admin/surveys/state","/admin/surveys/edit","/admin/surveys/delete","/applications/submit","/applications/withdraw","/admin/notice-create","/admin/notice-toggle","/admin/notice-metadata","/admin/notice-target-save","/admin/notice-delete","/admin/application-review","/admin/collab-publish","/admin/collab-reconcile","/admin/review","/admin/review-bulk","/admin/reconcile","/account/password","/account/discord/save","/account/discord/delete","/account/discord/test","/communication-center/read","/member-support/goals/save","/member-support/goals/state","/member-support/goals/event","/member-support/requests/create","/member-support/requests/reply","/member-support/requests/state","/admin/member-support/requests/reply","/admin/member-support/requests/state","/admin/member-support/requests/route","/admin/member-support/delegate","/staff/support-desk","/staff/partners","/member-voice","/admin/member-voice","/achievements","/admin/achievements","/admin/achievements/image-save","/admin/incidents","/admin/retention","/admin/config-history","/management/handover","/admin/recurring","/admin/organization/hierarchy","/member-support/plan","/admin/member-support/resources/save","/admin/member-support/resources/state","/admin/member-support/resources/image-save","/admin/cms-media/upload","/admin/cms-media/publish","/admin/cms-media/reconcile","/admin/cms-media/recover","/admin/cms-media/cleanup","/admin/media-migration/stage","/admin/media-migration/finalize","/admin/media-migration/stage-event","/admin/media-migration/finalize-event","/admin/media-migration/stage-profile","/admin/media-migration/finalize-profile","/admin/media-migration/recovery","/admin/member-support/assign","/admin/reset-account","/admin/member-email","/admin/notification-retry","/messages/send","/messages/read","/admin/messages/send","/admin/messages/read","/messages/read-all","/admin/messages/read-all","/admin/tasks/save","/events/save","/events/withdraw","/admin/events/master-create","/admin/events/master-link","/admin/events/master-edit","/admin/events/master-merge","/admin/events/master-reconcile","/admin/events/master-recover","/admin/events/media-cleanup","/admin/events/master-image-save","/admin/events/connect","/admin/events/bulk-add","/admin/events/add","/admin/events/edit","/admin/events/publish","/admin/events/return","/admin/events/remove","/admin/events/reconcile"].includes(path))return json({error:"Not found"},404);
+ if(request.method!=="POST"||!["/lifecycle/detail","/admin/lifecycle/detail","/setup","/login","/logout","/account/recovery","/account/mail","/admin/mail/test","/admin/mail/reconcile","/admin/mail/common","/admin/mail/migrate","/admin/accounts","/admin/suspend","/admin/invite","/admin/account-delete","/admin/administrators","/admin/account-links","/admin/account-links/recovery","/staff/work","/staff/work/note","/staff/meetings","/staff/requests","/staff/resources","/staff/notices","/admin/staff-notices","/projects","/admin/projects","/admin/projects/recovery","/admin/news-reservations","/member-support/reflections","/account/link","/account/switch","/admin/organization","/admin/management","/management/contact","/management/meeting-outcome","/management/followups","/management/goals","/activate","/profile/save","/profile/withdraw","/avatars/upload","/avatars/withdraw","/schedule/save","/schedule/delete","/schedule/collab","/schedule/recurring/save","/schedule/recurring/exception","/schedule/recurring/occurrence","/activity/save","/activity/delete","/activity/publish","/notices/read","/notices/target-read","/collab-board/create","/collab-board/edit","/collab-board/join","/collab-board/withdraw","/collab-board/review","/collab-board/state","/admin/collab-board/state","/surveys/answer","/admin/surveys/create","/admin/surveys/state","/admin/surveys/edit","/admin/surveys/delete","/applications/submit","/applications/withdraw","/admin/notice-create","/admin/notice-toggle","/admin/notice-metadata","/admin/notice-target-save","/admin/notice-delete","/admin/application-review","/admin/collab-publish","/admin/collab-reconcile","/admin/review","/admin/review-bulk","/admin/reconcile","/account/password","/account/discord/save","/account/discord/delete","/account/discord/test","/communication-center/read","/member-support/goals/save","/member-support/goals/state","/member-support/goals/event","/member-support/requests/create","/member-support/requests/reply","/member-support/requests/state","/admin/member-support/requests/reply","/admin/member-support/requests/state","/admin/member-support/requests/route","/admin/member-support/delegate","/staff/support-desk","/staff/partners","/member-voice","/admin/member-voice","/achievements","/admin/achievements","/admin/achievements/image-save","/admin/incidents","/admin/retention","/admin/config-history","/management/handover","/admin/recurring","/admin/organization/hierarchy","/member-support/plan","/admin/member-support/resources/save","/admin/member-support/resources/state","/admin/member-support/resources/image-save","/admin/cms-media/upload","/admin/cms-media/publish","/admin/cms-media/reconcile","/admin/cms-media/recover","/admin/cms-media/cleanup","/admin/media-migration/stage","/admin/media-migration/finalize","/admin/media-migration/stage-event","/admin/media-migration/finalize-event","/admin/media-migration/stage-profile","/admin/media-migration/finalize-profile","/admin/media-migration/recovery","/admin/member-support/assign","/admin/reset-account","/admin/member-email","/admin/notification-retry","/messages/send","/messages/read","/admin/messages/send","/admin/messages/read","/messages/read-all","/admin/messages/read-all","/admin/tasks/save","/events/save","/events/withdraw","/admin/events/master-create","/admin/events/master-link","/admin/events/master-edit","/admin/events/master-merge","/admin/events/master-reconcile","/admin/events/master-recover","/admin/events/media-cleanup","/admin/events/master-image-save","/admin/events/connect","/admin/events/bulk-add","/admin/events/add","/admin/events/edit","/admin/events/publish","/admin/events/return","/admin/events/remove","/admin/events/reconcile"].includes(path))return json({error:"Not found"},404);
  const origin=request.headers.get("Origin");
  if(origin!==url.origin||["cross-site","same-site"].includes(request.headers.get("Sec-Fetch-Site")))return json({error:"Cross-origin request rejected"},403);
 
@@ -7070,6 +7133,7 @@ async function handleRequest(request,env){
  }
  if(path.startsWith("/schedule/")){
  const session=await readSession(db,cookie(request));if(session?.role!=="member"||!memberModeEnabled(env))return json({error:"Forbidden"},403);
+ if(path==="/schedule/recurring/occurrence"){step="schedule-publication";return await mutateRecurringOccurrence(env,session,form);}
  if(path==="/schedule/recurring/exception"){step="schedule-publication";return await recurringSchedulePage(env,session,form,false,true);}
  if(path==="/schedule/recurring/save"){step="schedule-publication";return await recurringSchedulePage(env,session,form);}
  if(path==="/schedule/collab"){step="collab-request";return await submitCollab(env,session,form);}
@@ -7331,7 +7395,7 @@ export default {
  },
  async scheduled(controller,env,ctx){if(dbReleaseGateActive(env))return;
   env=resolveFeatureEnvironment(env);if(!env){console.error("Invalid feature configuration; scheduled processing skipped");return;}
-  const work=()=>Promise.all([env.POPPOO_MAIL_RESERVATION_ENABLED==="true"?syncRegisteredMemberMail(env).catch(()=>{console.error("Mail reservation sync failed");}):Promise.resolve(),deliverNotifications(env).catch(()=>{}),deliverMemberCommunication(env).catch(()=>{}),deliverSharedCommunication(env).catch(()=>{}),runScheduledProjectPublications(env).catch(()=>{console.error("Scheduled project publication failed");}).then(()=>runScheduledNewsPublications(env)).catch(()=>{console.error("Scheduled NEWS publication failed");}),mediaIntakeEnabled(env)?import("./media-maintenance.mjs").then(m=>m.runMediaMaintenance(env.DB,env.MEDIA_KV)).catch(()=>{console.error("Media maintenance failed");}):Promise.resolve()]);
+  const work=()=>Promise.all([env.POPPOO_MAIL_RESERVATION_ENABLED==="true"?syncRegisteredMemberMail(env).catch(()=>{console.error("Mail reservation sync failed");}):Promise.resolve(),deliverNotifications(env).catch(()=>{}),deliverMemberCommunication(env).catch(()=>{}),deliverSharedCommunication(env).catch(()=>{}),runScheduledProjectPublications(env).catch(()=>{console.error("Scheduled project publication failed");}).then(()=>runScheduledNewsPublications(env)).catch(()=>{console.error("Scheduled NEWS publication failed");}).then(()=>runRecurringSchedulePublication(env)).catch(()=>{console.error("Recurring schedule publication failed");}),mediaIntakeEnabled(env)?import("./media-maintenance.mjs").then(m=>m.runMediaMaintenance(env.DB,env.MEDIA_KV)).catch(()=>{console.error("Media maintenance failed");}):Promise.resolve()]);
   if(!dbReleaseTrackingConfigured(env)){ctx.waitUntil(work());return;}
   // The invocation token remains live until all scheduled promises settle.
   try{await dbReleaseTrack(env,"cron",async defer=>{defer(work());});}
