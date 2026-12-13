@@ -31,13 +31,14 @@ export function recurringPublicationPlan({registry,schedules,owners,now}){
 export async function publishRecurringBatch(io,now=Date.now()){
  if(!await io.enabled())return {status:"disabled",count:0};
  const snapshot=await io.readSnapshot();
- const cleanup=planRecurringLifecycleCleanup({schedules:snapshot.schedules,inactiveRules:snapshot.inactiveRules??[],now});
+ const cleanup=planRecurringLifecycleCleanup({schedules:snapshot.schedules,inactiveRules:snapshot.inactiveRules??[],epochs:snapshot.epochs??[],now});
  const rows=recurringPublicationPlan({...snapshot,schedules:cleanup.schedules,now}).slice(0,MAX_BATCH-cleanup.cancelled.length);
  if(!rows.length&&!cleanup.cancelled.length)return {status:"empty",count:0};
- const candidate=await io.prepare(snapshot.head,[...cleanup.schedules,...rows.map(r=>({...r,id:crypto.randomUUID()}))]);
+ const epochs=new Map((snapshot.epochs??[]).map(r=>[r.ruleId,r.epoch]));
+ const candidate=await io.prepare(snapshot.head,[...cleanup.schedules,...rows.map(r=>({...r,id:crypto.randomUUID(),recurrenceAuthorityEpoch:epochs.get(r.recurrenceKey.split(":")[0])??0}))]);
  if(!await io.enabled())return {status:"stale",count:0};
  const latest=await io.readSnapshot();
- if(latest.head.sha!==snapshot.head.sha||JSON.stringify(latest.owners)!==JSON.stringify(snapshot.owners)||JSON.stringify(latest.inactiveRules??[])!==JSON.stringify(snapshot.inactiveRules??[])||JSON.stringify(latest.registry)!==JSON.stringify(snapshot.registry)||JSON.stringify(latest.schedules)!==JSON.stringify(snapshot.schedules))return {status:"stale",count:0};
+ if(latest.head.sha!==snapshot.head.sha||JSON.stringify(latest.owners)!==JSON.stringify(snapshot.owners)||JSON.stringify(latest.inactiveRules??[])!==JSON.stringify(snapshot.inactiveRules??[])||JSON.stringify(latest.epochs??[])!==JSON.stringify(snapshot.epochs??[])||JSON.stringify(latest.registry)!==JSON.stringify(snapshot.registry)||JSON.stringify(latest.schedules)!==JSON.stringify(snapshot.schedules))return {status:"stale",count:0};
  if([...rows,...cleanup.cancelled].some(r=>Date.parse(r.date+"T"+r.time+":00+09:00")<=io.clock()))return {status:"stale",count:0};
  try{if(!await io.publish(candidate,snapshot.head.sha))return {status:"uncertain",count:0};}
  catch{return {status:"uncertain",count:0};}
@@ -61,14 +62,15 @@ const uuid=v=>typeof v==="string"&&/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9
 const day=v=>typeof v==="string"&&/^\d{4}-\d{2}-\d{2}$/.test(v)&&Number.isFinite(Date.parse(v+"T00:00:00Z"))&&new Date(v+"T00:00:00Z").toISOString().slice(0,10)===v;
 // Only positively identified recurring solo occurrences can be withdrawn.
 // Never delete rows, alter manual/collab schedules or reopen tombstones.
-export function planRecurringLifecycleCleanup({schedules,inactiveRules,now}){
+export function planRecurringLifecycleCleanup({schedules,inactiveRules,epochs=[],now}){
  if(!Array.isArray(schedules)||!Array.isArray(inactiveRules)||!Number.isFinite(now))throw Error("Invalid lifecycle cleanup input");
  const inactive=new Set(inactiveRules.map(r=>{if(!uuid(r.ruleId)||!eligibleId(r.memberId))throw Error("Invalid inactive rule");return r.memberId+"/"+r.ruleId;}));
+ const epochMap=new Map(epochs.map(r=>{if(!uuid(r.ruleId)||!eligibleId(r.memberId)||!Number.isSafeInteger(r.epoch)||r.epoch<0)throw Error("Invalid authority epoch");return [r.memberId+"/"+r.ruleId,r.epoch];}));
  const cancelled=[];
  const candidates=schedules.filter(s=>{
   if(s?.scheduleSource!=="recurring"||s.published!==true||!uuid(s.id)||!eligibleId(s.memberId)||typeof s.recurrenceKey!=="string"||!day(s.date)||!/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(s.time||""))return false;
   const [rule,date,...extra]=s.recurrenceKey.split(":");
-  return uuid(rule)&&day(date)&&!extra.length&&inactive.has(s.memberId+"/"+rule)&&Date.parse(s.date+"T"+s.time+":00+09:00")>now&&(s.format===undefined||s.format==="solo")&&(s.memberIds===undefined||Array.isArray(s.memberIds)&&s.memberIds.length===1&&s.memberIds[0]===s.memberId)&&(s.guests===undefined||Array.isArray(s.guests)&&!s.guests.length);
+  return uuid(rule)&&day(date)&&!extra.length&&(inactive.has(s.memberId+"/"+rule)||(epochMap.get(s.memberId+"/"+rule)??0)>(s.recurrenceAuthorityEpoch??0))&&Date.parse(s.date+"T"+s.time+":00+09:00")>now&&(s.format===undefined||s.format==="solo")&&(s.memberIds===undefined||Array.isArray(s.memberIds)&&s.memberIds.length===1&&s.memberIds[0]===s.memberId)&&(s.guests===undefined||Array.isArray(s.guests)&&!s.guests.length);
  }).sort((a,b)=>(a.date+a.time).localeCompare(b.date+b.time)||a.id.localeCompare(b.id)).slice(0,MAX_BATCH);
  const ids=new Set(candidates.map(s=>s.id));
  return {schedules:schedules.map(s=>{if(!ids.has(s.id))return s;cancelled.push(s);return {...s,published:false,recurrenceCancelled:true,recurrenceLifecycleCancelled:true};}),cancelled};
@@ -78,4 +80,10 @@ export async function readInactiveRecurringRules(db,registry){
  const {results}=await db.prepare("SELECT r.rule_id,r.member_id,CASE WHEN a.id IS NOT NULL AND a.role='member' AND a.member_id=r.member_id AND a.status='active' AND COALESCE((SELECT state FROM member_lifecycle_history WHERE member_id=a.id ORDER BY revision DESC LIMIT 1),'active')='active' THEN 1 ELSE 0 END AS active FROM streaming_recurring_rules r LEFT JOIN accounts a ON a.id=r.account_id WHERE r.revision=(SELECT MAX(x.revision) FROM streaming_recurring_rules x WHERE x.rule_id=r.rule_id) ORDER BY r.rule_id LIMIT 4001").all();
  if(!Array.isArray(results)||results.length>4000)throw Error("Recurring rule inventory requires review");
  return results.filter(r=>{const matches=registry.filter(t=>t?.id===r.member_id);return r.active!==1||matches.length===1&&(matches[0].isRetired===true||matches[0].published!==true);}).map(r=>({ruleId:r.rule_id,memberId:r.member_id}));
+}
+
+export async function readRecurringEpochs(db){
+ const {results}=await db.prepare("SELECT r.rule_id AS ruleId,r.member_id AS memberId,COALESCE(e.epoch,0) AS epoch FROM streaming_recurring_rules r LEFT JOIN streaming_recurring_authority_epochs e ON e.account_id=r.account_id WHERE r.revision=(SELECT MAX(x.revision) FROM streaming_recurring_rules x WHERE x.rule_id=r.rule_id) ORDER BY r.rule_id LIMIT 4001").all();
+ if(!Array.isArray(results)||results.length>4000)throw Error("Recurring epoch inventory requires review");
+ return results.map(r=>({ruleId:r.ruleId,memberId:r.memberId,epoch:r.epoch}));
 }

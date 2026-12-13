@@ -108,7 +108,7 @@ r=await view("/admin",m);ok("member context cannot use admin",r.status===403);
  // Apply remaining migrations inside a rollback-only fixture so legacy
  // account-link recovery migration tests keep their original schema.
  sql.exec("SAVEPOINT streaming_fixture");
- for(const name of readdirSync(new URL("migrations/",root)).filter(n=>/^\d{4}_.*\.sql$/.test(n)&&Number(n.slice(0,4))>=41&&Number(n.slice(0,4))<=110).sort())sql.exec(read("migrations/"+name));
+ for(const name of readdirSync(new URL("migrations/",root)).filter(n=>/^\d{4}_.*\.sql$/.test(n)&&Number(n.slice(0,4))>=41&&Number(n.slice(0,4))<=111).sort())sql.exec(read("migrations/"+name));
  const liveEnv={...env,PORTAL_STREAMING_RECURRING_ENABLED:"true",POPPOO_STREAMING_SESSION_ENABLED:"true"};
  const livePost=(action,fields,token,e=liveEnv)=>normal("/schedule/live/"+action,fields,token,e);
  const startFields={requestId:"linked-live-start"};

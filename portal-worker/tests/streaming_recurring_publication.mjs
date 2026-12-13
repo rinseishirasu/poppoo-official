@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {recurringPublicationPlan,publishRecurringBatch,readRecurringEligibleOwners,planRecurringLifecycleCleanup,readInactiveRecurringRules} from "../streaming-recurring-publication.mjs";
+import {recurringPublicationPlan,publishRecurringBatch,readRecurringEligibleOwners,planRecurringLifecycleCleanup,readInactiveRecurringRules,readRecurringEpochs} from "../streaming-recurring-publication.mjs";
 const now=Date.parse("2026-12-13T12:00:00+09:00"),id="11111111-1111-4111-8111-111111111111";
 const registry=[{id:"member-a",name:"A",published:true}],schedules=[{id:"manual",memberId:"member-a",date:"2026-12-14",time:"23:00",published:true,title:"Manual"}];
 const rules=[{id,memberId:"member-a",weekdays:[0,1],startTime:"23:00",durationMinutes:60,title:"Regular",enabled:true,revision:1,validFrom:"2026-12-13",validUntil:null}];
@@ -75,5 +75,27 @@ test("inactive rules derive from current D1 account authority and public registr
  assert.equal((await readInactiveRecurringRules(db,[{...registry[0],isRetired:true}])).length,1);
  sql.exec("DELETE FROM accounts WHERE id='a'");
  assert.equal((await readInactiveRecurringRules(db,registry)).length,1);
+ }finally{sql.close();}
+});
+
+test("rapid pause/resume retains a durable generation and withdraws only pre-pause occurrences",async()=>{
+ const {DatabaseSync}=await import("node:sqlite"),{readFileSync}=await import("node:fs");
+ const sql=new DatabaseSync(":memory:");
+ try{
+ sql.exec("CREATE TABLE accounts(id TEXT PRIMARY KEY,member_id TEXT,role TEXT,status TEXT);CREATE TABLE member_lifecycle_history(member_id TEXT,revision INTEGER,state TEXT);CREATE TABLE streaming_recurring_rules(rule_id TEXT,revision INTEGER,account_id TEXT,member_id TEXT);INSERT INTO accounts VALUES('a','member-a','member','active');");
+ sql.exec(readFileSync(new URL("../migrations/0111_streaming_recurring_authority.sql",import.meta.url),"utf8"));
+ sql.prepare("INSERT INTO streaming_recurring_rules VALUES(?,1,'a','member-a')").run(id);
+ const db={prepare:q=>({all:async()=>({results:sql.prepare(q).all()})})};
+ assert.equal((await readRecurringEpochs(db))[0].epoch,0);
+ sql.exec("INSERT INTO member_lifecycle_history VALUES('a',1,'paused'); INSERT INTO member_lifecycle_history VALUES('a',2,'active');");
+ const epochs=await readRecurringEpochs(db);assert.equal(epochs[0].epoch,1);
+ assert.deepEqual(await readInactiveRecurringRules(db,registry),[]);
+ const generated=plan().map((s,i)=>({...s,id:"22222222-2222-4222-8222-"+String(i).padStart(12,"0"),recurrenceAuthorityEpoch:i===0?1:0}));
+ const clean=planRecurringLifecycleCleanup({schedules:generated,inactiveRules:[],epochs,now});
+ assert.equal(clean.cancelled.length,generated.length-1);assert.equal(clean.schedules[0],generated[0]);
+ sql.exec("UPDATE accounts SET status='suspended' WHERE id='a';UPDATE accounts SET status='active' WHERE id='a';");
+ assert.equal((await readRecurringEpochs(db))[0].epoch,2);
+ let prepared;const io={enabled:async()=>true,clock:()=>now,readSnapshot:async()=>({...snapshot,epochs}),prepare:async(h,rows)=>{prepared=rows;return "candidate"},publish:async()=>true};
+ await publishRecurringBatch(io,now);assert.ok(prepared.slice(1).every(s=>s.recurrenceAuthorityEpoch===1));
  }finally{sql.close();}
 });
