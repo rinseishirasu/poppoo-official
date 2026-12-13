@@ -55,7 +55,7 @@ async function run(){
  demand(/^[a-f0-9]{32}$/.test(account||"")&&/^[a-f0-9-]{36}$/.test(id||"")&&token&&e.GITHUB_TOKEN,"MAIL_PREFLIGHT_CREDENTIALS");
  const cf=(p,o)=>request("https://api.cloudflare.com/client/v4",token,"/accounts/"+account+p,o),main=async()=> (await request("https://api.github.com",e.GITHUB_TOKEN,"/repos/"+REPO+"/git/ref/heads/main",{label:"MAIL_PREFLIGHT_MAIN"})).object.sha;
  demand(await main()===base,"MAIL_PREFLIGHT_MAIN_CHANGED");
- const baseline=baselineFromGit(base);demand(baseline.version===103,"MAIL_PREFLIGHT_BASELINE");
+ const baseline=baselineFromGit(base);demand(baseline.version===104,"MAIL_PREFLIGHT_BASELINE");
  const result=await inspectDatabase({cf,baseline,expectedDatabase:id,requirePrimary:true,requireIdle:true});
  const settings=await cf(WP+"/settings",{label:"MAIL_PREFLIGHT_SETTINGS"});
  assertMailGeneralDormant(settings);demand(settings.bindings.some(isPortalSender),"MAIL_PREFLIGHT_SENDER_SCOPE");
@@ -71,7 +71,7 @@ async function run(){
  const client=emailRoutingClient({POPPOO_MAIL_ROUTING_ENABLED:"true",POPPOO_MAIL_CF_ACCOUNT_ID:account,POPPOO_MAIL_CF_ZONE_ID:zone,POPPOO_MAIL_CF_TOKEN:token},readonlyTransport);
  const provider=await reconcileDelivery(delivery,client,pilot);
  console.log("MAIL_PREFLIGHT_PROVIDER_COUNTS",JSON.stringify(provider));
- const h=await health();demand(h.hotfixRevision==="renewal-hotfix21"&&h.schemaReady===true&&h.dbReleaseGateActive===false&&h.productionEnabled===true,"MAIL_PREFLIGHT_HEALTH");
+ const h=await health();demand(h.hotfixRevision==="renewal-hotfix22"&&h.schemaReady===true&&h.dbReleaseGateActive===false&&h.productionEnabled===true&&h.maintenanceEnabled===false&&h.dbReleaseTrackingReady===true&&h.dbReleaseTrackingClosed===false,"MAIL_PREFLIGHT_HEALTH");
  demand(await main()===base,"MAIL_PREFLIGHT_MAIN_CHANGED");
  demand(JSON.stringify(await query("delivery"))===JSON.stringify(delivery),"MAIL_PREFLIGHT_DELIVERY_CHANGED");
  demand(provider.catchAllDisabled&&provider.pilotVerified&&provider.untracked+provider.drift+provider.review+provider.unmatchedMemberRules===0,"MAIL_PREFLIGHT_PROVIDER_REVIEW");
