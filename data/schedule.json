@@ -288,5 +288,22 @@
     "recurrenceRuleRevision": 1,
     "id": "c81715a4-bf74-47c1-8140-d9a5173e1c29",
     "recurrenceAuthorityEpoch": 0
+  },
+  {
+    "date": "2026-12-28",
+    "time": "08:00",
+    "endDate": "2026-12-28",
+    "endTime": "08:25",
+    "title": "【朝活】あさのよりみち",
+    "platform": "REALITY",
+    "url": "",
+    "memberId": "rinsei_shirasu",
+    "talent": "白栖 凜生",
+    "published": true,
+    "scheduleSource": "recurring",
+    "recurrenceKey": "9d393433-3457-4a92-9855-36d90055e159:2026-12-28",
+    "recurrenceRuleRevision": 1,
+    "id": "4b268798-393f-45ba-966b-bee608179e62",
+    "recurrenceAuthorityEpoch": 0
   }
 ]
