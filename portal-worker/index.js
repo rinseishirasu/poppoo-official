@@ -5184,6 +5184,7 @@ async function loginDestination(env,request,account,cms){
     return items.some(item=>item[1]==="/"+role)?path:home;
    }
    if(role!=="any"&&role!==account.role)return home;
+   if(path==="/member/rank"&&env.POPPOO_LIVER_RANK_ENABLED!=="true")return home;
    if(path==="/schedule/recurring"){
     if(!recurringScheduleEnabled(env))return "/schedule";
     const member=await env.DB.prepare("SELECT id,role,member_id FROM accounts WHERE id=? AND status='active'").bind(account.id).first();
