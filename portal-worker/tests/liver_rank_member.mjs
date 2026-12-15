@@ -19,7 +19,7 @@ test("rank forms reject forged member fields, duplicate parameters and invalid d
 });
 function fixture(t){
  const sql=new DatabaseSync(":memory:");t.after(()=>sql.close());
- sql.exec("CREATE TABLE accounts(id TEXT PRIMARY KEY,member_id TEXT,role TEXT,status TEXT);CREATE TABLE sessions(token_hash TEXT PRIMARY KEY,account_id TEXT,expires_at INTEGER,created_at TEXT DEFAULT CURRENT_TIMESTAMP);CREATE TABLE login_limits(bucket_hash TEXT PRIMARY KEY,attempts INTEGER,window_until INTEGER);CREATE TABLE member_lifecycle_history(member_id TEXT,revision INTEGER,state TEXT);INSERT INTO accounts VALUES('a','member-a','member','active'),('b','member-b','member','active'),('op',NULL,'admin','active');");
+ sql.exec("CREATE TABLE accounts(id TEXT PRIMARY KEY,member_id TEXT,role TEXT,status TEXT);CREATE TABLE account_deletions(account_id TEXT);CREATE TABLE sessions(token_hash TEXT PRIMARY KEY,account_id TEXT,expires_at INTEGER,created_at TEXT DEFAULT CURRENT_TIMESTAMP);CREATE TABLE login_limits(bucket_hash TEXT PRIMARY KEY,attempts INTEGER,window_until INTEGER);CREATE TABLE member_lifecycle_history(member_id TEXT,revision INTEGER,state TEXT);INSERT INTO accounts VALUES('a','member-a','member','active'),('b','member-b','member','active'),('op',NULL,'admin','active');");
  sql.exec(readFileSync(new URL("../migrations/0112_liver_rank_history.sql",import.meta.url),"utf8"));
  const tokens=["a","b","c"].map(x=>x.repeat(64));
  for(let i=0;i<3;i++)sql.prepare("INSERT INTO sessions(token_hash,account_id,expires_at) VALUES(?,?,?)").run(createHash("sha256").update(tokens[i]).digest("hex"),["a","b","op"][i],Math.floor(Date.now()/1000)+3600);
