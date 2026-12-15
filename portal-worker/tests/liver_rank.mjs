@@ -48,7 +48,7 @@ test("date-only recurrence across years, postponement and settings do not alter 
 });
 function fixture(t){
  const sql=new DatabaseSync(":memory:");t.after(()=>sql.close());
- sql.exec("CREATE TABLE accounts(id TEXT PRIMARY KEY,member_id TEXT,role TEXT,status TEXT); CREATE TABLE member_lifecycle_history(member_id TEXT,revision INTEGER,state TEXT); INSERT INTO accounts VALUES('a','member-a','member','active'),('b','member-b','member','active');");
+ sql.exec("CREATE TABLE accounts(id TEXT PRIMARY KEY,member_id TEXT,role TEXT,status TEXT);CREATE TABLE account_deletions(account_id TEXT); CREATE TABLE member_lifecycle_history(member_id TEXT,revision INTEGER,state TEXT); INSERT INTO accounts VALUES('a','member-a','member','active'),('b','member-b','member','active');");
  sql.exec(readFileSync(new URL("../migrations/0112_liver_rank_history.sql",import.meta.url),"utf8"));
  const stmt=(q,p=[])=>({bind:(...v)=>stmt(q,v),all:async()=>({results:sql.prepare(q).all(...p)})});
  return {sql,db:{prepare:q=>stmt(q)}};
