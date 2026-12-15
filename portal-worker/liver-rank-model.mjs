@@ -35,7 +35,7 @@ export function reminderDue(state,activationAt=null){
  const base=state.confirmedAt??activationAt;
  return instant(base)?base+7*DAY:null;
 }
-export function initialRankState(){return {revision:0,rank:null,publicOptIn:false,reminderEnabled:true,schedule:normalizeSchedule(),recordedAt:null,confirmedAt:null,changedAt:null};}
+export function initialRankState(){return {revision:0,rank:null,publicOptIn:false,newsOptIn:false,reminderEnabled:true,schedule:normalizeSchedule(),recordedAt:null,confirmedAt:null,changedAt:null};}
 export function applyRankCommand(previous,input,now){
  if(!instant(now)||!previous||!input||!["confirm","settings"].includes(input.action)||!Number.isSafeInteger(previous.revision)||previous.revision<0||previous.revision>=Number.MAX_SAFE_INTEGER||previous.recordedAt!==null&&now<previous.recordedAt)return fail();
  const state={...previous,revision:previous.revision+1,recordedAt:now};
@@ -45,8 +45,10 @@ export function applyRankCommand(previous,input,now){
   if(rank!==previous.rank)state.changedAt=now;
  }
  if(Object.hasOwn(input,"publicOptIn")){if(!bool(input.publicOptIn))return fail();state.publicOptIn=input.publicOptIn;}
+ if(Object.hasOwn(input,"newsOptIn")){if(!bool(input.newsOptIn))return fail();state.newsOptIn=input.newsOptIn;}
  if(Object.hasOwn(input,"reminderEnabled")){if(!bool(input.reminderEnabled))return fail();state.reminderEnabled=input.reminderEnabled;}
  if(state.rank===null||state.rank==="inactive")state.publicOptIn=false;
+ if(!state.publicOptIn)state.newsOptIn=false;
  if(Object.hasOwn(input,"schedule")){
   const s=normalizeSchedule(input.schedule);
   // An explicit date can be today, but cannot precede today. No automatic external date inference.
