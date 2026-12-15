@@ -39,12 +39,13 @@ export function inspectExitSnapshot({record,snapshot,modules,connection,barrier,
  const action=classifyExit({normal:active==="normal",strict:active==="strict",owner:barrier.owner,active:barrier.active,retained:barrier.retained,healthMatches});
  return {activeControls:active,storedControls:stored,healthMatches,barrierClosed:closed,barrierEpoch:barrier.epoch,activeWriters:barrier.active,retained:barrier.retained,action,health:Object.fromEntries(["ok","schemaReady","dbReleaseGateActive","dbReleaseTrackingClosed","maintenanceEnabled","productionEnabled","publicationEnabled","discordEnabled","liverRankSchemaReady","liverRankEnabled","liverRankPublicEnabled","liverRankRemindersEnabled","liverRankNewsEnabled"].map(k=>[k,typeof h[k]==="boolean"?h[k]:null]))};
 }
-async function run(){
+export async function prepareExitReview({execute=false}={}){
  const e=process.env,p=interrupted,root="/repos/rinseishirasu/poppoo-official",recovery="/repos/rinseishirasu/poppoo-release-recovery";
- demand(e.GITHUB_ACTIONS==="true"&&e.GITHUB_EVENT_NAME==="workflow_dispatch"&&e.GITHUB_REPOSITORY==="rinseishirasu/poppoo-official"&&e.GITHUB_REF==="refs/heads/main"&&e.GITHUB_ACTOR==="rinseishirasu"&&e.GITHUB_TRIGGERING_ACTOR===e.GITHUB_ACTOR&&e.GITHUB_RUN_ATTEMPT==="1"&&e.GITHUB_WORKFLOW_REF==="rinseishirasu/poppoo-official/.github/workflows/production-liver-rank-exit-review.yml@refs/heads/main","RANK_EXIT_TRUSTED_MAIN");
+ demand(e.GITHUB_ACTIONS==="true"&&e.GITHUB_EVENT_NAME==="workflow_dispatch"&&e.GITHUB_REPOSITORY==="rinseishirasu/poppoo-official"&&e.GITHUB_REF==="refs/heads/main"&&e.GITHUB_ACTOR==="rinseishirasu"&&e.GITHUB_TRIGGERING_ACTOR===e.GITHUB_ACTOR&&e.GITHUB_RUN_ATTEMPT==="1"&&e.GITHUB_WORKFLOW_REF==="rinseishirasu/poppoo-official/.github/workflows/production-liver-rank-exit-"+(execute?"recover":"review")+".yml@refs/heads/main","RANK_EXIT_TRUSTED_MAIN");
  demand(git("rev-parse","HEAD")===e.GITHUB_SHA&&git("merge-base",p.candidate,e.GITHUB_SHA)===p.candidate&&!git("status","--porcelain","--untracked-files=no"),"RANK_EXIT_CHECKOUT");
  const paths=git("diff","--name-only",p.candidate,e.GITHUB_SHA).split("\n").filter(Boolean);
- demand(paths.length===3&&paths.every(x=>[".github/workflows/production-liver-rank-exit-review.yml","scripts/liver-rank-exit-review.mjs","portal-worker/tests/liver_rank_exit_review.mjs"].includes(x)),"RANK_EXIT_SCOPE");
+ const allowed=[".github/workflows/production-liver-rank-exit-review.yml","scripts/liver-rank-exit-review.mjs","portal-worker/tests/liver_rank_exit_review.mjs",...(execute?[".github/workflows/production-liver-rank-exit-recover.yml","scripts/liver-rank-exit-recover.mjs","portal-worker/tests/liver_rank_exit_recover.mjs"]:[])];
+ demand(paths.length===allowed.length&&paths.every(x=>allowed.includes(x)),"RANK_EXIT_SCOPE");
  const connection=liveConnection(e),requestJson=createCloudflareRequestGuard().requestJson,read=createLiveReadTransports({...connection,requestJson});
  const gh=path=>requestJson("https://api.github.com",e.GITHUB_TOKEN,root+path,{method:"GET",label:"RANK_EXIT_GITHUB"});
  const refs=async()=>{demand((await gh("/git/ref/heads/main")).object?.sha===e.GITHUB_SHA&&(await gh("/git/ref/heads/feature/liver-rank-update")).object?.sha===p.candidate,"RANK_EXIT_REF_DRIFT");for(const lock of [failedRankAttempt,p]){const r=await gh("/git/ref/"+lock.ref.slice(5));demand(r.ref===lock.ref&&r.object?.type==="commit"&&r.object.sha===lock.candidate,"RANK_EXIT_LOCK");}};
@@ -62,6 +63,11 @@ async function run(){
  const before=await snapshot(),inspection=await inspectDatabase({cf:read.db,baseline:baselineFromGit(p.candidate),expectedDatabase:connection.database,requireIdle:true,requirePrimary:true}),after=await snapshot();
  demand(same(before,after)&&inspection.version===113&&inspection.ledger==="absent","RANK_EXIT_DRIFT");
  await refs();
- console.log("RANK_EXIT_REVIEW_OK",JSON.stringify({failedRun:Number(p.runId),...after.result,schemaVersion:113,ledger:"absent",checkpointVerified:true,locksRetained:true,liveWrites:0,applyAuthorized:false}));
+ const result={failedRun:Number(p.runId),...after.result,schemaVersion:113,ledger:"absent",checkpointVerified:true,locksRetained:true,liveWrites:0,applyAuthorized:false};
+ return {result,version:after.version,connection,requestJson,read,control,record,modules,refs,gh,snapshot};
+}
+async function run(){
+ const {result}=await prepareExitReview();
+ console.log("RANK_EXIT_REVIEW_OK",JSON.stringify(result));
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href)run().catch(e=>{console.error("RANK_EXIT_REVIEW_STOP",/^(RANK|DB|RECOVERY|LIVE)_[A-Z0-9_]+$/.test(e.message)?e.message:"REVIEW_REQUIRED");process.exitCode=1;});
