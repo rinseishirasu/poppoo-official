@@ -27,7 +27,7 @@ test("admission rejects ref drift before log or migration access",async()=>{
 test("GitHub evidence reads are scoped and signed log redirect carries no authorization",async()=>{
  const {createRankEvidenceReaders}=await import("../../scripts/liver-rank-production-apply.mjs");
  const calls=[];
- const fetchImpl=async(url,opts)=>{calls.push({url,opts});return url.includes("/logs")?new Response(null,{status:302,headers:{location:"https://productionresultssa.blob.core.windows.net/logs/job?sig=fixture"}}):url.includes(".blob.core.windows.net")?new Response("receipt"):new Response(JSON.stringify({object:{sha:candidate}}));};
+ const fetchImpl=async(url,opts)=>{calls.push({url,opts});return url.startsWith("https://api.github.com/")&&url.endsWith("/logs")?new Response(null,{status:302,headers:{location:"https://productionresultssa.blob.core.windows.net/logs/job?sig=fixture"}}):url.includes(".blob.core.windows.net")?new Response("receipt"):new Response(JSON.stringify({object:{sha:candidate}}));};
  const r=createRankEvidenceReaders({token:"fixture",fetchImpl});
  assert.deepEqual(await r.read("/git/ref/heads/main"),{object:{sha:candidate}});
  assert.equal(await r.readJobLog(123),"receipt");
