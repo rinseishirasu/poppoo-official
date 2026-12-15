@@ -9,7 +9,7 @@ const base=" FROM management_active_assignments x JOIN accounts a ON a.id=x.memb
 const rankKey=v=>typeof v==="string"&&/^[A-Za-z0-9_-]{1,64}$/.test(v);
 const state=r=>r.revision===null?initialRankState():{revision:r.revision,rank:normalizeRank(r.rank),publicOptIn:r.public_opt_in===1,reminderEnabled:r.reminder_enabled===1,schedule:normalizeSchedule(JSON.parse(r.schedule_json)),recordedAt:r.recorded_at,confirmedAt:r.confirmed_at,changedAt:r.changed_at};
 const latest=" LEFT JOIN liver_rank_history h ON h.member_id=a.member_id AND h.revision=(SELECT MAX(z.revision) FROM liver_rank_history z WHERE z.member_id=a.member_id)";
-const select="SELECT a.id AS target_id,a.member_id AS public_id,x.slot,x.revision AS assignment_revision,h.*";
+const select="SELECT a.id AS target_id,a.member_id AS public_id,x.slot,x.revision AS assignment_revision,h.revision,h.rank,h.public_opt_in,h.reminder_enabled,h.schedule_json,h.recorded_at,h.confirmed_at,h.changed_at";
 const joinBase=base.replace(" WHERE ",latest+" WHERE ");
 const row=r=>{if(!rankKey(r.public_id))throw Error("Rank unavailable");return {targetId:r.target_id,publicId:r.public_id,slot:r.slot,assignmentRevision:r.assignment_revision,state:state(r)};};
 export async function readManagerRanks(db,session){
