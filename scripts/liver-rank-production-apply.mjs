@@ -1,6 +1,11 @@
-// LR10-C1: fail-closed admission shell. No live transport or credentials.
+// LR10-D4: trusted-main admission and guarded production entrypoint.
 import {pathToFileURL} from "node:url";
-import {git} from "./release-renewal.mjs";
+import {git,source,health} from "./release-renewal.mjs";
+import {inventory,pendingMigrations} from "./db-release-plan.mjs";
+import {baselineFromGit,inspectDatabase} from "./db-release-inspect.mjs";
+import {createCloudflareRequestGuard} from "./db-release-runner.mjs";
+import {liveConnection,createLiveReadTransports} from "./live-production-apply.mjs";
+import {createRankConnectedApply} from "./liver-rank-connected-apply.mjs";
 import {assertInvocation,assertScope,assertGreen} from "./liver-rank-production-plan.mjs";
 import {assertRankApplyFrozen,verifyExactRankPlanReceipt} from "./liver-rank-apply-preflight.mjs";
 export function assertRankWorkflowInvocation(e,candidate){
@@ -84,14 +89,47 @@ export function rankAdmissionCertificate(e,candidate){
  return Object.freeze({base:e.GITHUB_SHA,candidate,runId:number("RANK_PLAN_RUN_ID"),runNumber:number("RANK_PLAN_RUN_NUMBER"),jobId:number("RANK_PLAN_JOB_ID"),baseline:111,target:113,ledger:"absent",retained:8,liveWrites:0,applyAuthorized:false});
 }
 export async function runRankWorkflow({e,candidate,mode,readGit=git,fetchImpl}){
- if(mode==="apply")return rankApply(e,candidate); // remains unconditionally frozen
- requireRank(mode==="admission","RANK_WORKFLOW_MODE");
+ if(mode==="apply")assertRankExecutionAuthorization(e,candidate);
+ requireRank(["admission","preflight","apply"].includes(mode),"RANK_WORKFLOW_MODE");
  const certificate=rankAdmissionCertificate(e,candidate);
  requireRank(readGit("rev-parse","HEAD")===e.GITHUB_SHA&&!readGit("status","--porcelain","--untracked-files=no"),"RANK_WORKFLOW_CHECKOUT");
  const a=await prepareRankGitHubAdmission({e,candidate,certificate,fetchImpl,readGit});
+ if(mode!=="admission")return prepareRankProduction({e,candidate,admission:a,mode});
  return {base:a.base,candidate:a.candidate,ci:a.ci,planRun:certificate.runNumber,baseline:a.plan.baselineVersion,target:a.plan.targetVersion,liveWrites:0,applyAuthorized:false};
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
  const [candidate,mode,...extra]=process.argv.slice(2);
- Promise.resolve().then(()=>{requireRank(extra.length===0,"RANK_WORKFLOW_ARGS");return runRankWorkflow({e:process.env,candidate,mode});}).then(a=>console.log("RANK_ADMISSION_OK",JSON.stringify(a))).catch(e=>{console.error("RANK_APPLY_STOP",/^RANK_[A-Z0-9_]+$/.test(e.message)?e.message:"REVIEW_REQUIRED");process.exitCode=1;});
+ Promise.resolve().then(()=>{requireRank(extra.length===0,"RANK_WORKFLOW_ARGS");return runRankWorkflow({e:process.env,candidate,mode});}).then(a=>console.log(mode==="apply"?"RANK_PRODUCTION_APPLY_OK":mode==="preflight"?"RANK_PREFLIGHT_OK":"RANK_ADMISSION_OK",JSON.stringify(a))).catch(e=>{console.error("RANK_APPLY_STOP",/^RANK_[A-Z0-9_]+$/.test(e.message)?e.message:"REVIEW_REQUIRED");process.exitCode=1;});
+}
+
+export function assertRankExecutionAuthorization(e,candidate){
+ assertRankApplyInvocation(e,candidate);
+ requireRank(e.RANK_WRITERS_PAUSED==="true","RANK_WRITERS_PAUSED_REQUIRED");
+}
+async function probeRankGate(){
+ for(const p of ["/","/admin","/cms/events","/account"]){
+  const r=await fetch("https://poppoo-member-portal.rinsei-shirasu.workers.dev"+p,{cache:"no-store",redirect:"manual",signal:AbortSignal.timeout(15000)});
+  if(r.status!==503||(await r.json()).dbReleaseGateActive!==true)return false;
+ }
+ return true;
+}
+// Private trusted execution: never executes code from candidate and never
+// accepts externally supplied admission in the CLI. Freshly read all state.
+async function prepareRankProduction({e,candidate,admission,mode}){
+ assertRankWorkflowInvocation(e,candidate);
+ if(mode==="apply")assertRankExecutionAuthorization(e,candidate);
+ requireRank(git("rev-parse","HEAD")===e.GITHUB_SHA&&!git("status","--porcelain","--untracked-files=no")&&admission.base===e.GITHUB_SHA&&admission.candidate===candidate,"RANK_EXECUTION_CHECKOUT");
+ const connection=liveConnection(e),requestJson=createCloudflareRequestGuard().requestJson;
+ const read=createLiveReadTransports({...connection,requestJson});
+ const inspection=await inspectDatabase({cf:read.db,baseline:baselineFromGit(admission.base),expectedDatabase:connection.database,requireIdle:true,requirePrimary:true});
+ const load=ref=>inventory(git("ls-tree","-r","--name-only",ref,"portal-worker/migrations").split("\n"),p=>{
+  requireRank(git("ls-tree",ref,"--",p).startsWith("100644 blob "),"RANK_EXECUTION_MIGRATION_MODE");return source(ref,p);
+ });
+ const migrations=pendingMigrations(load(admission.base),load(candidate));
+ const {read:readEvidence}=createRankEvidenceReaders({token:e.GITHUB_TOKEN});
+ const runner=await createRankConnectedApply({admission,connection,migrations,inspection,runId:e.GITHUB_RUN_ID,key:e.DB_RECOVERY_KEY,repositoryId:Number(e.DB_RECOVERY_REPOSITORY_ID),requestJson,readHealth:health,probeGate:probeRankGate,readEvidence,log:(event,detail)=>console.log(event,detail?JSON.stringify(detail):"")});
+ if(mode==="preflight")return {base:admission.base,candidate,baseline:111,target:113,retained:8,liveWrites:0,applyAuthorized:false};
+ const result=await runner.run();
+ requireRank(result.status==="rehearsed"&&result.target===113&&result.batches===2&&result.retained===8&&runner.status().stage==="complete","RANK_EXECUTION_RESULT");
+ return {status:"released",base:admission.base,candidate,target:113,batches:2,retained:8,pagesRunId:result.pagesRunId,rankFlagsEnabled:false};
 }

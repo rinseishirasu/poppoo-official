@@ -1,7 +1,7 @@
 // LR10-C2e: connect reviewed adapters; deliberately not wired to the frozen CLI.
 // All network access is explicit injection. No environment credential loading.
 import {createHash} from "node:crypto";
-import {createLiveReadTransports} from "./live-production-apply.mjs";
+import {createLiveReadTransports,loadLiveReviewedModules} from "./live-production-apply.mjs";
 import {createRankScopedTransport} from "./liver-rank-scoped-transport.mjs";
 import {createRankWorkerTransition,rankTransitionHealth,assertRankFlagsDormant} from "./liver-rank-worker-transition.mjs";
 import {createRankStateChecks} from "./liver-rank-state-checks.mjs";
@@ -38,6 +38,8 @@ export async function createRankConnectedApply({admission,connection,migrations,
   demand((await gh("/git/ref/heads/main")).object?.sha===main&&(await gh("/git/ref/heads/feature/liver-rank-update")).object?.sha===candidate,"RANK_CONNECTED_REFS");
  };
  const initial=await read.workerSnapshot(),baseline=initial.detail.bindings,normal=controlSnapshot(baseline);
+ const proof=modules=>JSON.stringify(modules.map(m=>[m.name,m.content_type,m.content_base64]).sort((a,b)=>a[0].localeCompare(b[0])));
+ demand(proof(initial.detail.modules)===proof(loadLiveReviewedModules(plan.base,readGit,readSource)),"RANK_CONNECTED_INITIAL_MODULES");
  assertControlBinding(baseline,controlDatabase,database);assertRankFlagsDormant(baseline);
  demand(baseline.filter(b=>b.type==="send_email"||b.name==="POPPOO_MAIL_SENDER").length===1&&baseline.some(isPortalSender)&&normal.PORTAL_MAINTENANCE==="false"&&normal.PORTAL_PRODUCTION_ENABLED==="true"&&normal.PORTAL_PUBLICATION_ENABLED==="true","RANK_CONNECTED_SETTINGS");
  const cron=x=>hash(JSON.stringify(x.schedules.map(s=>s.cron).sort()));
@@ -101,6 +103,6 @@ export async function createRankConnectedApply({admission,connection,migrations,
   assertFinalHealth:async()=>{demand(phase==="exit"&&version===113,"RANK_CONNECTED_FINAL");await check();},
   openBarrier:async proof=>{await control.open(proof);closed=false;await check();}
  };
- await check();await state.assertIdle();await assertRefs();
+ await check();await state.assertIdle();await assertRefs();await verifyRecoveryAccess(recoveryRead);
  return createRankReleaseRehearsal({plan,migrations,inspection,database,runId,io,readEvidence,certificate,enabled:true,writersPaused:true});
 }
