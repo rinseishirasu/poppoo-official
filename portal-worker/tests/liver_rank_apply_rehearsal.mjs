@@ -87,3 +87,33 @@ for(const fault of ["settings","close","checkpoint","batch112","batch113","worke
 test("no actions without both explicit rehearsal gates",async()=>{
  for(const flag of [{enabled:false},{writersPaused:false}]){const f=fixture("",flag);await assert.rejects(f.runner.run(),/DISABLED_OR_USED/);assert.deepEqual(f.calls,[]);}
 });
+
+test("scoped production transport restricts credentials, target, SQL order and retries",async()=>{
+ const {createRankScopedTransport}=await import("../../scripts/liver-rank-scoped-transport.mjs");
+ const {approvedBatches}=await import("../../scripts/db-release-execute.mjs");
+ const {retainedControlSql}=await import("../../scripts/db-release-control.mjs");
+ const connection={account:"a".repeat(32),database,controlDatabase:"22222222-2222-4222-8222-222222222222",workerToken:"worker",d1Token:"d1",controlToken:"control",githubToken:"github",recoveryToken:"recovery"};
+ const batches=approvedBatches(plan,migrations,"absent"),lockRef="refs/tags/poppoo-db-release-attempt/0113-liver-rank",calls=[];
+ const requestJson=async(host,token,path,o)=>{
+  calls.push({host,token,path,o});
+  if(o.label==="RANK_LOCK")return {ref:lockRef,object:{type:"commit",sha:cert.candidate}};
+  if(o.label==="RANK_CONTROL_CLOSE")return [{success:true,meta:{served_by_primary:true},results:[{owner:runId,epoch:3}]}];
+  if(o.label==="RANK_CONTROL_OPEN")return [{success:true,meta:{served_by_primary:true},results:[{owner:null,epoch:3}]}];
+  if(o.label==="RANK_MAIN_PUBLISH")return {object:{sha:cert.candidate}};
+  if(o.label==="RANK_APPROVED_MIGRATION")return o.body.batch.map(()=>({success:true}));
+  throw Error("unexpected");
+ };
+ const opts={connection,plan,migrations,inspection,runId,authorize:async()=>true,requestJson};
+ const args=b=>({path:"/d1/database/"+database+"/query",method:"POST",body:b.body});
+ const close={sql:retainedControlSql.close,params:[runId,"2","fixture"]},open={sql:retainedControlSql.open,params:["3",runId,"fixture"]};
+ assert.throws(()=>createRankScopedTransport({...opts,connection:{...connection,controlToken:"d1"}}),/CONTEXT/);
+ const a=createRankScopedTransport(opts);await a.lock();await a.close(close);
+ await assert.rejects(a.writeBatch(args(batches[1])),/FORBIDDEN/);
+ assert.equal(a.status().stopped,true);await assert.rejects(a.writeBatch(args(batches[0])),/STAGE/);
+ assert.equal(calls.filter(c=>c.token==="d1").length,0);
+ const b=createRankScopedTransport(opts);await b.lock();await b.close(close);
+ await b.writeBatch(args(batches[0]));await b.writeBatch(args(batches[1]));await b.publish();await b.open(open);
+ assert.equal(b.status().stage,"complete");
+ assert.deepEqual(calls.slice(-6).map(c=>c.token),["github","control","d1","d1","github","control"]);
+ const denied=createRankScopedTransport({...opts,authorize:async()=>false});const count=calls.length;await assert.rejects(denied.lock(),/AUTH/);assert.equal(calls.length,count);
+});
