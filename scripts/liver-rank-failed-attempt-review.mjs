@@ -43,6 +43,21 @@ export function compareFailedRankSnapshot({record,snapshot,modules,connection,h}
  const storedStrict=Object.keys(strictControls).every(k=>controlSnapshot(stored)[k]===strictControls[k]);
  return {originalVersionActive:true,activeBindingsMatch:true,cronMatch:true,storedNormal,storedStrict,storedDigestMatch:digest(stored)===record.bindingDigest,normalHealth:true};
 }
+export async function readFailedRankSettings({gh,requestJson,connection,key,repositoryId}){
+ const p=failedRankAttempt,recovery="/repos/rinseishirasu/poppoo-release-recovery";
+ const run=await gh("/actions/runs/"+p.runId),jobs=await gh("/actions/runs/"+p.runId+"/jobs"),lock=await gh("/git/ref/tags/poppoo-db-release-attempt/0113-liver-rank");
+ assertFailedRankEvidence({run,job:jobs.jobs.find(j=>j.id===p.jobId),lock});
+ const recordPath="settings/"+p.candidate+"/"+p.runId+".json",recordUrl=recovery+"/contents/"+recordPath+"?ref=main";
+ const recoveryRead=(path,o={})=>{
+  demand((path===recovery||path===recordUrl)&&(o.method||"GET")==="GET"&&o.body===undefined,"RANK_REVIEW_RECOVERY_READ");
+  return requestJson("https://api.github.com",connection.recoveryToken,path,{method:"GET",label:"RANK_REVIEW_RECOVERY"});
+ };
+ await verifyRecoveryAccess({key:key,repositoryId:repositoryId,gh:recoveryRead});
+ const f=await recoveryRead(recordUrl);
+ demand(f?.type==="file"&&f.path===recordPath&&f.encoding==="base64"&&typeof f.content==="string"&&f.content.length<16000,"RANK_REVIEW_SETTINGS_FILE");
+ const record=decryptSettings(JSON.parse(Buffer.from(f.content,"base64").toString("utf8")),key);
+ return record;
+}
 async function run(){
  const e=process.env,p=failedRankAttempt;
  demand(e.GITHUB_ACTIONS==="true"&&e.GITHUB_EVENT_NAME==="workflow_dispatch"&&e.GITHUB_REPOSITORY==="rinseishirasu/poppoo-official"&&e.GITHUB_REF==="refs/heads/main"&&e.GITHUB_ACTOR==="rinseishirasu"&&e.GITHUB_TRIGGERING_ACTOR===e.GITHUB_ACTOR&&e.GITHUB_RUN_ATTEMPT==="1"&&e.GITHUB_WORKFLOW_REF==="rinseishirasu/poppoo-official/.github/workflows/production-liver-rank-recovery-review.yml@refs/heads/main","RANK_REVIEW_TRUSTED_MAIN");
@@ -55,17 +70,7 @@ async function run(){
  const gh=path=>requestJson("https://api.github.com",e.GITHUB_TOKEN,root+path,{method:"GET",label:"RANK_REVIEW_GITHUB"});
  const refs=async()=>demand((await gh("/git/ref/heads/main")).object?.sha===e.GITHUB_SHA,"RANK_REVIEW_MAIN_DRIFT");
  await refs();
- const run=await gh("/actions/runs/"+p.runId),jobs=await gh("/actions/runs/"+p.runId+"/jobs"),lock=await gh("/git/ref/tags/poppoo-db-release-attempt/0113-liver-rank");
- assertFailedRankEvidence({run,job:jobs.jobs.find(j=>j.id===p.jobId),lock});
- const recordPath="settings/"+p.candidate+"/"+p.runId+".json",recordUrl=recovery+"/contents/"+recordPath+"?ref=main";
- const recoveryRead=(path,o={})=>{
-  demand((path===recovery||path===recordUrl)&&(o.method||"GET")==="GET"&&o.body===undefined,"RANK_REVIEW_RECOVERY_READ");
-  return requestJson("https://api.github.com",connection.recoveryToken,path,{method:"GET",label:"RANK_REVIEW_RECOVERY"});
- };
- await verifyRecoveryAccess({key:e.DB_RECOVERY_KEY,repositoryId:Number(e.DB_RECOVERY_REPOSITORY_ID),gh:recoveryRead});
- const f=await recoveryRead(recordUrl);
- demand(f?.type==="file"&&f.path===recordPath&&f.encoding==="base64"&&typeof f.content==="string"&&f.content.length<16000,"RANK_REVIEW_SETTINGS_FILE");
- const record=decryptSettings(JSON.parse(Buffer.from(f.content,"base64").toString("utf8")),e.DB_RECOVERY_KEY);
+ const record=await readFailedRankSettings({gh,requestJson,connection,key:e.DB_RECOVERY_KEY,repositoryId:Number(e.DB_RECOVERY_REPOSITORY_ID)});
  const modules=loadLiveReviewedModules(p.base);
  const control=createRetainedEightControl({control:connection.controlDatabase,database:connection.database,mode:"plan",runId:e.GITHUB_RUN_ID,cf:read.control});
  const before=await control.status();demand(before.owner===null&&before.retained===8,"RANK_REVIEW_BARRIER");

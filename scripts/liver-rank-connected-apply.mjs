@@ -2,6 +2,7 @@
 // All network access is explicit injection. No environment credential loading.
 import {createHash} from "node:crypto";
 import {createLiveReadTransports,loadLiveReviewedModules} from "./live-production-apply.mjs";
+import {compareFailedRankSnapshot} from "./liver-rank-failed-attempt-review.mjs";
 import {createRankScopedTransport} from "./liver-rank-scoped-transport.mjs";
 import {createRankWorkerTransition,rankTransitionHealth,assertRankFlagsDormant} from "./liver-rank-worker-transition.mjs";
 import {createRankStateChecks} from "./liver-rank-state-checks.mjs";
@@ -27,7 +28,7 @@ export function rankWritePhase({action,phase,version,closed,settings,checkpoint,
  if(action==="open")return phase==="exit"&&version===113&&closed&&pages===true&&durable(checkpoint);
  return false;
 }
-export async function createRankConnectedApply({admission,connection,migrations,inspection,runId,key,repositoryId,requestJson,readHealth,probeGate,readEvidence,readGit,readSource,log=()=>{}}){
+export async function createRankConnectedApply({admission,connection,migrations,inspection,runId,key,repositoryId,requestJson,readHealth,probeGate,readEvidence,readGit,readSource,log=()=>{},attempt=1,priorRecord=null}){
  demand(admission?.applyAuthorized===false&&admission.liveWrites===0&&admission.base===admission.plan?.base&&admission.candidate===admission.plan?.candidate&&admission.certificate?.base===admission.base&&admission.certificate?.candidate===admission.candidate,"RANK_CONNECTED_ADMISSION");
  demand([requestJson,readHealth,probeGate,readEvidence].every(f=>typeof f==="function"),"RANK_CONNECTED_EXPLICIT_IO");
  const plan=structuredClone(admission.plan),certificate=structuredClone(admission.certificate),{database,controlDatabase,githubToken,recoveryToken}=connection;
@@ -48,7 +49,12 @@ export async function createRankConnectedApply({admission,connection,migrations,
   assertControlBinding(b,controlDatabase,database);assertRankFlagsDormant(b);
   demand(b.length===baseline.length&&new Set(b.map(i=>i.name)).size===b.length&&digest(b)===digest(baseline)&&Object.keys(strictControls).every(k=>controlSnapshot(b)[k]===expected[k]),code);
  };
- checkBindings(initial.settings.bindings,normal,"RANK_CONNECTED_INITIAL_STORED_BINDINGS");
+ demand((attempt===1&&!priorRecord)||(attempt===2&&priorRecord),"RANK_ATTEMPT_HISTORY_REQUIRED");
+ if(attempt===2){
+  const historical=compareFailedRankSnapshot({record:priorRecord,snapshot:initial,modules:loadLiveReviewedModules(plan.base,readGit,readSource),connection,h:await readHealth()});
+  demand(historical.storedStrict&&historical.storedDigestMatch&&!historical.storedNormal,"RANK_ATTEMPT_STORED_STATE");
+  checkBindings(initial.settings.bindings,strictControls,"RANK_CONNECTED_INITIAL_STORED_BINDINGS");
+ }else checkBindings(initial.settings.bindings,normal,"RANK_CONNECTED_INITIAL_STORED_BINDINGS");
  const snapshot=async()=>{
   const x=await read.workerSnapshot(),expected=["maintenance","candidate"].includes(phase)?strictControls:normal;
   demand(x.version===active&&cron(x.cron)===cron(initial.cron),"RANK_CONNECTED_WORKER_DRIFT");
@@ -63,7 +69,7 @@ export async function createRankConnectedApply({admission,connection,migrations,
  const assertRefs=()=>refs({main:phase==="exit"||pages?plan.candidate:plan.base,candidate:plan.candidate});
  let state;
  const check=async()=>{await snapshot();await state.assertState({phase,version,ledger:inspection.ledger,closed,runId});};
- const writer=createRankScopedTransport({connection,plan,migrations,inspection,runId,certificate,requestJson,authorize:async({action})=>{
+ const writer=createRankScopedTransport({connection,plan,migrations,inspection,runId,certificate,attempt,requestJson,authorize:async({action})=>{
   demand(rankWritePhase({action,phase,version,closed,settings,checkpoint,pages}),"RANK_CONNECTED_WRITE_PHASE");
   // Barrier close must allow in-flight writers to drain; check() does not
   // require idle before close, but every migration and publication does.
@@ -79,7 +85,7 @@ export async function createRankConnectedApply({admission,connection,migrations,
   return read.control(path,o);
  }});
  state=createRankStateChecks({plan,database,readDb:read.db,readHealth,readBarrier:control.status,discord:normal.PORTAL_DISCORD_ENABLED==="true",probeGate});
- const worker=createRankWorkerTransition({connection,plan,readSnapshot:read.workerSnapshot,readHealth,requestJson,readGit,readSource,authorize:async({phase:target})=>{
+ const worker=createRankWorkerTransition({connection,plan,priorRecord,readSnapshot:read.workerSnapshot,readHealth,requestJson,readGit,readSource,authorize:async({phase:target})=>{
   demand(target==="maintenance"?phase==="normal"&&durable(settings)&&writer.status().stage==="locked":target==="candidate"?phase==="maintenance"&&version===113&&closed&&durable(checkpoint)&&writer.status().stage==="migrated":target==="exit"&&phase==="candidate"&&closed&&pages&&writer.status().stage==="published","RANK_CONNECTED_WORKER_PHASE");
   await refs({main:target==="exit"?plan.candidate:plan.base,candidate:plan.candidate});await check();
   return true;
@@ -111,5 +117,5 @@ export async function createRankConnectedApply({admission,connection,migrations,
   openBarrier:async proof=>{await control.open(proof);closed=false;await check();}
  };
  await check();await state.assertIdle();await assertRefs();await verifyRecoveryAccess(recoveryRead);
- return createRankReleaseRehearsal({plan,migrations,inspection,database,runId,io,readEvidence,certificate,enabled:true,writersPaused:true});
+ return createRankReleaseRehearsal({plan,migrations,inspection,database,runId,io,readEvidence,certificate,attempt,enabled:true,writersPaused:true});
 }

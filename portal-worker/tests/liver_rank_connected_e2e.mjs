@@ -8,6 +8,8 @@ import {createHash} from "node:crypto";
 import {schemaSql} from "../../scripts/release-renewal.mjs";
 import {inventory,rehearse} from "../../scripts/db-release-plan.mjs";
 import {rankPlanCertificate as cert} from "../../scripts/liver-rank-apply-preflight.mjs";
+import {bindingDigest} from "../../scripts/release-renewal.mjs";
+import {failedRankAttempt} from "../../scripts/liver-rank-failed-attempt-review.mjs";
 import {strictControls} from "../../scripts/db-release-execute.mjs";
 import {retainedFingerprint,retainedControlSql} from "../../scripts/db-release-control.mjs";
 import {barrierSchema} from "../db-release-barrier.mjs";
@@ -34,7 +36,7 @@ const normal={...strictControls,PORTAL_MAINTENANCE:"false",PORTAL_PRODUCTION_ENA
 const bindings=[...Object.entries(normal).map(([name,text])=>({name,text,type:"plain_text"})),{name:"DB",type:"d1",id:connection.database},{name:"RELEASE_CONTROL_DB",type:"d1",id:connection.controlDatabase},{name:"POPPOO_MAIL_SENDER",type:"send_email",allowed_sender_addresses:["noreply@poppoo.jp"]}];
 const metadata={main_module:"index.js",compatibility_date:"2026-01-01",compatibility_flags:["nodejs_compat"]};
 const readEvidence=async p=>p.endsWith("/jobs")?{jobs:[{name:"safety-test",status:"completed",conclusion:"success"},{id:cert.jobId,name:"plan",status:"completed",conclusion:"success",steps:[{name:"Read-only production PLAN for exact rank candidate",status:"completed",conclusion:"success"}]}]}:{id:cert.runId,run_number:cert.runNumber,head_sha:cert.base,head_branch:"main",event:"workflow_dispatch",run_attempt:1,status:"completed",conclusion:"success",path:".github/workflows/production-liver-rank-plan.yml"};
-function fixture(t,fault="",storedMode="active"){
+function fixture(t,fault="",storedMode="active",attempt=1){
  const db=new DatabaseSync(":memory:"),control=new DatabaseSync(":memory:");
  t.after(()=>{db.close();control.close();});
  db.exec(install);db.exec("PRAGMA foreign_keys=ON");for(const m of old)if(m.version>=10)db.exec(m.sql);
@@ -55,7 +57,7 @@ function fixture(t,fault="",storedMode="active"){
    assert.equal(token,"github");
    if(path===root+"/git/ref/heads/main")return {object:{sha:main}};
    if(path===root+"/git/ref/heads/feature/liver-rank-update")return {object:{sha:cert.candidate}};
-   if(path===root+"/git/refs"&&method==="POST"){record("lock");return {ref:o.body.ref,object:{type:"commit",sha:o.body.sha}};}
+   if(path===root+"/git/refs"&&method==="POST"){record("lock");assert.equal(o.body.ref,"refs/tags/poppoo-db-release-attempt/0113-liver-rank"+(attempt===2?"-r2":""));return {ref:o.body.ref,object:{type:"commit",sha:o.body.sha}};}
    if(path===root+"/git/refs/heads/main"&&method==="PATCH"){record("publish");assert.equal(o.body.force,false);main=o.body.sha;return {object:{sha:main}};}
    if(path.includes("/actions/workflows/426837622/runs?")){if(fault==="pages")throw Error("fault:pages");return {workflow_runs:[{id:987,workflow_id:426837622,name:"Deploy static site to GitHub Pages",head_sha:cert.candidate,head_branch:"main",event:"push",status:"completed",conclusion:"success"}]};}
    if(path===root+"/actions/runs/987/jobs")return {jobs:[{name:"deploy",status:"completed",conclusion:"success",steps:[{name:"Deploy",status:"completed",conclusion:"success"}]}]};
@@ -76,6 +78,7 @@ function fixture(t,fault="",storedMode="active"){
   assert.equal(token,"worker");
   if(p===wp+"/deployments"){if(o.method==="POST"){const next=o.body.versions[0].version_id;const stage=phase==="normal"?"maintenance":phase==="maintenance"?"candidate":"exit";record("deploy:"+stage);active=next;phase=stage;deployment=uid(20+details.size);return {id:deployment};}return {deployments:[{id:deployment,versions:[{version_id:active,percentage:100}]}]};}
   if(p.startsWith(wp+"/versions?page="))return {items:[...details.keys()].map(id=>({id}))};
+  if(p===wp+"/settings"&&storedMode==="failed"&&phase==="normal")return {bindings:bindings.map(b=>Object.hasOwn(strictControls,b.name)?{...b,text:strictControls[b.name]}:b)};
   if(p===wp+"/settings")return {bindings:details.get(storedMode==="latest"?[...details.keys()].at(-1):storedMode==="initial"?uid(10):active).bindings};
   if(p===wp+"/schedules")return {schedules:[{cron:"* * * * *"}]};
   if(p.startsWith(wp+"/versions/")){const x=details.get(p.split("/").at(-1));return {id:x.id,resources:{bindings:x.bindings}};}
@@ -83,8 +86,9 @@ function fixture(t,fault="",storedMode="active"){
   if(p.startsWith(beta+"/versions/"))return details.get(p.split("/").at(-1).split("?")[0]);
   throw Error("unexpected Cloudflare path "+p);
  };
+ const priorRecord=attempt===2?{runId:failedRankAttempt.runId,base:failedRankAttempt.base,candidate:failedRankAttempt.candidate,database:connection.database,workerVersion:uid(10),bindingDigest:bindingDigest(bindings.filter(b=>!Object.hasOwn(strictControls,b.name))),cronDigest:createHash("sha256").update(JSON.stringify(["* * * * *"])).digest("hex"),controls:normal}:null;
  const admission={base:cert.base,candidate:cert.candidate,plan,certificate:cert,liveWrites:0,applyAuthorized:false};
- return {writes,records,state:()=>({version,phase,main,owner:status().owner,retained:status().retained}),make:()=>createRankConnectedApply({admission,connection,migrations,inspection,runId,key,repositoryId,requestJson,readHealth,probeGate:async()=>true,readEvidence,readGit,readSource})};
+ return {writes,records,state:()=>({version,phase,main,owner:status().owner,retained:status().retained}),make:()=>createRankConnectedApply({attempt,priorRecord,admission,connection,migrations,inspection,runId,key,repositoryId,requestJson,readHealth,probeGate:async()=>true,readEvidence,readGit,readSource})};
 }
 test("connected adapters: exact migrations, three Worker transitions, encrypted recovery and barrier reopen",async t=>{
  const f=fixture(t),runner=await f.make();assert.equal(f.writes.length,0);
@@ -102,4 +106,12 @@ for(const storedMode of ["latest","initial"])test("detached version transitions 
  const f=fixture(t,"",storedMode),runner=await f.make();
  const result=await runner.run();assert.equal(result.target,113);assert.equal(f.state().owner,null);
  assert.deepEqual(f.writes,["lock","settings","create:maintenance","deploy:maintenance","close","checkpoint","batch112","batch113","create:candidate","deploy:candidate","publish","create:exit","deploy:exit","open"]);
+});
+
+test("second attempt preserves old lock and uses verified strict stored settings with original live version",async t=>{
+ const f=fixture(t,"","failed",2),runner=await f.make();assert.equal(f.writes.length,0);
+ const result=await runner.run();assert.equal(result.target,113);assert.equal(f.state().owner,null);assert.equal(f.state().retained,8);
+});
+test("unapproved stored strict state cannot start first attempt",async t=>{
+ const f=fixture(t,"","failed");await assert.rejects(f.make(),/INITIAL_STORED_BINDINGS/);assert.equal(f.writes.length,0);
 });

@@ -34,7 +34,7 @@ export function assertRankFlagsDormant(bindings){
   demand(value?.version===1&&value.flags&&typeof value.flags==="object"&&rankFlags.every(k=>value.flags[k]===undefined||value.flags[k]===false),"RANK_WORKER_GROUPED_FLAGS");
  }
 }
-export function createRankWorkerTransition({connection,plan,readSnapshot,readHealth,authorize,requestJson,readGit,readSource,workerFactory=createLiveWorkerApi}){
+export function createRankWorkerTransition({connection,plan,readSnapshot,readHealth,authorize,requestJson,readGit,readSource,workerFactory=createLiveWorkerApi,priorRecord=null}){
  const {database,controlDatabase,account,workerToken}=connection;
  const oldModules=loadLiveReviewedModules(plan.base,readGit,readSource),newModules=loadLiveReviewedModules(plan.candidate,readGit,readSource);
  demand(plan.baselineVersion===111&&plan.targetVersion===113&&!same(moduleProof(oldModules),moduleProof(newModules)),"RANK_WORKER_SCOPE");
@@ -60,9 +60,19 @@ export function createRankWorkerTransition({connection,plan,readSnapshot,readHea
    }
    const discord=normal.PORTAL_DISCORD_ENABLED==="true",source=phase==="exit"?newModules:oldModules;
    const x=await snapshot(phase==="maintenance"?normal:strictControls,source);
-   if(phase==="maintenance")checkBindings(x.settings.bindings,normal);
+   let stored=x.settings.bindings;
+   if(phase==="maintenance"){
+    if(priorRecord){
+     demand(x.version===priorRecord.workerVersion&&digest(x.detail.bindings)===priorRecord.bindingDigest&&Object.keys(strictControls).every(k=>normal[k]===priorRecord.controls[k]),"RANK_WORKER_PRIOR_RECORD");
+     checkBindings(stored,strictControls);
+     // Normalize only the six already-verified stored controls for the
+     // existing LIVE primitive. Every non-control binding remains exact.
+     stored=stored.map(b=>Object.hasOwn(strictControls,b.name)?{...b,text:normal[b.name]}:b);
+    }
+    checkBindings(stored,normal);
+   }
    const matches=(h,p,closed)=>rankTransitionHealth(h,{phase:p,closed,discord});
-   const input=phase==="maintenance"?{version:x.version,stored:x.settings.bindings,legacyDetail:x.legacy,betaDetail:x.detail,reviewedModules:oldModules,matchesHealth:(h,strict)=>matches(h,strict?"maintenance":"normal",false)}:{version:x.version,detail:x.detail,baseline:initial.detail.bindings,normal,sourceModules:source,targetModules:newModules,matchesBefore:h=>matches(h,phase==="candidate"?"maintenance":"candidate",true),matchesAfter:h=>matches(h,phase,true)};
+   const input=phase==="maintenance"?{version:x.version,stored,legacyDetail:x.legacy,betaDetail:x.detail,reviewedModules:oldModules,matchesHealth:(h,strict)=>matches(h,strict?"maintenance":"normal",false)}:{version:x.version,detail:x.detail,baseline:initial.detail.bindings,normal,sourceModules:source,targetModules:newModules,matchesBefore:h=>matches(h,phase==="candidate"?"maintenance":"candidate",true),matchesAfter:h=>matches(h,phase,true)};
    const result=await worker.transition(phase,input);
    demand(typeof result?.version==="string"&&result.version!==active,"RANK_WORKER_RECEIPT");active=result.version;
    await snapshot(phase==="exit"?normal:strictControls,phase==="maintenance"?oldModules:newModules);
