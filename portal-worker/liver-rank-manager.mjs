@@ -1,4 +1,6 @@
 // LR03: scoped manager routes. The main Worker authenticates and enforces CSRF before POST.
+import {readRankHistory} from "./liver-rank-history.mjs";
+import {rankHistoryContent,historyUnavailable} from "./liver-rank-history-ui.mjs";
 import {RANKS,expectedOccurrence} from "./liver-rank-model.mjs";
 import {readManagerRanks,readManagerRank,correctManagerRank} from "./liver-rank-manager-store.mjs";
 import {rankEnabled} from "./liver-rank-member.mjs";
@@ -45,7 +47,7 @@ export async function managerRankPage(env,session,h,params=new URLSearchParams()
  let names=new Map();
  try{for(const x of await h.publicPortalDataset("talents"))if(x?.published===true&&typeof x.id==="string"&&typeof x.name==="string")names.set(x.id,x.name);}catch{}
  try{
-  if(member!==null){const r=await readManagerRank(db,session,member,slot);return page(params.get("saved")==="1"?"ランクを訂正しました。":"",200,managerRankDetail(r,names.get(r.publicId)));}
+  if(member!==null){const r=await readManagerRank(db,session,member,slot);const history=rankHistoryContent(await readRankHistory(db,session,{mode:"manager",targetId:r.targetId,slot:r.slot,assignmentRevision:r.assignmentRevision}));return page(params.get("saved")==="1"?"ランクを訂正しました。":"",200,managerRankDetail(r,names.get(r.publicId))+history);}
   return page("",200,managerRankContent(await readManagerRanks(db,session),names));
  }catch{return h.json({error:"Rank unavailable"},member===null?403:404);}
 }
