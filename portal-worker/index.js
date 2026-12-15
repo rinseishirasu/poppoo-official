@@ -2393,7 +2393,7 @@ async function oxAdminCatalog(env,session){
  if(system&&await scheduledNewsSchema(db)&&productionReady(env))links.push(["NEWS公開予約","NEWSの公開予約・状態確認","/admin/news-reservations"]);
  links.push(["お知らせ作成","メンバー向けお知らせを作成","/admin/operations#ox-notice-new"],["アカウント設定","本人の設定","/account"]);
  const shortcutGroups=[
- ["公式サイト・CMS",["/admin/cms-media","/admin/news-reservations","/admin/media-center","/admin/projects"]],
+ ["公式サイト・CMS",["/admin/cms-media","/admin/news-reservations","/admin/media-center","/admin/projects","/admin/rank"]],
  ["審査・承認業務",["/admin/approval-center","/admin/reviews","/admin/media-center","/admin/events","/admin/operations","/admin/projects","/admin/achievements","/admin/member-voice"]],
  ["メンバー・活動管理",["/admin/accounts","/admin/dossier","/admin/rank","/admin/activity-report","/admin/calendar","/admin/lifecycle"]],
  ["運営業務・コミュニケーション",["/admin/action-center","/admin/tasks","/admin/recurring","/admin/messages","/admin/notifications","/admin/operations#ox-notice-new","/admin/member-support/requests","/admin/member-support/resources","/admin/surveys","/admin/collab-board","/admin/staff-notices"]],
