@@ -86,7 +86,7 @@ function publicFavoriteMembers(members,ids){const selected=new Set(validFavorite
   for(const row of rows){
    const t=published(talents).find(t=>t.id===row.memberId);const article=document.createElement("article"),name=document.createElement("a");
    name.href="talent.html?id="+encodeURIComponent(t.id);name.textContent=t.name;article.append(name);
-   const slot=document.createElement("div");slot.className="pop-streaming-slot";streamingModule.renderStreamingSlot(slot,[row],{memberId:row.memberId,scheduleId:row.scheduleId});article.append(slot);section.append(article);
+   const slot=document.createElement("div");slot.className="pop-streaming-slot";slot.dataset.streamMember=row.memberId;slot.dataset.streamSchedule=row.scheduleId;streamingModule.renderStreamingSlot(slot,[row],{memberId:row.memberId,scheduleId:row.scheduleId});article.append(slot);section.append(article);
   }
  };
  const paintStreaming=()=>{if(streamingModule){paintAdHocStreaming();for(const slot of document.querySelectorAll(".pop-streaming-slot[data-stream-member]")){streamingModule.renderStreamingSlot(slot,streamingRows,{memberId:slot.dataset.streamMember,scheduleId:slot.dataset.streamSchedule||null,allowWatch:slot.dataset.streamTagOnly!=="true"&&!slot.closest("a")});}}paintRanks();};
