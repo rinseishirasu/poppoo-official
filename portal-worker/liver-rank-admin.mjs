@@ -1,4 +1,6 @@
 // LR04: private admin views; the main Worker authenticates and validates CSRF.
+import {readRankHistory} from "./liver-rank-history.mjs";
+import {rankHistoryContent,historyUnavailable} from "./liver-rank-history-ui.mjs";
 import {RANKS,expectedOccurrence,reminderDue} from "./liver-rank-model.mjs";
 import {readAdminRanks,readAdminRank,correctAdminRank,rankStatistics,activeRankMember} from "./liver-rank-admin-store.mjs";
 import {rankEnabled} from "./liver-rank-member.mjs";
@@ -51,7 +53,7 @@ export async function adminRankPage(env,session,h,params=new URLSearchParams(),f
  const names=new Map();
  try{for(const x of await h.publicPortalDataset("talents"))if(x?.published===true&&typeof x.id==="string"&&typeof x.name==="string")names.set(x.id,x.name);}catch{}
  try{
-  if(member!==null){const r=await readAdminRank(env.DB,session,member);return page(params.get("saved")==="1"?"ランクを訂正しました。":"",200,adminRankDetail(r,names.get(r.publicId)));}
+  if(member!==null){const r=await readAdminRank(env.DB,session,member);const history=rankHistoryContent(await readRankHistory(env.DB,session,{mode:"admin",targetId:r.targetId}));return page(params.get("saved")==="1"?"ランクを訂正しました。":"",200,adminRankDetail(r,names.get(r.publicId))+history);}
   return page("",200,adminRankContent(await readAdminRanks(env.DB,session),names,filter,query));
  }catch{return h.json({error:"Rank unavailable"},member===null?503:404);}
 }
