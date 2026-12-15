@@ -7965,6 +7965,13 @@ async function handleRequest(request,env){
  const url=new URL(request.url),path=url.pathname,db=env.DB;
  let step="request";
  try{
+ if(path==="/public/liver-ranks"){
+  const api=await import("./liver-rank-public.mjs");
+  return api.publicRankResponse(request,{enabled:env.POPPOO_LIVER_RANK_ENABLED==="true"&&env.POPPOO_LIVER_RANK_PUBLIC_ENABLED==="true"&&productionReady(env)&&publicationReady(env),load:async()=>{
+   const head=await gitHead(env),t=await githubDataset(env,"talents",head.sha);
+   return api.readPublicRanks(env.DB,t.data);
+  }});
+ }
  if(path==="/public/streaming"){
   const api=await import("./streaming-public-api.mjs");
   return api.streamingPublicResponse(request,{enabled:env.PORTAL_MAINTENANCE!=="true"&&recurringScheduleEnabled(env)&&env.POPPOO_STREAMING_PUBLIC_ENABLED==="true",load:async()=>{
