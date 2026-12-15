@@ -15,20 +15,17 @@ test("rank enum, empty state and invalid settings",()=>{
  assert.equal(normalizeRank("inactive"),"inactive");
  for(const schedule of [{weekday:7},{weekday:"1"},{time:"12:00"},{weekday:1,time:"24:00"},{nextDate:"2026-02-30"},{nextTime:"12:00"},{dateReminderTime:"25:00"},{nextDate:"2026-12-14"}])assert.throws(()=>settings(s,schedule));
 });
-test("date only, late-night notification, one-off priority, and no Monday default",()=>{
+test("midnight boundary, one-off priority, and no Monday default",()=>{
  const s=initialRankState();
- const wed=settings(s,{weekday:3,time:"12:00"});
- assert.equal(wed.schedule.nextDate,"2026-12-16");assert.equal(reminderDue(wed),at("2026-12-16T13:00:00"));
- const late=settings(s,{weekday:4,time:"23:30"});
- assert.equal(reminderDue(late),at("2026-12-18T00:30:00"));
- const sat=settings(s,{weekday:6});assert.equal(sat.schedule.nextDate,"2026-12-19");assert.equal(sat.schedule.nextTime,null);assert.equal(reminderDue(sat),at("2026-12-19T18:00:00"));
- const override=settings(wed,{weekday:3,time:"12:00",nextDate:"2026-12-20",nextTime:"23:30"});
- assert.equal(reminderDue(override),at("2026-12-21T00:30:00"));
- const consumed=confirm(override,"B",at("2026-12-21T00:45:00"));
- assert.equal(consumed.schedule.nextDate,"2026-12-23");
+ const wed=settings(s,{weekday:3});assert.equal(wed.schedule.nextDate,"2026-12-16");assert.equal(reminderDue(wed),at("2026-12-16T01:00:00"));
+ const override=settings(wed,{weekday:3,nextDate:"2026-12-20"});
+ assert.equal(reminderDue(override),at("2026-12-20T01:00:00"));
+ const before=confirm(override,"B",at("2026-12-19T23:59:59"));assert.equal(before.schedule.nextDate,"2026-12-20");
+ const consumed=confirm(before,"B",at("2026-12-20T00:00:00"));assert.equal(consumed.schedule.nextDate,"2026-12-23");
+ for(const x of [{weekday:3,time:"12:00"},{nextDate:"2026-12-20",nextTime:"00:00"},{dateReminderTime:"18:00"}])assert.throws(()=>settings(s,x));
 });
 test("early promotion preserves schedule; same rank confirmation separates dates",()=>{
- const initial=confirm(initialRankState(),"C1",now,{schedule:{nextDate:"2026-12-19",nextTime:"12:00"},publicOptIn:true});
+ const initial=confirm(initialRankState(),"C1",now,{schedule:{nextDate:"2026-12-19"},publicOptIn:true});
  const early=confirm(initial,"C2",at("2026-12-16T09:00:00"));
  assert.equal(early.schedule.nextDate,"2026-12-19");assert.equal(early.changedAt,early.confirmedAt);
  const same=confirm(early,"C2",at("2026-12-19T12:30:00"));
@@ -39,13 +36,13 @@ test("early promotion preserves schedule; same rank confirmation separates dates
 });
 test("date-only recurrence across years, postponement and settings do not alter rank dates",()=>{
  const time=at("2026-12-31T10:00:00");
- const s=confirm(initialRankState(),"A",time,{schedule:{weekday:4}});
+ const s=confirm(initialRankState(),"A",time,{schedule:{weekday:4,nextDate:"2026-12-31"}});
  assert.equal(s.schedule.nextDate,"2026-12-31");
  const next=confirm(s,"A",time);
  assert.equal(next.schedule.nextDate,"2027-01-07");
  const moved=settings(next,{weekday:4,nextDate:"2027-01-09"},time+1000);
  assert.equal(moved.schedule.nextDate,"2027-01-09");assert.equal(moved.confirmedAt,s.confirmedAt);assert.equal(moved.changedAt,s.changedAt);
- assert.equal(expectedOccurrence(moved.schedule).time,null);
+ assert.equal(expectedOccurrence(moved.schedule).time,"00:00");
  assert.equal(reminderDue({...moved,reminderEnabled:false}),null);
  assert.equal(reminderDue(initialRankState(),time),at("2027-01-07T10:00:00"));
 });
