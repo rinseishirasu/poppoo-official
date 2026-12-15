@@ -42,7 +42,7 @@ export function createRankWorkerTransition({connection,plan,readSnapshot,readHea
  const order=["maintenance","candidate","exit"];
  const checkBindings=(b,controls)=>{
   assertControlBinding(b,controlDatabase,database);assertRankFlagsDormant(b);
-  demand(b.length===initial.detail.bindings.length&&new Set(b.map(x=>x.name)).size===b.length&&b.filter(x=>x.type==="send_email"||x.name==="POPPOO_MAIL_SENDER").length===1&&b.some(isPortalSender)&&digest(b)===digest(initial.detail.bindings)&&same(controlSnapshot(b),controls),"RANK_WORKER_BINDINGS");
+  demand(b.length===initial.detail.bindings.length&&new Set(b.map(x=>x.name)).size===b.length&&b.filter(x=>x.type==="send_email"||x.name==="POPPOO_MAIL_SENDER").length===1&&b.some(isPortalSender)&&digest(b)===digest(initial.detail.bindings)&&Object.keys(strictControls).every(k=>controlSnapshot(b)[k]===controls[k]),"RANK_WORKER_BINDINGS");
  };
  const cron=s=>JSON.stringify(s.cron.schedules.map(x=>x.cron).sort());
  const worker=workerFactory({account,workerToken,authorize,readHealth,requestJson});
