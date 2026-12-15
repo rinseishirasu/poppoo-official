@@ -646,7 +646,8 @@ test("initial portal POST uses the existing authenticated and CSRF protected rou
  assert.equal((await handleRequest(request(token),{...loginModel,DB})).status,303);
 });
 test("browser bookmarks round-trip named screens without passing sensitive query values",async()=>{
- const visit=path=>handleRequest(new Request("https://portal.invalid"+path,{headers:{Accept:"text/html"}}),loginModel);
+ const enabledModel={...loginModel,POPPOO_LIVER_RANK_ENABLED:"true"};
+ const visit=path=>handleRequest(new Request("https://portal.invalid"+path,{headers:{Accept:"text/html"}}),enabledModel);
  for(const [key,[path,role]] of Object.entries(BOOKMARKS)){
   const reply=await visit(path+"?secret=private&next=https://example.invalid");
   assert.equal(reply.status,303,path);
@@ -657,7 +658,7 @@ test("browser bookmarks round-trip named screens without passing sensitive query
   assert.ok(!html.includes("secret=private"));
   const req=new Request("https://portal.invalid/login?open="+key);
   const account={role:role==="member"?"member":"admin",id:"fixture"};
-  const dest=await loginDestination(loginModel,req,account,null);
+  const dest=await loginDestination(enabledModel,req,account,null);
   assert.equal(dest,key==="recurring"?"/schedule":path,key);
   const retry=await portalLogin(loginModel,new URL(req.url),"ログインを確認してください。",401).text();
   assert.ok(retry.includes('action="/login?open='+key+'"'));
@@ -2012,3 +2013,10 @@ if(process.env.REBORN_BROWSER==="1"){
   }finally{await browser.close()}
  });
 }
+
+test("rank bookmark is unavailable while feature disabled and login returns home",async()=>{
+ const disabled={...loginModel,POPPOO_LIVER_RANK_ENABLED:"false"};
+ const response=await handleRequest(new Request("https://portal.invalid/member/rank",{headers:{Accept:"text/html"}}),disabled);
+ assert.equal(response.status,404);
+ assert.equal(await loginDestination(disabled,new Request("https://portal.invalid/login?open=liverRank"),{role:"member",id:"fixture"},null),"/");
+});
