@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {assertRankApplyFrozen,verifyRankPlanEvidence,validateRankBatches,inspectRankRecovery} from "../../scripts/liver-rank-apply-preflight.mjs";
+import {assertRankApplyFrozen,rankPlanCertificate,verifyRankPlanEvidence,validateRankBatches,inspectRankRecovery} from "../../scripts/liver-rank-apply-preflight.mjs";
 const base="a".repeat(40),candidate="b".repeat(40);
 const cert={base,candidate,runId:11,runNumber:2,jobId:22,baseline:111,target:113,ledger:"absent",retained:8,liveWrites:0,applyAuthorized:false};
 const run={id:11,run_number:2,head_sha:base,head_branch:"main",event:"workflow_dispatch",run_attempt:1,status:"completed",conclusion:"success",path:".github/workflows/production-liver-rank-plan.yml"};
@@ -8,7 +8,14 @@ const jobs=[{name:"safety-test",status:"completed",conclusion:"success"},{id:22,
 const read=(r=run,j=jobs)=>async p=>p.endsWith("/jobs")?{jobs:j}:r;
 test("unreviewed production evidence cannot enable APPLY",async()=>{
  assert.throws(assertRankApplyFrozen,/NOT_CERTIFIED/);
- await assert.rejects(verifyRankPlanEvidence(read()),/CERT_MISSING/);
+ await assert.rejects(verifyRankPlanEvidence(read(),null),/CERT_MISSING/);
+ await assert.rejects(verifyRankPlanEvidence(read()),/CERT_RUN/);
+ assert.equal(rankPlanCertificate.runId,49526255698);
+ assert.equal(rankPlanCertificate.applyAuthorized,false);
+ const pinned=rankPlanCertificate;
+ const pinnedRun={...run,id:pinned.runId,run_number:pinned.runNumber,head_sha:pinned.base};
+ const pinnedJobs=[jobs[0],{...jobs[1],id:pinned.jobId}];
+ assert.deepEqual(await verifyRankPlanEvidence(read(pinnedRun,pinnedJobs)),{verified:true,liveWrites:0,applyAuthorized:false});
  assert.deepEqual(await verifyRankPlanEvidence(read(),cert),{verified:true,liveWrites:0,applyAuthorized:false});
  await assert.rejects(verifyRankPlanEvidence(read({...run,run_attempt:2}),cert),/CERT_RUN/);
  await assert.rejects(verifyRankPlanEvidence(read(run,jobs.slice(0,1)),cert),/CERT_JOB/);
