@@ -6,6 +6,7 @@ CREATE TABLE liver_rank_history (
  action TEXT NOT NULL,
  rank TEXT,
  public_opt_in INTEGER NOT NULL DEFAULT 0,
+ news_opt_in INTEGER NOT NULL DEFAULT 0,
  reminder_enabled INTEGER NOT NULL DEFAULT 1,
  schedule_json TEXT NOT NULL,
  recorded_at INTEGER NOT NULL,
