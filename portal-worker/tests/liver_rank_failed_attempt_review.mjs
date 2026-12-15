@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {createHash} from "node:crypto";
-import {failedRankAttempt as p,assertFailedRankEvidence,compareFailedRankSnapshot} from "../../scripts/liver-rank-failed-attempt-review.mjs";
+import {failedRankAttempt as p,assertFailedRankEvidence,assertFailedRankReviewScope,compareFailedRankSnapshot} from "../../scripts/liver-rank-failed-attempt-review.mjs";
 import {strictControls} from "../../scripts/db-release-execute.mjs";
 import {bindingDigest} from "../../scripts/release-renewal.mjs";
 const run={id:Number(p.runId),run_number:13,head_sha:p.base,head_branch:"main",event:"workflow_dispatch",run_attempt:1,status:"completed",conclusion:"failure",path:".github/workflows/production-liver-rank-apply.yml"};
@@ -27,4 +27,10 @@ test("stored strict does not imply active maintenance; exact original version mu
  assert.throws(()=>compareFailedRankSnapshot({...input,snapshot:{...snapshot,version:"wrong"}}),/REVIEW_ACTIVE_VERSION/);
  assert.throws(()=>compareFailedRankSnapshot({...input,h:{...h,maintenanceEnabled:true}}),/REVIEW_HEALTH/);
  assert.throws(()=>compareFailedRankSnapshot({...input,snapshot:{...snapshot,detail:{...snapshot.detail,bindings:bind(strictControls)}}}),/REVIEW_ACTIVE_BINDINGS/);
+});
+
+test("exact scope includes e2e filename and rejects unrelated paths",()=>{
+ assert.doesNotThrow(()=>assertFailedRankReviewScope([".github/workflows/production-liver-rank-recovery-review.yml","portal-worker/tests/liver_rank_connected_e2e.mjs","portal-worker/tests/liver_rank_failed_attempt_review.mjs","scripts/liver-rank-connected-apply.mjs","scripts/liver-rank-failed-attempt-review.mjs","scripts/liver-rank-worker-transition.mjs"]));
+ assert.throws(()=>assertFailedRankReviewScope(["portal-worker/index.js"]),/REVIEW_BASE_SCOPE/);
+ assert.throws(()=>assertFailedRankReviewScope(["scripts/liver-rank-unreviewed.mjs"]),/REVIEW_BASE_SCOPE/);
 });

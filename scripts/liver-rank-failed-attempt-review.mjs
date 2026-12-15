@@ -17,6 +17,10 @@ const digest=b=>bindingDigest(b.filter(x=>!Object.hasOwn(strictControls,x.name))
 const cron=x=>hash(JSON.stringify(x.schedules.map(s=>s.cron).sort()));
 const proof=modules=>modules.map(m=>[m.name,m.content_type,m.content_base64]).sort((a,b)=>a[0].localeCompare(b[0]));
 export const failedRankAttempt=Object.freeze({base:"07a608b50efa17409858a8ebe654b2da80544cb3",candidate:"1232bc98890181cfc8bb0b2039d5f0d5e54a05b6",runId:"49546569728",number:13,jobId:152549525864,ref:"refs/tags/poppoo-db-release-attempt/0113-liver-rank"});
+const allowedReviewPaths=Object.freeze([".github/workflows/production-liver-rank-recovery-review.yml","portal-worker/tests/liver_rank_connected_e2e.mjs","portal-worker/tests/liver_rank_failed_attempt_review.mjs","scripts/liver-rank-connected-apply.mjs","scripts/liver-rank-failed-attempt-review.mjs","scripts/liver-rank-worker-transition.mjs"]);
+export function assertFailedRankReviewScope(paths){
+ demand(Array.isArray(paths)&&paths.length>0&&new Set(paths).size===paths.length&&paths.every(x=>allowedReviewPaths.includes(x)),"RANK_REVIEW_BASE_SCOPE");
+}
 export function assertFailedRankEvidence({run,job,lock}){
  const p=failedRankAttempt;
  demand(run?.id===Number(p.runId)&&run.run_number===p.number&&run.head_sha===p.base&&run.head_branch==="main"&&run.event==="workflow_dispatch"&&run.run_attempt===1&&run.status==="completed"&&run.conclusion==="failure"&&run.path===".github/workflows/production-liver-rank-apply.yml","RANK_REVIEW_RUN");
@@ -44,7 +48,7 @@ async function run(){
  demand(e.GITHUB_ACTIONS==="true"&&e.GITHUB_EVENT_NAME==="workflow_dispatch"&&e.GITHUB_REPOSITORY==="rinseishirasu/poppoo-official"&&e.GITHUB_REF==="refs/heads/main"&&e.GITHUB_ACTOR==="rinseishirasu"&&e.GITHUB_TRIGGERING_ACTOR===e.GITHUB_ACTOR&&e.GITHUB_RUN_ATTEMPT==="1"&&e.GITHUB_WORKFLOW_REF==="rinseishirasu/poppoo-official/.github/workflows/production-liver-rank-recovery-review.yml@refs/heads/main","RANK_REVIEW_TRUSTED_MAIN");
  demand(git("rev-parse","HEAD")===e.GITHUB_SHA&&git("merge-base",p.base,e.GITHUB_SHA)===p.base&&!git("status","--porcelain","--untracked-files=no"),"RANK_REVIEW_CHECKOUT");
  const paths=git("diff","--name-only",p.base,e.GITHUB_SHA).split("\n").filter(Boolean);
- demand(paths.every(x=>/^scripts\/liver-rank-[a-z-]+\.mjs$/.test(x)||/^portal-worker\/tests\/liver_rank_[a-z_]+\.mjs$/.test(x)||/^\.github\/workflows\/production-liver-rank-[a-z-]+\.yml$/.test(x)),"RANK_REVIEW_BASE_SCOPE");
+ assertFailedRankReviewScope(paths);
  const connection=liveConnection(e),requestJson=createCloudflareRequestGuard().requestJson;
  const read=createLiveReadTransports({...connection,requestJson});
  const root="/repos/rinseishirasu/poppoo-official",recovery="/repos/rinseishirasu/poppoo-release-recovery";
