@@ -10,7 +10,11 @@ CREATE TABLE liver_rank_history (
  schedule_json TEXT NOT NULL,
  recorded_at INTEGER NOT NULL,
  confirmed_at INTEGER,
- changed_at INTEGER
+ changed_at INTEGER,
+ correction_reason TEXT,
+ target_account_id TEXT,
+ assignment_slot TEXT,
+ assignment_revision INTEGER
 );
 CREATE UNIQUE INDEX liver_rank_member_revision ON liver_rank_history(member_id,revision);
 CREATE UNIQUE INDEX liver_rank_request ON liver_rank_history(account_id,request_id);
