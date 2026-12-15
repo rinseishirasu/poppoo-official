@@ -23,3 +23,20 @@ test("admission rejects ref drift before log or migration access",async()=>{
  await assert.rejects(prepareRankApplyAdmission({e:env,candidate,read:async()=>({object:{sha:candidate}}),readJobLog:async()=>{logCalls++;}}),/REF_DRIFT/);
  assert.equal(logCalls,0);
 });
+
+test("GitHub evidence reads are scoped and signed log redirect carries no authorization",async()=>{
+ const {createRankEvidenceReaders}=await import("../../scripts/liver-rank-production-apply.mjs");
+ const calls=[];
+ const fetchImpl=async(url,opts)=>{calls.push({url,opts});return url.includes("/logs")?new Response(null,{status:302,headers:{location:"https://productionresultssa.blob.core.windows.net/logs/job?sig=fixture"}}):url.includes(".blob.core.windows.net")?new Response("receipt"):new Response(JSON.stringify({object:{sha:candidate}}));};
+ const r=createRankEvidenceReaders({token:"fixture",fetchImpl});
+ assert.deepEqual(await r.read("/git/ref/heads/main"),{object:{sha:candidate}});
+ assert.equal(await r.readJobLog(123),"receipt");
+ assert.equal(calls[0].opts.headers.Authorization,"Bearer fixture");
+ assert.equal(calls[2].opts.headers.Authorization,undefined);
+ assert.ok(calls.every(x=>x.opts.method==="GET"&&x.opts.redirect==="manual"));
+ await assert.rejects(r.read("/git/refs"),/EVIDENCE_PATH/);
+ await assert.rejects(r.read("https://example.com"),/EVIDENCE_PATH/);
+ await assert.rejects(r.readJobLog(-1),/EVIDENCE_JOB/);
+ const bad=createRankEvidenceReaders({token:"fixture",fetchImpl:async()=>new Response(null,{status:302,headers:{location:"https://example.com/log"}})});
+ await assert.rejects(bad.readJobLog(123),/LOG_REDIRECT/);
+});

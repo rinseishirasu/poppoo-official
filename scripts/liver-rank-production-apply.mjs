@@ -43,3 +43,35 @@ export async function prepareRankApplyAdmission({e,candidate,certificate,read,re
  await checkRefs();
  return Object.freeze({base,candidate,plan,certificate:verified,ci,liveWrites:0,applyAuthorized:false});
 }
+
+ // Restricted GitHub Actions evidence transport. No write methods, arbitrary
+ // destinations, or forwarding of the token to the signed log storage URL.
+export function createRankEvidenceReaders({token,fetchImpl=fetch}){
+ requireRank(typeof token==="string"&&token.length>0&&token.trim()===token&&typeof fetchImpl==="function","RANK_EVIDENCE_TOKEN");
+ const root="https://api.github.com/repos/rinseishirasu/poppoo-official";
+ const headers={Authorization:"Bearer "+token,Accept:"application/vnd.github+json","X-GitHub-Api-Version":"2022-11-28"};
+ const get=(url,h)=>fetchImpl(url,{method:"GET",headers:h,redirect:"manual",signal:AbortSignal.timeout(30000)});
+ const read=async path=>{
+  requireRank(typeof path==="string"&&(/^(?:\/git\/ref\/heads\/(?:main|feature\/liver-rank-update)|\/actions\/runs\/[1-9]\d*(?:\/jobs)?|\/actions\/workflows\/(?:liver-rank-check|integrated-check)\.yml\/runs\?head_sha=[a-f0-9]{40}&event=push)$/.test(path)),"RANK_EVIDENCE_PATH");
+  const r=await get(root+path,headers);requireRank(r.status===200,"RANK_EVIDENCE_HTTP");return r.json();
+ };
+ const readJobLog=async id=>{
+  requireRank(Number.isSafeInteger(id)&&id>0,"RANK_EVIDENCE_JOB");
+  let r=await get(root+"/actions/jobs/"+id+"/logs",headers);
+  if(r.status===302){
+   let u;try{u=new URL(r.headers.get("location"));}catch{throw Error("RANK_LOG_REDIRECT");}
+   requireRank(u.protocol==="https:"&&!u.username&&!u.password&&!u.port&&(/^[a-z0-9]+\.blob\.core\.windows\.net$/.test(u.hostname)||u.hostname==="results-receiver.actions.githubusercontent.com"),"RANK_LOG_REDIRECT");
+   r=await get(u.href,{});
+  }
+  requireRank(r.status===200&&r.body,"RANK_LOG_HTTP");
+  const reader=r.body.getReader(),decoder=new TextDecoder("utf-8",{fatal:true});let size=0,out="";
+  try{for(;;){const {value,done}=await reader.read();if(done)break;size+=value.byteLength;requireRank(size<=8_000_000,"RANK_PLAN_LOG_SIZE");out+=decoder.decode(value,{stream:true});}return out+decoder.decode();}
+  finally{await reader.cancel().catch(()=>{});reader.releaseLock();}
+ };
+ return Object.freeze({read,readJobLog});
+}
+// Deliberately not reachable from the frozen APPLY CLI.
+export async function prepareRankGitHubAdmission({e,candidate,certificate,fetchImpl,readGit,makePlan}){
+ const readers=createRankEvidenceReaders({token:e.GITHUB_TOKEN,fetchImpl});
+ return prepareRankApplyAdmission({e,candidate,certificate,...readers,readGit,makePlan});
+}
