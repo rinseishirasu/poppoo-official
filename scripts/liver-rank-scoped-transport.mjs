@@ -7,7 +7,9 @@ import {request} from "./release-renewal.mjs";
 const demand=(v,c)=>{if(!v)throw Error(c)};
 const UUID=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 const root="/repos/rinseishirasu/poppoo-official",lockRef="refs/tags/poppoo-db-release-attempt/0113-liver-rank";
-export function createRankScopedTransport({connection,plan,migrations,inspection,runId,authorize,requestJson=request,certificate=rankPlanCertificate}){
+export function createRankScopedTransport({connection,plan,migrations,inspection,runId,authorize,requestJson=request,certificate=rankPlanCertificate,attempt=1}){
+ demand(attempt===1||attempt===2,"RANK_ATTEMPT_SCOPE");
+ const attemptRef=attempt===2?lockRef+"-r2":lockRef;
  const {account,database,controlDatabase,workerToken,d1Token,controlToken,githubToken,recoveryToken}=connection;
  const credentials=[workerToken,d1Token,controlToken,githubToken,recoveryToken];
  demand(/^[a-f0-9]{32}$/.test(account||"")&&UUID.test(database||"")&&UUID.test(controlDatabase||"")&&database!==controlDatabase&&credentials.every(t=>typeof t==="string"&&t.length>0)&&new Set(credentials).size===5&&/^[1-9][0-9]{0,19}$/.test(runId||"")&&typeof authorize==="function","RANK_TRANSPORT_CONTEXT");
@@ -26,8 +28,8 @@ export function createRankScopedTransport({connection,plan,migrations,inspection
  return Object.freeze({
   status:()=>({stage,next,busy,stopped,productionAuthorized:false}),
   lock:()=>once(["initial"],"lock",async()=>{
-   const r=await gh(githubToken,root+"/git/refs",{method:"POST",body:{ref:lockRef,sha:p.candidate},label:"RANK_LOCK"});
-   demand(r?.ref===lockRef&&r.object?.type==="commit"&&r.object.sha===p.candidate,"RANK_LOCK_RECEIPT");stage="locked";return r;
+   const r=await gh(githubToken,root+"/git/refs",{method:"POST",body:{ref:attemptRef,sha:p.candidate},label:"RANK_LOCK"});
+   demand(r?.ref===attemptRef&&r.object?.type==="commit"&&r.object.sha===p.candidate,"RANK_LOCK_RECEIPT");stage="locked";return r;
   }),
   recovery:(path,o={})=>once(["locked","closed","migrating","migrated"],"recovery",async()=>{
    assertRecoveryRequest({path,method:o.method,body:o.body,candidate:p.candidate,runId});

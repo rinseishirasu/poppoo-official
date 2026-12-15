@@ -6,7 +6,9 @@ const demand=(v,c)=>{if(!v)throw Error(c)};
 const SHA=/^[a-f0-9]{40}$/,DIGEST=/^[a-f0-9]{64}$/;
 const receipt=r=>r?.durable===true&&r.verified===true&&DIGEST.test(r.digest||"");
 const names=["assertState","assertStrictGateDeployed","assertIdle","assertIntegrity","acquireLock","captureSettings","persistSettings","enterMaintenance","assertMaintenance","closeBarrier","drainWriters","barrierStatus","getRecoveryPoint","persistRecoveryPoint","writeBatch","uploadCandidateWorker","assertCandidateMaintenance","publishCandidateMain","waitCandidatePages","exitMaintenance","assertFinalHealth","openBarrier","assertRefs","verifyRecoveryAccess"];
-export function createRankReleaseRehearsal({plan,migrations,inspection,database,runId,io,readEvidence,enabled=false,writersPaused=false,certificate=rankPlanCertificate}){
+export function createRankReleaseRehearsal({plan,migrations,inspection,database,runId,io,readEvidence,enabled=false,writersPaused=false,certificate=rankPlanCertificate,attempt=1}){
+ demand(attempt===1||attempt===2,"RANK_ATTEMPT_SCOPE");
+ const lockRef="refs/tags/poppoo-db-release-attempt/0113-liver-rank"+(attempt===2?"-r2":"");
  const p=structuredClone(plan),m=structuredClone(migrations),i=structuredClone(inspection),cert=structuredClone(certificate);
  demand(SHA.test(p?.base||"")&&SHA.test(p?.candidate||"")&&/^[1-9][0-9]{0,19}$/.test(runId||"")&&typeof readEvidence==="function"&&names.every(k=>typeof io?.[k]==="function"),"RANK_REHEARSAL_INPUT");
  const approved=approvedBatches(p,m,i.ledger);
@@ -27,7 +29,7 @@ export function createRankReleaseRehearsal({plan,migrations,inspection,database,
    stage="preflight";
    const migrationIo={
     log,assertState:io.assertState,assertStrictGateDeployed:io.assertStrictGateDeployed,assertIdle:io.assertIdle,assertIntegrity:io.assertIntegrity,
-    acquireLock:async context=>{await io.assertRefs({main:p.base,candidate:p.candidate});await io.acquireLock({...context,ref:"refs/tags/poppoo-db-release-attempt/0113-liver-rank"});stage="locked";},
+    acquireLock:async context=>{await io.assertRefs({main:p.base,candidate:p.candidate});await io.acquireLock({...context,ref:lockRef});stage="locked";},
     enterMaintenance:async controls=>{
      const snapshot=await io.captureSettings();
      demand(snapshot?.base===p.base&&snapshot.candidate===p.candidate&&snapshot.database===database,"RANK_SETTINGS_SCOPE");
