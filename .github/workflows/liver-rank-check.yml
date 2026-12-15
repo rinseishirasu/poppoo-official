@@ -1,0 +1,24 @@
+name: Liver rank isolated validation
+on:
+  push:
+    branches: ['feature/liver-rank-update']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  lr01:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --experimental-sqlite --test portal-worker/tests/liver_rank.mjs
+      - name: Offline migration rehearsal
+        run: |
+          base="$(git merge-base HEAD origin/main)"
+          node --experimental-sqlite scripts/db-release-plan.mjs "$base" "$(git rev-parse HEAD)"
