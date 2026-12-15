@@ -1,0 +1,63 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {DatabaseSync} from "node:sqlite";
+import {readFileSync} from "node:fs";
+import {readRankHistory,summarizeRankHistory} from "../liver-rank-history.mjs";
+import {rankHistoryContent} from "../liver-rank-history-ui.mjs";
+import {changeMemberRank} from "../liver-rank-store.mjs";
+import {correctAdminRank} from "../liver-rank-admin-store.mjs";
+const uid=n=>String(n).padStart(8,"0")+"-1111-4111-8111-111111111111";
+const a={id:uid(1),member_id:"member-a",role:"member"},b={id:uid(2),member_id:"member-b",role:"member"},m={id:uid(3),role:"member"},op={id:uid(4),role:"admin"};
+const now=Date.parse("2026-12-15T00:00:00+09:00");
+function fixture(t){
+ const sql=new DatabaseSync(":memory:");t.after(()=>sql.close());
+ sql.exec("CREATE TABLE accounts(id TEXT PRIMARY KEY,member_id TEXT,role TEXT,status TEXT);CREATE TABLE account_deletions(account_id TEXT);CREATE TABLE member_lifecycle_history(member_id TEXT,revision INTEGER,state TEXT);CREATE TABLE staff(account_id TEXT,enabled INTEGER);CREATE TABLE assignments(member_id TEXT,manager_id TEXT,slot TEXT,revision INTEGER);CREATE VIEW management_active_assignments AS SELECT x.* FROM assignments x JOIN staff s ON s.account_id=x.manager_id WHERE s.enabled=1;");
+ const insert=sql.prepare("INSERT INTO accounts VALUES(?,?,?,'active')");for(const x of [a,b,m,op])insert.run(x.id,x.member_id??null,x.role);
+ sql.prepare("INSERT INTO staff VALUES(?,1)").run(m.id);sql.prepare("INSERT INTO assignments VALUES(?,?,'primary',1)").run(a.id,m.id);
+ sql.exec(readFileSync(new URL("../migrations/0112_liver_rank_history.sql",import.meta.url),"utf8"));
+ const stmt=(q,p=[])=>({bind:(...v)=>stmt(q,v),all:async()=>({results:sql.prepare(q).all(...p)})});
+ return {sql,db:{prepare:q=>stmt(q)}};
+}
+const confirm=(db,s,rank,rev)=>changeMemberRank(db,s,{action:"confirm",rank,expectedRevision:rev,requestId:uid(10+rev)},now+rev);
+test("history distinguishes confirmation, promotion, demotion, correction and inactive gaps",async t=>{
+ const {db}=fixture(t);
+ await confirm(db,a,"D3",0);
+ await confirm(db,a,"C2",1);
+ await confirm(db,a,"C2",2);
+ await changeMemberRank(db,a,{action:"settings",expectedRevision:3,requestId:uid(13),publicOptIn:true},now+3);
+ await confirm(db,a,"C1",4);
+ await correctAdminRank(db,op,{targetId:a.id,expectedRevision:5,requestId:uid(30),rank:"A",reason:"<script>訂正</script>"},now+5);
+ let s=summarizeRankHistory(await readRankHistory(db,a));
+ assert.deepEqual(s.events.map(x=>x.kind),["registration","promotion","unchanged","demotion","correction"]);
+ assert.equal(s.highest,"C2");assert.equal(s.latestConfirmed.rank,"C1");assert.equal(s.points.length,4);
+ assert.equal(s.events.at(-1).reason,null);
+ await confirm(db,a,"A",6);
+ await confirm(db,a,"inactive",7);
+ await confirm(db,a,"B",8);
+ s=summarizeRankHistory(await readRankHistory(db,a));
+ assert.equal(s.highest,"A");assert.equal(s.latestConfirmed.rank,"B");assert.deepEqual(s.points.map(x=>x.rank),["D3","C2","C2","C1","A",null,"B"]);
+ const h=rankHistoryContent(await readRankHistory(db,op,{mode:"admin",targetId:a.id}));
+ assert.match(h,/ランク推移・確認履歴/);assert.match(h,/viewBox=/);assert.match(h,/変更なしの確認履歴/);assert.match(h,/&lt;script&gt;訂正&lt;\/script&gt;/);assert.doesNotMatch(h,/<script>/);
+});
+test("scope is live; empty history is distinct from forbidden access",async t=>{
+ const {db,sql}=fixture(t);await confirm(db,a,"B",0);
+ assert.equal((await readRankHistory(db,b)).records.length,0);
+ const scope={mode:"manager",targetId:a.id,slot:"primary",assignmentRevision:1};
+ assert.equal((await readRankHistory(db,m,scope)).records.length,1);
+ await assert.rejects(readRankHistory(db,m,{...scope,targetId:b.id}));
+ await assert.rejects(readRankHistory(db,b,{mode:"admin",targetId:a.id}));
+ sql.prepare("UPDATE assignments SET revision=2 WHERE member_id=?").run(a.id);
+ await assert.rejects(readRankHistory(db,m,scope));
+ assert.equal((await readRankHistory(db,m,{...scope,assignmentRevision:2})).records.length,1);
+ sql.prepare("UPDATE staff SET enabled=0 WHERE account_id=?").run(m.id);
+ await assert.rejects(readRankHistory(db,m,{...scope,assignmentRevision:2}));
+ sql.prepare("UPDATE accounts SET status='suspended' WHERE id=?").run(op.id);
+ await assert.rejects(readRankHistory(db,op,{mode:"admin",targetId:a.id}));
+});
+test("reused public ID does not expose old history, truncated scope is explicitly labeled",async t=>{
+ const {db,sql}=fixture(t);await confirm(db,a,"A",0);
+ sql.prepare("DELETE FROM accounts WHERE id=?").run(a.id);
+ const replacement={...a,id:uid(9)};sql.prepare("INSERT INTO accounts VALUES(?,?,?,'active')").run(replacement.id,replacement.member_id,replacement.role);
+ assert.equal((await readRankHistory(db,replacement)).records.length,0);
+ const h=rankHistoryContent({records:[],truncated:true});assert.match(h,/直近1000記録/);assert.doesNotMatch(h,/<svg/);
+});
