@@ -4,7 +4,7 @@ CREATE TABLE liver_rank_news_jobs (
  account_id TEXT NOT NULL,
  confirmation_revision INTEGER NOT NULL,
  confirmed_at INTEGER NOT NULL,
- state TEXT NOT NULL DEFAULT 'queued',
+ state TEXT NOT NULL,
  candidate_sha TEXT,
  reason TEXT,
  created_at INTEGER NOT NULL,
