@@ -13,7 +13,7 @@ export async function readMemberRank(db,session){
 export async function changeMemberRank(db,session,input,now=Date.now()){
  if(!owner(session)||!input||!key(input.requestId)||!Number.isSafeInteger(input.expectedRevision)||input.expectedRevision<0)throw Error("Invalid rank command");
  const previous=await readMemberRank(db,session);
- if(previous.revision!==input.expectedRevision)throw Error("Rank conflict");
+ if(previous.revision!==input.expectedRevision||input.requireSameRank===true&&previous.rank!==input.rank)throw Error("Rank conflict");
  const next=applyRankCommand(previous,input,now);
  const result=await db.prepare("INSERT INTO liver_rank_history(member_id,revision,account_id,request_id,action,rank,public_opt_in,reminder_enabled,schedule_json,recorded_at,confirmed_at,changed_at) SELECT ?,?,?,?,?,?,?,?,?,?,?,? WHERE "+guard+" AND COALESCE((SELECT MAX(revision) FROM liver_rank_history WHERE member_id=?),0)=? ON CONFLICT DO NOTHING RETURNING *").bind(session.member_id,next.revision,session.id,input.requestId,input.action,next.rank,Number(next.publicOptIn),Number(next.reminderEnabled),JSON.stringify(next.schedule),now,next.confirmedAt,next.changedAt,session.id,session.member_id,session.member_id,input.expectedRevision).all();
  if(result.results?.length!==1)throw Error("Rank unavailable or conflict");
