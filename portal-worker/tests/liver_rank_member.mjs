@@ -13,9 +13,9 @@ test("rank forms reject forged member fields, duplicate parameters and invalid d
  assert.equal(rankFormInput(form("rank",{rank:"C2"})).rank,"C2");
  assert.throws(()=>rankFormInput(form("rank",{rank:"C2",member_id:"other"})));
  const duplicate=form("rank",{rank:"C2"});duplicate.append("rank","A");assert.throws(()=>rankFormInput(duplicate));
- assert.throws(()=>rankFormInput(form("schedule",{weekday:"1",time:"",next_date:"2026-02-30",next_time:"",date_reminder_time:"18:00"})));
+ assert.throws(()=>rankFormInput(form("schedule",{weekday:"1",next_date:"2026-02-30"})));
  const html=rankPageContent(initialRankState(),()=>requestId);
- assert.match(html,/不定期・曜日未設定/);assert.match(html,/次回更新予定日/);assert.match(html,/公式HPにランクを表示する/);assert.doesNotMatch(html,/変更なし・確認済みにする/);
+ assert.match(html,/不定期・曜日未設定/);assert.match(html,/次回更新予定日/);assert.match(html,/0:00固定/);assert.doesNotMatch(html,/type="time"/);assert.throws(()=>rankFormInput(form("schedule",{weekday:"1",next_date:"",time:"01:00"})));assert.match(html,/公式HPにランクを表示する/);assert.doesNotMatch(html,/変更なし・確認済みにする/);
 });
 function fixture(t){
  const sql=new DatabaseSync(":memory:");t.after(()=>sql.close());
