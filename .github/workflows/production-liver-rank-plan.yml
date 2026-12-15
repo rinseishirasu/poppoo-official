@@ -29,6 +29,7 @@ jobs:
       - run: node --experimental-sqlite --test portal-worker/tests/liver_rank_production_plan.mjs
       - run: node --experimental-sqlite --test portal-worker/tests/liver_rank_apply_preflight.mjs
       - run: node --experimental-sqlite --test portal-worker/tests/liver_rank_apply_rehearsal.mjs
+      - run: node --experimental-sqlite --test portal-worker/tests/liver_rank_worker_transition.mjs
   plan:
     needs: safety-test
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.actor == 'rinseishirasu' && github.triggering_actor == github.actor && github.run_attempt == 1
