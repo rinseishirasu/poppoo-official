@@ -47,6 +47,16 @@ test("workflow admission requires trusted main and numeric exact PLAN identifier
  assert.deepEqual(rankAdmissionCertificate(e,candidate),{base:env.GITHUB_SHA,candidate,runId:123,runNumber:24,jobId:456,baseline:111,target:113,ledger:"absent",retained:8,liveWrites:0,applyAuthorized:false});
  assert.throws(()=>rankAdmissionCertificate({...e,RANK_PLAN_JOB_ID:"1e3"},candidate),/CERT_INPUT/);
  assert.throws(()=>rankAdmissionCertificate({...e,GITHUB_REF:"refs/heads/dev"},candidate),/TRUSTED_MAIN_ONLY/);
- await assert.rejects(runRankWorkflow({e:env,candidate,mode:"apply"}),/NOT_CERTIFIED/);
+ await assert.rejects(runRankWorkflow({e:env,candidate,mode:"apply"}),/WRITERS_PAUSED_REQUIRED/);
  await assert.rejects(runRankWorkflow({e,candidate,mode:"admission",readGit:()=>"wrong"}),/CHECKOUT/);
+});
+
+test("production entry requires explicit paused writers and authorization before credential access",async()=>{
+ const {assertRankExecutionAuthorization,runRankWorkflow}=await import("../../scripts/liver-rank-production-apply.mjs");
+ const e={...env,RANK_WRITERS_PAUSED:"true"};
+ assert.doesNotThrow(()=>assertRankExecutionAuthorization(e,candidate));
+ for(const key of ["DB_RELEASE_ENABLED","RANK_APPLY_CONFIRMATION","RANK_WRITERS_PAUSED","GITHUB_WORKFLOW_REF","GITHUB_RUN_ATTEMPT"]){
+  let reads=0;await assert.rejects(runRankWorkflow({e:{...e,[key]:"invalid"},candidate,mode:"apply",fetchImpl:async()=>{reads++;}}));assert.equal(reads,0);
+ }
+ await assert.rejects(runRankWorkflow({e:{...e,RANK_PLAN_RUN_ID:"123",RANK_PLAN_RUN_NUMBER:"27",RANK_PLAN_JOB_ID:"456"},candidate,mode:"apply",readGit:()=>"wrong"}),/CHECKOUT/);
 });
