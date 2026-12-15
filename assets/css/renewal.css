@@ -818,3 +818,17 @@
 
 /* Live state is independent of scheduled destination links. */
 .profile-intro>.pop-streaming-slot:not([hidden]),.schedule-program>.pop-streaming-slot:not([hidden]),.home-today-card .pop-streaming-slot:not([hidden]),.profile-schedule-item .pop-streaming-slot:not([hidden]){margin-top:8px}
+
+
+/* LR05: public self-reported rank badges; explicit text, accessible contrast, no ordering changes. */
+.pop-liver-rank-slot{display:inline-flex;max-width:100%;margin:4px 0;vertical-align:middle}
+.pop-liver-rank-slot[hidden]{display:none}
+.pop-liver-rank{display:inline-flex;align-items:center;width:max-content;max-width:100%;border:1px solid currentColor;border-radius:999px;padding:3px 9px;font-size:.75rem;line-height:1.4;font-weight:750;white-space:nowrap}
+.pop-liver-rank.rank-a{background:#fff1ce;color:#704900}
+.pop-liver-rank.rank-b{background:#f0e8ff;color:#56338b}
+.pop-liver-rank.rank-c{background:#e4efff;color:#184c87}
+.pop-liver-rank.rank-d{background:#e1f4e9;color:#235b3b}
+.pop-liver-rank.rank-e{background:#eef0f3;color:#44515e}
+.pop-liver-rank-detail{display:inline-flex;flex-wrap:wrap;align-items:center;gap:6px 10px;max-width:100%}
+.pop-liver-rank-detail small{font-size:.75rem;overflow-wrap:anywhere}
+.home-mosaic-caption .pop-liver-rank-slot{margin:2px 0}
