@@ -57,6 +57,10 @@ const GROUPED_FEATURE_KEYS=Object.freeze([
  "PORTAL_STAFF_REQUESTS_ENABLED",
  "PORTAL_STAFF_RESOURCES_ENABLED",
  "PORTAL_STREAMING_RECURRING_ENABLED",
+ "POPPOO_LIVER_RANK_ENABLED",
+ "POPPOO_LIVER_RANK_PUBLIC_ENABLED",
+ "POPPOO_LIVER_RANK_REMINDERS_ENABLED",
+ "POPPOO_LIVER_RANK_NEWS_ENABLED",
  "PORTAL_SUPPORT_DELEGATION_ENABLED",
  "PORTAL_SUPPORT_DESK_ENABLED",
  "PORTAL_SURVEYS_ENABLED",
@@ -8585,7 +8589,10 @@ export default {
  },
  async scheduled(controller,env,ctx){if(dbReleaseGateActive(env))return;
   env=resolveFeatureEnvironment(env);if(!env){console.error("Invalid feature configuration; scheduled processing skipped");return;}
-  const work=()=>Promise.all([env.POPPOO_MAIL_RESERVATION_ENABLED==="true"?syncRegisteredMemberMail(env).catch(()=>{console.error("Mail reservation sync failed");}):Promise.resolve(),deliverNotifications(env).catch(()=>{}),deliverMemberCommunication(env).catch(()=>{}),deliverSharedCommunication(env).catch(()=>{}),runScheduledProjectPublications(env).catch(()=>{console.error("Scheduled project publication failed");}).then(()=>runScheduledNewsPublications(env)).catch(()=>{console.error("Scheduled NEWS publication failed");}).then(()=>runRecurringSchedulePublication(env)).catch(()=>{console.error("Recurring schedule publication failed");}),mediaIntakeEnabled(env)?import("./media-maintenance.mjs").then(m=>m.runMediaMaintenance(env.DB,env.MEDIA_KV)).catch(()=>{console.error("Media maintenance failed");}):Promise.resolve()]);
+  const work=()=>Promise.all([env.POPPOO_MAIL_RESERVATION_ENABLED==="true"?syncRegisteredMemberMail(env).catch(()=>{console.error("Mail reservation sync failed");}):Promise.resolve(),deliverNotifications(env).catch(()=>{}),deliverMemberCommunication(env).catch(()=>{}),deliverSharedCommunication(env).catch(()=>{}),runScheduledProjectPublications(env).catch(()=>{console.error("Scheduled project publication failed");}).then(()=>runScheduledNewsPublications(env)).catch(()=>{console.error("Scheduled NEWS publication failed");}).then(()=>runRecurringSchedulePublication(env)).catch(()=>{console.error("Recurring schedule publication failed");}).then(async()=>{
+   if(env.POPPOO_LIVER_RANK_NEWS_ENABLED!=="true")return;
+   const mod=await import("./liver-rank-news-publication.mjs");return mod.runAchievementPublication(env,{publicationReady,gitHead,githubDataset,sharePageHtml,encodeGitHubJson,bytesBase64,sitemapXml,gitBlob,gitCall});
+  }).catch(()=>{console.error("Rank achievement publication failed");}),mediaIntakeEnabled(env)?import("./media-maintenance.mjs").then(m=>m.runMediaMaintenance(env.DB,env.MEDIA_KV)).catch(()=>{console.error("Media maintenance failed");}):Promise.resolve()]);
   if(!dbReleaseTrackingConfigured(env)){ctx.waitUntil(work());return;}
   // The invocation token remains live until all scheduled promises settle.
   try{await dbReleaseTrack(env,"cron",async defer=>{defer(work());});}
