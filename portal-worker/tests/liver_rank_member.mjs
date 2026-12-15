@@ -1,0 +1,51 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {DatabaseSync} from "node:sqlite";
+import {createHash,timingSafeEqual} from "node:crypto";
+import {readFileSync} from "node:fs";
+import worker from "../index.js";
+import {rankFormInput,rankPageContent} from "../liver-rank-ui.mjs";
+import {initialRankState} from "../liver-rank-model.mjs";
+if(!crypto.subtle.timingSafeEqual)Object.defineProperty(crypto.subtle,"timingSafeEqual",{value:(a,b)=>timingSafeEqual(Buffer.from(a),Buffer.from(b))});
+const requestId="11111111-1111-4111-8111-111111111111";
+const form=(kind,extra={})=>new URLSearchParams({kind,revision:"0",request_id:requestId,confirm:"yes",...extra});
+test("rank forms reject forged member fields, duplicate parameters and invalid dates",()=>{
+ assert.equal(rankFormInput(form("rank",{rank:"C2"})).rank,"C2");
+ assert.throws(()=>rankFormInput(form("rank",{rank:"C2",member_id:"other"})));
+ const duplicate=form("rank",{rank:"C2"});duplicate.append("rank","A");assert.throws(()=>rankFormInput(duplicate));
+ assert.throws(()=>rankFormInput(form("schedule",{weekday:"1",time:"",next_date:"2026-02-30",next_time:"",date_reminder_time:"18:00"})));
+ const html=rankPageContent(initialRankState(),()=>requestId);
+ assert.match(html,/不定期・曜日未設定/);assert.match(html,/次回更新予定日/);assert.match(html,/公式HPにランクを表示する/);assert.doesNotMatch(html,/変更なし・確認済みにする/);
+});
+function fixture(t){
+ const sql=new DatabaseSync(":memory:");t.after(()=>sql.close());
+ sql.exec("CREATE TABLE accounts(id TEXT PRIMARY KEY,member_id TEXT,role TEXT,status TEXT);CREATE TABLE sessions(token_hash TEXT PRIMARY KEY,account_id TEXT,expires_at INTEGER,created_at TEXT DEFAULT CURRENT_TIMESTAMP);CREATE TABLE login_limits(bucket_hash TEXT PRIMARY KEY,attempts INTEGER,window_until INTEGER);CREATE TABLE member_lifecycle_history(member_id TEXT,revision INTEGER,state TEXT);INSERT INTO accounts VALUES('a','member-a','member','active'),('b','member-b','member','active'),('op',NULL,'admin','active');");
+ sql.exec(readFileSync(new URL("../migrations/0112_liver_rank_history.sql",import.meta.url),"utf8"));
+ const tokens=["a","b","c"].map(x=>x.repeat(64));
+ for(let i=0;i<3;i++)sql.prepare("INSERT INTO sessions(token_hash,account_id,expires_at) VALUES(?,?,?)").run(createHash("sha256").update(tokens[i]).digest("hex"),["a","b","op"][i],Math.floor(Date.now()/1000)+3600);
+ const stmt=(q,p=[])=>({bind:(...v)=>stmt(q,v),all:async()=>({results:sql.prepare(q).all(...p)}),first:async()=>sql.prepare(q).get(...p)??null,run:async()=>({success:true,meta:sql.prepare(q).run(...p)})});
+ const env={DB:{prepare:q=>stmt(q)},PORTAL_TEST_MODE:"true",POPPOO_LIVER_RANK_ENABLED:"true"};
+ const origin="https://portal.poppoo.jp";
+ const call=(path,{token=tokens[0],csrf="",body=null,originValue=origin,extraEnv={}}={})=>worker.fetch(new Request(origin+path,{method:body===null?"GET":"POST",headers:{Cookie:(token?"__Host-poppoo_session="+token:"")+(csrf?"; __Host-poppoo_csrf="+csrf:""),...(body===null?{}:{"Origin":originValue,"Content-Type":"application/x-www-form-urlencoded"})},...(body===null?{}:{body:body.toString()})}),{...env,...extraEnv});
+ return {sql,call,tokens};
+}
+test("actual Worker routes authenticate, enforce CSRF, save, redirect and isolate member state",async t=>{
+ const {sql,call,tokens}=fixture(t);
+ assert.equal((await call("/member/rank",{extraEnv:{POPPOO_LIVER_RANK_ENABLED:"false"}})).status,404);
+ assert.equal((await call("/member/rank",{token:""})).status,303);
+ assert.equal((await call("/member/rank",{token:tokens[2]})).status,403);
+ const response=await call("/member/rank");assert.equal(response.status,200);
+ const html=await response.text();assert.match(html,/配信者ランク管理/);assert.match(html,/data-reborn="member"/);
+ const csrf=html.match(/name="csrf" value="([a-f0-9]{64})"/)[1];
+ const body=form("rank",{rank:"C2",csrf});
+ assert.equal((await call("/member/rank/save",{body})).status,403);
+ assert.equal((await call("/member/rank/save",{body,csrf,originValue:"https://other.example"})).status,403);
+ const saved=await call("/member/rank/save",{body,csrf});assert.equal(saved.status,303);assert.equal(saved.headers.get("location"),"/member/rank?saved=1");
+ const current=await (await call("/member/rank",{csrf})).text();assert.match(current,/変更なし・確認済みにする/);
+ const other=await (await call("/member/rank",{token:tokens[1]})).text();assert.doesNotMatch(other,/変更なし・確認済みにする/);
+ assert.equal((await call("/member/rank/save",{body,csrf})).status,409);
+ const forged=form("unchanged",{rank:"A",revision:"1",request_id:"22222222-2222-4222-8222-222222222222",csrf});
+ assert.equal((await call("/member/rank/save",{body:forged,csrf})).status,409);
+ assert.equal(sql.prepare("SELECT COUNT(*) n FROM liver_rank_history").get().n,1);
+ assert.equal((await call("/member/rank",{extraEnv:{PORTAL_MAINTENANCE:"true"}})).status,503);
+});
