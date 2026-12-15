@@ -66,6 +66,7 @@ test("manager UI escapes member labels and fixes update time",async t=>{
 });
 test("actual Worker manager routes enforce auth, CSRF and assignment",async t=>{
  const {db,call,tokens,sql}=fixture(t);
+ t.mock.method(globalThis,"fetch",async()=>new Response("[]",{headers:{"Content-Type":"application/json"}}));
  await changeMemberRank(db,a,{action:"confirm",rank:"C2",requestId:uid(10),expectedRevision:0},now);
  const path="/manager/rank?member="+a.id+"&slot=primary";
  const page=await call(path);assert.equal(page.status,200);
