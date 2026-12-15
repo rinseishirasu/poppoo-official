@@ -1,7 +1,7 @@
 // Recovery of attempt #19 only. Deploy an already-created exact version;
  // never create versions, rerun migrations, change bindings or publish main.
 import {pathToFileURL} from "node:url";
-import {prepareExitReview,interrupted,inspectExitSnapshot} from "./liver-rank-exit-review.mjs";
+import {prepareExitReview,interrupted,inspectExitBindings,inspectExitSnapshot} from "./liver-rank-exit-review.mjs";
 import {readReleaseInventory,releaseInventoryRead} from "./db-release-adapter.mjs";
 import {retainedControlSql,retainedFingerprint,retainedEightFingerprint} from "./db-release-control.mjs";
 import {health} from "./release-renewal.mjs";
@@ -39,11 +39,8 @@ async function run(){
  demand(source.version===before.active,"RANK_EXIT_SOURCE_DRIFT");
  const detached=async()=>{const detail=await get(beta+"/versions/"+id+"?include=modules"),legacy=await get(wp+"/versions/"+id);demand(legacy.id===id,"RANK_EXIT_LEGACY_ID");assertDetachedExit({ids:before.ids,active:before.active,detail,source:source.detail});
   const barrier=await control.status();
-  const fakeHealth={...await health(),dbReleaseGateActive:false,maintenanceEnabled:false,productionEnabled:true,publicationEnabled:true,discordEnabled:record.controls.PORTAL_DISCORD_ENABLED==="true"};
-  // The target is detached, so its health cannot be observed yet. Verify its
-  // code/bindings and control state; the real health is mandatory after deploy.
-  const x=inspectExitSnapshot({record,snapshot:{...source,detail,legacy},modules,connection,barrier,h:fakeHealth});
-  demand(x.activeControls==="normal"&&x.storedControls==="normal"&&x.barrierClosed&&x.barrierEpoch===6&&x.activeWriters===0,"RANK_EXIT_DETACHED_PROOF");
+  const x=inspectExitBindings({record,snapshot:{...source,detail,legacy},modules,connection});
+  demand(x.active==="normal"&&x.stored==="normal"&&barrier.owner===p.runId&&barrier.epoch===6&&barrier.active===0&&barrier.retained===8,"RANK_EXIT_DETACHED_PROOF");
  };
  await detached();await refs();
  const current=await ctx.snapshot();demand(current.version===before.active,"RANK_EXIT_SNAPSHOT");
@@ -53,7 +50,7 @@ async function run(){
  const deployment=await requestJson("https://api.cloudflare.com/client/v4",connection.workerToken,root+wp+"/deployments",{method:"POST",body:{strategy:"percentage",versions:[{version_id:id,percentage:100}]},label:"RANK_EXIT_DEPLOY"});
  const after=await stable();demand(deployment?.id===after.id&&after.id!==before.id&&after.active===id&&same(after.ids,before.ids),"RANK_EXIT_DEPLOY_RECEIPT");
  let ready=false;
- for(let i=0;i<13;i++){const h=await health(),barrier=await control.status(),worker=await read.workerSnapshot();demand(worker.version===id&&barrier.owner===p.runId&&barrier.epoch===6&&barrier.active===0,"RANK_EXIT_POSTDEPLOY_DRIFT");const x=inspectExitSnapshot({record,snapshot:worker,modules,connection,barrier,h});demand(x.activeControls==="normal","RANK_EXIT_POSTDEPLOY_CONTROLS");if(x.action==="barrier-open-only"){ready=true;break;}if(i<12)await new Promise(r=>setTimeout(r,5000));}
+ for(let i=0;i<13;i++){const h=await health(),barrier=await control.status(),worker=await read.workerSnapshot();demand(worker.version===id&&barrier.owner===p.runId&&barrier.epoch===6&&barrier.active===0,"RANK_EXIT_POSTDEPLOY_DRIFT");const x=inspectExitSnapshot({record,snapshot:worker,modules,connection,barrier,h});demand(x.activeControls==="normal","RANK_EXIT_POSTDEPLOY_CONTROLS");if(x.action==="barrier-open-only"){ready=true;break;}demand(h.ok===true&&h.liverRankSchemaReady===true&&h.dbReleaseTrackingClosed===true,"RANK_EXIT_POSTDEPLOY_HEALTH");if(i<12)await new Promise(r=>setTimeout(r,5000));}
  demand(ready,"RANK_EXIT_HEALTH_TIMEOUT");
  console.log("RANK_EXIT_NORMAL_CONFIRMED");
  await refs();const final=await ctx.snapshot();demand(final.version===id&&final.result.action==="barrier-open-only"&&final.result.barrierEpoch===6&&final.result.activeWriters===0,"RANK_EXIT_PREOPEN");

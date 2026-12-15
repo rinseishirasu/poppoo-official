@@ -23,7 +23,7 @@ export function classifyExit({normal,strict,owner,active,retained,healthMatches}
  if(!healthMatches)return "health-mismatch";
  return owner===null?"already-open":normal?"barrier-open-only":"worker-exit-and-barrier";
 }
-export function inspectExitSnapshot({record,snapshot,modules,connection,barrier,h}){
+export function inspectExitBindings({record,snapshot,modules,connection}){
  const p=interrupted;
  demand(record.runId===p.runId&&record.base===p.base&&record.candidate===p.candidate&&record.database===connection.database,"RANK_EXIT_RECORD");
  demand(same(proof(snapshot.detail.modules),proof(modules))&&hash(JSON.stringify(snapshot.cron.schedules.map(s=>s.cron).sort()))===record.cronDigest,"RANK_EXIT_CODE_CRON");
@@ -35,6 +35,10 @@ export function inspectExitSnapshot({record,snapshot,modules,connection,barrier,
  };
  const active=check(snapshot.detail.bindings),legacy=check(snapshot.legacy.resources.bindings),stored=check(snapshot.settings.bindings);
  demand(active===legacy&&["normal","strict"].includes(active)&&["normal","strict"].includes(stored),"RANK_EXIT_CONTROL_DRIFT");
+ return {active,stored};
+}
+export function inspectExitSnapshot({record,snapshot,modules,connection,barrier,h}){
+ const {active,stored}=inspectExitBindings({record,snapshot,modules,connection});
  const closed=barrier.owner!==null,healthMatches=rankTransitionHealth(h,{phase:active==="normal"?"exit":"candidate",closed,discord:record.controls.PORTAL_DISCORD_ENABLED==="true"});
  const action=classifyExit({normal:active==="normal",strict:active==="strict",owner:barrier.owner,active:barrier.active,retained:barrier.retained,healthMatches});
  return {activeControls:active,storedControls:stored,healthMatches,barrierClosed:closed,barrierEpoch:barrier.epoch,activeWriters:barrier.active,retained:barrier.retained,action,health:Object.fromEntries(["ok","schemaReady","dbReleaseGateActive","dbReleaseTrackingClosed","maintenanceEnabled","productionEnabled","publicationEnabled","discordEnabled","liverRankSchemaReady","liverRankEnabled","liverRankPublicEnabled","liverRankRemindersEnabled","liverRankNewsEnabled"].map(k=>[k,typeof h[k]==="boolean"?h[k]:null]))};
