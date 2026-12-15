@@ -15,7 +15,7 @@ export function rankFormInput(f){
  const kind=one(f,"kind"),revision=one(f,"revision"),requestId=one(f,"request_id");
  if(!/^(?:0|[1-9][0-9]{0,14})$/.test(revision)||!/^[a-f0-9-]{36}$/.test(requestId)||one(f,"confirm")!=="yes"||f.getAll("csrf").length>1)throw Error("Invalid rank form");
  const common=["kind","revision","request_id","confirm","csrf"];
- const allowed={rank:["rank"],unchanged:["rank"],schedule:["weekday","next_date"],preferences:["public_opt_in","reminder_enabled"]};
+ const allowed={rank:["rank"],unchanged:["rank"],schedule:["weekday","next_date"],preferences:["public_opt_in","reminder_enabled","news_opt_in"]};
  if(!Object.hasOwn(allowed,kind)||[...f.keys()].some(k=>!common.includes(k)&&!allowed[kind].includes(k)))throw Error("Invalid rank form");
  const base={requestId,expectedRevision:Number(revision)};
  if(kind==="rank"||kind==="unchanged"){
@@ -23,7 +23,7 @@ export function rankFormInput(f){
   if(rank===null)throw Error("Invalid rank form");
   return {...base,action:"confirm",rank,...(kind==="unchanged"?{requireSameRank:true}:{})};
  }
- if(kind==="preferences")return {...base,action:"settings",publicOptIn:boolean(f,"public_opt_in"),reminderEnabled:boolean(f,"reminder_enabled")};
+ if(kind==="preferences")return {...base,action:"settings",publicOptIn:boolean(f,"public_opt_in"),reminderEnabled:boolean(f,"reminder_enabled"),newsOptIn:boolean(f,"news_opt_in")};
  const weekday=one(f,"weekday");
  if(weekday!==""&&!/^[0-6]$/.test(weekday))throw Error("Invalid rank form");
  return {...base,action:"settings",schedule:normalizeSchedule({weekday:weekday===""?null:Number(weekday),nextDate:one(f,"next_date")||null})};
@@ -40,7 +40,7 @@ export function rankPageContent(state,requestId=()=>crypto.randomUUID()){
  const rankForm=form("rank",'<label>REALITYで確認したランク'+select("rank",rankItems,state.rank)+'</label>',"ランクを登録・確認する");
  const unchanged=state.rank===null?"":form("unchanged",hidden("rank",state.rank),"変更なし・確認済みにする");
  const schedule=form("schedule",'<label>毎週の更新曜日'+select("weekday",[["","不定期・曜日未設定"],...dayNames.map((d,i)=>[i,d+"曜日"])],s.weekday)+'</label><p>更新時刻は日本時間0:00固定です。曜日を設定しなくても次回日付だけ指定できます。下の日付は毎週設定より優先されます。空欄にすると毎週設定から計算します。</p><label>次回更新予定日（任意）'+field("next_date","date",s.nextDate)+'</label>',"更新予定を保存");
- const prefs=form("preferences",'<label>公式HPにランクを表示する'+select("public_opt_in",boolOptions,Number(state.publicOptIn))+'</label><p>公開対象は本人が確認したランクのみ。更新予定や確認履歴は公開しません。未登録・未参加の場合は公開されません。</p><label>更新確認リマインダーを受け取る'+select("reminder_enabled",boolOptions,Number(state.reminderEnabled))+'</label>',"公開・通知設定を保存");
+ const prefs=form("preferences",'<label>公式HPにランクを表示する'+select("public_opt_in",boolOptions,Number(state.publicOptIn))+'</label><p>公開対象は本人が確認したランクのみ。更新予定や確認履歴は公開しません。未登録・未参加の場合は公開されません。</p><label>更新確認リマインダーを受け取る'+select("reminder_enabled",boolOptions,Number(state.reminderEnabled))+'</label><label>Aランク到達時に公式NEWSを自動掲載する'+select("news_opt_in",boolOptions,Number(state.newsOptIn))+'</label><p>ランク公開への同意も必要です。本人確認による昇格時のみ、活動名とA到達を公開記事に掲載します。公開記事は検索・共有される可能性があり、同意を取り消しても外部のコピーは消去できません。既存記事の削除は運営へご相談ください。</p>',"公開・通知設定を保存");
  return '<p><a href="/">ダッシュボード</a>　<a href="/activity">活動記録</a></p>'+rankSummaryContent(state).replace('<p><a href="/member/rank">ランクを確認・更新する ›</a></p>',"")+
  '<div class="portal-grid"><section class="portal-section"><h2>ランクの確認・更新</h2><p>最終確認：'+esc(stamp(state.confirmedAt))+'</p><p>最終変更：'+esc(stamp(state.changedAt))+'</p>'+rankForm+unchanged+'<p>早期ランクアップ時は更新後に次回予定もご確認ください。</p></section><section class="portal-section"><h2>更新サイクル</h2><p>すべて日本時間です。月曜日固定ではありません。</p>'+schedule+'</section><section class="portal-section"><h2>公開・通知設定</h2><p>公式HPへの表示と通知は対応機能の有効化後に反映されます。</p>'+prefs+'</section></div>';
 }
