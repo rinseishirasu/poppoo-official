@@ -21,6 +21,8 @@ jobs:
       - run: node --experimental-sqlite --test portal-worker/tests/liver_rank_member.mjs
       - run: node --experimental-sqlite --test portal-worker/tests/liver_rank_manager.mjs
       - run: node --experimental-sqlite --test portal-worker/tests/liver_rank_admin.mjs
+      - run: node --experimental-sqlite --test portal-worker/tests/liver_rank_public.mjs
+      - run: node --check assets/js/pages.js
       - name: Offline migration rehearsal
         run: |
           base="$(git merge-base HEAD origin/main)"
