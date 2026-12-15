@@ -49,3 +49,18 @@ export async function readAchievementCandidate(db,accountId){
  if(rows.length>10000)return null;
  return achievementCandidate(rows.reverse(),accountId);
 }
+
+export async function achievementNewsId(candidate){
+ const bytes=new TextEncoder().encode(candidate.accountId+":"+candidate.revision);
+ const digest=new Uint8Array(await crypto.subtle.digest("SHA-256",bytes));
+ return "rank-a-"+Array.from(digest,b=>b.toString(16).padStart(2,"0")).join("").slice(0,40);
+}
+export async function enqueueAchievement(db,accountId,{enabled=false,since=null,now=Date.now()}={}){
+ // The release must provide an explicit activation boundary to avoid backfill.
+ if(!enabled||!Number.isSafeInteger(since)||since<0||!Number.isSafeInteger(now)||now<since)return null;
+ const c=await readAchievementCandidate(db,accountId);
+ if(!c||!Number.isSafeInteger(c.confirmedAt)||c.confirmedAt<since||c.confirmedAt>now)return null;
+ const id=await achievementNewsId(c);
+ const result=await db.prepare("INSERT INTO liver_rank_news_jobs(id,member_id,account_id,confirmation_revision,confirmed_at,created_at,updated_at) SELECT ?,?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM accounts a JOIN liver_rank_history h ON h.member_id=a.member_id WHERE a.id=? AND a.member_id=? AND "+eligible+" AND "+latest+" AND h.rank='A' AND h.public_opt_in=1 AND h.news_opt_in=1 AND NOT EXISTS(SELECT 1 FROM liver_rank_history x WHERE x.member_id=a.member_id AND x.revision>? AND (x.rank IS NOT 'A' OR x.public_opt_in<>1 OR x.news_opt_in<>1 OR x.action IN ('manager_correction','admin_correction')))) ON CONFLICT DO NOTHING RETURNING id").bind(id,c.memberId,c.accountId,c.revision,c.confirmedAt,now,now,c.accountId,c.memberId,c.revision).all();
+ return result.results?.length===1?id:null;
+}
