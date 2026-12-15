@@ -1,17 +1,19 @@
 // LR10-C1: fail-closed admission shell. No live transport or credentials.
 import {pathToFileURL} from "node:url";
+import {git} from "./release-renewal.mjs";
 import {assertInvocation,assertScope,assertGreen} from "./liver-rank-production-plan.mjs";
 import {assertRankApplyFrozen,verifyExactRankPlanReceipt} from "./liver-rank-apply-preflight.mjs";
-export function assertRankApplyInvocation(e,candidate){
+export function assertRankWorkflowInvocation(e,candidate){
  assertInvocation(e,candidate);
- if(e.GITHUB_WORKFLOW_REF!=="rinseishirasu/poppoo-official/.github/workflows/production-liver-rank-apply.yml@refs/heads/main"||e.DB_RELEASE_ENABLED!=="true"||e.RANK_APPLY_CONFIRMATION!=="APPLY LIVER RANK 0113") throw Error("RANK_APPLY_EXPLICIT_AUTHORIZATION");
+ if(e.GITHUB_WORKFLOW_REF!=="rinseishirasu/poppoo-official/.github/workflows/production-liver-rank-apply.yml@refs/heads/main" ) throw Error("RANK_APPLY_EXPLICIT_AUTHORIZATION");
+}
+export function assertRankApplyInvocation(e,candidate){
+ assertRankWorkflowInvocation(e,candidate);
+ if(e.DB_RELEASE_ENABLED!=="true"||e.RANK_APPLY_CONFIRMATION!=="APPLY LIVER RANK 0113") throw Error("RANK_APPLY_EXPLICIT_AUTHORIZATION");
 }
 export function rankApply(e,candidate){
  assertRankApplyInvocation(e,candidate);
  assertRankApplyFrozen();
-}
-if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
- try{rankApply(process.env,process.argv[2]);}catch(e){console.error("RANK_APPLY_STOP",/^RANK_[A-Z0-9_]+$/.test(e.message)?e.message:"REVIEW_REQUIRED");process.exitCode=1;}
 }
 
 const requireRank=(ok,code)=>{if(!ok)throw Error(code)};
@@ -26,7 +28,7 @@ export function parseRankPlanLog(log){
 // Read-only admission. The caller must provide trusted GitHub GET and job-log
 // adapters; no credentialed CLI or write adapter is enabled by this function.
 export async function prepareRankApplyAdmission({e,candidate,certificate,read,readJobLog,readGit,makePlan}){
- assertRankApplyInvocation(e,candidate);
+ assertRankWorkflowInvocation(e,candidate);
  const base=e.GITHUB_SHA;
  requireRank(typeof read==="function"&&typeof readJobLog==="function","RANK_ADMISSION_READERS");
  const checkRefs=async()=>requireRank((await read("/git/ref/heads/main")).object?.sha===base&&(await read("/git/ref/heads/feature/liver-rank-update")).object?.sha===candidate,"RANK_ADMISSION_REF_DRIFT");
@@ -49,7 +51,7 @@ export async function prepareRankApplyAdmission({e,candidate,certificate,read,re
 export function createRankEvidenceReaders({token,fetchImpl=fetch}){
  requireRank(typeof token==="string"&&token.length>0&&token.trim()===token&&typeof fetchImpl==="function","RANK_EVIDENCE_TOKEN");
  const root="https://api.github.com/repos/rinseishirasu/poppoo-official";
- const headers={Authorization:"Bearer "+token,Accept:"application/vnd.github+json","X-GitHub-Api-Version":"2022-11-28"};
+ const headers={Authorization:"Bearer "+token,Accept:"application/vnd.github+json","X-GitHub-Api-Version":"2022-11-28","Cache-Control":"no-cache"};
  const get=(url,h)=>fetchImpl(url,{method:"GET",headers:h,redirect:"manual",signal:AbortSignal.timeout(30000)});
  const read=async path=>{
   requireRank(typeof path==="string"&&(/^(?:\/git\/ref\/heads\/(?:main|feature\/liver-rank-update)|\/actions\/runs\/[1-9]\d*(?:\/jobs)?|\/actions\/workflows\/(?:liver-rank-check|integrated-check)\.yml\/runs\?head_sha=[a-f0-9]{40}&event=push)$/.test(path)),"RANK_EVIDENCE_PATH");
@@ -74,4 +76,22 @@ export function createRankEvidenceReaders({token,fetchImpl=fetch}){
 export async function prepareRankGitHubAdmission({e,candidate,certificate,fetchImpl,readGit,makePlan}){
  const readers=createRankEvidenceReaders({token:e.GITHUB_TOKEN,fetchImpl});
  return prepareRankApplyAdmission({e,candidate,certificate,...readers,readGit,makePlan});
+}
+
+export function rankAdmissionCertificate(e,candidate){
+ assertRankWorkflowInvocation(e,candidate);
+ const number=k=>{const v=e[k];requireRank(/^[1-9][0-9]*$/.test(v||"")&&Number.isSafeInteger(Number(v)),"RANK_ADMISSION_CERT_INPUT");return Number(v);};
+ return Object.freeze({base:e.GITHUB_SHA,candidate,runId:number("RANK_PLAN_RUN_ID"),runNumber:number("RANK_PLAN_RUN_NUMBER"),jobId:number("RANK_PLAN_JOB_ID"),baseline:111,target:113,ledger:"absent",retained:8,liveWrites:0,applyAuthorized:false});
+}
+export async function runRankWorkflow({e,candidate,mode,readGit=git,fetchImpl}){
+ if(mode==="apply")return rankApply(e,candidate); // remains unconditionally frozen
+ requireRank(mode==="admission","RANK_WORKFLOW_MODE");
+ const certificate=rankAdmissionCertificate(e,candidate);
+ requireRank(readGit("rev-parse","HEAD")===e.GITHUB_SHA&&!readGit("status","--porcelain","--untracked-files=no"),"RANK_WORKFLOW_CHECKOUT");
+ const a=await prepareRankGitHubAdmission({e,candidate,certificate,fetchImpl,readGit});
+ return {base:a.base,candidate:a.candidate,ci:a.ci,planRun:certificate.runNumber,baseline:a.plan.baselineVersion,target:a.plan.targetVersion,liveWrites:0,applyAuthorized:false};
+}
+if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
+ const [candidate,mode,...extra]=process.argv.slice(2);
+ Promise.resolve().then(()=>{requireRank(extra.length===0,"RANK_WORKFLOW_ARGS");return runRankWorkflow({e:process.env,candidate,mode});}).then(a=>console.log("RANK_ADMISSION_OK",JSON.stringify(a))).catch(e=>{console.error("RANK_APPLY_STOP",/^RANK_[A-Z0-9_]+$/.test(e.message)?e.message:"REVIEW_REQUIRED");process.exitCode=1;});
 }

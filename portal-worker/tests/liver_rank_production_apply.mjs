@@ -40,3 +40,13 @@ test("GitHub evidence reads are scoped and signed log redirect carries no author
  const bad=createRankEvidenceReaders({token:"fixture",fetchImpl:async()=>new Response(null,{status:302,headers:{location:"https://example.com/log"}})});
  await assert.rejects(bad.readJobLog(123),/LOG_REDIRECT/);
 });
+
+test("workflow admission requires trusted main and numeric exact PLAN identifiers, without enabling APPLY",async()=>{
+ const {rankAdmissionCertificate,runRankWorkflow}=await import("../../scripts/liver-rank-production-apply.mjs");
+ const e={...env,DB_RELEASE_ENABLED:"false",RANK_APPLY_CONFIRMATION:"",RANK_PLAN_RUN_ID:"123",RANK_PLAN_RUN_NUMBER:"24",RANK_PLAN_JOB_ID:"456"};
+ assert.deepEqual(rankAdmissionCertificate(e,candidate),{base:env.GITHUB_SHA,candidate,runId:123,runNumber:24,jobId:456,baseline:111,target:113,ledger:"absent",retained:8,liveWrites:0,applyAuthorized:false});
+ assert.throws(()=>rankAdmissionCertificate({...e,RANK_PLAN_JOB_ID:"1e3"},candidate),/CERT_INPUT/);
+ assert.throws(()=>rankAdmissionCertificate({...e,GITHUB_REF:"refs/heads/dev"},candidate),/TRUSTED_MAIN_ONLY/);
+ await assert.rejects(runRankWorkflow({e:env,candidate,mode:"apply"}),/NOT_CERTIFIED/);
+ await assert.rejects(runRankWorkflow({e,candidate,mode:"admission",readGit:()=>"wrong"}),/CHECKOUT/);
+});
