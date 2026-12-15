@@ -1,4 +1,6 @@
 // LR02 authenticated adapter. Main Worker checks CSRF and same-origin before POST.
+import {readRankHistory} from "./liver-rank-history.mjs";
+import {rankHistoryContent,historyUnavailable} from "./liver-rank-history-ui.mjs";
 import {readMemberRank,changeMemberRank} from "./liver-rank-store.mjs";
 import {rankFormInput,rankPageContent,rankSummaryContent} from "./liver-rank-ui.mjs";
 export const rankEnabled=env=>env.POPPOO_LIVER_RANK_ENABLED==="true"&&env.PORTAL_MAINTENANCE!=="true";
@@ -11,7 +13,7 @@ export async function memberRankPage(env,session,h,form=null,saved=false){
   try{await changeMemberRank(env.DB,session,input)}catch{return h.page("liverRank","保存できませんでした。最新の状態と入力内容をご確認ください。",409,back);}
   return h.redirect("/member/rank?saved=1");
  }
- try{return h.page("liverRank",saved?"配信者ランク情報を保存しました。":"",200,rankPageContent(await readMemberRank(env.DB,session)));}
+ try{const state=await readMemberRank(env.DB,session);const history=await readRankHistory(env.DB,session).then(rankHistoryContent).catch(()=>historyUnavailable);return h.page("liverRank",saved?"配信者ランク情報を保存しました。":"",200,rankPageContent(state)+history);}
  catch{return h.page("liverRank","配信者ランク管理を利用できません。",503,back);}
 }
 export async function memberRankSummary(env,session){
