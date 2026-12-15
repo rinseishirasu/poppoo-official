@@ -49,7 +49,7 @@ export function createRankWorkerTransition({connection,plan,readSnapshot,readHea
  const snapshot=async(controls,modules)=>{
   const x=await readSnapshot();
   demand(x.version===active&&same(moduleProof(x.detail.modules),moduleProof(modules))&&cron(x)===cron(initial),"RANK_WORKER_DRIFT");
-  checkBindings(x.settings.bindings,controls);checkBindings(x.legacy.resources.bindings,controls);checkBindings(x.detail.bindings,controls);return x;
+  checkBindings(x.legacy.resources.bindings,controls);checkBindings(x.detail.bindings,controls);return x;
  };
  const transition=async phase=>{
   demand(!stopped&&!busy&&phase===order[phaseIndex],"RANK_WORKER_PHASE");busy=true;
@@ -60,6 +60,7 @@ export function createRankWorkerTransition({connection,plan,readSnapshot,readHea
    }
    const discord=normal.PORTAL_DISCORD_ENABLED==="true",source=phase==="exit"?newModules:oldModules;
    const x=await snapshot(phase==="maintenance"?normal:strictControls,source);
+   if(phase==="maintenance")checkBindings(x.settings.bindings,normal);
    const matches=(h,p,closed)=>rankTransitionHealth(h,{phase:p,closed,discord});
    const input=phase==="maintenance"?{version:x.version,stored:x.settings.bindings,legacyDetail:x.legacy,betaDetail:x.detail,reviewedModules:oldModules,matchesHealth:(h,strict)=>matches(h,strict?"maintenance":"normal",false)}:{version:x.version,detail:x.detail,baseline:initial.detail.bindings,normal,sourceModules:source,targetModules:newModules,matchesBefore:h=>matches(h,phase==="candidate"?"maintenance":"candidate",true),matchesAfter:h=>matches(h,phase,true)};
    const result=await worker.transition(phase,input);

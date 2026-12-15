@@ -44,12 +44,19 @@ export async function createRankConnectedApply({admission,connection,migrations,
  demand(baseline.filter(b=>b.type==="send_email"||b.name==="POPPOO_MAIL_SENDER").length===1&&baseline.some(isPortalSender)&&normal.PORTAL_MAINTENANCE==="false"&&normal.PORTAL_PRODUCTION_ENABLED==="true"&&normal.PORTAL_PUBLICATION_ENABLED==="true","RANK_CONNECTED_SETTINGS");
  const cron=x=>hash(JSON.stringify(x.schedules.map(s=>s.cron).sort()));
  let phase="normal",version=111,closed=false,active=initial.version,settings=null,checkpoint=null,pages=false;
+ const checkBindings=(b,expected,code)=>{
+  assertControlBinding(b,controlDatabase,database);assertRankFlagsDormant(b);
+  demand(b.length===baseline.length&&new Set(b.map(i=>i.name)).size===b.length&&digest(b)===digest(baseline)&&Object.keys(strictControls).every(k=>controlSnapshot(b)[k]===expected[k]),code);
+ };
+ checkBindings(initial.settings.bindings,normal,"RANK_CONNECTED_INITIAL_STORED_BINDINGS");
  const snapshot=async()=>{
   const x=await read.workerSnapshot(),expected=["maintenance","candidate"].includes(phase)?strictControls:normal;
   demand(x.version===active&&cron(x.cron)===cron(initial.cron),"RANK_CONNECTED_WORKER_DRIFT");
-  for(const b of [x.detail.bindings,x.settings.bindings,x.legacy.resources.bindings]){
-   assertControlBinding(b,controlDatabase,database);assertRankFlagsDormant(b);
-   demand(b.length===baseline.length&&new Set(b.map(i=>i.name)).size===b.length&&digest(b)===digest(baseline)&&Object.keys(strictControls).every(k=>controlSnapshot(b)[k]===expected[k]),"RANK_CONNECTED_BINDINGS");
+  // The script-level settings endpoint can represent a detached or stored
+  // configuration, not necessarily the deployed version. Initial stored
+  // settings are checked separately; active-version proofs remain mandatory.
+  for(const [label,b] of [["DETAIL",x.detail.bindings],["LEGACY",x.legacy.resources.bindings]]){
+   checkBindings(b,expected,"RANK_CONNECTED_BINDINGS_"+label);
   }
   return x;
  };

@@ -34,7 +34,7 @@ const normal={...strictControls,PORTAL_MAINTENANCE:"false",PORTAL_PRODUCTION_ENA
 const bindings=[...Object.entries(normal).map(([name,text])=>({name,text,type:"plain_text"})),{name:"DB",type:"d1",id:connection.database},{name:"RELEASE_CONTROL_DB",type:"d1",id:connection.controlDatabase},{name:"POPPOO_MAIL_SENDER",type:"send_email",allowed_sender_addresses:["noreply@poppoo.jp"]}];
 const metadata={main_module:"index.js",compatibility_date:"2026-01-01",compatibility_flags:["nodejs_compat"]};
 const readEvidence=async p=>p.endsWith("/jobs")?{jobs:[{name:"safety-test",status:"completed",conclusion:"success"},{id:cert.jobId,name:"plan",status:"completed",conclusion:"success",steps:[{name:"Read-only production PLAN for exact rank candidate",status:"completed",conclusion:"success"}]}]}:{id:cert.runId,run_number:cert.runNumber,head_sha:cert.base,head_branch:"main",event:"workflow_dispatch",run_attempt:1,status:"completed",conclusion:"success",path:".github/workflows/production-liver-rank-plan.yml"};
-function fixture(t,fault=""){
+function fixture(t,fault="",storedMode="active"){
  const db=new DatabaseSync(":memory:"),control=new DatabaseSync(":memory:");
  t.after(()=>{db.close();control.close();});
  db.exec(install);db.exec("PRAGMA foreign_keys=ON");for(const m of old)if(m.version>=10)db.exec(m.sql);
@@ -76,7 +76,7 @@ function fixture(t,fault=""){
   assert.equal(token,"worker");
   if(p===wp+"/deployments"){if(o.method==="POST"){const next=o.body.versions[0].version_id;const stage=phase==="normal"?"maintenance":phase==="maintenance"?"candidate":"exit";record("deploy:"+stage);active=next;phase=stage;deployment=uid(20+details.size);return {id:deployment};}return {deployments:[{id:deployment,versions:[{version_id:active,percentage:100}]}]};}
   if(p.startsWith(wp+"/versions?page="))return {items:[...details.keys()].map(id=>({id}))};
-  if(p===wp+"/settings")return {bindings:details.get(active).bindings};
+  if(p===wp+"/settings")return {bindings:details.get(storedMode==="latest"?[...details.keys()].at(-1):storedMode==="initial"?uid(10):active).bindings};
   if(p===wp+"/schedules")return {schedules:[{cron:"* * * * *"}]};
   if(p.startsWith(wp+"/versions/")){const x=details.get(p.split("/").at(-1));return {id:x.id,resources:{bindings:x.bindings}};}
   if(p===beta+"/versions?deploy=false"){const stage=phase==="normal"?"maintenance":phase==="maintenance"?"candidate":"exit";record("create:"+stage);const id=uid(10+details.size);const b=o.body.bindings.map(x=>x.type==="inherit"?details.get(x.version_id).bindings.find(y=>y.name===x.name):x);details.set(id,{...o.body,id,bindings:b});return {id};}
@@ -96,4 +96,10 @@ test("connected adapters: exact migrations, three Worker transitions, encrypted 
 for(const fault of ["batch113","pages","deploy:exit"])test("connected failure at "+fault+" never reopens or retries",async t=>{
  const f=fixture(t,fault),runner=await f.make();await assert.rejects(runner.run(),/fault:/);
  assert.equal(f.state().owner,runId);assert.ok(!f.writes.includes("open"));const before=[...f.writes];await assert.rejects(runner.run(),/DISABLED_OR_USED/);assert.deepEqual(f.writes,before);
+});
+
+for(const storedMode of ["latest","initial"])test("detached version transitions tolerate non-active script settings: "+storedMode,async t=>{
+ const f=fixture(t,"",storedMode),runner=await f.make();
+ const result=await runner.run();assert.equal(result.target,113);assert.equal(f.state().owner,null);
+ assert.deepEqual(f.writes,["lock","settings","create:maintenance","deploy:maintenance","close","checkpoint","batch112","batch113","create:candidate","deploy:candidate","publish","create:exit","deploy:exit","open"]);
 });
