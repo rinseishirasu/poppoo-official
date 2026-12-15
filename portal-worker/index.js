@@ -132,6 +132,9 @@ export async function readSession(db,token){
  if(!/^[a-f0-9]{64}$/.test(token||""))return null;
  return db.prepare("SELECT a.id,a.member_id,a.role FROM sessions s JOIN accounts a ON a.id=s.account_id WHERE s.token_hash=? AND s.expires_at>? AND a.status='active' AND (a.role<>'admin' OR s.created_at>datetime('now','-1 hour'))").bind(await digest(token),Math.floor(Date.now()/1000)).first();
 }
+async function readRankSession(db,token){
+ const s=await readSession(db,token);return s?{...s,rankSessionHash:await digest(token)}:null;
+}
 async function readMailSession(db,token){
  const session=await readSession(db,token);
  return session?{...session,mailContextHash:await digest(token)}:null;
@@ -8118,7 +8121,7 @@ async function handleRequest(request,env){
  if(request.method==="GET"&&path==="/member/rank"){
   if(env.POPPOO_LIVER_RANK_ENABLED!=="true")return json({error:"Not found"},404);
   const session=await readSession(db,cookie(request));if(!session)return loginEntry(path);
-  const mod=await import("./liver-rank-member.mjs");return await mod.memberRankPage(env,session,{page,json,redirect,memberModeEnabled},null,url.searchParams.get("saved")==="1");
+  const mod=await import("./liver-rank-member.mjs");return await mod.memberRankPage(env,session?{...session,rankSessionHash:await digest(cookie(request))}:null,{page,json,redirect,memberModeEnabled},null,url.searchParams.get("saved")==="1");
  }
  if(request.method==="GET"&&path==="/schedule/recurring"){const session=await readSession(db,cookie(request));if(!session)return loginEntry(path);step="schedule-read";return await recurringSchedulePage(env,session,null,url.searchParams.get("saved")==="1");}
  if(request.method==="GET"&&path==="/schedule"){const session=await readSession(db,cookie(request));if(!session)return loginEntry(path);if(session.role!=="member"||!memberModeEnabled(env))return json({error:"Forbidden"},403);step="schedule-read";return await schedulePage(env,session,url.searchParams.get("saved")==="1",url.searchParams);}
@@ -8138,10 +8141,10 @@ async function handleRequest(request,env){
   const mod=await import("./liver-rank-news-admin.mjs");return mod.rankNewsAdminPage(env,await readSession(db,cookie(request)),{page,json,redirect,systemAdmin,productionReady,reconciliationReady});
  }
  if(request.method==="GET"&&path==="/admin/rank"){
-  const mod=await import("./liver-rank-admin.mjs");return mod.adminRankPage(env,await readSession(db,cookie(request)),{page,json,redirect,productionReady,publicPortalDataset},url.searchParams);
+  const mod=await import("./liver-rank-admin.mjs");return mod.adminRankPage(env,await readRankSession(db,cookie(request)),{page,json,redirect,productionReady,publicPortalDataset},url.searchParams);
  }
  if(request.method==="GET"&&path==="/manager/rank"){
-  const mod=await import("./liver-rank-manager.mjs");return mod.managerRankPage(env,await readSession(db,cookie(request)),{page,json,redirect,productionReady,managementEnabled,publicPortalDataset},url.searchParams);
+  const mod=await import("./liver-rank-manager.mjs");return mod.managerRankPage(env,await readRankSession(db,cookie(request)),{page,json,redirect,productionReady,managementEnabled,publicPortalDataset},url.searchParams);
  }
  if(request.method==="GET"&&path==="/manager/detail")return managementDetailPage(env,await readSession(db,cookie(request)),url);
  if(request.method==="GET"&&path==="/management/goals")return managementGoalsPage(env,await readSession(db,cookie(request)),url);
@@ -8220,13 +8223,13 @@ async function handleRequest(request,env){
   const mod=await import("./liver-rank-news-admin.mjs");return mod.rankNewsAdminPage(env,await readSession(db,cookie(request)),{page,json,redirect,systemAdmin,productionReady,reconciliationReady,recoveryGitHead,recoveryGitRead,masterRecoveryDecision,fenceMasterCandidate},form,await digest(cookie(request)));
  }
  if(path==="/admin/rank/save"){
-  const mod=await import("./liver-rank-admin.mjs");return mod.adminRankPage(env,await readSession(db,cookie(request)),{page,json,redirect,productionReady,publicPortalDataset},url.searchParams,form);
+  const mod=await import("./liver-rank-admin.mjs");return mod.adminRankPage(env,await readRankSession(db,cookie(request)),{page,json,redirect,productionReady,publicPortalDataset},url.searchParams,form);
  }
  if(path==="/manager/rank/save"){
-  const mod=await import("./liver-rank-manager.mjs");return mod.managerRankPage(env,await readSession(db,cookie(request)),{page,json,redirect,productionReady,managementEnabled,publicPortalDataset},url.searchParams,form);
+  const mod=await import("./liver-rank-manager.mjs");return mod.managerRankPage(env,await readRankSession(db,cookie(request)),{page,json,redirect,productionReady,managementEnabled,publicPortalDataset},url.searchParams,form);
  }
  if(path==="/member/rank/save"){
-  const mod=await import("./liver-rank-member.mjs");return await mod.memberRankPage(env,await readSession(db,cookie(request)),{page,json,redirect,memberModeEnabled},form);
+  const mod=await import("./liver-rank-member.mjs");return await mod.memberRankPage(env,await readRankSession(db,cookie(request)),{page,json,redirect,memberModeEnabled},form);
  }
  if(path==="/account/mail")return await memberMailSetupSubmit(env,await readMailSession(db,cookie(request)),form);
  if(["/lifecycle/detail","/admin/lifecycle/detail"].includes(path))return await saveLifecycleDetail(env,await readSession(db,cookie(request)),request,form,path.startsWith("/admin/"));
