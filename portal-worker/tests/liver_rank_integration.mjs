@@ -59,7 +59,7 @@ test("actual Worker member save, notification center, public API, cron publicati
  await f.cron({PORTAL_MAINTENANCE:"true"});assert.equal(f.patches(),0);
  await f.cron();assert.equal(f.patches(),1);assert.equal(f.news().length,2);
  const article=f.news()[1];assert.equal(article.title,"試験ライバーがAランクに到達しました！");assert.deepEqual(article.memberIds,["member-a"]);assert.equal(article.published,true);
- assert.ok([...f.files().keys()].some(p=>p.endsWith("/"+article.id+"/index.html")));assert.match(f.files().get("sitemap.xml"),new RegExp(article.id));
+ assert.ok(f.files().has("share-news-"+article.id+".html"));assert.match(f.files().get("share-news-"+article.id+".html"),/試験ライバーがAランクに到達しました！/);assert.match(f.files().get("sitemap.xml"),new RegExp(article.id));
  await f.cron();assert.equal(f.patches(),1);
  const history=await f.call("/admin/rank/news",{token:f.tokens[2]});assert.equal(history.status,200);assert.match(await history.text(),/公開済み/);
  assert.equal((await f.call("/admin/rank/news",{token:f.tokens[3]})).status,403);
