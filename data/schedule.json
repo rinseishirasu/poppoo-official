@@ -291,5 +291,19 @@
     "recurrenceRuleRevision": 1,
     "id": "4b268798-393f-45ba-966b-bee608179e62",
     "recurrenceAuthorityEpoch": 0
+  },
+  {
+    "date": "2026-12-15",
+    "time": "23:00",
+    "title": "【ゲリラ夜枠】ひっさびさに夜枠したっていい【～24:00】",
+    "platform": "REALITY",
+    "url": "",
+    "id": "5ed7aeda-9332-4b71-83e2-e3713cd6a244",
+    "memberId": "rinsei_shirasu",
+    "talent": "白栖 凜生",
+    "published": true,
+    "scheduleSource": "member",
+    "endDate": "2026-12-16",
+    "endTime": "00:00"
   }
 ]
