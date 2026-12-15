@@ -1,5 +1,6 @@
 // LR06: private history. Every query rechecks live actor and target scope.
 import {RANKS,normalizeRank} from "./liver-rank-model.mjs";
+import {notDeleted,sessionConstraint} from "./liver-rank-security.mjs";
 const id=v=>typeof v==="string"&&v.length>0&&v.length<=128;
 const key=v=>typeof v==="string"&&/^[A-Za-z0-9_-]{1,64}$/.test(v);
 const lifecycle="COALESCE((SELECT l.state FROM member_lifecycle_history l WHERE l.member_id=a.id ORDER BY l.revision DESC LIMIT 1),'active')";
@@ -8,6 +9,7 @@ const own="(h.account_id=a.id OR h.target_account_id=a.id)";
 const actor="EXISTS(SELECT 1 FROM accounts op WHERE op.id=? AND op.role=? AND op.status='active')";
 export async function readRankHistory(db,session,scope={mode:"member"}){
  if(!session||!id(session.id)||!scope||!["member","manager","admin"].includes(scope.mode))throw Error("History unavailable");
+ const live=sessionConstraint(session);
  let guard,args;
  if(scope.mode==="member"){
   if(session.role!=="member"||!key(session.member_id))throw Error("History unavailable");
@@ -24,7 +26,7 @@ export async function readRankHistory(db,session,scope={mode:"member"}){
  }
  // LEFT JOIN distinguishes authorized empty history from unauthorized scope, in the same statement.
  // Do not inherit earlier accounts' audit entries if a public member ID is reused.
- const {results:rows}=await db.prepare("SELECT a.id AS target_id,h.revision,h.action,h.rank,h.recorded_at,h.confirmed_at,h.changed_at,"+(scope.mode==="admin"?"h.correction_reason":"NULL AS correction_reason")+" FROM accounts a LEFT JOIN liver_rank_history h ON h.member_id=a.member_id AND "+own+" WHERE "+current+" AND "+guard+" ORDER BY h.revision DESC LIMIT 1001").bind(...args).all();
+ const {results:rows}=await db.prepare("SELECT a.id AS target_id,h.revision,h.action,h.rank,h.recorded_at,h.confirmed_at,h.changed_at,"+(scope.mode==="admin"?"h.correction_reason":"NULL AS correction_reason")+" FROM accounts a LEFT JOIN liver_rank_history h ON h.member_id=a.member_id AND "+own+" WHERE "+current+" AND "+notDeleted+" AND "+guard+live.sql+" ORDER BY h.revision DESC LIMIT 1001").bind(...args,...live.args).all();
  if(!rows.length)throw Error("History unavailable");
  const truncated=rows.length>1000;
  const records=rows.slice(0,1000).filter(r=>r.revision!==null).reverse().map(r=>{
