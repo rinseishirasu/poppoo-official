@@ -1589,7 +1589,7 @@ const discordWebhookValid=v=>typeof v==="string"&&/^https:\/\/discord\.com\/api\
 const communicationCenterEnabled=env=>communicationEnabled(env)&&env.PORTAL_COMMUNICATION_CENTER_ENABLED==="true";
 const extendedRemindersEnabled=env=>productionReady(env)&&communicationCenterEnabled(env)&&env.PORTAL_EXTENDED_REMINDERS_ENABLED==="true";
 const extendedReminderFlags=["staff_notice","manager_meeting","staff_deadline"];
-const centerLabels={staff_notice:"運営連絡",manager_meeting:"担当面談の予定接近",staff_deadline:"担当業務の期限接近",global:"運営からのお知らせ",target:"個別連絡",survey:"アンケート",reminder:"未回答アンケート",join:"コラボ参加申請",decision:"コラボ参加結果",cancel:"コラボ募集中止",support_reply:"運営からの相談返信",support_state:"相談案件の状態変更",support_deadline:"活動目標の期限接近",support_resource:"活動支援資料の公開"};
+const centerLabels={liver_rank_reminder:"配信者ランク更新確認",staff_notice:"運営連絡",manager_meeting:"担当面談の予定接近",staff_deadline:"担当業務の期限接近",global:"運営からのお知らせ",target:"個別連絡",survey:"アンケート",reminder:"未回答アンケート",join:"コラボ参加申請",decision:"コラボ参加結果",cancel:"コラボ募集中止",support_reply:"運営からの相談返信",support_state:"相談案件の状態変更",support_deadline:"活動目標の期限接近",support_resource:"活動支援資料の公開"};
 async function communicationEvents(env,id){
  const db=env.DB,events=[];
  const add=(rows,kind,category,path)=>{for(const row of rows.results)events.push({key:kind+":"+row.event_id,kind,category,path,title:row.title,created:row.created,seen:!!row.seen,...(row.request_id?{requestId:row.request_id}:{})});};
@@ -1634,6 +1634,9 @@ async function communicationEvents(env,id){
  const work=await db.prepare("SELECT w.id||':'||w.due_date AS event_id,'担当業務の期限を確認してください' AS title,w.updated_at AS created,NULL AS seen,w.department_id,w.kind FROM department_work_items w WHERE w.assignee_id=? AND w.state NOT IN ('done','cancelled','closed','declined') AND w.due_date BETWEEN ? AND date(?,'+3 days') AND EXISTS(SELECT 1 FROM department_work_access x WHERE x.account_id=? AND x.department_id=w.department_id AND x.kind=w.kind) ORDER BY w.due_date,w.id LIMIT 30").bind(id,jstDate(),jstDate(),id).all();
  for(const r of work.results)events.push({key:"staff_deadline:"+r.event_id,kind:"staff_deadline",category:"staff_deadline",path:workPath(r.department_id,r.kind),title:r.title,created:r.created,seen:false});
  }
+ }
+ if(env.POPPOO_LIVER_RANK_ENABLED==="true"&&env.POPPOO_LIVER_RANK_REMINDERS_ENABLED==="true"&&env.PORTAL_MAINTENANCE!=="true"){
+  try{const rank=await import("./liver-rank-automation.mjs");events.push(...await rank.readRankReminderEvents(db,id));}catch{console.error("Rank reminder read failed");}
  }
  const seen=new Set();
  for(let i=0;i<events.length;i+=80){
