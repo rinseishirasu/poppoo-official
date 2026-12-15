@@ -1,0 +1,73 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {DatabaseSync} from "node:sqlite";
+import {readFileSync} from "node:fs";
+import {createHash,timingSafeEqual} from "node:crypto";
+import worker from "../index.js";
+import {changeMemberRank,readMemberRank} from "../liver-rank-store.mjs";
+import {readAdminRanks,readAdminRank,correctAdminRank,rankStatistics} from "../liver-rank-admin-store.mjs";
+import {adminCorrectionInput,adminRankContent,adminRankDetail} from "../liver-rank-admin.mjs";
+if(!crypto.subtle.timingSafeEqual)Object.defineProperty(crypto.subtle,"timingSafeEqual",{value:(a,b)=>timingSafeEqual(Buffer.from(a),Buffer.from(b))});
+const uid=n=>String(n).padStart(8,"0")+"-1111-4111-8111-111111111111";
+const a={id:uid(1),member_id:"member-a",role:"member"},b={id:uid(2),member_id:"member-b",role:"member"},c={id:uid(3),member_id:"member-c",role:"member"},d={id:uid(4),member_id:"member-d",role:"member"},op={id:uid(5),role:"admin"};
+const now=Date.parse("2026-12-15T12:00:00+09:00");
+function fixture(t){
+ const sql=new DatabaseSync(":memory:");t.after(()=>sql.close());
+ sql.exec("CREATE TABLE accounts(id TEXT PRIMARY KEY,member_id TEXT,role TEXT,status TEXT);CREATE TABLE account_deletions(account_id TEXT);CREATE TABLE sessions(token_hash TEXT PRIMARY KEY,account_id TEXT,expires_at INTEGER,created_at TEXT DEFAULT CURRENT_TIMESTAMP);CREATE TABLE login_limits(bucket_hash TEXT PRIMARY KEY,attempts INTEGER,window_until INTEGER);CREATE TABLE member_lifecycle_history(member_id TEXT,revision INTEGER,state TEXT);");
+ const insert=sql.prepare("INSERT INTO accounts VALUES(?,?,?,'active')");
+ for(const x of [a,b,c,d,op])insert.run(x.id,x.member_id??null,x.role);
+ sql.exec(readFileSync(new URL("../migrations/0112_liver_rank_history.sql",import.meta.url),"utf8"));
+ const stmt=(q,p=[])=>({bind:(...v)=>stmt(q,v),all:async()=>({results:sql.prepare(q).all(...p)}),first:async()=>sql.prepare(q).get(...p)??null,run:async()=>({success:true,meta:sql.prepare(q).run(...p)})});
+ const db={prepare:q=>stmt(q)};
+ const tokens=["a","b"].map(x=>x.repeat(64));
+ for(let i=0;i<2;i++)sql.prepare("INSERT INTO sessions(token_hash,account_id,expires_at) VALUES(?,?,?)").run(createHash("sha256").update(tokens[i]).digest("hex"),[a,op][i].id,Math.floor(Date.now()/1000)+3600);
+ const env={DB:db,PORTAL_PRODUCTION_ENABLED:"true",PASSWORD_PEPPER:"0".repeat(64),POPPOO_LIVER_RANK_ENABLED:"true"};
+ const origin="https://portal.poppoo.jp";
+ const call=(path,{token=tokens[1],csrf="",body=null,extraEnv={}}={})=>worker.fetch(new Request(origin+path,{method:body===null?"GET":"POST",headers:{Cookie:(token?"__Host-poppoo_session="+token:"")+(csrf?"; __Host-poppoo_csrf="+csrf:""),...(body===null?{}:{"Origin":origin,"Content-Type":"application/x-www-form-urlencoded"})},...(body===null?{}:{body:body.toString()})}),{...env,...extraEnv});
+ return {sql,db,call,tokens};
+}
+const correction={targetId:a.id,expectedRevision:1,requestId:uid(20),rank:"B",reason:"本人申告を訂正"};
+test("admin roster includes unregistered and inactive; statistics exclude paused and deleted",async t=>{
+ const {db,sql}=fixture(t);
+ await changeMemberRank(db,a,{action:"confirm",rank:"C2",requestId:uid(10),expectedRevision:0,publicOptIn:true,schedule:{weekday:3}},now);
+ await changeMemberRank(db,b,{action:"confirm",rank:"inactive",requestId:uid(11),expectedRevision:0},now);
+ sql.prepare("INSERT INTO member_lifecycle_history VALUES(?,1,'paused')").run(d.id);
+ let rows=await readAdminRanks(db,op);assert.equal(rows.length,4);
+ const stats=rankStatistics(rows,Date.parse("2026-12-16T02:00:00+09:00"));
+ assert.equal(stats.active,3);assert.equal(stats.registered,1);assert.equal(stats.counts.C2,1);assert.equal(stats.unregistered,1);assert.equal(stats.inactive,1);assert.equal(stats.excluded,1);assert.equal(stats.overdue,1);assert.equal(stats.consented,1);
+ sql.prepare("INSERT INTO account_deletions VALUES(?)").run(d.id);rows=await readAdminRanks(db,op);assert.equal(rows.length,3);
+ await assert.rejects(readAdminRanks(db,a));await assert.rejects(readAdminRank(db,a,b.id));
+ const html=adminRankContent(rows,new Map([["member-a","<script>"]]),"C2");
+ assert.match(html,/ランク別人数/);assert.match(html,/&lt;script&gt;/);assert.doesNotMatch(html,/<script>/);
+ assert.match(adminRankDetail(await readAdminRank(db,op,a.id),"A",()=>uid(20)),/0:00 JST/);
+});
+test("admin correction preserves consent, schedule and member confirmation; stale and revoked authority denied",async t=>{
+ const {db,sql}=fixture(t);
+ const before=await changeMemberRank(db,a,{action:"confirm",rank:"C2",requestId:uid(10),expectedRevision:0,publicOptIn:true,schedule:{weekday:3}},now);
+ await assert.rejects(correctAdminRank(db,a,correction,now+1));
+ await correctAdminRank(db,op,correction,now+1);
+ const after=await readMemberRank(db,a);assert.equal(after.rank,"B");assert.equal(after.confirmedAt,before.confirmedAt);assert.equal(after.publicOptIn,before.publicOptIn);assert.deepEqual(after.schedule,before.schedule);
+ const audit=sql.prepare("SELECT * FROM liver_rank_history WHERE revision=2").get();assert.equal(audit.action,"admin_correction");assert.equal(audit.account_id,op.id);assert.equal(audit.target_account_id,a.id);assert.equal(audit.correction_reason,correction.reason);
+ await assert.rejects(correctAdminRank(db,op,correction,now+2));
+ sql.prepare("UPDATE accounts SET status='suspended' WHERE id=?").run(op.id);await assert.rejects(readAdminRanks(db,op));await assert.rejects(correctAdminRank(db,op,{...correction,expectedRevision:2,rank:"A",requestId:uid(21)},now+2));
+});
+test("paused targets and forged preferences cannot be corrected",async t=>{
+ const {db,sql}=fixture(t);sql.prepare("INSERT INTO member_lifecycle_history VALUES(?,1,'paused')").run(a.id);
+ await assert.rejects(correctAdminRank(db,op,{...correction,expectedRevision:0},now));
+ const f=new URLSearchParams({member:a.id,revision:"0",request_id:uid(20),rank:"B",reason:"確認",confirm:"yes"});
+ assert.equal(adminCorrectionInput(f).rank,"B");f.append("public_opt_in","1");assert.throws(()=>adminCorrectionInput(f));
+});
+test("actual Worker admin routes enforce auth, CSRF and feature flag",async t=>{
+ const {db,call,tokens,sql}=fixture(t);t.mock.method(globalThis,"fetch",async()=>new Response("[]",{headers:{"Content-Type":"application/json"}}));
+ await changeMemberRank(db,a,{action:"confirm",rank:"C2",requestId:uid(10),expectedRevision:0},now);
+ const path="/admin/rank?member="+a.id;
+ const res=await call(path);assert.equal(res.status,200);
+ const html=await res.text();assert.match(html,/data-reborn="admin"/);assert.match(html,/代理訂正/);
+ const csrf=html.match(/name="csrf" value="([a-f0-9]{64})"/)[1];
+ assert.equal((await call(path,{token:tokens[0]})).status,403);
+ assert.equal((await call("/admin/rank",{extraEnv:{POPPOO_LIVER_RANK_ENABLED:"false"}})).status,404);
+ const body=new URLSearchParams({member:a.id,revision:"1",request_id:uid(20),rank:"B",reason:"本人確認",confirm:"yes",csrf});
+ assert.equal((await call("/admin/rank/save",{body})).status,403);
+ assert.equal((await call("/admin/rank/save",{body,csrf})).status,303);
+ assert.equal((await readMemberRank(db,a)).rank,"B");assert.equal(sql.prepare("SELECT COUNT(*) n FROM liver_rank_history").get().n,2);
+});
