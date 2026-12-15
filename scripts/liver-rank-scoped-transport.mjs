@@ -7,12 +7,12 @@ import {request} from "./release-renewal.mjs";
 const demand=(v,c)=>{if(!v)throw Error(c)};
 const UUID=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 const root="/repos/rinseishirasu/poppoo-official",lockRef="refs/tags/poppoo-db-release-attempt/0113-liver-rank";
-export function createRankScopedTransport({connection,plan,migrations,inspection,runId,authorize,requestJson=request}){
+export function createRankScopedTransport({connection,plan,migrations,inspection,runId,authorize,requestJson=request,certificate=rankPlanCertificate}){
  const {account,database,controlDatabase,workerToken,d1Token,controlToken,githubToken,recoveryToken}=connection;
  const credentials=[workerToken,d1Token,controlToken,githubToken,recoveryToken];
  demand(/^[a-f0-9]{32}$/.test(account||"")&&UUID.test(database||"")&&UUID.test(controlDatabase||"")&&database!==controlDatabase&&credentials.every(t=>typeof t==="string"&&t.length>0)&&new Set(credentials).size===5&&/^[1-9][0-9]{0,19}$/.test(runId||"")&&typeof authorize==="function","RANK_TRANSPORT_CONTEXT");
  const p=structuredClone(plan),m=structuredClone(migrations);
- validateRankBatches(p,m,inspection,rankPlanCertificate);
+ validateRankBatches(p,m,inspection,structuredClone(certificate));
  const batches=approvedBatches(p,m,inspection.ledger),db="/d1/database/"+database+"/query",control="/d1/database/"+controlDatabase+"/query";
  const gh=(token,path,o)=>requestJson("https://api.github.com",token,path,o);
  const cf=(token,path,o)=>requestJson("https://api.cloudflare.com/client/v4",token,"/accounts/"+account+path,o);

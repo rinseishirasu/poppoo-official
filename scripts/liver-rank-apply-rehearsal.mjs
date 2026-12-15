@@ -6,8 +6,8 @@ const demand=(v,c)=>{if(!v)throw Error(c)};
 const SHA=/^[a-f0-9]{40}$/,DIGEST=/^[a-f0-9]{64}$/;
 const receipt=r=>r?.durable===true&&r.verified===true&&DIGEST.test(r.digest||"");
 const names=["assertState","assertStrictGateDeployed","assertIdle","assertIntegrity","acquireLock","captureSettings","persistSettings","enterMaintenance","assertMaintenance","closeBarrier","drainWriters","barrierStatus","getRecoveryPoint","persistRecoveryPoint","writeBatch","uploadCandidateWorker","assertCandidateMaintenance","publishCandidateMain","waitCandidatePages","exitMaintenance","assertFinalHealth","openBarrier","assertRefs","verifyRecoveryAccess"];
-export function createRankReleaseRehearsal({plan,migrations,inspection,database,runId,io,readEvidence,enabled=false,writersPaused=false}){
- const p=structuredClone(plan),m=structuredClone(migrations),i=structuredClone(inspection),cert=rankPlanCertificate;
+export function createRankReleaseRehearsal({plan,migrations,inspection,database,runId,io,readEvidence,enabled=false,writersPaused=false,certificate=rankPlanCertificate}){
+ const p=structuredClone(plan),m=structuredClone(migrations),i=structuredClone(inspection),cert=structuredClone(certificate);
  demand(SHA.test(p?.base||"")&&SHA.test(p?.candidate||"")&&/^[1-9][0-9]{0,19}$/.test(runId||"")&&typeof readEvidence==="function"&&names.every(k=>typeof io?.[k]==="function"),"RANK_REHEARSAL_INPUT");
  const approved=approvedBatches(p,m,i.ledger);
  let attempted=false,stage="initial",epoch=null,proof=null,settings=null,checkpoint=null,next=0;
@@ -19,7 +19,7 @@ export function createRankReleaseRehearsal({plan,migrations,inspection,database,
  const once=async()=>{
   demand(!attempted&&enabled===true&&writersPaused===true,"RANK_REHEARSAL_DISABLED_OR_USED");attempted=true;
   try{
-   await verifyRankPlanEvidence(readEvidence);
+   await verifyRankPlanEvidence(readEvidence,cert);
    validateRankBatches(p,m,i,cert);
    await io.assertRefs({main:p.base,candidate:p.candidate});
    await io.verifyRecoveryAccess();

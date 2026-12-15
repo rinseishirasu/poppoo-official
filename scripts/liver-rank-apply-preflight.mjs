@@ -35,3 +35,14 @@ export async function inspectRankRecovery({control,recovery}){
  const after=await control.status();check(after);demand(before.epoch===after.epoch,"RANK_PREFLIGHT_CONTROL_DRIFT");
  return {retained:8,recoveryAccess:access,liveWrites:0,applyAuthorized:false};
 }
+
+ // The receipt must be extracted from the exact verified PLAN job log by the trusted caller.
+ // Historical run metadata alone cannot certify a different candidate.
+export async function verifyExactRankPlanReceipt({read,readReceipt,certificate,base,candidate,ci}){
+ const c=structuredClone(certificate);
+ demand(c?.base===base&&c.candidate===candidate&&typeof readReceipt==="function"&&Number.isSafeInteger(ci?.rank)&&ci.rank>0&&Number.isSafeInteger(ci?.integrated)&&ci.integrated>0,"RANK_FINAL_PLAN_SCOPE");
+ await verifyRankPlanEvidence(read,c);
+ const r=await readReceipt(c.jobId);
+ demand(r?.base===base&&r.candidate===candidate&&r.ci?.rank===ci.rank&&r.ci?.integrated===ci.integrated&&r.schemaVersion===111&&r.target===113&&r.ledger==="absent"&&r.retained===8&&r.liveWrites===0&&r.applyAuthorized===false&&r.bookmarkAvailable===true&&Number.isFinite(Date.parse(r.checkedAt)),"RANK_FINAL_PLAN_RECEIPT");
+ return Object.freeze({...c});
+}

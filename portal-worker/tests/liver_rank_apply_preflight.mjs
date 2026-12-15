@@ -33,3 +33,15 @@ test("recovery inspection stops before accessing private repository if barrier i
  await assert.rejects(inspectRankRecovery({control:{status:async()=>({owner:"other",retained:8,active:0,totalActive:8,epoch:2})},recovery:{gh:async()=>{calls++;}}}),/CONTROL/);
  assert.equal(calls,0);
 });
+
+test("final PLAN receipt must match exact candidate, baseline and CI",async()=>{
+ const {verifyExactRankPlanReceipt}=await import("../../scripts/liver-rank-apply-preflight.mjs");
+ const ci={rank:91,integrated:969};
+ const receipt={base,candidate,ci,schemaVersion:111,target:113,ledger:"absent",retained:8,liveWrites:0,applyAuthorized:false,bookmarkAvailable:true,checkedAt:"2026-12-15T00:00:00Z"};
+ const opts={read:read(),readReceipt:async id=>{assert.equal(id,cert.jobId);return receipt;},certificate:cert,base,candidate,ci};
+ assert.deepEqual(await verifyExactRankPlanReceipt(opts),cert);
+ for(const patch of [{candidate:base},{base:candidate},{ci:{rank:90,integrated:969}},{retained:7},{liveWrites:1},{applyAuthorized:true},{bookmarkAvailable:false},{schemaVersion:112}]){
+  await assert.rejects(verifyExactRankPlanReceipt({...opts,readReceipt:async()=>({...receipt,...patch})}),/FINAL_PLAN_RECEIPT/);
+ }
+ await assert.rejects(verifyExactRankPlanReceipt({...opts,candidate:base}),/FINAL_PLAN_SCOPE/);
+});
