@@ -1,0 +1,21 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {rankWritePhase,createRankConnectedApply} from "../../scripts/liver-rank-connected-apply.mjs";
+const receipt={durable:true,verified:true,digest:"a".repeat(64)};
+const normal={phase:"normal",version:111,closed:false,settings:null,checkpoint:null,pages:false};
+test("write stage guards fail closed",()=>{
+ assert.equal(rankWritePhase({...normal,action:"lock"}),true);
+ assert.equal(rankWritePhase({...normal,action:"batch"}),false);
+ const maintenance={...normal,phase:"maintenance",settings:receipt};
+ assert.equal(rankWritePhase({...maintenance,action:"close"}),true);
+ assert.equal(rankWritePhase({...maintenance,action:"batch",closed:true}),false);
+ assert.equal(rankWritePhase({...maintenance,action:"batch",closed:true,checkpoint:receipt}),true);
+ assert.equal(rankWritePhase({...maintenance,action:"batch",closed:true,checkpoint:receipt,version:113}),false);
+ const candidate={...maintenance,phase:"candidate",closed:true,checkpoint:receipt,version:113};
+ assert.equal(rankWritePhase({...candidate,action:"publish"}),true);
+ assert.equal(rankWritePhase({...candidate,action:"open",pages:true}),false);
+ assert.equal(rankWritePhase({...candidate,phase:"exit",action:"open",pages:true}),true);
+ assert.equal(rankWritePhase({...candidate,phase:"exit",action:"open",pages:false}),false);
+ assert.equal(rankWritePhase({...normal,action:"unknown"}),false);
+});
+test("missing admission stops before any transport",async()=>{let n=0;await assert.rejects(createRankConnectedApply({admission:null,requestJson:async()=>{n++;}}),/CONNECTED_ADMISSION/);assert.equal(n,0);});
