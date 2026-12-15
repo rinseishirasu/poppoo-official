@@ -6,9 +6,9 @@ const SHA=/^[a-f0-9]{40}$/;
 const names=["0112_liver_rank_history.sql","0113_liver_rank_news_jobs.sql"];
 const digests=["c4288562a8f15ddeff44ab4887236be5019bf440c8474bfbf72b5c431131325e","87286768bbde9289e92d53af0b47312d7d8aa71ed0e9ed1fd1d351659b938636"];
 const schemas=["6f04df068a52004bf5b6810b23b260b82d010a017664193c26b1d04c53a26b6f","317d9a6e55022ac769911c6c21f5f3050be0e34cc4ca48e8c9272e5e19fd9564","23747734c23846a69b38f51dd040949e48d9eff36bc5a21e660958fff7d7e182"];
-// A reviewed production PLAN receipt must be pinned in a later commit.
+// Verified read-only production PLAN #5 receipt. Exact historical evidence only.
 // A successful test run is never an authorization to deploy.
-export const rankPlanCertificate=null;
+export const rankPlanCertificate=Object.freeze({base:"d5e42f9a392ec7599e9079a83ad0c7e0da00b47f",candidate:"ac1d1424f414e2fd3af4ffe3c113d3f09aaba9c9",runId:49526255698,runNumber:5,jobId:152478651686,baseline:111,target:113,ledger:"absent",retained:8,liveWrites:0,applyAuthorized:false});
 export function assertRankApplyFrozen(){throw Error("RANK_APPLY_NOT_CERTIFIED");}
 export async function verifyRankPlanEvidence(read,c=rankPlanCertificate){
  demand(c&&SHA.test(c.base||"")&&SHA.test(c.candidate||"")&&c.base!==c.candidate&&[c.runId,c.runNumber,c.jobId].every(n=>Number.isSafeInteger(n)&&n>0)&&c.baseline===111&&c.target===113&&c.ledger==="absent"&&c.retained===8&&c.liveWrites===0&&c.applyAuthorized===false,"RANK_PLAN_CERT_MISSING");
