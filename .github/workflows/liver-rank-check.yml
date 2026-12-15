@@ -31,7 +31,8 @@ jobs:
       - name: Offline migration rehearsal
         run: |
           base="$(git merge-base HEAD origin/main)"
-          node --experimental-sqlite scripts/db-release-plan.mjs "$base" "$(git rev-parse HEAD)"
+          test "$base" = "$(git rev-parse origin/main)"
+          node --experimental-sqlite scripts/liver-rank-release-plan.mjs "$base" "$(git rev-parse HEAD)"
   browser:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
