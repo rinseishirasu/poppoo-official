@@ -22,6 +22,13 @@ Allowed ranks in ascending order: E, D1, D2, D3, C1, C2, C3, B, A. Unknown/unreg
 - On pause, stop reminders; on withdrawal, stop reminders and exclude from public rank projection. Nonpublic members and inactive rank participation excluded. Public visibility changes must not depend on a new Pages deployment; reuse the existing public Worker projection pattern with minimal allowlisted fields, eligibility checks and bounded cache/fail-closed rendering. Public rank means last self-reported confirmed rank, not verified current rank. No ranking/sorting of members by rank by default.
 - Do not alter existing approval queues, publication status or image paths. Avoid overwriting unrelated profile fields. Public TOP, talents list/detail and Now Streaming cards; no LOOKBOOK/event-page badge by default.
 
+## A rank achievement NEWS (LR07 extension, requested 2026-12-15)
+- Automatically publish an official NEWS achievement article on a member-confirmed transition from any registered lower rank to A. A first registration at A, unchanged A, a downgrade, or a proxy correction alone must not generate an article. Re-promotion following a separately member-confirmed lower rank is a new event; do not infer a promotion from proxy-only history.
+- Require separate explicit opt-in for automatic NEWS, in addition to current public rank consent, at the qualifying confirmation and again before publication. Default off. Explain that NEWS is a historical public article, may be indexed or shared, and is not equivalent to a live rank badge. Revoking consent cancels pending jobs; provide a removal route for previously published articles, without claiming to erase external copies.
+- Use current account identity, published member registry, active lifecycle and the currently authorized rank projection. Never publish from an initial backfill or fabricate a promotion date; describe it as a member-reported achievement. Reconfirm eligibility before any external write.
+- Deduplicate using member/account identity and qualifying confirmation revision, with a deterministic NEWS ID. Persist a private outbox/job state and reconcile uncertain Git writes before retry. No direct client-side writes, no external X post, no manual approval in the ordinary eligible path. Use existing NEWS publication/recovery controls, bounded retry and ADMIN job visibility. Prevent stale pending A jobs from publishing after a downgrade or consent withdrawal.
+- Test first A, lower-to-A, repeated A, down/up, proxy/reconfirmation, consent changes, disabled feature, lifecycle changes, failed/retried/uncertain publishing and duplicate prevention. No actual announcements until LR10 approved deployment.
+ 
 ## Implementation and acceptance gates
 LR01 private schema, rank validation, cycle calculations, audit model, migration/release plan.
 LR02 member dashboard/activity UI, date override, unchanged confirmation, opt-in visibility, mobile layout.
@@ -29,7 +36,7 @@ LR03 manager assigned-member view, scoped proxy correction.
 LR04 admin view, distribution and overdue management.
 LR05 public projection + CMS/public UI, source labeling, cache/eligibility/opt-out tests.
 LR06 rank-change timeline and confirmation history, distinct dates.
-LR07 notification center, idempotent reminders, lifecycle suppression.
+LR07 notification center, idempotent reminders, lifecycle suppression, A-rank achievement NEWS consent/outbox/publication and recovery.
 LR08 authorization and integrated account, CSRF, stale revisions, no leakage, rollback.
 LR09 responsive, keyboard/accessibility, dark mode, existing avatar/streaming regressions.
 LR10 full CI, staging/production read-only PLAN, approved migration and release using established release controls. Never modify production from this branch without release gates. Do not change Automation releaser or bypass prior safety fixes without specific review.
