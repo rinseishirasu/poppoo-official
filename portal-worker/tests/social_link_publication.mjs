@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {DatabaseSync} from "node:sqlite";
 import {readFileSync} from "node:fs";
+import {saveSocialTemplate} from "../social-link-templates.mjs";
 import {classifyAdditive} from "../../scripts/db-release-plan.mjs";
 import {reserveSocialRequest,socialBudgetReady,SOCIAL_BUDGET} from "../social-link-budget.mjs";
 import {initializeVerifiedSocialBaseline,runSocialPublication,verifiedSocialSnapshot,socialPostText} from "../social-link-publication.mjs";
@@ -11,7 +12,7 @@ const news=(id,extra={})=>({id,title:"NEWS "+id,date:"2026-12-16",published:true
 const member=(id,extra={})=>({id,name:"MEMBER "+id,published:true,...extra});
 function fixture(t){
  const sql=new DatabaseSync(":memory:");t.after(()=>sql.close());
- sql.exec(migration("0114_social_link_jobs.sql"));sql.exec(migration("0115_social_link_api_budget.sql"));
+ sql.exec(migration("0114_social_link_jobs.sql"));sql.exec(migration("0115_social_link_api_budget.sql"));sql.exec(migration("0116_social_link_templates.sql"));
  const stmt=(q,p=[])=>({bind:(...v)=>stmt(q,v),all:async()=>({results:sql.prepare(q).all(...p)}),first:async()=>sql.prepare(q).get(...p),run:async()=>sql.prepare(q).run(...p)});
  const db={prepare:q=>stmt(q),batch:async ss=>{sql.exec("BEGIN");try{const r=[];for(const s of ss)r.push(await s.run());sql.exec("COMMIT");return r;}catch(e){sql.exec("ROLLBACK");throw e;}}};
  const env={DB:db,POPPOO_SOCIAL_LINK_ENABLED:"true",PORTAL_PRODUCTION_ENABLED:"true",PORTAL_PUBLICATION_ENABLED:"true"};
@@ -56,4 +57,17 @@ test("SL04 maintenance and missing schema stop network; duplicate publication ID
 });
 test("SL04 default Japanese post length and canonical URL",()=>{
  const text=socialPostText({kind:"member",id:"new",title:"あ".repeat(200)});assert.ok([...text].length<160);assert.match(text,/share-member-new\.html/);
+});
+
+test("SL05 queued jobs retain original revision after template edit; new jobs use new version",async t=>{
+ const f=fixture(t);await initializeVerifiedSocialBaseline(f.env,f.h,now);f.enable();
+ f.addNews(news("a"));f.setShare(false);
+ assert.equal((await runSocialPublication(f.env,f.h)).state,"deferred");
+ assert.equal(f.job("a").template_revision,0);
+ const updated=await saveSocialTemplate(f.db,{kind:"news",template:"新着情報：{{title}}\n{{url}}\n#POPPŌ",expectedRevision:0,actorId:"admin",now});
+ assert.equal(updated.revision,1);f.addNews(news("b"));f.setShare(true);f.advance(900);
+ assert.equal((await runSocialPublication(f.env,f.h)).state,"accepted");assert.match(f.calls[0],/^【お知らせ】/);
+ f.setOutcome({state:"accepted",providerId:"remote-b"});
+ assert.equal((await runSocialPublication(f.env,f.h)).state,"accepted");
+ assert.equal(f.job("b").template_revision,1);assert.match(f.calls[1],/^新着情報：/);
 });
