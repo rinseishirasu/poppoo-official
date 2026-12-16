@@ -10,6 +10,7 @@ CREATE TABLE social_link_jobs (
  source_id TEXT NOT NULL CHECK(length(source_id) BETWEEN 1 AND 128 AND source_id NOT GLOB '*[^a-zA-Z0-9_-]*'),
  state TEXT NOT NULL CHECK(state IN ('baseline','queued','sending','accepted','published','uncertain','rejected','cancelled')),
  post_text TEXT CHECK(post_text IS NULL OR length(post_text) BETWEEN 1 AND 1000),
+ template_revision INTEGER NOT NULL DEFAULT 0 CHECK(template_revision>=0),
  source_sha TEXT NOT NULL CHECK(length(source_sha)=40 AND source_sha NOT GLOB '*[^0-9a-f]*'),
  provider_id TEXT UNIQUE CHECK(provider_id IS NULL OR length(provider_id) BETWEEN 1 AND 256),
  reason TEXT CHECK(reason IS NULL OR reason IN ('ambiguous','stale','provider_rejected','not_public','operator_cancelled')),
