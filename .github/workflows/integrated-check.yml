@@ -45,6 +45,8 @@ jobs:
         with:
           node-version: "22"
       - run: node scripts/ci-change-scope.mjs --self-test
+      - run: node --test portal-worker/tests/social_link_buffer.mjs
+        if: ${{ hashFiles('portal-worker/tests/social_link_buffer.mjs') != '' }}
       - run: node --experimental-sqlite --test portal-worker/tests/social_link_store.mjs
         if: ${{ hashFiles('portal-worker/tests/social_link_store.mjs') != '' }}
       - run: node --test portal-worker/tests/streaming_recurrence.mjs
