@@ -6449,6 +6449,8 @@ async function calendarIcs(rows,month){
   if(row.kind==="配信"&&/^([01]\d|2[0-3]):[0-5]\d$/.test(row.when)){
    const instant=new Date(row.startDay+"T"+row.when+":00+09:00").toISOString().replace(/[-:]/g,"").replace(/\.\d{3}Z$/,"Z");
    lines.push("DTSTART:"+instant);
+   const end=calendarScheduleEnd({date:row.startDay,time:row.when,endDate:row.endDate,endTime:row.endTime});
+   if(end)lines.push("DTEND:"+new Date(end.endDate+"T"+end.endTime+":00+09:00").toISOString().replace(/[-:]/g,"").replace(/\.\d{3}Z$/,"Z"));
   }else{
    const end=icsNextDay(row.endDay);
    lines.push("DTSTART;VALUE=DATE:"+icsDate(row.startDay));
@@ -6480,6 +6482,17 @@ function calendarEventDate(value){
  return Number.isFinite(instant)?new Date(instant+9*3600000).toISOString().slice(0,10):"";
 }
 
+// LF08: keep the existing calendar event identity while showing valid JST end times.
+function calendarScheduleEnd(plan){
+ const validTime=v=>typeof v==="string"&&/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(v);
+ if(typeof plan.date!=="string"||!dateValid(plan.date)||typeof plan.endDate!=="string"||!dateValid(plan.endDate)||!validTime(plan.time)||!validTime(plan.endTime))return null;
+ const start=Date.parse(plan.date+"T"+plan.time+":00+09:00"),end=Date.parse(plan.endDate+"T"+plan.endTime+":00+09:00"),minutes=(end-start)/60000;
+ return Number.isInteger(minutes)&&minutes>=1&&minutes<=1440?{endDate:plan.endDate,endTime:plan.endTime}:null;
+}
+function calendarScheduleLabel(plan){
+ const end=calendarScheduleEnd(plan);
+ return (plan.time||"時刻未定")+(end?" ～ "+(end.endDate===plan.date?"":end.endDate+" ")+end.endTime:"");
+}
 function calendarRows(talents,plans,events,scope,month,allowLegacy){
  const names=new Map(talents.filter(t=>t?.published===true&&typeof t.name==="string"&&typeof t.id==="string"&&(!scope||scope.has(t.id))).map(t=>[t.id,t.name]));
  const legacyNames=new Map();
@@ -6490,11 +6503,11 @@ function calendarRows(talents,plans,events,scope,month,allowLegacy){
  }
  const rows=[];
  for(const plan of plans){
-  if(plan?.published!==true||typeof plan.date!=="string"||!dateValid(plan.date)||!plan.date.startsWith(month+"-"))continue;
+  if(plan?.published!==true||plan.cancelled===true||plan.recurrenceCancelled===true||typeof plan.date!=="string"||!dateValid(plan.date)||!plan.date.startsWith(month+"-"))continue;
   const ids=scheduleParticipantIds(plan);
   if(!Array.isArray(plan.memberIds)&&!plan.memberId&&legacyNames.get(plan.talent))ids.push(legacyNames.get(plan.talent));
   const participants=ids.filter(id=>names.has(id));
-  if(participants.length)rows.push({day:plan.date,startDay:plan.date,endDay:plan.date,key:plan.id||JSON.stringify(ids.slice().sort()),when:typeof plan.time==="string"&&plan.time?plan.time:"時刻未定",title:plan.title,kind:"配信",people:participants.map(id=>names.get(id))});
+  if(participants.length)rows.push({day:plan.date,startDay:plan.date,endDay:plan.date,key:plan.id||JSON.stringify(ids.slice().sort()),when:typeof plan.time==="string"&&plan.time?plan.time:"時刻未定",...(calendarScheduleEnd(plan)||{}),title:plan.title,kind:"配信",people:participants.map(id=>names.get(id))});
  }
  const grouped=new Map();
  for(const event of events){
@@ -6543,7 +6556,7 @@ async function portalCalendar(env,request,url,mode){
  let previous="",list="";
  for(const row of rows){
   if(row.day!==previous){list+='<h3>'+esc(row.day)+'</h3>';previous=row.day;}
-  list+='<article><small>'+row.kind+'　'+esc(row.when)+'</small><h4>'+esc(row.title)+'</h4><p>'+row.people.map(esc).join("、")+'</p></article>';
+  list+='<article><small>'+row.kind+'　'+esc(row.kind==="配信"?calendarScheduleLabel({date:row.startDay,time:row.when,endDate:row.endDate,endTime:row.endTime}):row.when)+'</small><h4>'+esc(row.title)+'</h4><p>'+row.people.map(esc).join("、")+'</p></article>';
  }
  const label=mode==="manager"?"担当メンバー":mode==="member"?"自分":"全メンバー";
  return page("portalCalendar","",200,nav+'<h2>'+month.replace("-","年")+"月"+'</h2><p>'+label+'の公開予定（日本時間）</p>'+(calendarIcsEnabled(env)?'<p><a href="?month='+month+'&amp;format=ics">この月のICSをダウンロード</a>（公開予定のみ。自動同期ではありません。時刻未定・参加イベントは終日扱い）</p>':"")+(list||"<p>今月の公開予定はありません。</p>"),live.role,mode);
@@ -6563,8 +6576,8 @@ async function managementDetailPage(env,session,url){
  const m=talents.find(t=>t?.published===true&&t.id===identity.public_id);
  if(m){
  name=typeof m.name==="string"?m.name:name;
- const upcoming=plans.filter(p=>scheduleRelated(p,m,false)&&typeof p.date==="string"&&p.date>=jstDate()).sort((a,b)=>String(a.date).localeCompare(String(b.date))||String(a.time).localeCompare(String(b.time))).slice(0,30);
- schedule=upcoming.map(p=>'<article><strong>'+esc(p.date)+' '+esc(p.time||"")+'</strong><p>'+esc(p.title||"")+'</p></article>').join("")||"<p>公開予定はありません。</p>";
+ const upcoming=plans.filter(p=>scheduleRelated(p,m,false)&&p.cancelled!==true&&p.recurrenceCancelled!==true&&typeof p.date==="string"&&p.date>=jstDate()).sort((a,b)=>String(a.date).localeCompare(String(b.date))||String(a.time).localeCompare(String(b.time))).slice(0,30);
+ schedule=upcoming.map(p=>'<article><strong>'+esc(p.date)+' '+esc(calendarScheduleLabel(p))+'</strong><p>'+esc(p.title||"")+'</p></article>').join("")||"<p>公開予定はありません。</p>";
  events=participations.filter(e=>e?.published===true&&e.memberId===m.id).slice(0,30).map(e=>'<article><strong>'+esc(e.title||"")+'</strong><p>'+esc(e.start||"")+' ～ '+esc(e.end||"")+'</p></article>').join("")||"<p>公開参加イベントはありません。</p>";
  }
  }catch{}
