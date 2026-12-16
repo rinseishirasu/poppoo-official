@@ -1,7 +1,7 @@
 name: Integrated update isolated validation
 on:
   push:
-    branches: ['development/integrated-update', 'development/integrated-update-rc2', 'development/integrated-update-rc3', 'development/integrated-update-rc4', 'development/rc4-hotfix1', 'development/event-expiry-display', 'development/reality-membership-link', 'development/renewal-update', 'development/renewal-hotfix1', 'development/renewal-hotfix2', 'development/renewal-hotfix3', 'development/renewal-hotfix4', 'development/renewal-hotfix*', 'development/release-automation', 'development/release-automation-bootstrap', 'development/release-automation-v2', 'development/release-automation-v2-bootstrap', 'development/db-release-*', 'development/domain-mail-update', 'development/mail-general-release', 'development/ci-performance-update', 'development/ci-fast-*', 'development/streaming-experience-update', 'development/live-update-follow-up', 'development/live-update-follow-up-site', 'dev/portal-reborn-01', 'feature/liver-rank-update']
+    branches: ['development/integrated-update', 'development/integrated-update-rc2', 'development/integrated-update-rc3', 'development/integrated-update-rc4', 'development/rc4-hotfix1', 'development/event-expiry-display', 'development/reality-membership-link', 'development/renewal-update', 'development/renewal-hotfix1', 'development/renewal-hotfix2', 'development/renewal-hotfix3', 'development/renewal-hotfix4', 'development/renewal-hotfix*', 'development/release-automation', 'development/release-automation-bootstrap', 'development/release-automation-v2', 'development/release-automation-v2-bootstrap', 'development/db-release-*', 'development/domain-mail-update', 'development/mail-general-release', 'development/ci-performance-update', 'development/ci-fast-*', 'development/streaming-experience-update', 'development/live-update-follow-up', 'development/live-update-follow-up-site', 'development/social-link-update', 'dev/portal-reborn-01', 'feature/liver-rank-update']
   workflow_dispatch:
 permissions:
   contents: read
@@ -45,6 +45,8 @@ jobs:
         with:
           node-version: "22"
       - run: node scripts/ci-change-scope.mjs --self-test
+      - run: node --experimental-sqlite --test portal-worker/tests/social_link_store.mjs
+        if: ${{ hashFiles('portal-worker/tests/social_link_store.mjs') != '' }}
       - run: node --test portal-worker/tests/streaming_recurrence.mjs
       - run: node --experimental-sqlite --test portal-worker/tests/streaming_recurring_store.mjs
       - run: node --test portal-worker/tests/streaming_recurring_ui.mjs
