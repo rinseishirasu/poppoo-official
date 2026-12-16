@@ -38,4 +38,32 @@ test("template copies fields but not date or owner metadata",candidate?.date==="
 test("template rejects other members, collaborations and duplicates",!templates.scheduleTemplateCandidate([base],{member_id:"other"},ownId)&&!templates.scheduleTemplateCandidate([{...base,format:"collab"}],session,ownId)&&!templates.scheduleTemplateCandidate([base,base],session,ownId));
 test("duplicate detection checks related published schedule and excludes current edit",templates.scheduleDuplicate([base],member,true,base,"")&&!templates.scheduleDuplicate([base],member,true,base,ownId)&&!templates.scheduleDuplicate([{...base,published:false}],member,true,base,"")&&!templates.scheduleDuplicate([{...base,memberId:"other"}],member,true,base,""));
 test("template confirmation enforced before save",worker.includes('form.get("templateConfirm")!=="yes"')&&worker.includes('name="templateConfirm"'));
+
+ // LF01-LF03: generated occurrences and cancellation records are not CMS-owned.
+const admin=read("assets/js/admin.js");
+const canonicalCode=admin.split("\n").find(l=>l.startsWith("function canonical("));
+const recurringCode=admin.slice(admin.indexOf("// LF01-LF03"),admin.indexOf("// Missing/unknown ownership"));
+const cms=new Function(canonicalCode+"\n"+recurringCode+";return {scheduleSourceError,recurringChangeError,cmsScheduleIdentityError,cmsScheduleDuration,cmsScheduleTimeError,cmsApplyScheduleDuration};")();
+const recurring={...base,id:"bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",scheduleSource:"recurring",endDate:base.date,endTime:"08:25",recurrenceKey:"cccccccc-cccc-4ccc-8ccc-cccccccccccc:"+base.date,recurrenceRuleRevision:1,recurrenceAuthorityEpoch:0};
+const cancelled={...recurring,published:false,recurrenceCancelled:true};
+test("CMS recognizes legacy, admin, member and recurring sources",[{...base,scheduleSource:undefined},{...base,scheduleSource:"admin"},base,recurring,cancelled].every(x=>!cms.scheduleSourceError(x)));
+test("CMS rejects invalid recurring ownership and malformed data",[{...recurring,scheduleSource:"admin"},{...recurring,recurrenceKey:"invalid"},{...recurring,endTime:"07:00"},{...recurring,format:"collab"},{...recurring,published:false},{...recurring,recurrenceAuthorityEpoch:-1},{...recurring,recurrenceCancelled:true}].every(x=>!!cms.scheduleSourceError(x)));
+test("recurring edited date may differ from original occurrence key",!cms.scheduleSourceError({...recurring,date:"2026-12-11",endDate:"2026-12-11",recurrenceEdited:true}));
+test("CMS may edit manual records without changing generated rows",!cms.recurringChangeError([base,recurring],[{...base,title:"Manual edit"},recurring]));
+test("CMS blocks removal, insertion, takeover, and mutation of generated rows",[[base],[base,recurring,recurring],[base,{...recurring,scheduleSource:"admin"}],[base,{...recurring,title:"Modified"}],[base,cancelled]].every(after=>!!cms.recurringChangeError([base,recurring],after)));
+test("CMS protects cancelled tombstones from historical restoration",!!cms.recurringChangeError([base,cancelled],[base,recurring])&&!!cms.recurringChangeError([base,cancelled],[base]));
+test("CMS shares source validation and guards publication and history restoration",admin.includes("scheduleSourceError(item)")&&admin.includes("scheduleSourceError(x)")&&admin.includes("recurringChangeError(baseline.schedule,data.schedule)")&&admin.includes("recurringChangeError(baseline.schedule,items)"));
+
+
+const overnight=cms.cmsApplyScheduleDuration({...base,date:"2026-12-31",time:"23:30"},"90");
+test("CMS calculates JST year rollover",overnight.endDate==="2027-01-01"&&overnight.endTime==="01:00"&&cms.cmsScheduleDuration(overnight)===90);
+test("CMS preserves duration after start-time edit",cms.cmsApplyScheduleDuration({...overnight,date:"2027-01-02",time:"08:00"},"90").endTime==="09:30");
+test("CMS duration removal clears both endpoint fields",!Object.hasOwn(cms.cmsApplyScheduleDuration(overnight,""),"endDate")&&!Object.hasOwn(cms.cmsApplyScheduleDuration(overnight,""),"endTime"));
+test("CMS retains legacy unspecified duration",cms.cmsScheduleDuration(base)===null&&!cms.cmsScheduleTimeError(base));
+test("CMS rejects malformed endpoints and invalid start dates",[{...base,date:"2026-02-30"},{...base,time:"24:00"},{...base,endTime:"09:00"},{...base,endDate:base.date,endTime:"08:00"},{...base,endDate:"2026-12-12",endTime:"09:00"}].every(x=>!!cms.cmsScheduleTimeError(x)));
+test("CMS duration boundaries",cms.cmsScheduleDuration(cms.cmsApplyScheduleDuration(base,"1"))===1&&cms.cmsScheduleDuration(cms.cmsApplyScheduleDuration(base,"1440"))===1440&&["0","1441","1.5","-1","001"].every(v=>{try{cms.cmsApplyScheduleDuration(base,v);return false}catch{return true}}));
+test("CMS form, integrity check and publication share end-time validation",admin.includes('name="scheduleDuration"')&&admin.includes("cmsScheduleTimeError(item)")&&admin.includes("cmsScheduleTimeError(x)")&&admin.includes("delete merged.endDate;delete merged.endTime"));
+
+test("CMS rejects missing and duplicate IDs and recurring keys before publication",!cms.cmsScheduleIdentityError(recurring,new Set(),new Set())&&!!cms.cmsScheduleIdentityError({...base,id:undefined},new Set(),new Set())&&!!cms.cmsScheduleIdentityError(recurring,new Set([recurring.id]),new Set())&&!!cms.cmsScheduleIdentityError({...recurring,id:base.id},new Set(),new Set([recurring.recurrenceKey])));
+test("CMS recurring owner identifier matches planner contract",!!cms.scheduleSourceError({...recurring,memberId:"x".repeat(65)}));
 console.log(checks+" schedule update checks passed");
