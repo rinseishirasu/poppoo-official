@@ -11,3 +11,7 @@ export async function pruneSocialPermits(db,now){
  // Keep more than 30 days; bounded cleanup, never refund an attempted permit.
  await db.prepare("DELETE FROM social_link_api_permits WHERE id IN (SELECT id FROM social_link_api_permits WHERE reserved_at<=? ORDER BY reserved_at LIMIT 100)").bind(now-2678400).run();
 }
+
+export async function socialBudgetReady(db){
+ try{return (await db.prepare("SELECT COUNT(*) AS n FROM sqlite_master WHERE (type='table' AND name='social_link_api_permits') OR (type='index' AND name='social_link_api_permits_time')").first())?.n===2;}catch{return false;}
+}
