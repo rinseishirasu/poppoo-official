@@ -28,7 +28,7 @@ export async function claimSocialJob(db,now){
  if(!validTime(now))throw Error("Invalid time");
  // One outbound mutation at a time; an ambiguous result stops new sends.
  // Atomic UPDATE with CAS and global lock predicates; no stale lease auto-retry.
- const result=await db.prepare("UPDATE social_link_jobs SET state='sending',revision=revision+1,updated_at=? WHERE (source_kind,source_id)=(SELECT source_kind,source_id FROM social_link_jobs WHERE state='queued' AND updated_at<=? ORDER BY created_at,source_kind,source_id LIMIT 1) AND state='queued' AND EXISTS(SELECT 1 FROM social_link_control WHERE singleton=1 AND enabled=1) AND NOT EXISTS(SELECT 1 FROM social_link_jobs WHERE state IN ('sending','uncertain')) RETURNING *").bind(now,now).all();
+ const result=await db.prepare("UPDATE social_link_jobs SET state='sending',revision=revision+1,updated_at=? WHERE (source_kind,source_id)=(SELECT source_kind,source_id FROM social_link_jobs WHERE state='queued' AND updated_at<=? AND (revision=1 OR updated_at<=?-900) ORDER BY created_at,source_kind,source_id LIMIT 1) AND state='queued' AND EXISTS(SELECT 1 FROM social_link_control WHERE singleton=1 AND enabled=1) AND NOT EXISTS(SELECT 1 FROM social_link_jobs WHERE state IN ('sending','uncertain')) RETURNING *").bind(now,now,now).all();
  return rows(result)[0]??null;
 }
 export async function settleSocialSend(db,job,outcome,now){
@@ -46,4 +46,21 @@ export async function confirmSocialPublished(db,job,providerId,now){
  if(!validKey(job?.source_kind,job?.source_id)||!validRevision(job.revision)||!validProvider(providerId)||!validTime(now))throw Error("Invalid publication confirmation");
  const result=await db.prepare("UPDATE social_link_jobs SET state='published',revision=revision+1,updated_at=? WHERE source_kind=? AND source_id=? AND state='accepted' AND revision=? AND provider_id=? AND updated_at<=? RETURNING *").bind(now,job.source_kind,job.source_id,job.revision,providerId,now).all();
  return rows(result)[0]??null;
+}
+
+export async function socialEnabled(db){
+ return (await db.prepare("SELECT enabled FROM social_link_control WHERE singleton=1").first())?.enabled===1;
+}
+export async function deferUnattemptedSocialJob(db,job,now){
+ if(!validKey(job?.source_kind,job?.source_id)||!validRevision(job.revision)||!validTime(now))throw Error("Invalid deferral");
+ // Call ONLY when no create mutation was attempted. The next claim waits 15 minutes.
+ const r=await db.prepare("UPDATE social_link_jobs SET state='queued',revision=revision+1,updated_at=? WHERE source_kind=? AND source_id=? AND state='sending' AND revision=? AND updated_at<=? RETURNING source_id").bind(now,job.source_kind,job.source_id,job.revision,now).all();
+ return rows(r).length===1;
+}
+export async function claimSocialStatusCheck(db,now){
+ if(!validTime(now))throw Error("Invalid time");
+ // No periodic status reads once a post has been accepted for over 24h.
+ // An operator must review older accepted entries. Claim records check time atomically.
+ const r=await db.prepare("UPDATE social_link_jobs SET revision=revision+1,updated_at=? WHERE (source_kind,source_id)=(SELECT source_kind,source_id FROM social_link_jobs WHERE state='accepted' AND updated_at<=?-1800 AND created_at>? -86400 ORDER BY updated_at,source_kind,source_id LIMIT 1) AND state='accepted' AND updated_at<=?-1800 AND EXISTS(SELECT 1 FROM social_link_control WHERE singleton=1 AND enabled=1) RETURNING *").bind(now,now,now,now).all();
+ return rows(r)[0]??null;
 }
