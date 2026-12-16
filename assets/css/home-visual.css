@@ -394,3 +394,32 @@
  .renewal-home #home-featured .home-mosaic-caption{min-height:64px;padding:7px 8px}
 }
 @media(max-width:360px){.renewal-home #home-featured .home-mosaic-caption strong{font-size:.78rem}}
+
+/* LF05/LF06: reserve the arrow track exclusively for the profile arrow.
+   Optional metadata (including asynchronously populated live/rank slots)
+   must never enter the narrow second column. */
+.renewal-home #home-featured .home-mosaic-caption{
+ grid-template-rows:auto;grid-auto-rows:auto;align-content:start;
+}
+.renewal-home #home-featured .home-mosaic-caption>strong{grid-column:1;grid-row:1}
+.renewal-home #home-featured .home-mosaic-caption>.home-mosaic-arrow{
+ grid-column:2;grid-row:1;align-self:center;justify-self:end;
+}
+.renewal-home #home-featured .home-mosaic-caption>:not(strong):not(.home-mosaic-arrow){
+ grid-column:1/-1;grid-row:auto;min-width:0;max-width:100%;justify-self:start;
+}
+.renewal-home #home-featured .home-mosaic-caption>.pop-streaming-slot:not([hidden]){
+ width:100%;flex-direction:column;align-items:flex-start;gap:3px;
+}
+.renewal-home #home-featured .home-mosaic-caption .pop-streaming-tag{
+ max-width:100%;white-space:normal;overflow-wrap:normal;word-break:normal;
+ font-size:.68rem;padding:3px 6px;line-height:1.35;
+}
+.renewal-home #home-featured .home-mosaic-caption .pop-streaming-note{
+ width:100%;min-width:0;max-width:100%;padding:0;background:transparent;
+ color:var(--pop-ui-muted,#52677e);font-size:.65rem;line-height:1.45;
+}
+.renewal-home #home-featured .home-mosaic-caption>.member-new-pill,
+.renewal-home #home-featured .home-mosaic-caption>.pop-liver-rank-slot{
+ width:max-content;max-width:100%;
+}
