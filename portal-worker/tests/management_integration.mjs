@@ -213,7 +213,7 @@ sql.exec(read("migrations/0038_organization_core.sql"));
 sql.prepare("INSERT INTO organization_staff(account_id,manager_revision,actor_id) VALUES(?,1,?)").run(b,admin);
 const calendarEnv={...env,PORTAL_CALENDAR_ENABLED:"true",PORTAL_STAFF_ENABLED:"true",PORTAL_ORGANIZATION_ENABLED:"true"};
 const plans=[
- {memberIds:["member-a","member-c"],published:true,date:"2027-01-07",time:"18:00",title:"JOINT_SHOW"},
+ {memberIds:["member-a","member-c"],published:true,date:"2027-01-07",time:"18:00",endDate:"2027-01-08",endTime:"00:30",title:"JOINT_SHOW"},
  {memberId:"member-c",published:true,date:"2027-01-03",time:"10:00",title:"C_ONLY"},
  {talent:"A",published:true,date:"2027-01-05",title:"LEGACY_SHOW"},
  {memberId:"member-a",published:false,date:"2027-01-06",title:"DRAFT_SHOW"}
@@ -415,6 +415,7 @@ const calendarHtml=async(mode,token)=>{const result=await calendar(mode,token);a
 for(const [mode,token] of [["admin",parent],["staff",managerToken]]){
  const body=await calendarHtml(mode,token);
  ok(mode+" calendar shows all public plans once per collaboration",body.includes("C_ONLY")&&body.split("JOINT_SHOW").length===2&&!body.includes("DRAFT_SHOW"));
+ ok(mode+" calendar shows overnight end time",body.includes("18:00 ～ 2027-01-08 00:30"));
  ok(mode+" calendar groups events and includes JST month overlap",body.split("WINTER_EVENT").length===2&&body.includes("2026-12-31 ～ 2027-01-01")&&!body.includes("HIDDEN_EVENT"));
 }
 const assignedCalendar=await calendarHtml("manager",managerToken);
@@ -423,6 +424,7 @@ const managerContactOx=await (await view(contact+query,managerToken,calendarEnv)
 ok("OX contact context follows authorized participant",managerContactOx.includes('data-ox-context="manager"')&&managerContactOx.includes('class="ox-bottom-nav"')&&memberContactOx.includes('class="mx-bottom-nav"')&&!memberContactOx.includes('class="ox-bottom-nav"'));
 ok("manager calendar restricted to assigned public IDs",assignedCalendar.includes("JOINT_SHOW")&&!assignedCalendar.includes("C_ONLY")&&!assignedCalendar.includes("LEGACY_SHOW"));
 const myCalendar=await calendarHtml("member",memberToken);
+ok("LF08 scoped calendars show overnight end time",assignedCalendar.includes("18:00 ～ 2027-01-08 00:30")&&myCalendar.includes("18:00 ～ 2027-01-08 00:30"));
 ok("member calendar includes unambiguous legacy plans and JST month navigation",myCalendar.includes("LEGACY_SHOW")&&!myCalendar.includes("C_ONLY")&&myCalendar.includes("?month=2026-12")&&myCalendar.includes("?month=2027-02"));
 ok("staff qualification required",(await calendar("staff",memberToken)).status===403);
 ok("manager mode requires appointment",(await calendar("manager",outsiderToken)).status===403);
@@ -437,6 +439,8 @@ let result=await exportMonth("member",memberToken);const body=await result.text(
 ok("ICS download headers",result.status===200&&result.headers.get("Content-Type").startsWith("text/calendar")&&result.headers.get("Cache-Control")==="no-store");
 ok("ICS scope",body.includes("JOINT_SHOW")&&!body.includes("C_ONLY")&&!body.includes("DRAFT_SHOW")&&!body.includes("HIDDEN_EVENT"));
 ok("ICS JST conversion",body.includes("DTSTART:20270107T090000Z"));
+ok("LF08 ICS timed end converted to UTC",body.includes("DTEND:20270107T153000Z"));
+ok("LF08 ICS legacy records do not acquire invented timed end",body.split("\r\n").filter(l=>l.startsWith("DTEND:")).length===1);
 ok("ICS multi-day dates",body.includes("DTSTART;VALUE=DATE:20261231")&&body.includes("DTEND;VALUE=DATE:20270102"));
 ok("ICS line escape and fold",body.includes("ICS_ESCAPE\\,\\;")&&body.split("\r\nBEGIN:VEVENT\r\n").length===5&&body.split("\r\n").every(line=>Buffer.byteLength(line)<=75));
 ok("ICS disabled",(await exportMonth("member",memberToken,calendarEnv)).status===403);
@@ -444,6 +448,9 @@ ok("ICS unauthorized",(await exportMonth("admin",memberToken)).status===403);
 result=await exportMonth("manager",managerToken);const managerIcs=await result.text();
 ok("ICS manager scope",result.status===200&&managerIcs.includes("JOINT_SHOW")&&!managerIcs.includes("C_ONLY")&&!managerIcs.includes("LEGACY_SHOW"));
 ok("ICS duplicate format rejected",(await view("/member/calendar?format=ics&format=html",memberToken,icsEnv)).status===400);
+plans.pop();
+plans.push({memberId:"member-a",published:true,recurrenceCancelled:true,date:"2027-01-09",time:"08:00",title:"CANCELLED_LF08"});
+ok("LF08 cancellation excluded from scoped calendar",!(await calendarHtml("member",memberToken)).includes("CANCELLED_LF08"));
 plans.pop();
 }
 sourceDown=true;
