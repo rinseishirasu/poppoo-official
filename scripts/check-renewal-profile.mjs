@@ -103,7 +103,7 @@ console.log("PASS Phase 3-C1a optional LOOKBOOK metadata and legacy fallback");
  assert.equal(approvalApi.collabHistoryApprovalError(approvalCandidate,approvalToday),"");
  assert.equal(approvalApi.collabHistoryApprovalForSave(null,approvalCandidate,"approve",approvalToday),true);
  assert.equal(approvalApi.collabHistoryApprovalForSave(approvalCandidate,{...approvalCandidate},"keep",approvalToday),true);
- for(const change of [{title:"Changed"},{time:"11:00"},{date:"2026-12-07"},{platform:"New"},{url:"https://example.invalid/changed"},{guests:[{name:"Other",url:""}]},{memberIds:["fixture","other"]},{translations:{en:{title:"Changed"}}}])assert.equal(approvalApi.collabHistoryApprovalForSave(approvalCandidate,{...approvalCandidate,...change},"keep",approvalToday),false);
+ for(const change of [{title:"Changed"},{time:"11:00"},{endDate:"2026-12-08",endTime:"11:00"},{date:"2026-12-07"},{platform:"New"},{url:"https://example.invalid/changed"},{guests:[{name:"Other",url:""}]},{memberIds:["fixture","other"]},{translations:{en:{title:"Changed"}}}])assert.equal(approvalApi.collabHistoryApprovalForSave(approvalCandidate,{...approvalCandidate,...change},"keep",approvalToday),false);
  assert.equal(approvalApi.collabHistoryApprovalForSave(approvalCandidate,approvalCandidate,"revoke",approvalToday),false);
  for(const change of [{published:false},{scheduleSource:"member"},{format:"solo"},{date:approvalToday},{date:"2026-02-30"}])assert.ok(approvalApi.collabHistoryApprovalError({...approvalCandidate,...change},approvalToday));
  console.log("PASS M11b approval eligibility, explicit confirmation and invalidation");
