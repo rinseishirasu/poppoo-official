@@ -1,3 +1,4 @@
+import {renderSocialTemplate,socialTemplatesReady,readSocialTemplate} from "./social-link-templates.mjs";
 import {socialSchemaReady,socialEnabled,initializeSocialBaseline,enqueueSocialJob,claimSocialJob,settleSocialSend,deferUnattemptedSocialJob,claimSocialStatusCheck,confirmSocialPublished} from "./social-link-store.mjs";
 import {createBufferClient} from "./social-link-buffer.mjs";
 import {reserveSocialRequest,pruneSocialPermits,socialBudgetReady} from "./social-link-budget.mjs";
@@ -17,11 +18,7 @@ function project(rows,kind){
 }
 const key=r=>r.kind+":"+r.id;
 const eligible=(r,now)=>!r.retired&&(r.kind!=="news"||r.date<=day(now));
-export function socialPostText(r){
- const title=[...r.title].slice(0,78).join("")+([...r.title].length>78?"…":"");
- const url=base+"share-"+(r.kind==="member"?"member":"news")+"-"+r.id+".html";
- return (r.kind==="member"?"【新メンバーのお知らせ】\n"+title+" がぽっぽーに加わりました！":"【お知らせ】\n"+title)+"\n"+url+"\n#ぽっぽー";
-}
+export function socialPostText(r,template){return renderSocialTemplate(r,template).text;}
 async function readPublic(fetcher,file){
  const r=await fetcher(base+"data/"+file+".json",{method:"GET",redirect:"error",cache:"no-store",headers:{Accept:"application/json"},signal:AbortSignal.timeout(10000)});
  if(!r.ok)throw Error("Public dataset unavailable");
@@ -59,14 +56,19 @@ export function socialRunAllowed(env,h){
 // Not connected to production cron until the release/authorization review.
 export async function runSocialPublication(env,h){
  const db=env.DB,clock=h.clock??(()=>Math.floor(Date.now()/1000));
- if(!socialRunAllowed(env,h)||!await socialSchemaReady(db)||!await socialBudgetReady(db)||!await socialEnabled(db))return {state:"disabled"};
+ if(!socialRunAllowed(env,h)||!await socialSchemaReady(db)||!await socialBudgetReady(db)||!await socialTemplatesReady(db)||!await socialEnabled(db))return {state:"disabled"};
  let snapshot;try{snapshot=await verifiedSocialSnapshot(env,h);}catch{return {state:"public_unverified"};}
  const now=clock(),current=new Map(snapshot.records.filter(r=>eligible(r,now)).map(r=>[key(r),r]));
  const client=h.client??createBufferClient({apiKey:env.SOCIAL_BUFFER_API_KEY,channelId:env.SOCIAL_BUFFER_CHANNEL_ID,serviceId:env.SOCIAL_BUFFER_SERVICE_ID,fetcher:h.bufferFetch??fetch,reserveRequest:()=>reserveSocialRequest(db,clock())});
  // Work remains bounded per tick. Existing IDs are never re-enqueued.
  const existing=(await db.prepare("SELECT source_kind,source_id FROM social_link_jobs").all()).results;
  const known=new Set(existing.map(r=>r.source_kind+":"+r.source_id));
- for(const r of [...current.values()].filter(r=>!known.has(key(r))).slice(0,10))await enqueueSocialJob(db,{kind:r.kind,id:r.id,sha:snapshot.sha,text:socialPostText(r)},now);
+ const templates=new Map();
+ for(const r of [...current.values()].filter(r=>!known.has(key(r))).slice(0,10)){
+  if(!templates.has(r.kind))templates.set(r.kind,await readSocialTemplate(db,r.kind));
+  const t=templates.get(r.kind);
+  await enqueueSocialJob(db,{kind:r.kind,id:r.id,sha:snapshot.sha,text:socialPostText(r,t.template),templateRevision:t.revision},now);
+ }
  await pruneSocialPermits(db,now);
  const job=await claimSocialJob(db,now);
  if(job){
@@ -74,7 +76,8 @@ export async function runSocialPublication(env,h){
   // an outdated approved text. Missing/unpublished content is cancelled.
   let latest;try{latest=await verifiedSocialSnapshot(env,h);}catch{await deferUnattemptedSocialJob(db,job,clock());return {state:"public_unverified"};}
   const r=latest.records.find(x=>key(x)===job.source_kind+":"+job.source_id&&eligible(x,clock()));
-  if(!r||socialPostText(r)!==job.post_text){await settleSocialSend(db,job,{state:"cancelled",reason:"not_public"},clock());return {state:"cancelled"};}
+  let original;try{original=await readSocialTemplate(db,job.source_kind,job.template_revision);}catch{await deferUnattemptedSocialJob(db,job,clock());return {state:"template_unverified"};}
+  if(!r||socialPostText(r,original.template)!==job.post_text){await settleSocialSend(db,job,{state:"cancelled",reason:"not_public"},clock());return {state:"cancelled"};}
   if(!socialRunAllowed(env,h)||!await socialEnabled(db)||!await shareAvailable(h.publicFetch??fetch,r)||(await h.gitHead(env)).sha!==latest.sha){await deferUnattemptedSocialJob(db,job,clock());return {state:"deferred"};}
   let outcome;try{outcome=await client.createPost(job.post_text);}catch{outcome={state:"uncertain",reason:"ambiguous"};}
   if(outcome.state==="not_attempted"){await deferUnattemptedSocialJob(db,job,clock());return {state:"deferred"};}
