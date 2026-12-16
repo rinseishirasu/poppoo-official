@@ -1,6 +1,6 @@
 import {socialSchemaReady,socialEnabled,initializeSocialBaseline,enqueueSocialJob,claimSocialJob,settleSocialSend,deferUnattemptedSocialJob,claimSocialStatusCheck,confirmSocialPublished} from "./social-link-store.mjs";
 import {createBufferClient} from "./social-link-buffer.mjs";
-import {reserveSocialRequest,pruneSocialPermits} from "./social-link-budget.mjs";
+import {reserveSocialRequest,pruneSocialPermits,socialBudgetReady} from "./social-link-budget.mjs";
 const base="https://poppoo.jp/";
 const sha=s=>typeof s==="string"&&/^[a-f0-9]{40}$/.test(s);
 const validId=s=>typeof s==="string"&&/^[A-Za-z0-9_-]{1,128}$/.test(s);
@@ -59,7 +59,7 @@ export function socialRunAllowed(env,h){
 // Not connected to production cron until the release/authorization review.
 export async function runSocialPublication(env,h){
  const db=env.DB,clock=h.clock??(()=>Math.floor(Date.now()/1000));
- if(!socialRunAllowed(env,h)||!await socialSchemaReady(db)||!await socialEnabled(db))return {state:"disabled"};
+ if(!socialRunAllowed(env,h)||!await socialSchemaReady(db)||!await socialBudgetReady(db)||!await socialEnabled(db))return {state:"disabled"};
  let snapshot;try{snapshot=await verifiedSocialSnapshot(env,h);}catch{return {state:"public_unverified"};}
  const now=clock(),current=new Map(snapshot.records.filter(r=>eligible(r,now)).map(r=>[key(r),r]));
  const client=h.client??createBufferClient({apiKey:env.SOCIAL_BUFFER_API_KEY,channelId:env.SOCIAL_BUFFER_CHANNEL_ID,serviceId:env.SOCIAL_BUFFER_SERVICE_ID,fetcher:h.bufferFetch??fetch,reserveRequest:()=>reserveSocialRequest(db,clock())});
