@@ -93,6 +93,58 @@ try{
   assert.equal(results.reduce((sum,result)=>sum+result.value,0),initialCases.length);
  }
  console.log("CI_BROWSER_INITIAL_MATRIX="+initialCases.length+" workers="+(serialMatrix?1:2));
+
+ // LF05/LF06/LF07: real TOP cards, live and rank API fixtures, no external traffic.
+ const liveContext=await browser.newContext({viewport:{width:320,height:800},reducedMotion:"reduce",colorScheme:"light",locale:"ja-JP"});
+ try{
+  const today=new Date(Date.now()+9*3600000).toISOString().slice(0,10);
+  const liveMembers=[
+   {id:"lf-estimated",name:"長い活動名のテストメンバー",published:true,isManagement:true,joinDate:today,cohort:["1期生"]},
+   {id:"lf-reported",name:"Reported member with long name",published:true,joinDate:today},
+   {id:"lf-idle",name:"配信なし",published:true}
+  ];
+  let liveRows=[{memberId:"lf-estimated",scheduleId:"lf-1",state:"estimated"},{memberId:"lf-reported",scheduleId:"lf-2",state:"self-reported",watchUrl:"https://reality.app/viewer/123"}];
+  const rankRows=[{memberId:"lf-estimated",rank:"A",confirmedDate:today},{memberId:"lf-reported",rank:"D3",confirmedDate:today}];
+  await liveContext.route("**/*",route=>{
+   const u=new URL(route.request().url()),json=value=>route.fulfill({json:value,headers:{"Access-Control-Allow-Origin":"*"}});
+   if(u.pathname==="/public/streaming")return json({ok:true,generatedAt:Date.now(),streams:liveRows});
+   if(u.pathname==="/public/liver-ranks")return json({ok:true,generatedAt:Date.now(),ranks:rankRows});
+   if(u.origin!==base)return route.abort();
+   if(u.pathname.endsWith("/data/talents.json"))return json(liveMembers);
+   if(u.pathname.endsWith("/data/home.json")||u.pathname.endsWith("/data/settings.json")||u.pathname.endsWith("/data/schedule.json"))return json([]);
+   return route.continue();
+  });
+  const lp=await liveContext.newPage(),liveErrors=[],visit=createNavigator(lp,liveErrors);
+  for(const [width,lang,scheme] of [[320,"ja","light"],[375,"en","dark"],[390,"ja","light"],[430,"ja","dark"],[768,"en","light"],[1280,"ja","dark"]]){
+   await lp.emulateMedia({colorScheme:scheme});
+   await visit("index.html",width,lang);
+   const mosaic=lp.locator("#home-featured .home-mosaic-grid");
+   await mosaic.locator(".pop-streaming-tag.is-estimated").waitFor();
+   await mosaic.locator(".pop-streaming-tag.is-reported").waitFor();
+   await mosaic.locator(".pop-liver-rank").first().waitFor();
+   const stats=await mosaic.evaluate(el=>Array.from(el.querySelectorAll(".home-mosaic-caption")).map(cap=>{
+    const bounds=cap.getBoundingClientRect(),arrow=cap.querySelector(".home-mosaic-arrow").getBoundingClientRect(),name=cap.querySelector("strong").getBoundingClientRect();
+    const children=Array.from(cap.querySelectorAll(":scope > :not(strong):not(.home-mosaic-arrow):not([hidden])")).map(node=>{const r=node.getBoundingClientRect();return {width:r.width,left:r.left,right:r.right,top:r.top,bottom:r.bottom,col:getComputedStyle(node).gridColumn};});
+    const slot=cap.querySelector(".pop-streaming-slot"),tag=slot?.querySelector(".pop-streaming-tag"),note=slot?.querySelector(".pop-streaming-note");
+    return {bounds:{left:bounds.left,right:bounds.right},nameRight:name.right,arrowLeft:arrow.left,arrowBottom:arrow.bottom,children,active:!slot?.hidden,tagWidth:tag?.getBoundingClientRect().width||0,noteWidth:note?.getBoundingClientRect().width||0,watch:slot?.querySelectorAll("a").length||0};
+   }));
+   assert.equal(stats.length,3);
+   for(const s of stats){
+    assert.ok(s.nameRight<=s.arrowLeft+1,JSON.stringify(s));
+    assert.ok(s.children.every(x=>x.left>=s.bounds.left-1&&x.right<=s.bounds.right+1&&x.top>=s.arrowBottom-1),JSON.stringify(s));
+    if(s.active)assert.ok(s.tagWidth>=65&&s.noteWidth>=65,JSON.stringify(s));
+    assert.equal(s.watch,0,"no nested watch anchor");
+   }
+   assert.equal(stats.filter(s=>s.active).length,2);
+   assert.deepEqual(liveErrors,[]);
+   console.log("PASS LF07 live + rank mosaic "+width+"px "+lang+" "+scheme);
+  }
+  liveRows=[];await visit("index.html",375);
+  await lp.locator("#home-featured .pop-liver-rank").first().waitFor();
+  assert.equal(await lp.locator("#home-featured .pop-streaming-slot:not([hidden])").count(),0);
+  console.log("PASS LF07 inactive live slots hidden; rank retained");
+ }finally{await liveContext.close();}
+
  await open("index.html",320);
  const toggle=page.locator("#site-header .menu-toggle"),nav=page.locator("#main-navigation");
  await toggle.click();assert.equal(await toggle.getAttribute("aria-expanded"),"true");
