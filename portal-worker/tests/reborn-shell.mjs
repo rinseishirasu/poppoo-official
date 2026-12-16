@@ -8,8 +8,8 @@ import {handleMediaIntake} from "../media-intake.mjs";
 import {mediaCenterPage} from "../media-center.mjs";
 import {streamingControlContent} from "../streaming-session-ui.mjs";
 const source=readFileSync(new URL("../index.js",import.meta.url),"utf8");
-const exportsForTests="\nexport {page,unifiedSearchLink,PORTAL_NAV,STAFF_NAV,MANAGER_NAV,handleRequest,mxPortalsPage,REBORN_SWITCH_SCRIPT,loginDestination,startForm,saveStart,BOOKMARKS,portalLogin,memberDashboard,streamingReturn,schedulePage,recurringSchedulePage,applySoloDuration,soloDuration,profilePage,profileRevisionV4,profileEditableFields,avatarPage,esc,json,activityPage,applicationsPage,eventsPage,saveEvent,eventMasterKey,COLLAB_PREFIX,noticesPage,messagesPage,communicationCenterPage,markCommunicationSeen,mutateMessages,accountPage,managerCenterPage,managementDetailPage,managementContactPage,managementFollowupsPage,handoverPage,monthlyPlanPage,staffPortalPage,departmentWorkPage,staffSupportDesk,staffMeetingsPage,oxStaffHub,adminOverview,businessNavigationPage,reviewPage,adminPage,memberDossier,activityReport,tasksPage,operationsPage,recurringOperationsPage,cmsMediaPortalGet,scheduledNewsPage,officialProjectsPage,projectRecoveryPage,administratorsPage,managementAdminPage,organizationAdminPage,adminSystemMonitor,adminRecoveryCenter,adminDiagnosticsPage,auditPage,configHistoryPage};";
-const {page,unifiedSearchLink,PORTAL_NAV,STAFF_NAV,MANAGER_NAV,handleRequest,mxPortalsPage,REBORN_SWITCH_SCRIPT,loginDestination,startForm,saveStart,BOOKMARKS,portalLogin,memberDashboard,streamingReturn,schedulePage,recurringSchedulePage,applySoloDuration,soloDuration,profilePage,profileRevisionV4,profileEditableFields,avatarPage,esc,json,activityPage,applicationsPage,eventsPage,saveEvent,eventMasterKey,COLLAB_PREFIX,noticesPage,messagesPage,communicationCenterPage,markCommunicationSeen,mutateMessages,accountPage,managerCenterPage,managementDetailPage,managementContactPage,managementFollowupsPage,handoverPage,monthlyPlanPage,staffPortalPage,departmentWorkPage,staffSupportDesk,staffMeetingsPage,oxStaffHub,adminOverview,businessNavigationPage,reviewPage,adminPage,memberDossier,activityReport,tasksPage,operationsPage,recurringOperationsPage,cmsMediaPortalGet,scheduledNewsPage,officialProjectsPage,projectRecoveryPage,administratorsPage,managementAdminPage,organizationAdminPage,adminSystemMonitor,adminRecoveryCenter,adminDiagnosticsPage,auditPage,configHistoryPage}=await import(
+const exportsForTests="\nexport {page,unifiedSearchLink,PORTAL_NAV,STAFF_NAV,MANAGER_NAV,handleRequest,mxPortalsPage,REBORN_SWITCH_SCRIPT,loginDestination,startForm,saveStart,BOOKMARKS,portalLogin,memberDashboard,streamingReturn,schedulePage,recurringSchedulePage,applySoloDuration,soloDuration,profilePage,profileRevisionV4,profileEditableFields,avatarPage,esc,json,activityPage,applicationsPage,eventsPage,saveEvent,eventMasterKey,COLLAB_PREFIX,noticesPage,messagesPage,communicationCenterPage,surveyPage,markCommunicationSeen,mutateMessages,accountPage,managerCenterPage,managementDetailPage,managementContactPage,managementFollowupsPage,handoverPage,monthlyPlanPage,staffPortalPage,departmentWorkPage,staffSupportDesk,staffMeetingsPage,oxStaffHub,adminOverview,businessNavigationPage,reviewPage,adminPage,memberDossier,activityReport,tasksPage,operationsPage,recurringOperationsPage,cmsMediaPortalGet,scheduledNewsPage,officialProjectsPage,projectRecoveryPage,administratorsPage,managementAdminPage,organizationAdminPage,adminSystemMonitor,adminRecoveryCenter,adminDiagnosticsPage,auditPage,configHistoryPage};";
+const {page,unifiedSearchLink,PORTAL_NAV,STAFF_NAV,MANAGER_NAV,handleRequest,mxPortalsPage,REBORN_SWITCH_SCRIPT,loginDestination,startForm,saveStart,BOOKMARKS,portalLogin,memberDashboard,streamingReturn,schedulePage,recurringSchedulePage,applySoloDuration,soloDuration,profilePage,profileRevisionV4,profileEditableFields,avatarPage,esc,json,activityPage,applicationsPage,eventsPage,saveEvent,eventMasterKey,COLLAB_PREFIX,noticesPage,messagesPage,communicationCenterPage,surveyPage,markCommunicationSeen,mutateMessages,accountPage,managerCenterPage,managementDetailPage,managementContactPage,managementFollowupsPage,handoverPage,monthlyPlanPage,staffPortalPage,departmentWorkPage,staffSupportDesk,staffMeetingsPage,oxStaffHub,adminOverview,businessNavigationPage,reviewPage,adminPage,memberDossier,activityReport,tasksPage,operationsPage,recurringOperationsPage,cmsMediaPortalGet,scheduledNewsPage,officialProjectsPage,projectRecoveryPage,administratorsPage,managementAdminPage,organizationAdminPage,adminSystemMonitor,adminRecoveryCenter,adminDiagnosticsPage,auditPage,configHistoryPage}=await import(
  "data:text/javascript;base64,"+Buffer.from(source.replace(/import\("\.\/((?:member-home|streaming-[a-z-]+)\.mjs)"\)/g,(_,name)=>'import("'+new URL("../"+name,import.meta.url).href+'")')+exportsForTests).toString("base64")
 );
 const env={PORTAL_PRODUCTION_ENABLED:"true",PORTAL_UNIFIED_SEARCH_ENABLED:"true",PASSWORD_PEPPER:"0".repeat(64)};
@@ -2020,3 +2020,81 @@ test("rank bookmark is unavailable while feature disabled and login returns home
  assert.equal(response.status,404);
  assert.equal(await loginDestination(disabled,new Request("https://portal.invalid/login?open=liverRank"),{role:"member",id:"fixture"},null),"/");
 });
+
+test("member directory preserves fragment destinations without requiring script execution",async()=>{
+ const html=await homeFixture();
+ const links=html.match(/<nav class="rb-sections" aria-label="機能一覧">(.*?)<\/nav>/s)[1];
+ const ids=Array.from(links.matchAll(/href="#([^"]+)"/g),m=>m[1]);
+ assert.deepEqual(ids,["mx-activity","mx-contact","mx-profile","mx-other"]);
+ for(const id of ids){
+  assert.equal(html.split('id="'+id+'"').length,2);
+  assert.ok(html.includes('<section class="portal-section mx-hub" id="'+id+'"'));
+ }
+ assert.doesNotMatch(await page("login").text(),/rb-menu-body|rb-directory|rb-filter/);
+});
+test("communication pages share member navigation and respect independent optional features",async()=>{
+ const {sql,gateway,session,messages}=contactFixture();
+ const tabs=html=>html.match(/<nav class="rb-sections" aria-label="連絡の切り替え">(.*?)<\/nav>/s)[1];
+ try{
+  sql.exec("CREATE TABLE communication_surveys(id TEXT,recipient_id TEXT,state TEXT,created_at TEXT,title TEXT,deadline INTEGER); CREATE TABLE communication_survey_answers(survey_id TEXT,account_id TEXT,answer_json TEXT,updated_at TEXT)");
+  gateway.PORTAL_COMMUNICATION_ENABLED="true";
+  for(const center of [false,true])for(const surveys of [false,true]){
+   gateway.PORTAL_COMMUNICATION_CENTER_ENABLED=String(center);
+   gateway.PORTAL_SURVEYS_ENABLED=String(surveys);
+   const expected=["/notices","/messages",...(center?["/communication-center?view=unread"]:[]),...(surveys?["/surveys"]:[])];
+   const responses=[await noticesPage(gateway.DB,session,true,new URLSearchParams(),center,surveys),await messages()];
+   if(center)responses.push(await communicationCenterPage(gateway,session));
+   if(surveys)responses.push(await surveyPage(gateway,session,false));
+   for(const [i,response] of responses.entries()){
+    assert.equal(response.status,200);
+    const html=await response.text(),nav=tabs(html);
+    assert.deepEqual(Array.from(nav.matchAll(/href="([^"]+)"/g),m=>m[1]),expected);
+    assert.equal(nav.split('aria-current="page"').length,2);
+    assert.ok(nav.includes('href="'+expected[i]+'" aria-current="page"'));
+    assert.match(html,/data-mx-tab="contact" href="\/messages" class="is-active"/);
+    if(i>1)assert.ok(html.includes('<h1 id="portal-page-title">'+(expected[i]==="/surveys"?"アンケート":"通知センター")+'</h1>'));
+   }
+  }
+ }finally{sql.close()}
+});
+if(process.env.REBORN_BROWSER==="1"){
+ test("role menu filtering, member directory history and manager section selection",async()=>{
+  const {chromium}=await import("playwright"),browser=await chromium.launch();
+  try{
+   const tab=await browser.newPage();
+   const home=await homeFixture(),manager=await (await managerFixture()).text();
+   await tab.route("**/*",r=>r.fulfill({contentType:"text/html",body:new URL(r.request().url()).pathname==="/manager"?manager:home}));
+   for(const width of [320,390,720,721,1440]){
+    await tab.setViewportSize({width,height:840});
+    for(const surface of surfaces){
+     await tab.setContent(await fixture(surface).text());
+     const menu=tab.locator(width<=720?".portal-menu-toggle":".portal-desktop-menu");
+     if(width<=720)await menu.locator("summary").click();
+     const field=menu.locator('input[type="search"]');
+     await field.fill("ｱｶｳﾝﾄ設定");
+     assert.equal(await menu.locator(".portal-nav a:visible").count(),1);
+     assert.equal(await menu.locator(".portal-nav a:visible").getAttribute("href"),"/account");
+     await field.fill("該当なし");
+     assert.equal(await menu.locator(".portal-nav-group:visible").count(),0);
+     assert.match(await menu.locator(".rb-filter-status").innerText(),/該当する機能がありません/);
+     await field.press("Escape");
+     assert.ok(await menu.locator(".portal-nav a:visible").count()>1);
+     assert.ok(await tab.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+    }
+   }
+   await tab.setViewportSize({width:390,height:844});
+   await tab.goto("https://portal.invalid/#mx-contact");
+   assert.equal(await tab.locator(".mx-hub:visible").getAttribute("id"),"mx-contact");
+   await tab.locator('.rb-directory a[href="#mx-profile"]').click();
+   await tab.locator("#mx-profile").waitFor({state:"visible"});
+   assert.equal(await tab.locator(".mx-hub:visible").count(),1);
+   await tab.goBack();
+   await tab.locator("#mx-contact").waitFor({state:"visible"});
+   await tab.goto("https://portal.invalid/manager#ox-manager-inbox");
+   assert.equal(await tab.locator(".ox-bottom-nav [aria-current]").getAttribute("data-ox-tab"),"contact");
+   await tab.locator('[data-ox-tab="meeting"]').click();
+   await tab.locator('[data-ox-tab="meeting"][aria-current="location"]').waitFor();
+   assert.equal(await tab.locator(".ox-bottom-nav [aria-current]").count(),1);
+  }finally{await browser.close()}
+ });
+}
