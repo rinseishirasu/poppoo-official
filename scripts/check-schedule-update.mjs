@@ -43,7 +43,7 @@ test("template confirmation enforced before save",worker.includes('form.get("tem
 const admin=read("assets/js/admin.js");
 const canonicalCode=admin.split("\n").find(l=>l.startsWith("function canonical("));
 const recurringCode=admin.slice(admin.indexOf("// LF01-LF03"),admin.indexOf("// Missing/unknown ownership"));
-const cms=new Function(canonicalCode+"\n"+recurringCode+";return {scheduleSourceError,recurringChangeError};")();
+const cms=new Function(canonicalCode+"\n"+recurringCode+";return {scheduleSourceError,recurringChangeError,cmsScheduleDuration,cmsScheduleTimeError,cmsApplyScheduleDuration};")();
 const recurring={...base,id:"bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",scheduleSource:"recurring",endDate:base.date,endTime:"08:25",recurrenceKey:"cccccccc-cccc-4ccc-8ccc-cccccccccccc:"+base.date,recurrenceRuleRevision:1,recurrenceAuthorityEpoch:0};
 const cancelled={...recurring,published:false,recurrenceCancelled:true};
 test("CMS recognizes legacy, admin, member and recurring sources",[{...base,scheduleSource:undefined},{...base,scheduleSource:"admin"},base,recurring,cancelled].every(x=>!cms.scheduleSourceError(x)));
@@ -53,5 +53,15 @@ test("CMS may edit manual records without changing generated rows",!cms.recurrin
 test("CMS blocks removal, insertion, takeover, and mutation of generated rows",[[base],[base,recurring,recurring],[base,{...recurring,scheduleSource:"admin"}],[base,{...recurring,title:"Modified"}],[base,cancelled]].every(after=>!!cms.recurringChangeError([base,recurring],after)));
 test("CMS protects cancelled tombstones from historical restoration",!!cms.recurringChangeError([base,cancelled],[base,recurring])&&!!cms.recurringChangeError([base,cancelled],[base]));
 test("CMS shares source validation and guards publication and history restoration",admin.includes("scheduleSourceError(item)")&&admin.includes("scheduleSourceError(x)")&&admin.includes("recurringChangeError(baseline.schedule,data.schedule)")&&admin.includes("recurringChangeError(baseline.schedule,items)"));
+
+
+const overnight=cms.cmsApplyScheduleDuration({...base,date:"2026-12-31",time:"23:30"},"90");
+test("CMS calculates JST year rollover",overnight.endDate==="2027-01-01"&&overnight.endTime==="01:00"&&cms.cmsScheduleDuration(overnight)===90);
+test("CMS preserves duration after start-time edit",cms.cmsApplyScheduleDuration({...overnight,date:"2027-01-02",time:"08:00"},"90").endTime==="09:30");
+test("CMS duration removal clears both endpoint fields",!Object.hasOwn(cms.cmsApplyScheduleDuration(overnight,""),"endDate")&&!Object.hasOwn(cms.cmsApplyScheduleDuration(overnight,""),"endTime"));
+test("CMS retains legacy unspecified duration",cms.cmsScheduleDuration(base)===null&&!cms.cmsScheduleTimeError(base));
+test("CMS rejects malformed endpoints and invalid start dates",[{...base,date:"2026-02-30"},{...base,time:"24:00"},{...base,endTime:"09:00"},{...base,endDate:base.date,endTime:"08:00"},{...base,endDate:"2026-12-12",endTime:"09:00"}].every(x=>!!cms.cmsScheduleTimeError(x)));
+test("CMS duration boundaries",cms.cmsScheduleDuration(cms.cmsApplyScheduleDuration(base,"1"))===1&&cms.cmsScheduleDuration(cms.cmsApplyScheduleDuration(base,"1440"))===1440&&["0","1441","1.5","-1","001"].every(v=>{try{cms.cmsApplyScheduleDuration(base,v);return false}catch{return true}}));
+test("CMS form, integrity check and publication share end-time validation",admin.includes('name="scheduleDuration"')&&admin.includes("cmsScheduleTimeError(item)")&&admin.includes("cmsScheduleTimeError(x)")&&admin.includes("delete merged.endDate;delete merged.endTime"));
 
 console.log(checks+" schedule update checks passed");
