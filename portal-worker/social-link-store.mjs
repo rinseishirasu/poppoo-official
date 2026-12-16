@@ -19,9 +19,9 @@ export async function initializeSocialBaseline(db,sha,keys,now){
  await db.batch(statements);
 }
 export async function enqueueSocialJob(db,job,now){
- if(!validKey(job?.kind,job?.id)||!validSha(job.sha)||!validText(job.text)||!validTime(now))throw Error("Invalid social job");
+ if(!validKey(job?.kind,job?.id)||!validSha(job.sha)||!validText(job.text)||!Number.isSafeInteger(job.templateRevision??0)||(job.templateRevision??0)<0||!validTime(now))throw Error("Invalid social job");
  // The caller must verify live publication before enqueue and recheck before sending.
- const result=await db.prepare("INSERT INTO social_link_jobs(source_kind,source_id,state,post_text,source_sha,created_at,updated_at) SELECT ?,?,'queued',?,?,?,? WHERE EXISTS(SELECT 1 FROM social_link_control WHERE singleton=1 AND enabled=1 AND initialized_at<=?) ON CONFLICT(source_kind,source_id) DO NOTHING RETURNING source_id").bind(job.kind,job.id,job.text,job.sha,now,now,now).all();
+ const result=await db.prepare("INSERT INTO social_link_jobs(source_kind,source_id,state,post_text,template_revision,source_sha,created_at,updated_at) SELECT ?,?,'queued',?,?,?,?,? WHERE EXISTS(SELECT 1 FROM social_link_control WHERE singleton=1 AND enabled=1 AND initialized_at<=?) ON CONFLICT(source_kind,source_id) DO NOTHING RETURNING source_id").bind(job.kind,job.id,job.text,job.templateRevision??0,job.sha,now,now,now).all();
  return rows(result).length===1;
 }
 export async function claimSocialJob(db,now){
