@@ -43,7 +43,7 @@ test("template confirmation enforced before save",worker.includes('form.get("tem
 const admin=read("assets/js/admin.js");
 const canonicalCode=admin.split("\n").find(l=>l.startsWith("function canonical("));
 const recurringCode=admin.slice(admin.indexOf("// LF01-LF03"),admin.indexOf("// Missing/unknown ownership"));
-const cms=new Function(canonicalCode+"\n"+recurringCode+";return {scheduleSourceError,recurringChangeError,cmsScheduleDuration,cmsScheduleTimeError,cmsApplyScheduleDuration};")();
+const cms=new Function(canonicalCode+"\n"+recurringCode+";return {scheduleSourceError,recurringChangeError,cmsScheduleIdentityError,cmsScheduleDuration,cmsScheduleTimeError,cmsApplyScheduleDuration};")();
 const recurring={...base,id:"bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",scheduleSource:"recurring",endDate:base.date,endTime:"08:25",recurrenceKey:"cccccccc-cccc-4ccc-8ccc-cccccccccccc:"+base.date,recurrenceRuleRevision:1,recurrenceAuthorityEpoch:0};
 const cancelled={...recurring,published:false,recurrenceCancelled:true};
 test("CMS recognizes legacy, admin, member and recurring sources",[{...base,scheduleSource:undefined},{...base,scheduleSource:"admin"},base,recurring,cancelled].every(x=>!cms.scheduleSourceError(x)));
@@ -64,4 +64,6 @@ test("CMS rejects malformed endpoints and invalid start dates",[{...base,date:"2
 test("CMS duration boundaries",cms.cmsScheduleDuration(cms.cmsApplyScheduleDuration(base,"1"))===1&&cms.cmsScheduleDuration(cms.cmsApplyScheduleDuration(base,"1440"))===1440&&["0","1441","1.5","-1","001"].every(v=>{try{cms.cmsApplyScheduleDuration(base,v);return false}catch{return true}}));
 test("CMS form, integrity check and publication share end-time validation",admin.includes('name="scheduleDuration"')&&admin.includes("cmsScheduleTimeError(item)")&&admin.includes("cmsScheduleTimeError(x)")&&admin.includes("delete merged.endDate;delete merged.endTime"));
 
+test("CMS rejects missing and duplicate IDs and recurring keys before publication",!cms.cmsScheduleIdentityError(recurring,new Set(),new Set())&&!!cms.cmsScheduleIdentityError({...base,id:undefined},new Set(),new Set())&&!!cms.cmsScheduleIdentityError(recurring,new Set([recurring.id]),new Set())&&!!cms.cmsScheduleIdentityError({...recurring,id:base.id},new Set(),new Set([recurring.recurrenceKey])));
+test("CMS recurring owner identifier matches planner contract",!!cms.scheduleSourceError({...recurring,memberId:"x".repeat(65)}));
 console.log(checks+" schedule update checks passed");
