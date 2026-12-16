@@ -414,6 +414,12 @@ function renderForm(item={}){
  if(item.scheduleSource==="member"&&item.published===true){const label=document.createElement("label"),check=document.createElement("input");check.type="checkbox";check.name="scheduleTakeOver";label.append(check,document.createTextNode("この予定を運営管理に切り替える（本人の編集・削除を停止）"));ownership.append(label)}
  fields.append(ownership);
  setupScheduleParticipants(form,item);
+ const durationField=document.createElement("label");durationField.className="admin-field admin-field-wide";durationField.innerHTML='<span>配信時間（分・任意）</span><input name="scheduleDuration" type="number" min="1" max="1440" step="1"><small>未入力の場合は終了時刻なし。開始時刻を変更すると終了時刻も自動計算されます。</small><output data-schedule-end-preview aria-live="polite"></output>';
+ form.elements.namedItem("time").closest("label").after(durationField);
+ const durationInput=durationField.querySelector("input"),preview=durationField.querySelector("output"),savedDuration=cmsScheduleDuration(item);durationInput.value=Number.isFinite(savedDuration)?String(savedDuration):"";
+ if(Number.isNaN(savedDuration))durationInput.required=true;
+ const updateEnd=()=>{try{const next=cmsApplyScheduleDuration({date:form.elements.namedItem("date").value,time:form.elements.namedItem("time").value},durationInput.value);preview.textContent=next.endDate?"終了予定（JST）："+next.endDate+" "+next.endTime:"終了時刻未指定";}catch{preview.textContent="配信日・開始時刻・配信時間を確認してください。"}};
+ durationInput.addEventListener("input",updateEnd);for(const key of ["date","time"])form.elements.namedItem(key).addEventListener("input",updateEnd);updateEnd();
  }
  const color=form.elements.namedItem("imageColor"),picker=form.querySelector("[data-theme-picker]");if(color&&picker){const preview=form.querySelector("[data-theme-preview]"),label=form.querySelector("[data-theme-label]");const sync=()=>{const p=applyMemberPalette(preview,color.value);picker.value=p.base;label.textContent=color.value&&!/^#[0-9a-f]{6}$/i.test(color.value)?"#RRGGBB 形式で入力してください":color.value?p.base.toUpperCase():"標準色 "+p.base.toUpperCase()};sync();color.addEventListener("input",sync);picker.addEventListener("input",()=>{color.value=picker.value;color.dispatchEvent(new Event("input",{bubbles:true}))});form.querySelector("[data-theme-clear]").onclick=()=>{color.value="";color.dispatchEvent(new Event("input",{bubbles:true}))}}
  document.getElementById("admin-live-profile")?.remove();
@@ -425,7 +431,7 @@ function renderForm(item={}){
 function summary(item){
  if(singleton(current))return LABELS[current];
  if(current==="talents")return [item.name].filter(Boolean).join(" / ");
- if(current==="schedule")return [item.date,item.time,scheduleFormat(item)==="collab"?"コラボ配信":"",scheduleParticipants(item,data.talents,false).map(p=>p.name).join("・")||item.talent,item.title].filter(Boolean).join("　");
+ if(current==="schedule")return [item.date,item.time,item.endTime?(item.endDate===item.date?"〜"+item.endTime:"〜"+item.endDate+" "+item.endTime):"",scheduleFormat(item)==="collab"?"コラボ配信":"",scheduleParticipants(item,data.talents,false).map(p=>p.name).join("・")||item.talent,item.title].filter(Boolean).join("　");
  return [item.date,item.title].filter(Boolean).join("　");
 }
 
@@ -520,6 +526,32 @@ function scheduleSourceError(s){
 function recurringChangeError(before,after){
  const protectedRows=rows=>rows.filter(isRecurringProtected).map(canonical).sort();
  return canonical(protectedRows(before))===canonical(protectedRows(after))?"":recurringProtectionMessage;
+}
+// LF04: store wall-clock endpoints in JST; no browser timezone dependence.
+function cmsScheduleStart(s){
+ if(typeof s.date!=="string"||!/^\d{4}-\d{2}-\d{2}$/.test(s.date)||typeof s.time!=="string"||!/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(s.time))return NaN;
+ const n=Date.parse(s.date+"T"+s.time+":00Z");
+ return Number.isFinite(n)&&new Date(n).toISOString().slice(0,16)===s.date+"T"+s.time?n:NaN;
+}
+function cmsScheduleDuration(s){
+ if(s.endDate===undefined&&s.endTime===undefined)return null;
+ const minutes=(cmsScheduleStart({date:s.endDate,time:s.endTime})-cmsScheduleStart(s))/60000;
+ return Number.isInteger(minutes)&&minutes>=1&&minutes<=1440?minutes:NaN;
+}
+function cmsScheduleTimeError(s){
+ if(!Number.isFinite(cmsScheduleStart(s)))return "配信日・開始時刻が不正です";
+ if(Number.isNaN(cmsScheduleDuration(s)))return "終了時刻は開始から1〜1440分以内にしてください";
+ return "";
+}
+function cmsApplyScheduleDuration(s,value){
+ const next={...s},start=cmsScheduleStart(s);
+ if(!Number.isFinite(start))throw Error("配信日・開始時刻が不正です");
+ if(value===""){delete next.endDate;delete next.endTime;return next;}
+ if(typeof value!=="string"||!/^[1-9]\d{0,3}$/.test(value)||Number(value)>1440)throw Error("配信時間は1〜1440分で指定してください");
+ const end=new Date(start+Number(value)*60000).toISOString();
+ if(end.length!==24)throw Error("終了日が不正です");
+ next.endDate=end.slice(0,10);next.endTime=end.slice(11,16);
+ return next;
 }
 // Missing/unknown ownership is administrative, never implicitly member-editable.
 function scheduleSourceForSave(previous,next,takeOver){
@@ -672,7 +704,7 @@ function validateDataset(kind,items){
   if(kind==="schedule"){const error=scheduleParticipantError(item);if(error)return (i+1)+"件目: "+error;}
   if(kind==="schedule"){const error=collabHistoryApprovalError(item,new Date(Date.now()+9*3600000).toISOString().slice(0,10));if(error)return (i+1)+"件目: "+error;}
   if(kind==="schedule"&&item.memberId&&(!/^[A-Za-z0-9_-]+$/.test(item.memberId)))return (i+1)+"件目: 対象メンバーIDを確認してください。";
-  if(kind==="schedule"&&(!/^\d{4}-\d{2}-\d{2}$/.test(item.date)||!/^\d{2}:\d{2}$/.test(item.time)))return (i+1)+"件目: 日付または時刻の形式を確認してください。";
+  if(kind==="schedule"){const error=cmsScheduleTimeError(item);if(error)return (i+1)+"件目: "+error;}
   if(kind==="news"&&item.thumbnailImage&&!/^assets\/images\/news\/[A-Za-z0-9_-]+\.(png|jpg|webp|gif)$/.test(item.thumbnailImage))return "ニュース画像の保存先が正しくありません。";
   if(kind==="news"&&!/^\d{4}-\d{2}-\d{2}$/.test(item.date))return (i+1)+"件目: 日付はYYYY-MM-DD形式で入力してください。";
   if(kind==="settings"&&cohortPolicyError(item.openCohorts))return cohortPolicyError(item.openCohorts);
@@ -760,6 +792,7 @@ $("content-form").addEventListener("submit",e=>{
  if(current==="schedule"){
  const previous=editing>=0?data.schedule[editing]:null;
  if(isRecurringProtected(previous)){status(recurringProtectionMessage);return;}
+ try{Object.assign(obj,cmsApplyScheduleDuration(obj,$("content-form").elements.namedItem("scheduleDuration").value));}catch(error){status("保存できません: "+error.message);return;}
  const invalid=scheduleParticipantError(obj,data.talents);if(invalid){status("保存できません: "+invalid);return}
  if(obj.published&&obj.memberIds.some(id=>!data.talents.some(t=>t?.id===id&&t.published===true))){status("公開する配信予定には公開メンバーのみ登録してください。");return}
  obj.id=previous?.id||crypto.randomUUID();
@@ -781,7 +814,7 @@ $("content-form").addEventListener("submit",e=>{
  
  if(obj.url&&!/^https?:\/\//i.test(obj.url)){status("URLは http:// または https:// で始まる形式にしてください。");return}
  if(obj.id&&data[current].some((x,i)=>x.id===obj.id&&i!==editing)){status("同じIDがすでに登録されています。別のIDを指定してください。");return}
- if(singleton(current))data[current]=[obj];else if(editing<0)data[current].push(obj);else data[current][editing]={...data[current][editing],...obj};
+ if(singleton(current))data[current]=[obj];else if(editing<0)data[current].push(obj);else {const merged={...data[current][editing],...obj};if(current==="schedule"&&obj.endDate===undefined&&obj.endTime===undefined){delete merged.endDate;delete merged.endTime;}data[current][editing]=merged;}
  editing=singleton(current)?0:-1;renderForm(singleton(current)?data[current][0]:{});renderList();const saved=saveDraft();formDirty=false;editorMode(singleton(current));if(saved)status("変更を一時保存しました。公開するには「このデータを公開する」を押してください。");
 });
 $("clear-button").addEventListener("click",()=>{if(!allowDiscard())return;editing=singleton(current)&&data[current].length?0:-1;renderForm();formDirty=false;status("入力欄をクリアしました。")});
@@ -937,7 +970,7 @@ function checkData(sets,paths=null){
  if(["talents","news"].includes(kind)){if(!/^[A-Za-z0-9_-]+$/.test(x.id||""))issue("error","ID形式が不正です");if(ids.has(x.id))issue("error","IDが重複しています");ids.add(x.id)}
  for(const key of ["date","debutDate","joinDate"])if((x[key]||key==="date"&&["news","schedule"].includes(kind))&&!validDate(x[key]))issue("error",key+"が実在する日付ではありません");
  if(kind==="news"&&Array.isArray(x.memberIds))for(const id of x.memberIds){const m=members.find(t=>t.id===id);if(!m)issue("warning","関連メンバーIDが見つかりません: "+id);else if(x.published===true&&m.published!==true)issue("warning","非公開メンバーへの関連付けがあります: "+id)}
- if(kind==="schedule"){const error=scheduleSourceError(x);if(error)issue("error",error);}
+ if(kind==="schedule"){const error=scheduleSourceError(x)||cmsScheduleTimeError(x);if(error)issue("error",error);}
  if(kind==="schedule"&&x.id){if(!/^[A-Za-z0-9_-]+$/.test(x.id))issue("error","配信予定IDが不正です");if(ids.has(x.id))issue("error","配信予定IDが重複しています");ids.add(x.id)}
  if(kind==="schedule"){if(!/^([01]\d|2[0-3]):[0-5]\d$/.test(x.time||""))issue("error","開始時刻が不正です");const error=scheduleParticipantError(x,members);if(error)issue("error",error);const ids=scheduleParticipantIds(x,members);if(!ids.length)issue("warning","登録メンバーに一致する名前がありません");for(const id of ids){const t=members.find(m=>m.id===id);if(!t)issue("warning","参加メンバーIDが見つかりません: "+id);else if(x.published===true&&t.published!==true)issue("warning","非公開メンバーへの関連付けがあります: "+id)}}
  if(kind==="talents"){const error=profileLinkError(x.links)||memberVoiceError(x);if(error)issue("error",error);for(const [key,label] of VOICE_SLOTS)if(validVoicePath(x.id,x[key])&&paths&&!paths.has(x[key]))issue("warning",label+"の音声がGitHubに見つかりません: "+x[key]);}
