@@ -955,7 +955,7 @@ function collabHistoryApprovalForSave(previous,next,action,today){
  if(collabHistoryApprovalError(candidate,today)||action==="revoke")return false;
  if(action==="approve")return true;
  if(previous?.collabHistoryApproved!==true)return false;
- const signature=s=>JSON.stringify([s.published,s.scheduleSource,s.format,s.date,s.time,s.title,s.platform||"",s.url||"",s.memberIds,s.guests,s.translations||{}]);
+ const signature=s=>JSON.stringify([s.published,s.scheduleSource,s.format,s.date,s.time,s.endDate,s.endTime,s.title,s.platform||"",s.url||"",s.memberIds,s.guests,s.translations||{}]);
  return signature(previous)===signature(next);
 }
 function publicMemberCollaborationHistory(member,rows,members,today){
