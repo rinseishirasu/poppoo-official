@@ -47,7 +47,7 @@ const liveMigrationPins=Object.freeze({
   "0109_streaming_session_lifecycle.sql": "0c6fab2e2d8d8da3386192c1abca7e7d0f31d3b6",
   "0110_streaming_session_account.sql": "4b9f89007c339138373ec9dacf0f0b6471a6ab6f",
   "0111_streaming_recurring_authority.sql": "49aaaa1db18f991815d2392d808e667adfb1ef42",
-  "0114_social_link_jobs.sql": "b5593cc55382b3b2545a78310d846e2fe4f8fabe"
+  "0114_social_link_jobs.sql": "0edfd51a00d3a18434658c97bc1ec076d31281ce"
 });
 export function classifyReviewedMigration(m){
  if(!Object.hasOwn(liveMigrationPins,m.name))return classifyAdditive(m.sql);
