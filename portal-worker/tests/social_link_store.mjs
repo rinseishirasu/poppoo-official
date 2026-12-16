@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {DatabaseSync} from "node:sqlite";
 import {readFileSync} from "node:fs";
-import {classifyAdditive} from "../../scripts/db-release-plan.mjs";
+import {classifyAdditive,classifyReviewedMigration} from "../../scripts/db-release-plan.mjs";
 import {socialSchemaReady,initializeSocialBaseline,enqueueSocialJob,claimSocialJob,settleSocialSend,confirmSocialPublished} from "../social-link-store.mjs";
 const ddl=readFileSync(new URL("../migrations/0114_social_link_jobs.sql",import.meta.url),"utf8"),sha="a".repeat(40),now=1800000000;
 const job=(id,kind="news")=>({kind,id,sha,text:"Official announcement https://poppoo.jp/"});
@@ -16,7 +16,7 @@ function fixture(t){
 async function enable(f,keys=[]){f.sql.exec(ddl);await initializeSocialBaseline(f.db,sha,keys,now);f.sql.exec("UPDATE social_link_control SET enabled=1 WHERE singleton=1");}
 test("SL02 migration additive, legacy schema and data preserved, disabled by default",async t=>{
  const f=fixture(t),before=f.sql.prepare("SELECT * FROM legacy").all();
- assert.equal(await socialSchemaReady(f.db),false);assert.equal(classifyAdditive(ddl).length,3);f.sql.exec(ddl);
+ assert.equal(await socialSchemaReady(f.db),false);const migration={name:"0114_social_link_jobs.sql",path:"portal-worker/migrations/0114_social_link_jobs.sql",version:114,sql:ddl};assert.throws(()=>classifyAdditive(ddl),/DB_MIGRATION_UNSUPPORTED_SQL/);assert.equal(classifyReviewedMigration(migration).length,3);assert.throws(()=>classifyReviewedMigration({...migration,sql:ddl+"\n"}),/DB_LIVE_MIGRATION_PIN_CHANGED/);f.sql.exec(ddl);
  assert.equal(await socialSchemaReady(f.db),true);assert.deepEqual(f.sql.prepare("SELECT * FROM legacy").all(),before);
  assert.equal(await enqueueSocialJob(f.db,job("new"),now),false);
  await initializeSocialBaseline(f.db,sha,[{kind:"news",id:"old"}],now);
