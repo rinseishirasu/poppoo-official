@@ -8,8 +8,8 @@ import {handleMediaIntake} from "../media-intake.mjs";
 import {mediaCenterPage} from "../media-center.mjs";
 import {streamingControlContent} from "../streaming-session-ui.mjs";
 const source=readFileSync(new URL("../index.js",import.meta.url),"utf8");
-const exportsForTests="\nexport {page,unifiedSearchLink,PORTAL_NAV,STAFF_NAV,MANAGER_NAV,handleRequest,mxPortalsPage,REBORN_SWITCH_SCRIPT,loginDestination,startForm,saveStart,BOOKMARKS,portalLogin,memberDashboard,streamingReturn,schedulePage,recurringSchedulePage,applySoloDuration,soloDuration,profilePage,profileRevisionV4,profileEditableFields,avatarPage,esc,json,activityPage,applicationsPage,eventsPage,saveEvent,eventMasterKey,COLLAB_PREFIX,noticesPage,messagesPage,communicationCenterPage,surveyPage,markCommunicationSeen,mutateMessages,accountPage,managerCenterPage,managementDetailPage,managementContactPage,managementFollowupsPage,handoverPage,monthlyPlanPage,staffPortalPage,departmentWorkPage,staffSupportDesk,staffMeetingsPage,oxStaffHub,adminOverview,businessNavigationPage,reviewPage,adminPage,memberDossier,activityReport,tasksPage,operationsPage,recurringOperationsPage,cmsMediaPortalGet,scheduledNewsPage,officialProjectsPage,projectRecoveryPage,administratorsPage,managementAdminPage,organizationAdminPage,adminSystemMonitor,adminRecoveryCenter,adminDiagnosticsPage,auditPage,configHistoryPage};";
-const {page,unifiedSearchLink,PORTAL_NAV,STAFF_NAV,MANAGER_NAV,handleRequest,mxPortalsPage,REBORN_SWITCH_SCRIPT,loginDestination,startForm,saveStart,BOOKMARKS,portalLogin,memberDashboard,streamingReturn,schedulePage,recurringSchedulePage,applySoloDuration,soloDuration,profilePage,profileRevisionV4,profileEditableFields,avatarPage,esc,json,activityPage,applicationsPage,eventsPage,saveEvent,eventMasterKey,COLLAB_PREFIX,noticesPage,messagesPage,communicationCenterPage,surveyPage,markCommunicationSeen,mutateMessages,accountPage,managerCenterPage,managementDetailPage,managementContactPage,managementFollowupsPage,handoverPage,monthlyPlanPage,staffPortalPage,departmentWorkPage,staffSupportDesk,staffMeetingsPage,oxStaffHub,adminOverview,businessNavigationPage,reviewPage,adminPage,memberDossier,activityReport,tasksPage,operationsPage,recurringOperationsPage,cmsMediaPortalGet,scheduledNewsPage,officialProjectsPage,projectRecoveryPage,administratorsPage,managementAdminPage,organizationAdminPage,adminSystemMonitor,adminRecoveryCenter,adminDiagnosticsPage,auditPage,configHistoryPage}=await import(
+const exportsForTests="\nexport {page,unifiedSearchLink,PORTAL_NAV,STAFF_NAV,MANAGER_NAV,handleRequest,mxPortalsPage,REBORN_SWITCH_SCRIPT,loginDestination,startForm,saveStart,BOOKMARKS,portalLogin,memberDashboard,memberSectionPage,mxRequestsPage,memberActivitySummary,streamingReturn,schedulePage,recurringSchedulePage,applySoloDuration,soloDuration,profilePage,profileRevisionV4,profileEditableFields,avatarPage,esc,json,activityPage,applicationsPage,eventsPage,saveEvent,eventMasterKey,COLLAB_PREFIX,noticesPage,messagesPage,communicationCenterPage,surveyPage,markCommunicationSeen,mutateMessages,accountPage,managerCenterPage,managementDetailPage,managementContactPage,managementFollowupsPage,handoverPage,monthlyPlanPage,staffPortalPage,departmentWorkPage,staffSupportDesk,staffMeetingsPage,oxStaffHub,adminOverview,businessNavigationPage,reviewPage,adminPage,memberDossier,activityReport,tasksPage,operationsPage,recurringOperationsPage,cmsMediaPortalGet,scheduledNewsPage,officialProjectsPage,projectRecoveryPage,administratorsPage,managementAdminPage,organizationAdminPage,adminSystemMonitor,adminRecoveryCenter,adminDiagnosticsPage,auditPage,configHistoryPage};";
+const {page,unifiedSearchLink,PORTAL_NAV,STAFF_NAV,MANAGER_NAV,handleRequest,mxPortalsPage,REBORN_SWITCH_SCRIPT,loginDestination,startForm,saveStart,BOOKMARKS,portalLogin,memberDashboard,memberSectionPage,mxRequestsPage,memberActivitySummary,streamingReturn,schedulePage,recurringSchedulePage,applySoloDuration,soloDuration,profilePage,profileRevisionV4,profileEditableFields,avatarPage,esc,json,activityPage,applicationsPage,eventsPage,saveEvent,eventMasterKey,COLLAB_PREFIX,noticesPage,messagesPage,communicationCenterPage,surveyPage,markCommunicationSeen,mutateMessages,accountPage,managerCenterPage,managementDetailPage,managementContactPage,managementFollowupsPage,handoverPage,monthlyPlanPage,staffPortalPage,departmentWorkPage,staffSupportDesk,staffMeetingsPage,oxStaffHub,adminOverview,businessNavigationPage,reviewPage,adminPage,memberDossier,activityReport,tasksPage,operationsPage,recurringOperationsPage,cmsMediaPortalGet,scheduledNewsPage,officialProjectsPage,projectRecoveryPage,administratorsPage,managementAdminPage,organizationAdminPage,adminSystemMonitor,adminRecoveryCenter,adminDiagnosticsPage,auditPage,configHistoryPage}=await import(
  "data:text/javascript;base64,"+Buffer.from(source.replace(/import\("\.\/((?:member-home|streaming-[a-z-]+)\.mjs)"\)/g,(_,name)=>'import("'+new URL("../"+name,import.meta.url).href+'")')+exportsForTests).toString("base64")
 );
 const env={PORTAL_PRODUCTION_ENABLED:"true",PORTAL_UNIFIED_SEARCH_ENABLED:"true",PASSWORD_PEPPER:"0".repeat(64)};
@@ -87,7 +87,7 @@ const homeNow=Date.parse("2026-12-14T00:05:00+09:00");
 const homeId="aaaa0000-aaaa-4000-8000-000000000001",ruleId="bbbb0000-aaaa-4000-8000-000000000002";
 const slot={id:homeId,date:"2026-12-13",time:"23:55",endDate:"2026-12-14",endTime:"00:30",title:"夜の <test>",memberId:"member1",published:true,scheduleSource:"member"};
 const regular={...slot,scheduleSource:"recurring",recurrenceKey:ruleId+":2026-12-13",recurrenceAuthorityEpoch:2};
-async function homeFixture({screen="home",params=new URLSearchParams(),rows=[slot],active="",url="",history=[],epoch=2,flags={},denied=false,failed=false}={}){
+async function homeFixture({screen="home",params=new URLSearchParams(),rows=[slot],active="",url="",history=[],epoch=2,flags={},denied=false,failed=false,exceptionFailure=false}={}){
  const savedFetch=globalThis.fetch,savedClock=Date.now,calls=[];
  const DB={prepare(sql){return {
   bind(...args){this.args=args;return this},
@@ -98,6 +98,7 @@ async function homeFixture({screen="home",params=new URLSearchParams(),rows=[slo
   async all(){
    let results=[];
    if(sql.includes("SELECT r.* FROM streaming_recurring_rules"))results=[{rule_id:ruleId,member_id:"member1",revision:2,weekdays_mask:65,start_time:"23:50",duration_minutes:40,title:"定時 <test>",enabled:1,valid_from:"2026-12-01",valid_until:null}];
+   if(exceptionFailure&&sql.includes("SELECT e.* FROM streaming_recurring_exceptions"))throw Error("exception fixture unavailable");
    if(sql.includes("SELECT e.* FROM streaming_recurring_exceptions"))results=[{rule_id:ruleId,occurrence_date:"2026-12-20",revision:1,skipped:1}];
    if(sql.includes("AS ruleId"))results=[{ruleId,memberId:"member1",epoch}];
    if(sql.startsWith("SELECT h.schedule_id")){
@@ -255,7 +256,7 @@ async function profileFixture({state="returned",retry="",stale=false,legacy=fals
   }
  }}};
  const gateway={...env,DB,PORTAL_PUBLICATION_ENABLED:"true",GITHUB_PUBLISH_TOKEN:"fixture",PORTAL_MEDIA_INTAKE_ENABLED:legacy?"false":"true",PORTAL_MEDIA_PUBLICATION_ENABLED:"true",MEDIA_KV:{put(){},get(){},delete(){}}};
- const helpers={page,json,esc,mediaGit:{},publishedMembers:async()=>[pfMember],readSession:async()=>pfSession};
+ const helpers={page:memberSectionPage(gateway,screen==="ledger"?"history":"media"),json,esc,mediaGit:{},publishedMembers:async()=>[pfMember],readSession:async()=>pfSession};
  if(screen==="media"){
   const url=new URL("https://portal.invalid/media?slot="+encodeURIComponent(selected));
   return (await handleMediaIntake(new Request(url),gateway,url,pfSession,helpers)).text();
@@ -2095,6 +2096,132 @@ if(process.env.REBORN_BROWSER==="1"){
    await tab.locator('[data-ox-tab="meeting"]').click();
    await tab.locator('[data-ox-tab="meeting"][aria-current="location"]').waitFor();
    assert.equal(await tab.locator(".ox-bottom-nav [aria-current]").count(),1);
+  }finally{await browser.close()}
+ });
+}
+
+test("schedule combines live actions and rule changes without granting recurring access",async()=>{
+ const html=await homeFixture({screen:"schedule",rows:[nextRegular,nextSolo]});
+ for(const id of ["live-control","mx-schedule-list","mx-schedule-new","sc-rules","sc-new","sc-collab"]){
+  assert.equal(html.split('id="'+id+'"').length,2,id);
+  assert.ok(html.includes('href="#'+id+'"'),id);
+ }
+ const forms=Array.from(html.matchAll(/<form method="post" action="\/schedule\/recurring\/(save|exception)">(.*?)<\/form>/gs));
+ assert.ok(forms.length>=4);
+ for(const [,action,body] of forms){
+  assert.match(body,/name="csrf"/);
+  assert.match(body,/name="returnTo" value="schedule"/);
+  assert.match(body,action==="save"?/name="revision"/:/name="exception_revision"/);
+ }
+ assert.match(html,/href="\/applications\?kind=collab#application-history"/);
+ assert.match(await homeFixture({screen:"schedule",params:new URLSearchParams("rulesSaved=1")}),/class="rb-recurring" open/);
+ const standalone=await homeFixture({screen:"recurring"});
+ assert.doesNotMatch(standalone,/name="returnTo"/);
+ for(const options of [{denied:true},{flags:{PORTAL_STREAMING_RECURRING_ENABLED:"false"}}]){
+  const blocked=await homeFixture({screen:"schedule",...options});
+  assert.doesNotMatch(blocked.split("<body")[1].split("<script")[0],/action="\/schedule\/recurring|href="#sc-rules"|action="\/schedule\/live/);
+ }
+ const degraded=await homeFixture({screen:"schedule",exceptionFailure:true});
+ assert.match(degraded,/定時設定を取得できません/);
+ assert.match(degraded,/href="\/schedule\/recurring"/);
+ assert.match(degraded,/action="\/schedule\/save"/);
+ assert.doesNotMatch(degraded,/action="\/schedule\/recurring\/save"/);
+});
+test("profile, media submissions and history share navigation with legacy fallback",async()=>{
+ for(const [screen,path] of [["profile","/profile"],["media","/media"],["ledger","/media-center"]]){
+  const html=await profileFixture({screen});
+  const nav=html.match(/aria-label="プロフィールと申請">(.*?)<\/nav>/s)[1];
+  assert.ok(nav.includes('href="'+path+'" aria-current="page"'));
+  assert.match(nav,/href="\/member\/requests"/);
+ }
+ const old=await profileFixture({screen:"avatars",legacy:true});
+ const nav=old.match(/aria-label="プロフィールと申請">(.*?)<\/nav>/s)[1];
+ assert.match(nav,/href="\/avatars" aria-current="page"/);
+ assert.doesNotMatch(nav,/href="\/media/);
+ const admin=await memberSectionPage(env,"media")("reviews","",200,"admin").text();
+ assert.doesNotMatch(admin,/プロフィールと申請/);
+});
+test("member activity links follow rank and support flags and do not mix account data",async()=>{
+ const f=taskFixture();
+ try{
+  const records=await f.html("activity");
+  assert.match(records,/href="\/activity\/summary"/);
+  assert.doesNotMatch(records,/href="\/member\/rank"/);
+  f.gateway.POPPOO_LIVER_RANK_ENABLED="true";
+  const url=new URL("https://portal.invalid/activity/summary");
+  const result=await memberActivitySummary(f.gateway,pfSession,url);
+  const html=await result.text();
+  assert.match(html,/href="\/activity\/summary" aria-current="page"/);
+  assert.match(html,/href="\/member\/rank"/);
+  assert.doesNotMatch(html,/別の所有者/);
+  const rank=await memberSectionPage(f.gateway,"rank")("liverRank","",200,"rank").text();
+  assert.match(rank,/href="\/member\/rank" aria-current="page"/);
+  assert.match(rank,/href="\/activity\/summary"/);
+  f.gateway.PORTAL_MEMBER_SUPPORT_ENABLED="false";
+  assert.doesNotMatch(await f.html("activity"),/href="\/activity\/summary"/);
+  assert.equal((await memberActivitySummary(f.gateway,pfSession,url)).status,403);
+  const requests=await (await mxRequestsPage(f.gateway,pfSession)).text();
+  assert.match(requests,/href="\/member\/requests" aria-current="page"/);
+  assert.match(requests,/href="\/profile#mx-profile-history"/);
+ }finally{f.sql.close()}
+});
+test("operations directories retain four unique targets, direct fragments and scoped priorities",async()=>{
+ for(const [render,id] of [[managerFixture,"rb-manager-priority"],[staffRebornFixture,"rb-staff-priority"],[adminRebornFixture,"rb-admin-priority"]]){
+  const html=await (await render()).text();
+  const directory=html.split('<div class="rb-directory">')[1];
+  const anchors=Array.from(directory.split("</nav>")[0].matchAll(/href="#([^"]+)"/g),m=>m[1]);
+  assert.equal(anchors.length,4);
+  assert.equal(new Set(anchors).size,4);
+  for(const anchor of anchors)assert.equal(directory.split('id="'+anchor+'"').length,2,anchor);
+  assert.ok(html.indexOf('id="'+id+'"')<html.indexOf('<div class="rb-directory">'));
+  assert.doesNotMatch(directory,/href="\/admin\/system-monitor"/);
+ }
+});
+if(process.env.REBORN_BROWSER==="1"){
+ test("responsive operations shortcuts, history, authorized admin filtering and inline schedule editing",async()=>{
+  const {chromium}=await import("playwright"),browser=await chromium.launch();
+  try{
+   const tab=await browser.newPage();
+   tab.setDefaultTimeout(5000);
+   const pages=new Map([
+    ["/manager",await (await managerFixture()).text()],["/staff",await (await staffRebornFixture()).text()],
+    ["/admin",await (await adminRebornFixture()).text()],["/schedule",await homeFixture({screen:"schedule"})]
+   ]);
+   await tab.route("**/*",r=>r.fulfill({contentType:"text/html",body:pages.get(new URL(r.request().url()).pathname)||""}));
+   for(const width of [320,390,720,721,1440]){
+    await tab.setViewportSize({width,height:820});
+    for(const [route,priority] of [["/manager","rb-manager-priority"],["/staff","rb-staff-priority"],["/admin","rb-admin-priority"]]){
+     await tab.goto("https://portal.invalid"+route);
+     const links=tab.locator(".rb-directory > .rb-sections a");
+     for(let i=0;i<4;i++){
+      const link=links.nth(i),dest=await link.getAttribute("href");
+      await link.click();
+      await tab.locator(dest).waitFor({state:"visible"});
+      assert.ok(await tab.locator("#"+priority).isVisible());
+      assert.equal(await tab.locator(".rb-directory > :not(nav):visible").count(),1);
+      assert.ok(await tab.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),route+" "+width+" "+dest);
+     }
+    }
+    const filter=tab.locator("#admin-menu input[type=search]");
+    await filter.fill("メンバーカルテ");
+    assert.ok(await tab.locator('#admin-menu a[href="/admin/dossier"]').isVisible());
+    await filter.fill("存在しない機能");
+    assert.equal(await tab.locator("#admin-menu a:visible").count(),0);
+    await filter.press("Escape");
+    assert.ok(await tab.locator("#admin-menu a:visible").count()>10);
+    await tab.goto("https://portal.invalid/manager#ox-manager-handover");
+    assert.ok(await tab.locator("#ox-manager-handover").isVisible());
+    assert.equal(await tab.locator(".rb-directory > nav [aria-current]").getAttribute("href"),"#ox-manager-more");
+    await tab.goto("https://portal.invalid/schedule");
+    await tab.locator('#mx-schedule-new input[name="title"]').fill("編集中の単発配信");
+    await tab.locator('.rb-sections a[href="#sc-rules"]').click();
+    await tab.locator("#sc-new").waitFor({state:"visible"});
+    await tab.locator('#sc-new input[name="start_time"]').fill("23:50");
+    await tab.locator('#sc-new input[name="duration"]').fill("40");
+    assert.match(await tab.locator("#sc-new .sc-preview").innerText(),/翌日 00:30/);
+    assert.equal(await tab.locator('#mx-schedule-new input[name="title"]').inputValue(),"編集中の単発配信");
+    assert.ok(await tab.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),"recurring "+width);
+   }
   }finally{await browser.close()}
  });
 }
