@@ -497,6 +497,30 @@ function renderChanges(){
  const counts=Object.keys(FILES).map(k=>LABELS[k]+" "+changes(k).length+"件").join(" / ");
  panel.innerHTML='<p>'+esc(counts)+'</p><h3>'+esc(LABELS[current])+'：変更 '+list.length+'件</h3>'+ (list.length?list.map(d=>{const a=d.before||{},b=d.after||{},keys=[...new Set([...Object.keys(a),...Object.keys(b)])].filter(k=>canonical(a[k])!==canonical(b[k]));return '<details class="cms-change-row"><summary>'+esc(d.type+"｜"+name(d.after||d.before))+'</summary>'+keys.map(k=>'<div class="cms-change-field"><strong>'+esc(SCHEMAS[current].find(f=>f[0]===k)?.[1]||k)+'</strong><div><small>変更前</small><pre>'+esc(a[k]===undefined?"（なし）":JSON.stringify(a[k],null,2))+'</pre></div><div><small>変更後</small><pre>'+esc(b[k]===undefined?"（なし）":JSON.stringify(b[k],null,2))+'</pre></div></div>').join("")+'</details>'}).join(""):'<p>保存済みの変更はありません。</p>');
 }
+// LF01-LF03: CMS must not take ownership of generated occurrences or erase tombstones.
+const recurringMetadataKeys=["recurrenceKey","recurrenceRuleRevision","recurrenceAuthorityEpoch","recurrenceCancelled","recurrenceLifecycleCancelled","recurrenceEdited"];
+const isRecurringProtected=s=>!!s&&(s.scheduleSource==="recurring"||recurringMetadataKeys.some(k=>Object.hasOwn(s,k)));
+const recurringProtectionMessage="定時配信の変更・中止はメンバーポータルで行ってください。CMSでは自動登録データを変更・削除できません。";
+function scheduleSourceError(s){
+ const uuid=v=>typeof v==="string"&&/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(v);
+ const day=v=>typeof v==="string"&&/^\d{4}-\d{2}-\d{2}$/.test(v)&&Number.isFinite(Date.parse(v+"T00:00:00Z"))&&new Date(v+"T00:00:00Z").toISOString().slice(0,10)===v;
+ const time=v=>typeof v==="string"&&/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(v);
+ const owner=typeof s.memberId==="string"&&!!s.memberId&&uuid(s.id);
+ if(s.scheduleSource==="recurring"){
+  const [rule,date,...rest]=typeof s.recurrenceKey==="string"?s.recurrenceKey.split(":"):[];
+  const minutes=(Date.parse(s.endDate+"T"+s.endTime+":00+09:00")-Date.parse(s.date+"T"+s.time+":00+09:00"))/60000;
+  const valid=owner&&uuid(rule)&&day(date)&&!rest.length&&Number.isSafeInteger(s.recurrenceRuleRevision)&&s.recurrenceRuleRevision>=1&&(s.recurrenceAuthorityEpoch===undefined||Number.isSafeInteger(s.recurrenceAuthorityEpoch)&&s.recurrenceAuthorityEpoch>=0)&&day(s.date)&&day(s.endDate)&&time(s.time)&&time(s.endTime)&&Number.isInteger(minutes)&&minutes>=15&&minutes<=1440&&(s.format===undefined||s.format==="solo")&&(s.memberIds===undefined||Array.isArray(s.memberIds)&&s.memberIds.length===1&&s.memberIds[0]===s.memberId)&&(s.guests===undefined||Array.isArray(s.guests)&&s.guests.length===0)&&["recurrenceCancelled","recurrenceLifecycleCancelled","recurrenceEdited"].every(k=>s[k]===undefined||typeof s[k]==="boolean")&&(s.published===true&&s.recurrenceCancelled!==true&&s.recurrenceLifecycleCancelled!==true||s.published===false&&s.recurrenceCancelled===true)&&(s.recurrenceLifecycleCancelled!==true||s.recurrenceCancelled===true);
+  return valid?"":"定時配信の管理情報が不正です";
+ }
+ if(isRecurringProtected(s))return "定時配信の管理情報と管理区分が一致しません";
+ if(s.scheduleSource===undefined||s.scheduleSource==="admin")return "";
+ if(s.scheduleSource==="member"&&owner&&s.published===true)return "";
+ return "配信予定の管理区分が不正です";
+}
+function recurringChangeError(before,after){
+ const protectedRows=rows=>rows.filter(isRecurringProtected).map(canonical).sort();
+ return canonical(protectedRows(before))===canonical(protectedRows(after))?"":recurringProtectionMessage;
+}
 // Missing/unknown ownership is administrative, never implicitly member-editable.
 function scheduleSourceForSave(previous,next,takeOver){
  return previous?.scheduleSource==="member"&&previous.published===true&&next.published===true&&typeof previous.memberId==="string"&&previous.memberId&&previous.memberId===next.memberId&&scheduleFormat(next)==="solo"&&!takeOver?"member":"admin";
@@ -556,7 +580,7 @@ function renderList(){
  const list=data[current],today=new Date(Date.now()+9*3600000).toISOString().slice(0,10),filtered=adminListRows(current,list,baseline[current],{term:$("cms-search").value,visibility:$("cms-visibility").value,period:$("cms-period").value,sort:$("cms-sort").value,changedOnly:$("cms-changed-only").checked,today});$("item-count").textContent=filtered.length+" / "+list.length+"件";
  $("cms-period-field").hidden=current!=="schedule";
  for(const option of $("cms-visibility").options)if(["retired","current"].includes(option.value))option.hidden=current!=="talents";
- $("content-list").innerHTML=filtered.length?filtered.map(({item,i,change})=>`<article class="admin-list-item"><div>${current==="talents"&&item.isRetired!==true?`<label class="cms-bulk-member-choice" hidden><input type="checkbox" data-bulk-id="${esc(item.id)}"> 一括編集の対象</label>`:""}<strong>${esc(summary(item)||"名称未設定")}</strong><div class="cms-record-tags"><span class="admin-publish-state ${item.published?"is-published":""}">${item.published?"公開設定":"非公開"}</span>${current==="talents"?`<span class="admin-publish-state">${item.isRetired===true?"退会済み":"現役・登録中"}</span>${item.memberDisplayOrder?`<span class="admin-publish-state">掲載順 ${esc(item.memberDisplayOrder)}</span>`:""}`:""}${change?`<span class="cms-record-change">未公開・${change}</span>`:""}${current==="schedule"?`<span class="admin-publish-state">${item.scheduleSource==="member"&&item.published===true?"本人管理":"運営管理"}</span><span class="admin-publish-state">${item.date<today?"過去":"本日以降"}</span>`:""}</div></div><div class="admin-list-actions"><button type="button" data-edit="${i}" class="admin-small-button">編集</button><button type="button" data-delete="${i}" class="admin-small-button danger">削除</button></div></article>`).join(""):'<p class="admin-empty">'+(list.length?"条件に一致するデータはありません。":"登録済みデータはありません。")+'</p>';
+ $("content-list").innerHTML=filtered.length?filtered.map(({item,i,change})=>`<article class="admin-list-item"><div>${current==="talents"&&item.isRetired!==true?`<label class="cms-bulk-member-choice" hidden><input type="checkbox" data-bulk-id="${esc(item.id)}"> 一括編集の対象</label>`:""}<strong>${esc(summary(item)||"名称未設定")}</strong><div class="cms-record-tags"><span class="admin-publish-state ${item.published?"is-published":""}">${item.published?"公開設定":"非公開"}</span>${current==="talents"?`<span class="admin-publish-state">${item.isRetired===true?"退会済み":"現役・登録中"}</span>${item.memberDisplayOrder?`<span class="admin-publish-state">掲載順 ${esc(item.memberDisplayOrder)}</span>`:""}`:""}${change?`<span class="cms-record-change">未公開・${change}</span>`:""}${current==="schedule"?`<span class="admin-publish-state">${isRecurringProtected(item)?"定時配信・自動登録":item.scheduleSource==="member"&&item.published===true?"本人管理":"運営管理"}</span><span class="admin-publish-state">${item.date<today?"過去":"本日以降"}</span>`:""}</div></div><div class="admin-list-actions">${current==="schedule"&&isRecurringProtected(item)?'<span class="small">メンバーポータルで管理</span>':`<button type="button" data-edit="${i}" class="admin-small-button">編集</button><button type="button" data-delete="${i}" class="admin-small-button danger">削除</button>`}</div></article>`).join(""):'<p class="admin-empty">'+(list.length?"条件に一致するデータはありません。":"登録済みデータはありません。")+'</p>';
  renderBulkSelection();
 }
 $("cms-search")?.addEventListener("input",renderList);
@@ -644,7 +668,7 @@ function validateDataset(kind,items){
   }
   if(kind==="news"&&hasNewsPlaceholder(item))return (i+1)+"件目: お知らせテンプレートの要入力部分を置き換えてください（非公開データも公開リポジトリに保存されます）。";
   if(kind==="news"&&item.memberIds!==undefined&&(!Array.isArray(item.memberIds)||item.memberIds.some(id=>typeof id!=="string"||!/^[A-Za-z0-9_-]+$/.test(id))||new Set(item.memberIds).size!==item.memberIds.length))return (i+1)+"件目: 関連メンバーIDを確認してください。";
-  if(kind==="schedule"&&item.scheduleSource!==undefined&&(!["admin","member"].includes(item.scheduleSource)||item.scheduleSource==="member"&&(item.published!==true||typeof item.memberId!=="string"||!item.memberId||typeof item.id!=="string"||!(/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/).test(item.id))))return (i+1)+"件目: 配信予定の管理区分を確認してください。";
+  if(kind==="schedule"){const error=scheduleSourceError(item);if(error)return (i+1)+"件目: "+error;}
   if(kind==="schedule"){const error=scheduleParticipantError(item);if(error)return (i+1)+"件目: "+error;}
   if(kind==="schedule"){const error=collabHistoryApprovalError(item,new Date(Date.now()+9*3600000).toISOString().slice(0,10));if(error)return (i+1)+"件目: "+error;}
   if(kind==="schedule"&&item.memberId&&(!/^[A-Za-z0-9_-]+$/.test(item.memberId)))return (i+1)+"件目: 対象メンバーIDを確認してください。";
@@ -735,6 +759,7 @@ $("content-form").addEventListener("submit",e=>{
  const translationInvalid=translationError(current,obj.translations);if(translationInvalid){status("保存できません: "+translationInvalid);return}
  if(current==="schedule"){
  const previous=editing>=0?data.schedule[editing]:null;
+ if(isRecurringProtected(previous)){status(recurringProtectionMessage);return;}
  const invalid=scheduleParticipantError(obj,data.talents);if(invalid){status("保存できません: "+invalid);return}
  if(obj.published&&obj.memberIds.some(id=>!data.talents.some(t=>t?.id===id&&t.published===true))){status("公開する配信予定には公開メンバーのみ登録してください。");return}
  obj.id=previous?.id||crypto.randomUUID();
@@ -775,8 +800,8 @@ $("cms-bulk-form").addEventListener("submit",e=>{e.preventDefault();if(current!=
 });
 $("content-list").addEventListener("click",e=>{
  const edit=e.target.closest("[data-edit]"),del=e.target.closest("[data-delete]");
- if(edit){if(!allowDiscard())return;editing=Number(edit.dataset.edit);renderForm(data[current][editing]);formDirty=false;editorMode(true);window.scrollTo({top:0,behavior:"instant"})}
- if(del){if(!dataReady||publishing||imageBusy)return;const i=Number(del.dataset.delete);if(!confirm("このデータを削除しますか？"))return;data[current].splice(i,1);editing=-1;saveDraft();renderForm();renderList();status("データを削除しました。公開するには公開ボタンを押してください。")}
+ if(edit){if(!allowDiscard())return;const i=Number(edit.dataset.edit);if(current==="schedule"&&isRecurringProtected(data.schedule[i])){status(recurringProtectionMessage);return;}editing=i;renderForm(data[current][editing]);formDirty=false;editorMode(true);window.scrollTo({top:0,behavior:"instant"})}
+ if(del){if(!dataReady||publishing||imageBusy)return;const i=Number(del.dataset.delete);if(current==="schedule"&&isRecurringProtected(data.schedule[i])){status(recurringProtectionMessage);return;}if(!confirm("このデータを削除しますか？"))return;data[current].splice(i,1);editing=-1;saveDraft();renderForm();renderList();status("データを削除しました。公開するには公開ボタンを押してください。")}
 });
 document.querySelectorAll(".admin-tab").forEach(b=>b.addEventListener("click",()=>{if(!allowDiscard())return;current=b.dataset.kind;editing=-1;renderTabs()}));
 $("reset-button").addEventListener("click",async()=>{
@@ -846,6 +871,7 @@ async function publishCurrent(){
  if(formDirty){status("未保存の入力があります。先に変更を保存してください。");return}
  if(draftConflict){status("保存済み下書きと公開データの比較基準が一致しません。下書きを控えて公開データを読み直してください。");return}
  if(!authReady()){status("先にGitHubへログインしてください。");updateAuthUI();return}
+ if(current==="schedule"){const error=recurringChangeError(baseline.schedule,data.schedule);if(error){status("公開できません: "+error);return;}}
  const issues=checkData(data).filter(x=>x.kind===current);
  const errors=issues.filter(x=>x.level==="error");if(errors.length){status("公開できません: "+errors[0].message+"（データ整合性チェックを確認してください）");return}
  const validation=validateDataset(current,data[current]);if(validation){status("公開できません: "+validation);return}
@@ -911,7 +937,7 @@ function checkData(sets,paths=null){
  if(["talents","news"].includes(kind)){if(!/^[A-Za-z0-9_-]+$/.test(x.id||""))issue("error","ID形式が不正です");if(ids.has(x.id))issue("error","IDが重複しています");ids.add(x.id)}
  for(const key of ["date","debutDate","joinDate"])if((x[key]||key==="date"&&["news","schedule"].includes(kind))&&!validDate(x[key]))issue("error",key+"が実在する日付ではありません");
  if(kind==="news"&&Array.isArray(x.memberIds))for(const id of x.memberIds){const m=members.find(t=>t.id===id);if(!m)issue("warning","関連メンバーIDが見つかりません: "+id);else if(x.published===true&&m.published!==true)issue("warning","非公開メンバーへの関連付けがあります: "+id)}
- if(kind==="schedule"&&x.scheduleSource!==undefined&&(!["admin","member"].includes(x.scheduleSource)||x.scheduleSource==="member"&&(x.published!==true||typeof x.memberId!=="string"||!x.memberId||typeof x.id!=="string"||!(/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/).test(x.id))))issue("error","配信予定の管理区分が不正です");
+ if(kind==="schedule"){const error=scheduleSourceError(x);if(error)issue("error",error);}
  if(kind==="schedule"&&x.id){if(!/^[A-Za-z0-9_-]+$/.test(x.id))issue("error","配信予定IDが不正です");if(ids.has(x.id))issue("error","配信予定IDが重複しています");ids.add(x.id)}
  if(kind==="schedule"){if(!/^([01]\d|2[0-3]):[0-5]\d$/.test(x.time||""))issue("error","開始時刻が不正です");const error=scheduleParticipantError(x,members);if(error)issue("error",error);const ids=scheduleParticipantIds(x,members);if(!ids.length)issue("warning","登録メンバーに一致する名前がありません");for(const id of ids){const t=members.find(m=>m.id===id);if(!t)issue("warning","参加メンバーIDが見つかりません: "+id);else if(x.published===true&&t.published!==true)issue("warning","非公開メンバーへの関連付けがあります: "+id)}}
  if(kind==="talents"){const error=profileLinkError(x.links)||memberVoiceError(x);if(error)issue("error",error);for(const [key,label] of VOICE_SLOTS)if(validVoicePath(x.id,x[key])&&paths&&!paths.has(x[key]))issue("warning",label+"の音声がGitHubに見つかりません: "+x[key]);}
@@ -959,7 +985,7 @@ $("cms-history-load").addEventListener("click",()=>historyAction(async()=>{
  const response=await githubRequest("/repos/"+REPO+"/contents/data/"+FILES[kind]+"?ref="+entry.sha);if(!response.ok)throw Error("過去データを取得できません ("+response.status+")");
  const file=await response.json();const items=JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(file.content.replace(/\s/g,"")),ch=>ch.charCodeAt(0))));
  if(!Array.isArray(items))throw Error("過去データ形式が不正です");
- const validation=validateDataset(kind,JSON.parse(JSON.stringify(items)));$("cms-history-content").textContent=JSON.stringify(items,null,2);
+ const validation=validateDataset(kind,JSON.parse(JSON.stringify(items)))||(kind==="schedule"?recurringChangeError(baseline.schedule,items):"");$("cms-history-content").textContent=JSON.stringify(items,null,2);
  $("cms-history-meta").textContent="比較基準：読み込み時の公開データ / 過去版："+entry.sha.slice(0,8)+" / GitHub作者："+(entry.author?.login?"@"+entry.author.login:entry.commit?.author?.name||"不明");
  const diff=changes(kind,items),target=$("cms-history-diff");target.replaceChildren();const lead=document.createElement("p");lead.textContent="過去版へ戻した場合の差分 "+diff.length+"件（未公開の下書きは比較対象外）";target.append(lead);
  for(const d of diff){const detail=document.createElement("details"),summary=document.createElement("summary");summary.textContent=d.type+"｜"+(d.after?.name||d.after?.title||d.before?.name||d.before?.title||d.after?.id||d.before?.id||LABELS[kind]);detail.className="cms-change-row";detail.append(summary);for(const k of new Set([...Object.keys(d.before||{}),...Object.keys(d.after||{})])){const before=d.before?.[k],after=d.after?.[k];if(canonical(before)===canonical(after))continue;const row=document.createElement("div");row.className="cms-change-field";const label=document.createElement("strong");label.textContent=SCHEMAS[kind].find(f=>f[0]===k)?.[1]||k;row.append(label);for(const [title,v] of [["現在の公開版",before],["選択した過去版",after]]){const box=document.createElement("div"),small=document.createElement("small"),pre=document.createElement("pre");small.textContent=title;pre.textContent=v===undefined?"（なし）":JSON.stringify(v,null,2);box.append(small,pre);row.append(box);}detail.append(row);}target.append(detail);}
@@ -971,6 +997,7 @@ $("cms-history-load").addEventListener("click",()=>historyAction(async()=>{
 $("cms-history-restore").addEventListener("click",()=>{
  if(historyBusy||publishing||!historySnapshot||!authReady())return;
  const {kind,items,sha}=historySnapshot;
+ if(kind==="schedule"){const error=recurringChangeError(baseline.schedule,items);if(error){status(error);return;}}
  if(!confirm(LABELS[kind]+"を "+sha.slice(0,8)+" 時点の内容に置き換えます。現在の保存済み編集内容と未保存の入力は失われます。GitHubにはまだ公開しません。続けますか？"))return;
  data[kind]=JSON.parse(JSON.stringify(items));current=kind;editing=-1;renderTabs();saveDraft();status("過去データを編集用に復元しました。変更内容を確認してから公開してください。");historyPanel.hidden=true;clearHistory();
 });
