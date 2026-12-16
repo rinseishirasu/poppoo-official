@@ -515,7 +515,7 @@ function scheduleSourceError(s){
  if(s.scheduleSource==="recurring"){
   const [rule,date,...rest]=typeof s.recurrenceKey==="string"?s.recurrenceKey.split(":"):[];
   const minutes=(Date.parse(s.endDate+"T"+s.endTime+":00+09:00")-Date.parse(s.date+"T"+s.time+":00+09:00"))/60000;
-  const valid=owner&&uuid(rule)&&day(date)&&!rest.length&&Number.isSafeInteger(s.recurrenceRuleRevision)&&s.recurrenceRuleRevision>=1&&(s.recurrenceAuthorityEpoch===undefined||Number.isSafeInteger(s.recurrenceAuthorityEpoch)&&s.recurrenceAuthorityEpoch>=0)&&day(s.date)&&day(s.endDate)&&time(s.time)&&time(s.endTime)&&Number.isInteger(minutes)&&minutes>=15&&minutes<=1440&&(s.format===undefined||s.format==="solo")&&(s.memberIds===undefined||Array.isArray(s.memberIds)&&s.memberIds.length===1&&s.memberIds[0]===s.memberId)&&(s.guests===undefined||Array.isArray(s.guests)&&s.guests.length===0)&&["recurrenceCancelled","recurrenceLifecycleCancelled","recurrenceEdited"].every(k=>s[k]===undefined||typeof s[k]==="boolean")&&(s.published===true&&s.recurrenceCancelled!==true&&s.recurrenceLifecycleCancelled!==true||s.published===false&&s.recurrenceCancelled===true)&&(s.recurrenceLifecycleCancelled!==true||s.recurrenceCancelled===true);
+  const valid=owner&&/^[A-Za-z0-9_-]{1,64}$/.test(s.memberId)&&uuid(rule)&&day(date)&&!rest.length&&Number.isSafeInteger(s.recurrenceRuleRevision)&&s.recurrenceRuleRevision>=1&&(s.recurrenceAuthorityEpoch===undefined||Number.isSafeInteger(s.recurrenceAuthorityEpoch)&&s.recurrenceAuthorityEpoch>=0)&&day(s.date)&&day(s.endDate)&&time(s.time)&&time(s.endTime)&&Number.isInteger(minutes)&&minutes>=15&&minutes<=1440&&(s.format===undefined||s.format==="solo")&&(s.memberIds===undefined||Array.isArray(s.memberIds)&&s.memberIds.length===1&&s.memberIds[0]===s.memberId)&&(s.guests===undefined||Array.isArray(s.guests)&&s.guests.length===0)&&["recurrenceCancelled","recurrenceLifecycleCancelled","recurrenceEdited"].every(k=>s[k]===undefined||typeof s[k]==="boolean")&&(s.published===true&&s.recurrenceCancelled!==true&&s.recurrenceLifecycleCancelled!==true||s.published===false&&s.recurrenceCancelled===true)&&(s.recurrenceLifecycleCancelled!==true||s.recurrenceCancelled===true);
   return valid?"":"定時配信の管理情報が不正です";
  }
  if(isRecurringProtected(s))return "定時配信の管理情報と管理区分が一致しません";
@@ -526,6 +526,17 @@ function scheduleSourceError(s){
 function recurringChangeError(before,after){
  const protectedRows=rows=>rows.filter(isRecurringProtected).map(canonical).sort();
  return canonical(protectedRows(before))===canonical(protectedRows(after))?"":recurringProtectionMessage;
+}
+// LF08: the recurring publisher rejects missing or duplicate schedule identifiers.
+function cmsScheduleIdentityError(s,ids,keys){
+ if(typeof s.id!=="string"||!/^[A-Za-z0-9_-]+$/.test(s.id))return "配信予定IDが未設定または不正です";
+ if(ids.has(s.id))return "配信予定IDが重複しています";
+ ids.add(s.id);
+ if(s.recurrenceKey!==undefined){
+  if(typeof s.recurrenceKey!=="string"||keys.has(s.recurrenceKey))return "定時配信の識別キーが不正または重複しています";
+  keys.add(s.recurrenceKey);
+ }
+ return "";
 }
 // LF04: store wall-clock endpoints in JST; no browser timezone dependence.
 function cmsScheduleStart(s){
@@ -687,7 +698,7 @@ function formObject(){
 function validateDataset(kind,items){
  if(singleton(kind)&&Array.isArray(items)&&items.length>1)return "トップページ設定は1件のみです。";
  if(!Array.isArray(items))return "データ形式が配列ではありません。";
- const ids=new Set();
+ const ids=new Set(),keys=new Set();
  for(let i=0;i<items.length;i++){
   const item=items[i];
   if(!item||typeof item!=="object"||Array.isArray(item))return (i+1)+"件目のデータ形式が正しくありません。";
@@ -700,7 +711,7 @@ function validateDataset(kind,items){
   }
   if(kind==="news"&&hasNewsPlaceholder(item))return (i+1)+"件目: お知らせテンプレートの要入力部分を置き換えてください（非公開データも公開リポジトリに保存されます）。";
   if(kind==="news"&&item.memberIds!==undefined&&(!Array.isArray(item.memberIds)||item.memberIds.some(id=>typeof id!=="string"||!/^[A-Za-z0-9_-]+$/.test(id))||new Set(item.memberIds).size!==item.memberIds.length))return (i+1)+"件目: 関連メンバーIDを確認してください。";
-  if(kind==="schedule"){const error=scheduleSourceError(item);if(error)return (i+1)+"件目: "+error;}
+  if(kind==="schedule"){const error=scheduleSourceError(item)||cmsScheduleIdentityError(item,ids,keys);if(error)return (i+1)+"件目: "+error;}
   if(kind==="schedule"){const error=scheduleParticipantError(item);if(error)return (i+1)+"件目: "+error;}
   if(kind==="schedule"){const error=collabHistoryApprovalError(item,new Date(Date.now()+9*3600000).toISOString().slice(0,10));if(error)return (i+1)+"件目: "+error;}
   if(kind==="schedule"&&item.memberId&&(!/^[A-Za-z0-9_-]+$/.test(item.memberId)))return (i+1)+"件目: 対象メンバーIDを確認してください。";
@@ -960,7 +971,7 @@ function checkData(sets,paths=null){
  for(const kind of Object.keys(FILES)){
  const items=sets[kind];if(!Array.isArray(items)){add(kind,-1,"error","配列形式ではありません");continue}
  if(singleton(kind)&&items.length>1)add(kind,-1,"error","設定は1件のみ登録できます");
- const ids=new Set();
+ const ids=new Set(),keys=new Set();
  items.forEach((x,i)=>{
  if(!x||typeof x!=="object"||Array.isArray(x)){add(kind,i,"error","レコード形式が不正です");return}
  const issue=(level,msg)=>add(kind,i,level,msg);
@@ -971,7 +982,7 @@ function checkData(sets,paths=null){
  for(const key of ["date","debutDate","joinDate"])if((x[key]||key==="date"&&["news","schedule"].includes(kind))&&!validDate(x[key]))issue("error",key+"が実在する日付ではありません");
  if(kind==="news"&&Array.isArray(x.memberIds))for(const id of x.memberIds){const m=members.find(t=>t.id===id);if(!m)issue("warning","関連メンバーIDが見つかりません: "+id);else if(x.published===true&&m.published!==true)issue("warning","非公開メンバーへの関連付けがあります: "+id)}
  if(kind==="schedule"){const error=scheduleSourceError(x)||cmsScheduleTimeError(x);if(error)issue("error",error);}
- if(kind==="schedule"&&x.id){if(!/^[A-Za-z0-9_-]+$/.test(x.id))issue("error","配信予定IDが不正です");if(ids.has(x.id))issue("error","配信予定IDが重複しています");ids.add(x.id)}
+ if(kind==="schedule"){const error=cmsScheduleIdentityError(x,ids,keys);if(error)issue("error",error);}
  if(kind==="schedule"){if(!/^([01]\d|2[0-3]):[0-5]\d$/.test(x.time||""))issue("error","開始時刻が不正です");const error=scheduleParticipantError(x,members);if(error)issue("error",error);const ids=scheduleParticipantIds(x,members);if(!ids.length)issue("warning","登録メンバーに一致する名前がありません");for(const id of ids){const t=members.find(m=>m.id===id);if(!t)issue("warning","参加メンバーIDが見つかりません: "+id);else if(x.published===true&&t.published!==true)issue("warning","非公開メンバーへの関連付けがあります: "+id)}}
  if(kind==="talents"){const error=profileLinkError(x.links)||memberVoiceError(x);if(error)issue("error",error);for(const [key,label] of VOICE_SLOTS)if(validVoicePath(x.id,x[key])&&paths&&!paths.has(x[key]))issue("warning",label+"の音声がGitHubに見つかりません: "+x[key]);}
  if(kind==="talents"&&x.imageColor&&!/^#[0-9a-f]{6}$/i.test(x.imageColor))issue("error","イメージカラーは #RRGGBB 形式で指定してください");
