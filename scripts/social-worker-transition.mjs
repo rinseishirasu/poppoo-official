@@ -5,6 +5,7 @@ import {socialPlanCertificate as cert} from "./social-apply-admission.mjs";
 import {strictControls} from "./db-release-execute.mjs";
 import {assertControlBinding} from "./db-release-control.mjs";
 import {createHash} from "node:crypto";
+import {bindingDigest} from "./release-renewal.mjs";
 const demand=(v,c)=>{if(!v)throw Error(c)};
 const flag="POPPOO_SOCIAL_LINK_ENABLED";
 const canonical=x=>Array.isArray(x)?x.map(canonical):x&&typeof x==="object"?Object.fromEntries(Object.keys(x).sort().map(k=>[k,canonical(x[k])])):x;
@@ -16,7 +17,7 @@ export function assertSocialDormant(bindings){
 }
 export function socialBindingProof(bindings){
  assertSocialDormant(bindings);
- return digest(sorted(bindings.filter(b=>!Object.hasOwn(strictControls,b.name))));
+ return bindingDigest(bindings.filter(b=>!Object.hasOwn(strictControls,b.name)));
 }
 export function socialCronProof(cron){
  demand(Array.isArray(cron?.schedules)&&cron.schedules.every(s=>typeof s.cron==="string"),"SOCIAL_WORKER_CRON");
@@ -36,8 +37,8 @@ export function socialHealthMatches(h,phase){
  return h?.ok===true&&h.hotfixRevision===revision&&h.schemaReady===true&&h.featureConfigurationValid===true&&h.maintenanceEnabled===strict&&h.productionEnabled===!strict&&h.dbReleaseGateActive===strict&&(!strict||h.publicationEnabled===false&&h.discordEnabled===false)&&(phase==="maintenance"||h.socialLinkConfigured===false);
 }
 // Candidate modules are loaded from the exact PLAN-certified git refs.
-export function loadSocialModules(readGit,readSource){
- return {old:loadLiveReviewedModules(cert.base,readGit,readSource),next:loadLiveReviewedModules(cert.candidate,readGit,readSource)};
+export function loadSocialModules(readGit,readSource,release=cert){
+ return {old:loadLiveReviewedModules(release.base,readGit,readSource),next:loadLiveReviewedModules(release.candidate,readGit,readSource)};
 }
 export function createSocialWorkerTransition({api,readSnapshot,readHealth,database,controlDatabase,normal,baseline,authorize,inputs}){
  demand(["transition","status"].every(k=>typeof api?.[k]==="function")&&[readSnapshot,readHealth,authorize,inputs].every(x=>typeof x==="function"),"SOCIAL_WORKER_CONTEXT");
