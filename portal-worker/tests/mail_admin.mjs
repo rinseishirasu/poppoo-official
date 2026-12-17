@@ -51,7 +51,7 @@ test("migration inventory separates legacy, linked, inactive, conflicting and of
 
 function installCommonProofSchema(sql){
  sql.exec(migration("0104_mail_route_attestations.sql"));
- sql.exec("CREATE TABLE account_links(member_id TEXT); CREATE TABLE member_lifecycle_history(member_id TEXT,state TEXT,revision INTEGER)");
+ sql.exec("CREATE TABLE account_links(id TEXT,member_id TEXT,revision INTEGER,state TEXT); CREATE VIEW account_links_active AS SELECT * FROM account_links WHERE state=\'active\'; CREATE TABLE account_link_session_grants(token_hash TEXT,link_id TEXT,link_revision INTEGER,expires_at INTEGER); CREATE TABLE member_lifecycle_history(member_id TEXT,state TEXT,revision INTEGER)");
 }
 
 test("consent migration additive and consent bound to assigned active account and verified route revision",async()=>{
@@ -65,14 +65,14 @@ test("consent migration additive and consent bound to assigned active account an
   sql.exec("INSERT INTO mail_member_routes VALUES('one','rule-1','private@example.net',1,'active',100); INSERT INTO mail_forwarding_requests(member_id,destination,provider_destination_id,proof_verified_at,state,revision,updated_at) VALUES('one','private@example.net','provider-1',100,'active',1,100)");
   await assert.rejects(saveCommonConsent(db,one,"info",1,1,"accepted"),/conflict/);
   sql.exec("INSERT INTO mail_route_attestations VALUES('one','rule-1',1,'provider-1',100,100)");
-  assert.deepEqual(await memberCommonConsentOverview(db,one),[{local_part:"info",revision:1,route_revision:1,decision:"pending"}]);
+  assert.deepEqual(await memberCommonConsentOverview(db,one),[{local_part:"info",revision:1,route_revision:1,decision:"pending",can_accept:1}]);
   assert.deepEqual(await memberCommonConsentOverview(db,two),[]);
   await assert.rejects(saveCommonConsent(db,two,"info",1,1,"accepted"),/conflict/);
   await assert.rejects(saveCommonConsent(db,{...one,id:"two"},"info",1,1,"accepted"),/conflict/);
   await assert.rejects(saveCommonConsent(db,admin,"info",1,1,"accepted"),/invalid/);
   await saveCommonConsent(db,one,"info",1,1,"accepted");
   assert.equal((await memberCommonConsentOverview(db,one))[0].decision,"accepted");
-  await assert.rejects(saveCommonConsent(db,one,"info",1,1,"accepted"),/conflict/);
+  assert.equal(await saveCommonConsent(db,one,"info",1,1,"accepted"),true);
   await saveCommonConsent(db,one,"info",1,1,"withdrawn");
   assert.equal((await memberCommonConsentOverview(db,one))[0].decision,"withdrawn");
   sql.exec("UPDATE mail_member_routes SET revision=2; UPDATE mail_forwarding_requests SET revision=2");
@@ -458,4 +458,29 @@ test("mail API supports legacy Workers manual redirects and never follows redire
   assert.equal(failed.rules,"redirect-rejected");assert.equal(failed.catchAll,"redirect-rejected");assert.equal(failed.destinations,"redirect-rejected");assert.equal(redirects,4);
   assert.ok(!JSON.stringify(failed).includes("example.invalid"));
  }
+});
+
+test("linked common consent requires live member grant and current route proof",async()=>{
+ const {sql,db,add}=fixture();try{
+  installCommonProofSchema(sql);
+  add("one","one@poppoo.jp","active","linked-secondary-disabled-v1");
+  const admin={id:"admin",role:"admin"},one={id:"one",role:"member",member_id:"one"},hash="a".repeat(64);
+  const linked={...one,mailLinkedSetup:true,mailContextHash:hash};
+  await saveCommonAssignment(db,admin,"info","one",0);
+  sql.exec("INSERT INTO account_links VALUES('link','one',1,'active'); INSERT INTO mail_member_routes VALUES('one','rule-1','private@example.net',1,'active',100); INSERT INTO mail_forwarding_requests(member_id,destination,provider_destination_id,proof_verified_at,state,revision,updated_at) VALUES('one','private@example.net','provider-1',100,'active',1,100); INSERT INTO mail_route_attestations VALUES('one','rule-1',1,'provider-1',100,100)");
+  assert.equal((await memberCommonConsentOverview(db,linked))[0].can_accept,0);
+  await assert.rejects(saveCommonConsent(db,linked,"info",1,1,"accepted"),/conflict/);
+  sql.prepare("INSERT INTO sessions(token_hash,account_id,expires_at) VALUES(?,'one',9999999999)").run(hash);
+  sql.prepare("INSERT INTO account_link_session_grants VALUES(?,'link',1,9999999999)").run(hash);
+  assert.equal((await memberCommonConsentOverview(db,linked))[0].can_accept,1);
+  await assert.rejects(saveCommonConsent(db,one,"info",1,1,"accepted"),/conflict/);
+  await saveCommonConsent(db,linked,"info",1,1,"accepted");
+  sql.exec("DELETE FROM sessions");
+  await assert.rejects(saveCommonConsent(db,linked,"info",1,1,"withdrawn"),/conflict/);
+  sql.prepare("INSERT INTO sessions(token_hash,account_id,expires_at) VALUES(?,'one',9999999999)").run(hash);
+  await saveCommonConsent(db,linked,"info",1,1,"withdrawn");
+  sql.exec("UPDATE account_links SET state='blocked'");
+  assert.equal((await memberCommonConsentOverview(db,linked))[0].can_accept,0);
+  await assert.rejects(saveCommonConsent(db,linked,"info",1,1,"accepted"),/conflict/);
+ }finally{sql.close();}
 });
