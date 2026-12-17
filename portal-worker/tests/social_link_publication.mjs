@@ -56,7 +56,7 @@ test("SL04 maintenance and missing schema stop network; duplicate publication ID
  delete f.env.PORTAL_MAINTENANCE;f.addNews(news("old"));await assert.rejects(verifiedSocialSnapshot(f.env,f.h),/Invalid public dataset/);assert.equal(f.calls.length,0);
 });
 test("SL04 default Japanese post length and canonical URL",()=>{
- const text=socialPostText({kind:"member",id:"new",title:"あ".repeat(200)});assert.ok([...text].length<160);assert.match(text,/share-member-new\.html/);
+ const text=socialPostText({kind:"member",id:"new",title:"あ".repeat(200)});assert.match(text,/share-member-new\.html\?utm_source=x&utm_medium=social&utm_campaign=social_link/);assert.ok(2*[...text.replace(/https:\/\/\S+/,"")].length+23<=280);
 });
 
 test("SL05 queued jobs retain original revision after template edit; new jobs use new version",async t=>{
