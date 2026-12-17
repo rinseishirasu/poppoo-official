@@ -45,6 +45,11 @@ jobs:
         with:
           node-version: "22"
       - run: node scripts/ci-change-scope.mjs --self-test
+      - name: SOCIAL LINK offline migration rehearsal 113 to 116
+        if: ${{ github.ref_name == 'development/social-link-update-integrated' }}
+        run: |
+          git fetch --unshallow --no-tags origin
+          node --experimental-sqlite scripts/db-release-plan.mjs 47a525d6b44253f70724be7fd5b3d6ef2269ab07 "$(git rev-parse HEAD)"
       - run: node --test scripts/check-public-analytics.mjs
         if: ${{ hashFiles('scripts/check-public-analytics.mjs') != '' }}
       - run: node --experimental-sqlite --test portal-worker/tests/social_link_admin.mjs
