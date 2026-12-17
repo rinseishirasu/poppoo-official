@@ -23,6 +23,7 @@ export function createSocialMigration({plan,migrations,database,runId,key,reposi
  const recovery={runId,key,repositoryId,gh:(p,o)=>writer.recovery(p,o)};
  return Object.freeze({
   status:()=>({used,writer:writer.status(),productionAuthorized:false}),
+  publicationWriter:()=>{demand(used&&writer.status().stage==="migrated"&&!writer.status().failed,"SOCIAL_MIGRATION_NOT_COMPLETE");return Object.freeze({status:writer.status,publish:writer.publish})},
   run:async()=>{
    demand(!used,"SOCIAL_MIGRATION_ALREADY_ATTEMPTED");used=true;
    await verifyRecoveryAccess(recovery);await maintenance.prepare();
