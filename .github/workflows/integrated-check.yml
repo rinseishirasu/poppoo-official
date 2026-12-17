@@ -45,6 +45,8 @@ jobs:
         with:
           node-version: "22"
       - run: node scripts/ci-change-scope.mjs --self-test
+      - run: node --test scripts/check-public-analytics.mjs
+        if: ${{ hashFiles('scripts/check-public-analytics.mjs') != '' }}
       - run: node --experimental-sqlite --test portal-worker/tests/social_link_admin.mjs
         if: ${{ hashFiles('portal-worker/tests/social_link_admin.mjs') != '' }}
       - run: node --experimental-sqlite --test portal-worker/tests/social_link_templates.mjs
