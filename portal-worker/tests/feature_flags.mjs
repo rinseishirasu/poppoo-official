@@ -4,8 +4,8 @@ const source=fs.readFileSync(new URL("../index.js",import.meta.url),"utf8");
 const start=source.indexOf("const GROUPED_FEATURE_KEYS="),end=source.indexOf("const encoder",start);
 const {resolveFeatureEnvironment,keys}=new Function(source.slice(start,end)+";return {resolveFeatureEnvironment,keys:GROUPED_FEATURE_KEYS};")();
 const critical=["PORTAL_PRODUCTION_ENABLED","PORTAL_PUBLICATION_ENABLED","PORTAL_DISCORD_ENABLED","PORTAL_RECOVERY_ENABLED","PORTAL_MAINTENANCE","PORTAL_TEST_MODE"];
-const rankKeys=["POPPOO_LIVER_RANK_ENABLED","POPPOO_LIVER_RANK_PUBLIC_ENABLED","POPPOO_LIVER_RANK_REMINDERS_ENABLED","POPPOO_LIVER_RANK_NEWS_ENABLED"];
-assert.equal(keys.length,63);
+const rankKeys=["POPPOO_LIVER_RANK_ENABLED","POPPOO_LIVER_RANK_PUBLIC_ENABLED","POPPOO_LIVER_RANK_REMINDERS_ENABLED","POPPOO_LIVER_RANK_NEWS_ENABLED","POPPOO_SOCIAL_LINK_ENABLED"];
+assert.equal(keys.length,64);
 for(const k of rankKeys){assert.ok(keys.includes(k));assert.equal(resolveFeatureEnvironment({})[k],undefined);}
 assert.ok(keys.includes("PORTAL_MEDIA_PUBLICATION_ENABLED"));
 assert.ok(keys.includes("PORTAL_MEDIA_INTAKE_ENABLED"));
@@ -27,4 +27,4 @@ assert.equal(resolveFeatureEnvironment({...env,PORTAL_FEATURE_FLAGS:"[]"}),null)
 assert.equal(resolveFeatureEnvironment(env).PORTAL_MEDIA_INTAKE_ENABLED,undefined);
 assert.equal(resolveFeatureEnvironment({...env,PORTAL_FEATURE_FLAGS:{version:1,flags:{PORTAL_MEDIA_INTAKE_ENABLED:true}},PORTAL_MEDIA_INTAKE_ENABLED:"false"}).PORTAL_MEDIA_INTAKE_ENABLED,"false");
 assert.equal(resolveFeatureEnvironment({...env,PORTAL_FEATURE_FLAGS:{version:1,flags:[],extra:1}}),null);
-console.log("PASS 63 optional flags: compatibility, strict allowlist, critical controls, bindings, override precedence");
+console.log("PASS 64 optional flags: compatibility, strict allowlist, critical controls, bindings, override precedence");
