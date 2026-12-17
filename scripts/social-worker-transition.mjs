@@ -33,7 +33,7 @@ export function assertSocialWorkerSnapshot({snapshot,baseline,database,controlDa
 }
 export function socialHealthMatches(h,phase){
  const strict=phase!=="exit",revision=phase==="maintenance"?"renewal-hotfix27":"renewal-hotfix28";
- return h?.ok===true&&h.hotfixRevision===revision&&h.schemaReady===true&&h.featureConfigurationValid===true&&h.maintenanceEnabled===strict&&h.productionEnabled===!strict&&h.dbReleaseGateActive===strict&&(!strict||h.publicationEnabled===false&&h.discordEnabled===false)&&(phase==="maintenance"||h.socialLinkEnabled===false);
+ return h?.ok===true&&h.hotfixRevision===revision&&h.schemaReady===true&&h.featureConfigurationValid===true&&h.maintenanceEnabled===strict&&h.productionEnabled===!strict&&h.dbReleaseGateActive===strict&&(!strict||h.publicationEnabled===false&&h.discordEnabled===false)&&(phase==="maintenance"||h.socialLinkConfigured===false);
 }
 // Candidate modules are loaded from the exact PLAN-certified git refs.
 export function loadSocialModules(readGit,readSource){
