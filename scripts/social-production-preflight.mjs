@@ -3,6 +3,7 @@ import {pathToFileURL} from "node:url";
 import {git,health,request} from "./release-renewal.mjs";
 import {planFromGit} from "./db-release-plan.mjs";
 import {validateBookmark} from "./db-release-inspect.mjs";
+import {makeLiveDetachedMaintenanceTrial} from "./db-release-adapter.mjs";
 import {createRetainedEightControl} from "./db-release-control.mjs";
 import {verifyRecoveryAccess} from "./db-release-recovery.mjs";
 import {liveConnection} from "./live-production-apply.mjs";
@@ -22,6 +23,14 @@ export function assertSocialPreflightInvocation(e,candidate,readGit=git){
  demand(readGit("merge-base",head,candidate)===head&&readGit("merge-base",c.candidate,candidate)===c.candidate,"SOCIAL_PREFLIGHT_CANDIDATE_ANCESTRY");
  return Object.freeze({base:head,candidate});
 }
+// Construct the exact detached request offline to detect unsupported bindings,
+ // mail sender drift and incompatible module metadata before consuming a lock.
+export function assertSocialDetachedPreflight(snapshot,reviewedModules){
+ const blocked=()=>{throw Error("SOCIAL_PREFLIGHT_WRITE_FORBIDDEN")};
+ const io=Object.fromEntries(["readLive","readVersion","createVersion","deployVersion","readHealth","matchesHealth"].map(k=>[k,blocked]));
+ const trial=makeLiveDetachedMaintenanceTrial({version:snapshot.version,activeVersion:snapshot.version,stored:snapshot.settings.bindings,legacyDetail:snapshot.legacy,betaDetail:snapshot.detail,reviewedModules,io});
+ demand(typeof trial==="function","SOCIAL_PREFLIGHT_DETACHED");return true;
+}
 export async function prepareSocialPreflight({e,candidate,readGit=git,requestJson=createCloudflareRequestGuard().requestJson,readHealth=health,makePlan=planFromGit,loadModules=loadSocialModules,makeState=createSocialStateChecks}){
  const release=assertSocialPreflightInvocation(e,candidate,readGit);
  const connection=liveConnection(e),read=createSocialReadTransports({...connection,requestJson}),head=e.GITHUB_SHA;
@@ -39,11 +48,12 @@ export async function prepareSocialPreflight({e,candidate,readGit=git,requestJso
  const before=await control.status();demand(before.owner===null&&before.retained===8,"SOCIAL_PREFLIGHT_CONTROL");
  const modules=loadModules(undefined,undefined,release);
  const state=await makeState({read,database,controlDatabase,plan,readHealth,oldModules:modules.old,newModules:modules.next,readControl:control.status,release,runId:e.GITHUB_RUN_ID,probeGate:async()=>{throw Error("SOCIAL_PREFLIGHT_GATE_PROBE_FORBIDDEN")}});
+ assertSocialDetachedPreflight(await read.workerSnapshot(),modules.old);
  const bookmark=validateBookmark(await read.db("/d1/database/"+database+"/time_travel/bookmark",{label:"SOCIAL_PREFLIGHT_BOOKMARK"}));
  await verifyRecoveryAccess({key:e.DB_RECOVERY_KEY,repositoryId:Number(e.DB_RECOVERY_REPOSITORY_ID),gh:(p,o)=>{demand(p==="/repos/rinseishirasu/poppoo-release-recovery"&&o.method==="GET"&&o.body===undefined,"SOCIAL_PREFLIGHT_RECOVERY_SCOPE");return requestJson("https://api.github.com",recoveryToken,p,o)}});
  await state.assertState({phase:"normal",schema:plan.baselineSchemaSha256,version:113,ledger:"absent"});await state.assertIdle();
  const after=await control.status();demand(after.owner===null&&after.epoch===before.epoch&&after.retained===8,"SOCIAL_PREFLIGHT_CONTROL_DRIFT");await refs();
- return Object.freeze({base:release.base,head,candidate:release.candidate,planRun:c.runId,ciRun:latest.id,baseline:113,target:116,retained:8,bookmarkAvailable:!!bookmark,liveWrites:0,applyAuthorized:false});
+ return Object.freeze({base:release.base,head,candidate:release.candidate,planRun:c.runId,ciRun:latest.id,baseline:113,target:116,retained:8,bookmarkAvailable:!!bookmark,detachedCompatible:true,liveWrites:0,applyAuthorized:false});
 }
 // The production APPLY mode is unavailable without independently successful
 // preflight evidence from the exact checked-out main and candidate.
