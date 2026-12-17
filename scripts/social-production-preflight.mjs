@@ -1,6 +1,6 @@
 // Trusted-main read-only preflight. APPLY remains explicitly frozen.
 import {pathToFileURL} from "node:url";
-import {git,health} from "./release-renewal.mjs";
+import {git,health,request} from "./release-renewal.mjs";
 import {planFromGit} from "./db-release-plan.mjs";
 import {validateBookmark} from "./db-release-inspect.mjs";
 import {createRetainedEightControl} from "./db-release-control.mjs";
@@ -11,7 +11,7 @@ import {createSocialReadTransports} from "./social-read-transports.mjs";
 import {createSocialStateChecks} from "./social-state-checks.mjs";
 import {loadSocialModules} from "./social-worker-transition.mjs";
 import {assertReviewedDelta,assertGreen} from "./social-production-plan.mjs";
-import {socialPlanCertificate as c,verifySocialPlanCertificate,assertSocialApplyFrozen} from "./social-apply-admission.mjs";
+import {socialPlanCertificate as c,verifySocialPlanCertificate} from "./social-apply-admission.mjs";
 const demand=(v,k)=>{if(!v)throw Error(k)};
 const files=Object.freeze([".github/workflows/production-social-apply.yml",".github/workflows/social-apply-admission-check.yml",...["apply-admission","maintenance","migration","publication","release-coordinator","worker-transition","write-boundary","read-transports","state-checks","write-transports","analytics-publication","production-preflight","production-execution"].map(n=>"scripts/social-"+n+".mjs"),...["apply_admission","maintenance","migration","publication","release_coordinator","worker_transition","write_boundary","read_transports","state_checks","write_transports","analytics_publication","production_preflight","production_execution"].map(n=>"portal-worker/tests/social_"+n+".mjs")]);
 export function assertSocialPreflightInvocation(e,candidate,readGit=git){
@@ -45,5 +45,34 @@ export async function prepareSocialPreflight({e,candidate,readGit=git,requestJso
  const after=await control.status();demand(after.owner===null&&after.epoch===before.epoch&&after.retained===8,"SOCIAL_PREFLIGHT_CONTROL_DRIFT");await refs();
  return Object.freeze({base:release.base,head,candidate:release.candidate,planRun:c.runId,ciRun:latest.id,baseline:113,target:116,retained:8,bookmarkAvailable:!!bookmark,liveWrites:0,applyAuthorized:false});
 }
-async function run(){const [candidate,mode,...extra]=process.argv.slice(2);demand(!extra.length&&["preflight","apply"].includes(mode),"SOCIAL_PREFLIGHT_MODE");if(mode==="apply")assertSocialApplyFrozen();console.log("SOCIAL_PREFLIGHT_OK",JSON.stringify(await prepareSocialPreflight({e:process.env,candidate})))}
+// The production APPLY mode is unavailable without independently successful
+// preflight evidence from the exact checked-out main and candidate.
+export function assertSocialApplyInvocation(e,candidate,readGit=git){
+ const release=assertSocialPreflightInvocation(e,candidate,readGit);
+ demand(e.DB_RELEASE_ENABLED==="true"&&e.SOCIAL_APPLY_CONFIRMATION==="APPLY SOCIAL LINK 0116"&&/^[1-9][0-9]{0,15}$/.test(e.SOCIAL_PREFLIGHT_RUN_ID||"")&&e.SOCIAL_PREFLIGHT_RUN_ID!==e.GITHUB_RUN_ID,"SOCIAL_APPLY_EXPLICIT_AUTHORIZATION");
+ return release;
+}
+export async function verifySocialExecutionCertificate({read,release,runId}){
+ demand(typeof read==="function"&&/^[1-9][0-9]{0,15}$/.test(runId||"")&&Number.isSafeInteger(Number(runId)),"SOCIAL_APPLY_PREFLIGHT_ID");
+ const r=await read("/actions/runs/"+runId);
+ demand(r?.id===Number(runId)&&r.head_sha===release.base&&r.head_branch==="main"&&r.path===".github/workflows/production-social-apply.yml"&&r.name==="POPPOO SOCIAL LINK production release"&&r.event==="workflow_dispatch"&&r.run_attempt===1&&r.actor?.login==="rinseishirasu"&&r.triggering_actor?.login==="rinseishirasu"&&r.status==="completed"&&r.conclusion==="success","SOCIAL_APPLY_PREFLIGHT_RUN");
+ const jobs=(await read("/actions/runs/"+runId+"/jobs"))?.jobs;
+ const j=jobs?.find(j=>j.name==="preflight-"+release.candidate&&j.status==="completed"&&j.conclusion==="success");
+ demand(["SOCIAL LINK safety tests","SOCIAL LINK production read-only preflight"].every(n=>j?.steps?.some(s=>s.name===n&&s.status==="completed"&&s.conclusion==="success")),"SOCIAL_APPLY_PREFLIGHT_JOB");
+ return Object.freeze({verified:true,base:release.base,candidate:release.candidate,runId:Number(runId)});
+}
+async function run(){
+ const [candidate,mode,...extra]=process.argv.slice(2),e=process.env;
+ demand(!extra.length&&["preflight","apply"].includes(mode),"SOCIAL_PREFLIGHT_MODE");
+ if(mode==="preflight"){console.log("SOCIAL_PREFLIGHT_OK",JSON.stringify(await prepareSocialPreflight({e,candidate})));return}
+ const release=assertSocialApplyInvocation(e,candidate),runId=e.SOCIAL_PREFLIGHT_RUN_ID;
+ demand(typeof e.GITHUB_TOKEN==="string"&&e.GITHUB_TOKEN.length>0,"SOCIAL_APPLY_CERT_READ_TOKEN");
+ const read=p=>{demand(["/actions/runs/"+runId,"/actions/runs/"+runId+"/jobs"].includes(p),"SOCIAL_APPLY_CERT_READ_SCOPE");return request("https://api.github.com",e.GITHUB_TOKEN,"/repos/rinseishirasu/poppoo-official"+p,{method:"GET",label:"SOCIAL_APPLY_PREFLIGHT_CERT"})};
+ await verifySocialExecutionCertificate({read,release,runId});
+ const {prepareSocialExecution}=await import("./social-production-execution.mjs");
+ const coordinator=await prepareSocialExecution({e,candidate});
+ const result=await coordinator.run();
+ demand(result?.status==="published"&&result.target===116&&result.retained===8,"SOCIAL_APPLY_RESULT");
+ console.log("SOCIAL_PRODUCTION_APPLY_OK",JSON.stringify({...result,productionAuthorized:true}));
+}
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href)run().catch(e=>{console.error("SOCIAL_PREFLIGHT_STOP",/^[A-Z0-9_]+$/.test(e.message)?e.message:"REVIEW_REQUIRED");process.exitCode=1});
