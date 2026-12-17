@@ -2402,7 +2402,7 @@ async function oxAdminCatalog(env,session){
  if(system&&staffNoticesEnabled(env))links.push(["運営連絡管理","部署・役職別の運営連絡","/admin/staff-notices"]);
  if(system&&env.POPPOO_LIVER_RANK_ENABLED==="true")links.push(["Aランク到達記念NEWS","自動投稿履歴・照合復旧","/admin/rank/news"]);
  if(system&&await scheduledNewsSchema(db)&&productionReady(env))links.push(["NEWS公開予約","NEWSの公開予約・状態確認","/admin/news-reservations"]);
- if(system){const {socialSchemaReady}=await import("./social-link-store.mjs");if(await socialSchemaReady(db))links.push(["SNS連携管理","公式X投稿状況・テンプレート・API利用枠","/admin/social-link"]);}
+ if(system&&await db.prepare("SELECT COUNT(*) AS n FROM sqlite_master WHERE (type='table' AND name IN ('social_link_control','social_link_jobs','social_link_api_permits','social_link_templates')) OR (type='index' AND name IN ('social_link_jobs_queue','social_link_api_permits_time','social_link_templates_revision'))").first().then(r=>r?.n===7).catch(()=>false))links.push(["SNS連携管理","公式X投稿状況・テンプレート・API利用枠","/admin/social-link"]);
  links.push(["お知らせ作成","メンバー向けお知らせを作成","/admin/operations#ox-notice-new"],["アカウント設定","本人の設定","/account"]);
  const shortcutGroups=[
  ["公式サイト・CMS",["/admin/cms-media","/admin/news-reservations","/admin/media-center","/admin/projects","/admin/rank","/admin/rank/news","/admin/social-link"]],
