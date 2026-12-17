@@ -1,0 +1,18 @@
+name: SOCIAL LINK APPLY admission safety
+on:
+  push:
+    branches: [development/social-link-apply-bootstrap]
+permissions:
+  contents: read
+jobs:
+  safety:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: "22"
+      - run: node --experimental-sqlite --test portal-worker/tests/social_production_execution.mjs portal-worker/tests/social_production_preflight.mjs portal-worker/tests/social_analytics_publication.mjs portal-worker/tests/social_write_transports.mjs portal-worker/tests/social_state_checks.mjs portal-worker/tests/social_read_transports.mjs portal-worker/tests/social_release_coordinator.mjs portal-worker/tests/social_publication.mjs portal-worker/tests/social_worker_transition.mjs portal-worker/tests/social_migration.mjs portal-worker/tests/social_maintenance.mjs portal-worker/tests/social_write_boundary.mjs portal-worker/tests/social_apply_admission.mjs portal-worker/tests/social_production_plan.mjs portal-worker/tests/live_production_plan.mjs portal-worker/tests/db_release_plan.mjs portal-worker/tests/release_automation.mjs
