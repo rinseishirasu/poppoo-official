@@ -15,4 +15,4 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: "22"
-      - run: node --experimental-sqlite --test portal-worker/tests/social_maintenance.mjs portal-worker/tests/social_write_boundary.mjs portal-worker/tests/social_apply_admission.mjs portal-worker/tests/social_production_plan.mjs portal-worker/tests/live_production_plan.mjs portal-worker/tests/db_release_plan.mjs portal-worker/tests/release_automation.mjs
+      - run: node --experimental-sqlite --test portal-worker/tests/social_migration.mjs portal-worker/tests/social_maintenance.mjs portal-worker/tests/social_write_boundary.mjs portal-worker/tests/social_apply_admission.mjs portal-worker/tests/social_production_plan.mjs portal-worker/tests/live_production_plan.mjs portal-worker/tests/db_release_plan.mjs portal-worker/tests/release_automation.mjs
