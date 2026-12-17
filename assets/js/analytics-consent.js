@@ -29,7 +29,7 @@
   window.gtag("consent","update",{...ads,analytics_storage:"granted"});
   window.gtag("js",new Date());
   let ref="";try{ref=document.referrer?new URL(document.referrer).origin:"";}catch{}
-  window.gtag("config",id,{allow_google_signals:false,allow_ad_personalization_signals:false,send_page_view:true,page_location:locationForAnalytics(),page_referrer:ref,cookie_domain:"poppoo.jp"});
+  window.gtag("config",id,{allow_google_signals:false,allow_ad_personalization_signals:false,send_page_view:true,page_location:locationForAnalytics(),page_referrer:ref,cookie_domain:"none"});
   const external=document.createElement("script");external.async=true;external.src="https://www.googletagmanager.com/gtag/js?id="+id;document.head.append(external);
  }
  function stop(){
