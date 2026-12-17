@@ -1,0 +1,8 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {createSocialReadTransports,socialCountsSql} from "../../scripts/social-read-transports.mjs";
+import {socialPlanCertificate as c} from "../../scripts/social-apply-admission.mjs";
+const database="11111111-2222-3333-4444-555555555555",controlDatabase="22222222-2222-3333-4444-555555555555",account="a".repeat(32);
+function fixture(){const calls=[];const r=createSocialReadTransports({account,database,controlDatabase,workerToken:"worker-test",d1Token:"db-test",controlToken:"control-test",githubToken:"github-test",requestJson:async(...a)=>{calls.push(a);return {object:{sha:a[2].endsWith("/main")?c.base:c.candidate}}}});return {r,calls}}
+test("fixed business and control read scopes and separate credentials",async()=>{const {r,calls}=fixture();await r.db("/d1/database/"+database+"/query",{method:"POST",body:{sql:socialCountsSql}});await r.control("/d1/database/"+controlDatabase);assert.equal(calls[0][1],"db-test");assert.equal(calls[1][1],"control-test");for(const o of [{method:"POST",body:{sql:"DELETE FROM accounts"}},{method:"DELETE"},{method:"POST",body:{sql:socialCountsSql,params:[]}}])assert.throws(()=>r.db("/d1/database/"+database+"/query",o));assert.throws(()=>r.control("/d1/database/"+database));assert.equal(calls.length,2)});
+test("correct integrated branch and only pinned CI reads",async()=>{const {r,calls}=fixture();assert.deepEqual(await r.githubRefs(),{main:c.base,candidate:c.candidate});assert.ok(calls[1][2].endsWith("/development/social-link-update-integrated"));await r.certificateRead("/actions/runs/"+c.runId);assert.throws(()=>r.certificateRead("/actions/runs/1"));assert.throws(()=>r.certificateRead("/git/refs"));assert.equal(calls.length,3)});
