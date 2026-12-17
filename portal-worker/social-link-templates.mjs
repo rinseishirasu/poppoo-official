@@ -29,7 +29,7 @@ export function renderSocialTemplate(record,template=SOCIAL_DEFAULT_TEMPLATES[re
  const fixed=template.replace("{{title}}","").replace("{{url}}","");
  const max=Math.min(78,Math.floor((280-23-weight(fixed))/2));
  const fitted=parts.length>max?parts.slice(0,max-1).join("")+"…":title;
- const url="https://poppoo.jp/share-"+record.kind+"-"+record.id+".html";
+ const url="https://poppoo.jp/share-"+record.kind+"-"+record.id+".html?utm_source=x&utm_medium=social&utm_campaign=social_link";
  const text=template.replace(/\{\{(?:title|url)\}\}/g,t=>t==="{{title}}"?fitted:url);
  return {text,weightedUpperBound:weight(fixed)+weight(fitted)+23,truncated:parts.length>max};
 }
