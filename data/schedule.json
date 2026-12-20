@@ -367,7 +367,7 @@
     "time": "10:00",
     "endDate": "2026-12-27",
     "endTime": "11:30",
-    "title": "定時配信",
+    "title": "【朝枠】あさのよりみち",
     "platform": "REALITY",
     "url": "",
     "memberId": "rinsei_shirasu",
@@ -377,6 +377,7 @@
     "recurrenceKey": "2feb6cc8-8163-4c08-9afa-33c954d6fc7b:2026-12-27",
     "recurrenceRuleRevision": 1,
     "id": "56b9cc41-0c62-409c-9379-8551439eb011",
-    "recurrenceAuthorityEpoch": 0
+    "recurrenceAuthorityEpoch": 0,
+    "recurrenceEdited": true
   }
 ]
