@@ -6,6 +6,8 @@ const API="https://api.github.com";
 const AUTH_API=(document.querySelector('meta[name="poppoo-auth-api"]')?.content||"").replace(/\/$/,"");
 const FILES={talents:"talents.json",schedule:"schedule.json",news:"news.json",home:"home.json",settings:"settings.json"};
 const LABELS={talents:"参加メンバー",schedule:"配信予定",news:"お知らせ",home:"トップページ設定",settings:"サイト基本設定"};
+const MEMBERSHIP_PORTAL="https://poppoo-member-portal.rinsei-shirasu.workers.dev/admin/membership";
+const membershipNewError=(previous,next)=>next.some(t=>!previous.some(p=>p.id===t.id))?"新規メンバー登録は本人同意が必要です。加入管理ポータルで手続きしてください。":"";
 const CMS_MEDIA_PORTAL="https://poppoo-member-portal.rinsei-shirasu.workers.dev/admin/cms-media";
 const cmsMediaPortalMarkup=()=>'<a class="btn secondary" href="'+CMS_MEDIA_PORTAL+'" target="_blank" rel="noopener noreferrer">ポータル画像管理を開く</a><small>画像を提出・承認後、画像ライブラリを再読み込みして公開済み画像を選択してください。</small>';
 function openCmsMediaPortal(){window.open(CMS_MEDIA_PORTAL,"_blank","noopener,noreferrer");}
@@ -636,7 +638,7 @@ function editorMode(open){$("cms-workspace-title").textContent=LABELS[current]+(
 function allowDiscard(){if(imageBusy||publishing){status("画像・音声処理・公開中は編集画面を切り替えられません。");return false}return !formDirty||confirm("未保存の入力内容を破棄しますか？")}
 $("content-form").addEventListener("input",()=>{formDirty=true;updateProfileSummary()});
  $("content-form").addEventListener("change",updateProfileSummary);
-$("cms-new-record").onclick=()=>{editing=-1;renderForm();formDirty=false;editorMode(true)};
+$("cms-new-record").onclick=()=>{if(current==="talents"){window.open(MEMBERSHIP_PORTAL,"_blank","noopener,noreferrer");status("新規加入管理ポータルで、本人同意を経て登録してください。");return;}editing=-1;renderForm();formDirty=false;editorMode(true)};
 $("cms-back-list").onclick=()=>{if(!allowDiscard())return;editing=-1;renderForm();formDirty=false;editorMode(false)};
 window.addEventListener("beforeunload",e=>{if(formDirty){e.preventDefault();e.returnValue=""}});
 function renderTabs(){
@@ -797,6 +799,7 @@ $("form-fields").addEventListener("click",e=>{
 $("form-fields").addEventListener("change",e=>{if(e.target.matches('input[type="file"][name$="Audio"]'))uploadMemberVoice(e.target);else if(e.target.matches('input[type="file"][name$="File"]'))uploadTalentImage(e.target)});
 $("content-form").addEventListener("submit",e=>{
  e.preventDefault();if(!dataReady||publishing||imageBusy){status("読み込み・公開・メディア処理中は保存できません。");return}const obj=formObject();
+ if(current==="talents"&&!baseline.talents?.some(t=>t.id===obj.id)){status("新規登録は本人同意が必要です。加入管理ポータルで手続きしてください。");return;}
  if(current==="settings"&&officialXError(obj)){status("保存できません: "+officialXError(obj));return}
  if(current==="settings"){const invalid=renewalCmsError(obj.renewalCms);if(invalid||obj.renewalCms!==undefined&&obj.published!==true){status("保存できません: "+(invalid||"公開サイト構成を使用する場合は設定を有効にしてください。"));return}}
  const translationInvalid=translationError(current,obj.translations);if(translationInvalid){status("保存できません: "+translationInvalid);return}
@@ -915,6 +918,7 @@ async function publishCurrent(){
  if(formDirty){status("未保存の入力があります。先に変更を保存してください。");return}
  if(draftConflict){status("保存済み下書きと公開データの比較基準が一致しません。下書きを控えて公開データを読み直してください。");return}
  if(!authReady()){status("先にGitHubへログインしてください。");updateAuthUI();return}
+ if(current==="talents"){const error=membershipNewError(baseline.talents||[],data.talents);if(error){status("公開できません: "+error);return;}}
  if(current==="schedule"){const error=recurringChangeError(baseline.schedule,data.schedule);if(error){status("公開できません: "+error);return;}}
  const issues=checkData(data).filter(x=>x.kind===current);
  const errors=issues.filter(x=>x.level==="error");if(errors.length){status("公開できません: "+errors[0].message+"（データ整合性チェックを確認してください）");return}

@@ -1,0 +1,19 @@
+name: Membership update isolated validation
+on:
+  push:
+    branches: ['development/membership-update']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  membership:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: node --check --input-type=module < portal-worker/index.js
+      - run: node --check assets/js/admin.js
+      - run: node --experimental-sqlite --test portal-worker/tests/membership_consent.mjs
