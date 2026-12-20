@@ -5438,7 +5438,7 @@ const BOOKMARKS=Object.freeze({
  requests:["/member/requests","member"],
  memberActivity:["/member/activity","member"],memberContact:["/member/contact","member"],
  memberProfile:["/member/profile","member"],memberMore:["/member/more","member"],
- admin:["/admin","admin"],accounts:["/admin/accounts","admin"],reviews:["/admin/reviews","admin"],
+ admin:["/admin","admin"],accounts:["/admin/accounts","admin"],membershipAdmin:["/admin/membership","admin"],reviews:["/admin/reviews","admin"],
  operations:["/admin/operations","admin"],adminMessages:["/admin/messages","admin"],
  adminReview:["/admin/hub/review","admin"],adminPeople:["/admin/hub/people","admin"],
  adminWork:["/admin/hub/work","admin"],adminMore:["/admin/hub/more","admin"],
@@ -8453,7 +8453,7 @@ async function handleRequest(request,env){
  return path==="/avatars"?await avatarPage(env,session):await privateAvatar(db,session,url.searchParams.get("slot"),url.searchParams.get("v"));
  }
  if(request.method==="GET"&&path==="/membership/consent")return membershipConsentPage(env);
- if(request.method==="GET"&&path==="/admin/membership"){const session=await readSession(db,cookie(request));return session?membershipAdminPage(env,session):json({error:"Forbidden"},403);}
+ if(request.method==="GET"&&path==="/admin/membership"){const session=await readSession(db,cookie(request));return session?membershipAdminPage(env,session):loginEntry(path);}
  if(request.method==="GET"&&path==="/activate"){if(!memberModeEnabled(env))return json({error:"Activation disabled"},404);return activationPage();}
  if(request.method==="GET"&&path==="/admin/account-delete"){const session=await readSession(db,cookie(request));return accountDeletePage(env,session,url.searchParams.get("id"),request);}
  if(request.method==="GET"&&path==="/management/archive")return managementArchivePage(env,await readSession(db,cookie(request)),url);
