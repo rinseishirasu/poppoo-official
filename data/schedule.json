@@ -152,12 +152,13 @@
     "url": "",
     "memberId": "rinsei_shirasu",
     "talent": "白栖 凜生",
-    "published": true,
+    "published": false,
     "scheduleSource": "recurring",
     "recurrenceKey": "9d393433-3457-4a92-9855-36d90055e159:2026-12-23",
     "recurrenceRuleRevision": 1,
     "id": "f879f487-c6bc-4a27-a3d5-bc09f5f673db",
-    "recurrenceAuthorityEpoch": 0
+    "recurrenceAuthorityEpoch": 0,
+    "recurrenceCancelled": true
   },
   {
     "date": "2026-12-24",
