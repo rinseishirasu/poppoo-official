@@ -356,13 +356,14 @@
     "url": "",
     "memberId": "rinsei_shirasu",
     "talent": "白栖 凜生",
-    "published": true,
+    "published": false,
     "scheduleSource": "recurring",
     "recurrenceKey": "2feb6cc8-8163-4c08-9afa-33c954d6fc7b:2026-12-26",
     "recurrenceRuleRevision": 1,
     "id": "37b93cc5-d4f4-4eb6-ac3d-08e8bc6dd7b1",
     "recurrenceAuthorityEpoch": 0,
-    "recurrenceEdited": true
+    "recurrenceEdited": true,
+    "recurrenceCancelled": true
   },
   {
     "date": "2026-12-27",
