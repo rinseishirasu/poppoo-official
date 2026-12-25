@@ -5561,10 +5561,17 @@ async function accountPage(env,session,message="",status=200,request=null){
  const appearance=await startForm(env,session,request,secondary);
  const loginHistory=await accountLoginHistory(env,session,request,secondary);
  const sessionPanel=await accountSessionPanel(env,session,request,secondary);
+ let loginAlerts="";
+ if(request&&!secondary){
+  try{
+   const {ownLoginAlerts}=await import("./security-login-risk.mjs"),alerts=await ownLoginAlerts(env.DB,session);
+   if(alerts.length)loginAlerts='<h3>セキュリティ通知</h3><p class="portal-notice">短時間に複数のログイン失敗が検出されました。身に覚えがない場合はパスワードとログイン中の端末を確認してください。</p><ul>'+alerts.map(date=>'<li>'+esc(displayJst(date))+'</li>').join("")+'</ul>';
+  }catch{}
+ }
  const mfaPanel=!secondary&&env.PORTAL_TEST_MODE==="true"&&env.PORTAL_PRODUCTION_ENABLED!=="true"&&env.POPPOO_SECURITY_MFA_TEST_ENROLLMENT_ENABLED==="true"?'<p><a href="/account/mfa">多要素認証（MFA）設定 — 試験用</a></p>':"";
  const password=(secondary?'<p>統合ログインのパスワード変更は管理者モードで行ってください。</p>':!pepperReady(env)?'<p>新方式の設定が完了していません。</p>':'<form method="post" action="/account/password"><label>現在のパスワード<input type="password" name="current" autocomplete="current-password" required maxlength="1024"></label><label>新しいパスワード（20文字以上、長いランダムな文字列を推奨）<input type="password" name="password" autocomplete="new-password" required minlength="20" maxlength="1024"></label><label>再入力<input type="password" name="confirm" autocomplete="new-password" required minlength="20" maxlength="1024"></label><button>変更して全端末からログアウト</button></form>');
  const nav=memberTaskNav([["登録情報","#rb-account-identity"],["連携・通知","#rb-account-links"],...(appearance?[["初期表示","#rb-account-start"]]:[]),["セキュリティ","#rb-account-security"]]);
- const content='<div class="rb-account-work">'+nav+'<div class="rb-account-grid"><div><section class="rb-account-panel" id="rb-account-identity"><h2>登録情報</h2><p>登録メールアドレス：'+esc(a.email)+'</p><p>現在のモード：'+(session.role==="admin"?"管理者":"メンバー")+'</p></section><section class="rb-account-panel" id="rb-account-links"><h2>連携・通知</h2>'+(integration+mailLink+discord||'<p>現在利用できる連携設定はありません。</p>')+'</section>'+(appearance?'<div id="rb-account-start">'+appearance+'</div>':"")+'</div><section class="rb-account-panel" id="rb-account-security"><h2>セキュリティ</h2>'+(legacy?'<p class="portal-notice">旧方式のパスワードです。新方式へ変更してください。</p>':"")+password+loginHistory+sessionPanel+mfaPanel+'</section></div></div>';
+ const content='<div class="rb-account-work">'+nav+'<div class="rb-account-grid"><div><section class="rb-account-panel" id="rb-account-identity"><h2>登録情報</h2><p>登録メールアドレス：'+esc(a.email)+'</p><p>現在のモード：'+(session.role==="admin"?"管理者":"メンバー")+'</p></section><section class="rb-account-panel" id="rb-account-links"><h2>連携・通知</h2>'+(integration+mailLink+discord||'<p>現在利用できる連携設定はありません。</p>')+'</section>'+(appearance?'<div id="rb-account-start">'+appearance+'</div>':"")+'</div><section class="rb-account-panel" id="rb-account-security"><h2>セキュリティ</h2>'+(legacy?'<p class="portal-notice">旧方式のパスワードです。新方式へ変更してください。</p>':"")+password+loginAlerts+loginHistory+sessionPanel+mfaPanel+'</section></div></div>';
  return page("account",message,status,content,session.role);
 }
 async function changePassword(env,session,form){
@@ -5766,10 +5773,11 @@ async function adminSystemMonitor(env,session){
  const status=(value,on="利用可能",off="停止・未準備")=>value===true?on:value===false?off:"取得不可";
  const specs=systemFeatureSpecs;
  const rows=specs.map(([label,key,field])=>'<tr><th scope="row">'+esc(label)+'</th><td>'+esc(key)+'</td><td>'+ (env[key]==="true"?"ON":"OFF")+'</td><td>'+esc(status(h?.[field]))+'</td></tr>').join("");
- const metrics=[["DBスキーマ",status(h?.schemaReady,"必要構成あり","要確認")],["正式運用",status(h?.productionEnabled)],["メンテナンス",env.PORTAL_MAINTENANCE==="true"?"実施中":"未実施"],["復旧モード",env.PORTAL_RECOVERY_ENABLED==="true"?"設定ON":"設定OFF"],["パスワード設定",status(h?.passwordKdfConfigValid,"設定値有効","設定値不正")],["KDF本番準備判定",status(h?.passwordKdfProductionReady,"準備済み","要確認")]];
+ const risk24h=await overviewCount(db,"SELECT count(*) AS n FROM audit_log WHERE actor_id IS NULL AND action='security.login.suspicious' AND created_at>datetime('now','-24 hours') AND created_at<=CURRENT_TIMESTAMP");
+ const metrics=[["不審ログイン通知（24時間）",risk24h===null?"取得不可":risk24h+"件"],["DBスキーマ",status(h?.schemaReady,"必要構成あり","要確認")],["正式運用",status(h?.productionEnabled)],["メンテナンス",env.PORTAL_MAINTENANCE==="true"?"実施中":"未実施"],["復旧モード",env.PORTAL_RECOVERY_ENABLED==="true"?"設定ON":"設定OFF"],["パスワード設定",status(h?.passwordKdfConfigValid,"設定値有効","設定値不正")],["KDF本番準備判定",status(h?.passwordKdfProductionReady,"準備済み","要確認")]];
  const metricHtml=metrics.map(([label,value])=>'<div class="portal-metric"><small>'+esc(label)+'</small><strong>'+esc(value)+'</strong></div>').join("");
  if(!await systemAdmin(db,session))return json({error:"Forbidden"},403);
- return page("admin","",200,'<div class="rb-staff-home rb-support-work">'+adminBack+'<div class="portal-hero"><small>SYSTEM MONITOR / FEATURE CONTROL</small><h2>システム監視・機能設定</h2><p>Revision: '+esc(PORTAL_REVISION)+' / '+esc(displayJst(new Date().toISOString()))+' JST</p></div><nav class="rb-manager-detail-actions" aria-label="システム監視"><a href="#rb-system-status">現在状態</a><a href="#rb-system-features">機能設定</a><a href="#rb-system-recovery">保守・復旧</a><a href="/admin/system-monitor">再確認</a></nav><section class="rb-staff-panel" id="rb-system-status"><h3>現在状態</h3><div class="portal-metrics">'+metricHtml+'</div><p>読み取り専用の現在状態です。実際の操作・外部通信・定期処理の成功は保証しません。利用可能判定には有効化条件を含みます。</p></section><section class="rb-staff-panel" id="rb-system-features"><h3>機能設定一覧</h3><p>設定ON：'+specs.filter(([,key])=>env[key]==="true").length+' / '+specs.length+'項目。設定ONと利用可能判定は異なります。</p><div class="rb-system-table-scroll" role="region" aria-label="機能設定一覧" tabindex="0"><table><thead><tr><th>機能</th><th>環境変数名</th><th>設定</th><th>起動条件判定</th></tr></thead><tbody>'+rows+'</tbody></table></div>'+(configHistoryEnabled(env)?'<p><a href="/admin/config-history">システム設定変更履歴・記録</a></p>':"")+'</section><section class="rb-staff-panel" id="rb-system-recovery"><h3>保守・復旧</h3><p>機能設定はCloudflareの既存デプロイ手順で変更してください。公開処理の不明状態を再実行せず、バックアップを確保してから既存の照合・復旧手順を使います。この画面では設定変更やデータ修復を行いません。</p><p><a href="/admin/diagnostics">DB整合性診断</a>　<a href="/admin/recovery-center">RECOVERY CENTER</a>　<a href="/admin/reviews">プロフィール・画像審査</a>　<a href="/admin/events">イベント管理</a>　<a href="/admin/operations">申請管理</a></p><p><a href="/admin/system-monitor">再確認する</a></p></section></div>',session.role);
+ return page("admin","",200,'<div class="rb-staff-home rb-support-work">'+adminBack+'<div class="portal-hero"><small>SYSTEM MONITOR / FEATURE CONTROL</small><h2>システム監視・機能設定</h2><p>Revision: '+esc(PORTAL_REVISION)+' / '+esc(displayJst(new Date().toISOString()))+' JST</p></div><nav class="rb-manager-detail-actions" aria-label="システム監視"><a href="#rb-system-status">現在状態</a><a href="#rb-system-features">機能設定</a><a href="#rb-system-recovery">保守・復旧</a><a href="/admin/system-monitor">再確認</a></nav><section class="rb-staff-panel" id="rb-system-status"><h3>現在状態</h3><div class="portal-metrics">'+metricHtml+'</div><p><a href="/admin/audit?action=security.login.suspicious">不審ログイン通知の監査履歴を確認</a></p><p>読み取り専用の現在状態です。実際の操作・外部通信・定期処理の成功は保証しません。利用可能判定には有効化条件を含みます。</p></section><section class="rb-staff-panel" id="rb-system-features"><h3>機能設定一覧</h3><p>設定ON：'+specs.filter(([,key])=>env[key]==="true").length+' / '+specs.length+'項目。設定ONと利用可能判定は異なります。</p><div class="rb-system-table-scroll" role="region" aria-label="機能設定一覧" tabindex="0"><table><thead><tr><th>機能</th><th>環境変数名</th><th>設定</th><th>起動条件判定</th></tr></thead><tbody>'+rows+'</tbody></table></div>'+(configHistoryEnabled(env)?'<p><a href="/admin/config-history">システム設定変更履歴・記録</a></p>':"")+'</section><section class="rb-staff-panel" id="rb-system-recovery"><h3>保守・復旧</h3><p>機能設定はCloudflareの既存デプロイ手順で変更してください。公開処理の不明状態を再実行せず、バックアップを確保してから既存の照合・復旧手順を使います。この画面では設定変更やデータ修復を行いません。</p><p><a href="/admin/diagnostics">DB整合性診断</a>　<a href="/admin/recovery-center">RECOVERY CENTER</a>　<a href="/admin/reviews">プロフィール・画像審査</a>　<a href="/admin/events">イベント管理</a>　<a href="/admin/operations">申請管理</a></p><p><a href="/admin/system-monitor">再確認する</a></p></section></div>',session.role);
 }
 async function adminRecoveryCenter(env,session){
  const db=env.DB;
@@ -8909,12 +8917,19 @@ async function handleRequest(request,env){
   legacyLogin=!!account;
   if(account&&!await limit(db,"email:"+account.email,AUTH_EMAIL_LIMIT))return portalLogin(env,url,"試行回数の上限です。15分後にお試しください。",429);
  }
+ // The existing IP/email throttles remain in force. Add a stable canonical
+ // account bucket so aliases or an ID/email change cannot reset the budget.
+ if(account?.id){
+  const {canonicalRiskAccount}=await import("./security-login-risk.mjs");
+  const riskAccount=await canonicalRiskAccount(db,account.id);
+  if(riskAccount&&!await limit(db,"auth-account:"+riskAccount,AUTH_EMAIL_LIMIT))return portalLogin(env,url,"試行回数の上限です。15分後にお試しください。",429);
+ }
  const dummy=(pepperReady(env)?"pbkdf2-sha256-hmac-v1$":"pbkdf2-sha256$")+(pepperReady(env)?configuredIterations(env):ITERATIONS)+"$"+"0".repeat(64)+"$"+"0".repeat(64);
  step="password-verify";
  const valid=await verifyPassword(password,account?.password_hash==="linked-secondary-disabled-v1"?dummy:account?.password_hash||dummy,env);
  if(!valid||account?.password_hash==="linked-secondary-disabled-v1"||account?.status!=="active"||(account.role==="member"&&(!memberModeEnabled(env)||env.PORTAL_MAINTENANCE==="true"))){
  // Do not log submitted identifiers, passwords, IPs or tokens. Known IDs are internal.
- try{await audit(db,null,"login.failure",account?.id||null);}catch{}
+ try{const risk=await import("./security-login-risk.mjs");await risk.recordAuthenticationFailure(db,account?.id||null);}catch{}
  return portalLogin(env,url,"メールアドレスまたはパスワードを確認してください。",401);
  }
  // All password entry paths converge on the same canonical MFA decision and
@@ -8925,7 +8940,7 @@ async function handleRequest(request,env){
  const mfa=await prepareMfaLogin(env,account,tokenHash,form.getAll("mfa"));
  if(mfa.status==="unavailable")return portalLogin(env,url,"認証設定を確認中です。時間をおいてお試しください。",503);
  if(!["not-required","verified"].includes(mfa.status)){
-  try{await audit(db,null,"login.failure",account.id);}catch{}
+  try{const risk=await import("./security-login-risk.mjs");await risk.recordAuthenticationFailure(db,account.id);}catch{}
   return portalLogin(env,url,"メールアドレス、パスワード、または認証コードを確認してください。",401);
  }
  await revokeSession(db,cookie(request));
