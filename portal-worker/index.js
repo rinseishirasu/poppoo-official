@@ -5465,6 +5465,21 @@ async function saveStart(env,session,form){
  const name=await startCookieName(session.id);
  return redirect("/account?start="+choice+"#start-portal",name+"="+choice+"; Secure; HttpOnly; SameSite=Strict; Path=/; Max-Age="+(choice==="home"?0:15552000));
 }
+// Read only successful login events belonging to the live, canonical session.
+export async function ownLoginHistory(db,session,t=now()){
+ if(!session||!["admin","member"].includes(session.role)||typeof session.id!=="string"||!(/^[a-f0-9]{64}$/.test(session.mailContextHash||"")))return [];
+ const rows=await db.prepare("SELECT al.created_at FROM audit_log al WHERE al.actor_id=? AND al.action='login' AND al.target_id=? AND EXISTS(SELECT 1 FROM sessions s JOIN accounts a ON a.id=s.account_id WHERE s.token_hash=? AND a.id=? AND a.role=? AND a.status='active' AND a.password_hash<>'linked-secondary-disabled-v1' AND s.expires_at>? AND (a.role<>'admin' OR s.created_at>datetime('now','-1 hour'))) ORDER BY al.created_at DESC,al.id DESC LIMIT 20").bind(session.id,session.id,session.mailContextHash,session.id,session.role,t).all();
+ return (rows.results||[]).map(r=>r.created_at);
+}
+async function accountLoginHistory(env,session,request,secondary){
+ if(!request)return "";
+ const title='<h3>ログイン履歴</h3>';
+ if(secondary)return title+'<p>統合ログインの履歴は運営用モードで確認してください。</p>';
+ try{
+  const dates=await ownLoginHistory(env.DB,session);
+  return title+'<p>監査ログに記録された直近のログイン成功（最大20件・日本時間）です。</p>'+(dates.length?'<ul>'+dates.map(date=>'<li>'+esc(displayJst(date))+'</li>').join("")+'</ul>':'<p>表示できるログイン履歴がありません。</p>');
+ }catch{return title+'<p>現在ログイン履歴を取得できません。</p>';}
+}
 async function accountPage(env,session,message="",status=200,request=null){
  const a=await env.DB.prepare("SELECT email,password_hash FROM accounts WHERE id=? AND status='active'").bind(session.id).first();
  if(!a)return redirect("/");
@@ -5474,9 +5489,10 @@ async function accountPage(env,session,message="",status=200,request=null){
  const legacy=String(a.password_hash).startsWith("pbkdf2-sha256$")||String(a.password_hash).startsWith("pbkdf2-sha256-hmac-v1$100000$")&&configuredIterations(env)===STRONG_ITERATIONS;
  const discord=session.role==="member"&&personalDiscordConfigured(env)?'<p><a href="/account/discord">個人Discord通知設定</a></p>':"";
  const appearance=await startForm(env,session,request,secondary);
+ const loginHistory=await accountLoginHistory(env,session,request,secondary);
  const password=(secondary?'<p>統合ログインのパスワード変更は管理者モードで行ってください。</p>':!pepperReady(env)?'<p>新方式の設定が完了していません。</p>':'<form method="post" action="/account/password"><label>現在のパスワード<input type="password" name="current" autocomplete="current-password" required maxlength="1024"></label><label>新しいパスワード（20文字以上、長いランダムな文字列を推奨）<input type="password" name="password" autocomplete="new-password" required minlength="20" maxlength="1024"></label><label>再入力<input type="password" name="confirm" autocomplete="new-password" required minlength="20" maxlength="1024"></label><button>変更して全端末からログアウト</button></form>');
  const nav=memberTaskNav([["登録情報","#rb-account-identity"],["連携・通知","#rb-account-links"],...(appearance?[["初期表示","#rb-account-start"]]:[]),["セキュリティ","#rb-account-security"]]);
- const content='<div class="rb-account-work">'+nav+'<div class="rb-account-grid"><div><section class="rb-account-panel" id="rb-account-identity"><h2>登録情報</h2><p>登録メールアドレス：'+esc(a.email)+'</p><p>現在のモード：'+(session.role==="admin"?"管理者":"メンバー")+'</p></section><section class="rb-account-panel" id="rb-account-links"><h2>連携・通知</h2>'+(integration+mailLink+discord||'<p>現在利用できる連携設定はありません。</p>')+'</section>'+(appearance?'<div id="rb-account-start">'+appearance+'</div>':"")+'</div><section class="rb-account-panel" id="rb-account-security"><h2>セキュリティ</h2>'+(legacy?'<p class="portal-notice">旧方式のパスワードです。新方式へ変更してください。</p>':"")+password+'</section></div></div>';
+ const content='<div class="rb-account-work">'+nav+'<div class="rb-account-grid"><div><section class="rb-account-panel" id="rb-account-identity"><h2>登録情報</h2><p>登録メールアドレス：'+esc(a.email)+'</p><p>現在のモード：'+(session.role==="admin"?"管理者":"メンバー")+'</p></section><section class="rb-account-panel" id="rb-account-links"><h2>連携・通知</h2>'+(integration+mailLink+discord||'<p>現在利用できる連携設定はありません。</p>')+'</section>'+(appearance?'<div id="rb-account-start">'+appearance+'</div>':"")+'</div><section class="rb-account-panel" id="rb-account-security"><h2>セキュリティ</h2>'+(legacy?'<p class="portal-notice">旧方式のパスワードです。新方式へ変更してください。</p>':"")+password+loginHistory+'</section></div></div>';
  return page("account",message,status,content,session.role);
 }
 async function changePassword(env,session,form){
