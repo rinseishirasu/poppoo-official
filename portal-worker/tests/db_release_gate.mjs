@@ -2,12 +2,13 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import * as barrierModule from "../db-release-barrier.mjs";
+import {securePortalResponse} from "../index.js";
 const source=fs.readFileSync(new URL("../index.js",import.meta.url),"utf8");
 const entry=source.slice(source.indexOf("const dbReleaseGateActive=")).replace("export default {","const worker={").replace('import("./db-release-barrier.mjs")','Promise.resolve(barrierModule)');
 const build=()=>{const calls=[];const track=(name,value)=>{calls.push(name);return value;};
  // Inject spies into actual entrypoint source; no database/network connections.
  const pre='const resolveFeatureEnvironment=e=>track("resolve",e.invalid?null:e);const json=(v,status)=>new Response(JSON.stringify(v),{status});const PORTAL_REVISION="fixture";const portalHealth=async e=>{if(e.badHealth)throw Error("fixture");return track("health",{schemaReady:!e.schemaBad,dbReleaseGateVersion:1,dbReleaseGateActive:dbReleaseGateActive(e)});};const handleRequest=async(r,e)=>track("route",new Response("normal",{status:e.notify?303:200}));const preserveCsrf=(r,s)=>track("csrf",s);const notificationEnabled=e=>!!e.notify;const deliverNotifications=async e=>{track("notification");if(e.pending)await e.pending;};const deliverMemberCommunication=async()=>track("communication");const deliverSharedCommunication=async()=>track("shared");const runScheduledProjectPublications=async()=>track("projects");const runScheduledNewsPublications=async()=>track("news");const mediaIntakeEnabled=()=>false;const syncRegisteredMemberMail=async()=>track("mail-reservation");';
- const actual=new Function("track","barrierModule",pre+entry+";return {worker,dbReleaseGateActive,dbReleaseHealthRequest,dbReleaseTrackingStatus};")(track,barrierModule);return {...actual,calls};
+ const actual=new Function("track","barrierModule","securePortalResponse",pre+entry+";return {worker,dbReleaseGateActive,dbReleaseHealthRequest,dbReleaseTrackingStatus};")(track,barrierModule,securePortalResponse);return {...actual,calls};
 };
 const strict={PORTAL_MAINTENANCE:"true",PORTAL_PRODUCTION_ENABLED:"false",PORTAL_PUBLICATION_ENABLED:"false",PORTAL_DISCORD_ENABLED:"false",PORTAL_TEST_MODE:"false",PORTAL_RECOVERY_ENABLED:"false"};
 const request=(path,method="GET")=>new Request("https://fixture.example"+path,{method});
@@ -29,7 +30,7 @@ test("strict scheduled gate blocks all jobs even with invalid grouped flags",asy
 test("normal and ordinary maintenance paths retain existing routing",async()=>{
  const x=build();
  for(const env of [{...strict,PORTAL_MAINTENANCE:"false",PORTAL_PRODUCTION_ENABLED:"true"},{...strict,PORTAL_PRODUCTION_ENABLED:"true"},{PORTAL_MAINTENANCE:"true"}]){
-  assert.equal(x.dbReleaseGateActive(env),false);assert.equal((await x.worker.fetch(request("/admin"),env)).status,200);
+  assert.equal(x.dbReleaseGateActive(env),false);const response=await x.worker.fetch(request("/admin"),env);assert.equal(response.status,200);assert.equal(response.headers.get("X-Content-Type-Options"),"nosniff");
  }
  assert.deepEqual(x.calls,["resolve","route","csrf","resolve","route","csrf","resolve","route","csrf"]);
  const y=build(),pending=[];await y.worker.scheduled({}, {}, {waitUntil:p=>pending.push(p)});await Promise.all(pending);assert.equal(pending.length,1);assert.ok(y.calls.includes("news"));assert.ok(!y.calls.includes("mail-reservation"));
