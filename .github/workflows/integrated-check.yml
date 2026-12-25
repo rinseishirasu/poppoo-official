@@ -106,6 +106,7 @@ jobs:
       - run: node --test portal-worker/tests/security_response_headers.mjs
       - run: node --experimental-sqlite --test portal-worker/tests/security_login_history.mjs
       - run: node --experimental-sqlite --test portal-worker/tests/security_session_management.mjs
+      - run: node --test portal-worker/tests/security_mfa_crypto.mjs
       - run: node --test portal-worker/tests/mail_routing.mjs
       - run: node --experimental-sqlite --test portal-worker/tests/mail_registry.mjs
       - run: node --experimental-sqlite --test portal-worker/tests/mail_send.mjs
