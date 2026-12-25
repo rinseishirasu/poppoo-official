@@ -28,6 +28,8 @@ flag or modify production D1/Cloudflare bindings on the basis of these tests.
   The registration flow requires fresh existing MFA and revokes all sessions
   on completion. No password or MFA code is carried into the ceremony page.
   Browser script is same-origin, no-store, and CSP nonce protected.
+  Same-origin Referrer-Policy preserves the exact Origin on browser form POSTs;
+  null or cross-origin Origin remains rejected.
 * CI runs a real Chromium virtual CTAP2 authenticator against isolated Worker
   HTTP routes backed by migrated in-memory SQLite (no provider calls). It
   verifies registration, session revocation, login, and passkey session proof.

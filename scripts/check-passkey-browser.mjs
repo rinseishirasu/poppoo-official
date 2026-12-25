@@ -11,6 +11,7 @@ try{
  browser=await chromium.launch({headless:true,...(process.env.POPPOO_TEST_CHROMIUM_PATH?{executablePath:process.env.POPPOO_TEST_CHROMIUM_PATH}:{})});
  const context=await browser.newContext(),page=await context.newPage();
  const errors=[],results=[];
+ const expectRoute=(path,status)=>{const r=[...results].reverse().find(r=>r.path===path&&r.method==="POST");assert.equal(r?.status,status,JSON.stringify({path,method:r?.method,status:r?.status,originMatches:r?.originMatches,hasSession:r?.hasSession,hasCsrf:r?.hasCsrf}));};
  page.on("pageerror",e=>errors.push(e.message));
  await context.route("**/*",async route=>{
   const req=route.request(),url=new URL(req.url());
@@ -22,7 +23,7 @@ try{
    return route.fulfill({status:200,contentType:"text/html",body:"<!doctype html><title>Fixture session landing</title><p>Session issued</p>"});
   }
   const response=await worker.fetch(new Request(req.url(),{method:req.method(),headers:{...headers,"CF-Connecting-IP":"192.0.2.2"},...(req.method()==="POST"?{body:req.postDataBuffer()}:{})}),f.env);
-  results.push({path:url.pathname,method:req.method(),status:response.status,token:tokenFrom(response)});
+  results.push({path:url.pathname,method:req.method(),status:response.status,token:tokenFrom(response),originMatches:headers.origin===origin,hasSession:headers.cookie?.includes("__Host-poppoo_session=")||false,hasCsrf:headers.cookie?.includes("__Host-poppoo_csrf=")||false});
   const outgoing=Object.fromEntries(response.headers);
   if(response.headers.getSetCookie().length)outgoing["set-cookie"]=response.headers.getSetCookie().join("\n");
   return route.fulfill({status:response.status,headers:outgoing,body:Buffer.from(await response.arrayBuffer())});
@@ -35,8 +36,10 @@ try{
  await page.locator('input[name="current"]').fill(password);
  await page.locator('input[name="mfa"]').fill(f.recoveryCodes[1]);
  await Promise.all([page.waitForNavigation({waitUntil:"domcontentloaded"}),page.getByRole("button",{name:"パスキー設定を開始"}).click()]);
- await page.locator('form[data-passkey-ceremony="create"]').waitFor();
+ expectRoute("/account/passkey",200);
+ await page.locator('form[data-passkey-ceremony="create"]').waitFor({timeout:5000});
  await Promise.all([page.waitForNavigation({waitUntil:"domcontentloaded",timeout:15000}),page.locator("[data-passkey-start]").click()]);
+ expectRoute("/account/passkey",200);
  assert.match(await page.locator("main").innerText(),/パスキーを登録しました/);
  assert.equal(f.count("security_passkey_credentials"),1);
  assert.equal(await f.readSession(f.token),null);
@@ -45,8 +48,10 @@ try{
  await page.locator('input[name="email"]').fill(email);
  await page.locator('input[name="password"]').fill(password);
  await Promise.all([page.waitForNavigation({waitUntil:"domcontentloaded"}),page.locator('button[value="passkey-start"]').click()]);
- await page.locator('form[data-passkey-ceremony="get"]').waitFor();
+ expectRoute("/login",200);
+ await page.locator('form[data-passkey-ceremony="get"]').waitFor({timeout:5000});
  await Promise.all([page.waitForNavigation({waitUntil:"domcontentloaded",timeout:15000}),page.locator("[data-passkey-start]").click()]);
+ expectRoute("/auth/passkey/complete",303);
  const login=results.find(r=>r.path==="/auth/passkey/complete"&&r.method==="POST");
  assert.ok(login);assert.equal(login.status,303);assert.ok(login.token);
  assert.deepEqual({...f.proof(login.token)},{method:"passkey",used:1});

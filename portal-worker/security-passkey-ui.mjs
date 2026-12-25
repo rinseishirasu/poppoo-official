@@ -18,7 +18,10 @@ export async function passkeyLoginBinding(csrf,email,accountId,route,action){
  if(!keyValid(csrf)||typeof email!=="string"||email.length<1||email.length>254||typeof accountId!=="string"||accountId.length<1||accountId.length>128||!["normal","legacy","linked-official"].includes(route)||typeof action!=="string"||!/^\/auth\/passkey\/complete(?:\?(?:open=[a-zA-Z0-9_-]{1,64}|cms=[a-f0-9]{64}))?$/.test(action))throw Error("Passkey browser binding unavailable");
  return passkeyHash(JSON.stringify(["poppoo-passkey-browser-v1",csrf,email,accountId,route,action]));
 }
-const sensitive=response=>{response.headers.set("Referrer-Policy","no-referrer");return response;};
+// HTML form POSTs under no-referrer serialize Origin as null in Chromium.
+// Preserve the existing exact-Origin CSRF policy; same-origin only discloses
+// the referring URL to this same test portal, with no challenge in the URL.
+const sensitive=response=>{response.headers.set("Referrer-Policy","same-origin");return response;};
 function ceremony(page,esc,mode,options,action,extra,cancel){
  const title=mode==="create"?"パスキーを登録する":"パスキーで本人確認する";
  const desc=mode==="create"?"端末の認証方法で本人確認し、パスキーを登録してください。登録後は全端末からログアウトされます。":"端末の指紋認証・顔認証・PINなどで本人確認してください。";

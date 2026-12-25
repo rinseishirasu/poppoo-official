@@ -8,7 +8,7 @@ async function register(f){
  const o=await passkeyFixture();
  let r=await f.get("/account/passkey",{token:f.token});assert.equal(r.status,200);assert.match(await r.text(),/パスキー設定/);
  r=await f.post("/account/passkey",{action:"begin",current:password,mfa:f.recoveryCodes[1]},{token:f.token});
- assert.equal(r.status,200);assert.equal(r.headers.get("Cache-Control"),"no-store");assert.equal(r.headers.get("Referrer-Policy"),"no-referrer");
+ assert.equal(r.status,200);assert.equal(r.headers.get("Cache-Control"),"no-store");assert.equal(r.headers.get("Referrer-Policy"),"same-origin");
  const html=await r.text();assert.match(html,/data-passkey-ceremony="create"/);assert.match(html,/src="\/security\/passkey.js"/);assert.ok(!html.includes(password)&&!html.includes(f.recoveryCodes[1]));
  const options=optionsFrom(html);assert.equal(f.count("security_passkey_credentials"),0);
  r=await f.post("/account/passkey",{action:"finish",challenge:options.challenge,credential:JSON.stringify(await o.registration(o.makeExpected(options.challenge,f.factor)))},{token:f.token});
@@ -27,6 +27,7 @@ test("routes are hidden and denied outside the exact test environment; no passwo
  }
  assert.equal((await f.get("/account/passkey")).status,403);
  assert.equal((await f.post("/account/passkey",{action:"begin",current:"wrong",mfa:f.recoveryCodes[1]},{token:f.token})).status,401);
+ assert.equal((await f.post("/account/passkey",{action:"begin",current:password,mfa:f.recoveryCodes[1]},{token:f.token,from:"null"})).status,403);
  assert.equal(f.count("security_passkey_challenges"),0);
 });
 test("real login endpoints bind password, account, browser and destination; only verified proof issues session",async t=>{
