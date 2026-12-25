@@ -34,6 +34,9 @@ jobs:
             poppoo.jp:portal.poppoo.jp) python3 scripts/prepare-custom-domain.py . --portal ;;
             *) echo 'Unsupported public/portal domain configuration' >&2; exit 1 ;;
           esac
+          if [ "$POPPOO_PUBLIC_DOMAIN" = "poppoo.jp" ]; then
+            python3 scripts/inject-public-analytics.py .
+          fi
           python3 scripts/stamp-public-assets.py .
       - name: Setup Pages
         uses: actions/configure-pages@v5

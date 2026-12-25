@@ -1,7 +1,7 @@
 name: Integrated update isolated validation
 on:
   push:
-    branches: ['development/integrated-update', 'development/integrated-update-rc2', 'development/integrated-update-rc3', 'development/integrated-update-rc4', 'development/rc4-hotfix1', 'development/event-expiry-display', 'development/reality-membership-link', 'development/renewal-update', 'development/renewal-hotfix1', 'development/renewal-hotfix2', 'development/renewal-hotfix3', 'development/renewal-hotfix4', 'development/renewal-hotfix*', 'development/release-automation', 'development/release-automation-bootstrap', 'development/release-automation-v2', 'development/release-automation-v2-bootstrap', 'development/db-release-*', 'development/domain-mail-update', 'development/mail-general-release', 'development/ci-performance-update', 'development/ci-fast-*', 'development/streaming-experience-update', 'development/live-update-follow-up', 'development/live-update-follow-up-site', 'dev/portal-reborn-01', 'feature/liver-rank-update']
+    branches: ['development/integrated-update', 'development/integrated-update-rc2', 'development/integrated-update-rc3', 'development/integrated-update-rc4', 'development/rc4-hotfix1', 'development/event-expiry-display', 'development/reality-membership-link', 'development/renewal-update', 'development/renewal-hotfix1', 'development/renewal-hotfix2', 'development/renewal-hotfix3', 'development/renewal-hotfix4', 'development/renewal-hotfix*', 'development/release-automation', 'development/release-automation-bootstrap', 'development/release-automation-v2', 'development/release-automation-v2-bootstrap', 'development/db-release-*', 'development/domain-mail-update', 'development/mail-general-release', 'development/ci-performance-update', 'development/ci-fast-*', 'development/streaming-experience-update', 'development/live-update-follow-up', 'development/live-update-follow-up-site', 'development/social-link-update', 'development/social-link-update-integrated', 'development/consolidated-update-20261226', 'dev/portal-reborn-01', 'feature/liver-rank-update']
   workflow_dispatch:
 permissions:
   contents: read
@@ -45,6 +45,33 @@ jobs:
         with:
           node-version: "22"
       - run: node scripts/ci-change-scope.mjs --self-test
+      - name: SOCIAL LINK offline migration rehearsal 113 to 116
+        if: ${{ github.ref_name == 'development/social-link-update-integrated' }}
+        run: |
+          git fetch --unshallow --no-tags origin
+          node --experimental-sqlite scripts/db-release-plan.mjs 47a525d6b44253f70724be7fd5b3d6ef2269ab07 "$(git rev-parse HEAD)"
+      - name: Consolidated candidate offline migration rehearsal and deferred membership guard
+        if: ${{ github.ref_name == 'development/consolidated-update-20261226' }}
+        run: |
+          set -euo pipefail
+          git fetch --unshallow --no-tags origin
+          git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
+          base="$(git merge-base origin/main HEAD)"
+          git diff --exit-code "$base" origin/main -- portal-worker/migrations portal-worker/install-v1.sql scripts/db-release-plan.mjs
+          git diff --exit-code "$base" HEAD -- .github/workflows/membership-update-check.yml docs/poppoo-membership-update.md portal-worker/membership-consent.mjs portal-worker/migrations/0114_membership_consent.sql portal-worker/tests/membership_consent.mjs
+          node --experimental-sqlite scripts/db-release-plan.mjs "$base" "$(git rev-parse HEAD)"
+      - run: node --test scripts/check-public-analytics.mjs
+        if: ${{ hashFiles('scripts/check-public-analytics.mjs') != '' }}
+      - run: node --experimental-sqlite --test portal-worker/tests/social_link_admin.mjs
+        if: ${{ hashFiles('portal-worker/tests/social_link_admin.mjs') != '' }}
+      - run: node --experimental-sqlite --test portal-worker/tests/social_link_templates.mjs
+        if: ${{ hashFiles('portal-worker/tests/social_link_templates.mjs') != '' }}
+      - run: node --experimental-sqlite --test portal-worker/tests/social_link_publication.mjs
+        if: ${{ hashFiles('portal-worker/tests/social_link_publication.mjs') != '' }}
+      - run: node --test portal-worker/tests/social_link_buffer.mjs
+        if: ${{ hashFiles('portal-worker/tests/social_link_buffer.mjs') != '' }}
+      - run: node --experimental-sqlite --test portal-worker/tests/social_link_store.mjs
+        if: ${{ hashFiles('portal-worker/tests/social_link_store.mjs') != '' }}
       - run: node --test portal-worker/tests/streaming_recurrence.mjs
       - run: node --experimental-sqlite --test portal-worker/tests/streaming_recurring_store.mjs
       - run: node --test portal-worker/tests/streaming_recurring_ui.mjs
