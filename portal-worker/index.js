@@ -5480,6 +5480,74 @@ async function accountLoginHistory(env,session,request,secondary){
   return title+'<p>監査ログに記録された直近のログイン成功（最大20件・日本時間）です。</p>'+(dates.length?'<ul>'+dates.map(date=>'<li>'+esc(displayJst(date))+'</li>').join("")+'</ul>':'<p>表示できるログイン履歴がありません。</p>');
  }catch{return title+'<p>現在ログイン履歴を取得できません。</p>';}
 }
+// Session management is scoped to the live primary account. An active linked
+// member can be managed from its canonical administrator mode, not vice versa.
+const sessionControlLimit=30;
+const sessionControlScope="WITH caller AS MATERIALIZED (SELECT a.id FROM sessions c JOIN accounts a ON a.id=c.account_id WHERE c.token_hash=? AND a.id=? AND a.role=? AND a.status='active' AND a.password_hash<>'linked-secondary-disabled-v1' AND c.expires_at>? AND (a.role<>'admin' OR c.created_at>datetime('now','-1 hour')) AND (? IS NULL OR a.password_hash=?)), scoped AS MATERIALIZED (SELECT id FROM caller UNION SELECT l.member_id FROM account_links_active l JOIN caller c ON c.id=l.admin_id) ";
+const sessionControlValid=s=>s&&["admin","member"].includes(s.role)&&typeof s.id==="string"&&/^[a-f0-9]{64}$/.test(s.mailContextHash||"");
+const sessionControlArgs=(s,t,passwordHash=null)=>[s.mailContextHash,s.id,s.role,t,passwordHash,passwordHash];
+const sessionSelector=(callerHash,targetHash)=>digest("poppoo-session-selection-v1:"+callerHash+":"+targetHash);
+async function sessionControlRows(db,session,t){
+ if(!sessionControlValid(session))return [];
+ const r=await db.prepare(sessionControlScope+"SELECT s.token_hash,s.created_at,s.expires_at,a.role FROM sessions s JOIN accounts a ON a.id=s.account_id WHERE s.account_id IN(SELECT id FROM scoped) AND s.expires_at>? AND a.status='active' AND (a.role<>'admin' OR s.created_at>datetime('now','-1 hour')) ORDER BY (s.token_hash=?) DESC,s.created_at DESC,s.token_hash ASC LIMIT "+sessionControlLimit).bind(...sessionControlArgs(session,t),t,session.mailContextHash).all();
+ return r.results||[];
+}
+export async function ownActiveSessions(db,session,t=now()){
+ const rows=await sessionControlRows(db,session,t);
+ return Promise.all(rows.filter(r=>/^[a-f0-9]{64}$/.test(r.token_hash||"")).map(async r=>({current:r.token_hash===session.mailContextHash,selector:r.token_hash===session.mailContextHash?null:await sessionSelector(session.mailContextHash,r.token_hash),createdAt:r.created_at,expiresAt:r.expires_at,role:r.role})));
+}
+export async function revokeOwnSessions(db,session,{action,selector,passwordHash,t=now()}={}){
+ if(!sessionControlValid(session)||!["one","all"].includes(action))return 0;
+ if(action==="all"){
+  // Re-check the verified password hash and current session inside the DELETE.
+  // Materialize the authenticated scope before deleting the caller itself.
+  if(typeof passwordHash!=="string"||!passwordHash||passwordHash==="linked-secondary-disabled-v1")return 0;
+  const r=await db.prepare(sessionControlScope+"DELETE FROM sessions WHERE account_id IN(SELECT id FROM scoped) RETURNING 1 AS affected").bind(...sessionControlArgs(session,t,passwordHash)).all();
+  return r.success===true?(r.results||[]).length:0;
+ }
+ if(typeof selector!=="string"||!(/^[a-f0-9]{64}$/.test(selector)))return 0;
+ const rows=await sessionControlRows(db,session,t);
+ let selected=null;
+ for(const r of rows){
+  if(r.token_hash!==session.mailContextHash&&/^[a-f0-9]{64}$/.test(r.token_hash||"")&&await sessionSelector(session.mailContextHash,r.token_hash)===selector){selected=r.token_hash;break;}
+ }
+ if(!selected)return 0;
+ const r=await db.prepare(sessionControlScope+"DELETE FROM sessions WHERE account_id IN(SELECT id FROM scoped) AND token_hash=? AND token_hash<>? AND expires_at>? RETURNING 1 AS affected").bind(...sessionControlArgs(session,t),selected,session.mailContextHash,t).all();
+ return oneAffected(r)?1:0;
+}
+const sessionExpiryLabel=value=>{const d=new Date(Number(value)*1000);return Number.isFinite(d.getTime())?displayJst(d.toISOString()):"日時不明";};
+async function accountSessionPanel(env,session,request,secondary){
+ if(!request)return "";
+ const heading='<h3>ログイン中のセッション</h3>';
+ if(secondary)return heading+'<p>統合アカウントのセッション管理は運営用モードで行ってください。</p>';
+ try{
+  const rows=await ownActiveSessions(env.DB,session);
+  const canRevoke=env.PORTAL_MAINTENANCE!=="true";
+  const items=rows.map(r=>'<article class="portal-tile"><p><strong>'+(r.current?"現在のセッション":r.role==="admin"?"運営用セッション":"メンバー用セッション")+'</strong></p><p>開始：'+esc(displayJst(r.createdAt))+' / 有効期限：'+esc(sessionExpiryLabel(r.expiresAt))+'</p>'+(!r.current&&r.selector&&canRevoke?'<form method="post" action="/account/sessions">'+hInput("action","one")+hInput("selection",r.selector)+'<label><input type="checkbox" name="confirm" value="yes" required> このセッションを失効させる</label><button>ログアウトさせる</button></form>':"")+'</article>').join("");
+  const all=canRevoke&&rows.some(r=>r.current)&&pepperReady(env)&&kdfConfigValid(env)?'<h4>全端末からログアウト</h4><p>現在のセッションと統合アカウントに属するセッションを失効させます。再ログインが必要です。</p><form method="post" action="/account/sessions">'+hInput("action","all")+'<label>現在のパスワード<input type="password" name="current" maxlength="1024" autocomplete="current-password" required></label><label><input type="checkbox" name="confirm" value="yes" required> 全セッションを失効させる</label><button>全端末からログアウト</button></form>':"";
+  return heading+'<p>有効なセッションを最大'+sessionControlLimit+'件表示します。端末の機種名やIPアドレスは表示しません。</p>'+(items||'<p>表示できるセッションがありません。</p>')+all;
+ }catch{return heading+'<p>現在セッション情報を取得できません。</p>';}
+}
+async function accountSessionAction(env,session,form){
+ const db=env.DB,action=form.get("action");
+ if(!sessionControlValid(session)||!["one","all"].includes(action)||form.getAll("action").length!==1||form.getAll("confirm").length!==1||form.get("confirm")!=="yes")return json({error:"Invalid session operation"},400);
+ if(!await limit(db,"session-control:"+session.id,10))return json({error:"Too many attempts"},429);
+ let result;
+ if(action==="all"){
+  const password=form.get("current");
+  if(form.getAll("current").length!==1||form.getAll("selection").length!==0||typeof password!=="string"||!password||encoder.encode(password).length>1024||!pepperReady(env)||!kdfConfigValid(env))return json({error:"Invalid confirmation"},400);
+  if(!await limit(db,"session-control-proof:"+session.id,5))return json({error:"Too many attempts"},429);
+  const account=await db.prepare("SELECT a.password_hash FROM accounts a JOIN sessions s ON s.account_id=a.id WHERE a.id=? AND a.role=? AND a.status='active' AND a.password_hash<>'linked-secondary-disabled-v1' AND s.token_hash=? AND s.expires_at>? AND (a.role<>'admin' OR s.created_at>datetime('now','-1 hour'))").bind(session.id,session.role,session.mailContextHash,now()).first();
+  if(!account||!await verifyPassword(password,account.password_hash,env))return json({error:"Authentication failed"},403);
+  result=await revokeOwnSessions(db,session,{action,passwordHash:account.password_hash});
+ }else{
+  if(form.getAll("selection").length!==1||form.getAll("current").length!==0)return json({error:"Invalid session selection"},400);
+  result=await revokeOwnSessions(db,session,{action,selector:form.get("selection")});
+ }
+ if(!result)return json({error:"Session unavailable"},409);
+ try{await audit(db,session.id,action==="all"?"session.revoke_all":"session.revoke",session.id);}catch{}
+ return action==="all"?redirect("/",clearSessionCookie()):redirect("/account#rb-account-security");
+}
 async function accountPage(env,session,message="",status=200,request=null){
  const a=await env.DB.prepare("SELECT email,password_hash FROM accounts WHERE id=? AND status='active'").bind(session.id).first();
  if(!a)return redirect("/");
@@ -5490,9 +5558,10 @@ async function accountPage(env,session,message="",status=200,request=null){
  const discord=session.role==="member"&&personalDiscordConfigured(env)?'<p><a href="/account/discord">個人Discord通知設定</a></p>':"";
  const appearance=await startForm(env,session,request,secondary);
  const loginHistory=await accountLoginHistory(env,session,request,secondary);
+ const sessionPanel=await accountSessionPanel(env,session,request,secondary);
  const password=(secondary?'<p>統合ログインのパスワード変更は管理者モードで行ってください。</p>':!pepperReady(env)?'<p>新方式の設定が完了していません。</p>':'<form method="post" action="/account/password"><label>現在のパスワード<input type="password" name="current" autocomplete="current-password" required maxlength="1024"></label><label>新しいパスワード（20文字以上、長いランダムな文字列を推奨）<input type="password" name="password" autocomplete="new-password" required minlength="20" maxlength="1024"></label><label>再入力<input type="password" name="confirm" autocomplete="new-password" required minlength="20" maxlength="1024"></label><button>変更して全端末からログアウト</button></form>');
  const nav=memberTaskNav([["登録情報","#rb-account-identity"],["連携・通知","#rb-account-links"],...(appearance?[["初期表示","#rb-account-start"]]:[]),["セキュリティ","#rb-account-security"]]);
- const content='<div class="rb-account-work">'+nav+'<div class="rb-account-grid"><div><section class="rb-account-panel" id="rb-account-identity"><h2>登録情報</h2><p>登録メールアドレス：'+esc(a.email)+'</p><p>現在のモード：'+(session.role==="admin"?"管理者":"メンバー")+'</p></section><section class="rb-account-panel" id="rb-account-links"><h2>連携・通知</h2>'+(integration+mailLink+discord||'<p>現在利用できる連携設定はありません。</p>')+'</section>'+(appearance?'<div id="rb-account-start">'+appearance+'</div>':"")+'</div><section class="rb-account-panel" id="rb-account-security"><h2>セキュリティ</h2>'+(legacy?'<p class="portal-notice">旧方式のパスワードです。新方式へ変更してください。</p>':"")+password+loginHistory+'</section></div></div>';
+ const content='<div class="rb-account-work">'+nav+'<div class="rb-account-grid"><div><section class="rb-account-panel" id="rb-account-identity"><h2>登録情報</h2><p>登録メールアドレス：'+esc(a.email)+'</p><p>現在のモード：'+(session.role==="admin"?"管理者":"メンバー")+'</p></section><section class="rb-account-panel" id="rb-account-links"><h2>連携・通知</h2>'+(integration+mailLink+discord||'<p>現在利用できる連携設定はありません。</p>')+'</section>'+(appearance?'<div id="rb-account-start">'+appearance+'</div>':"")+'</div><section class="rb-account-panel" id="rb-account-security"><h2>セキュリティ</h2>'+(legacy?'<p class="portal-notice">旧方式のパスワードです。新方式へ変更してください。</p>':"")+password+loginHistory+sessionPanel+'</section></div></div>';
  return page("account",message,status,content,session.role);
 }
 async function changePassword(env,session,form){
@@ -8309,7 +8378,7 @@ async function handleRequest(request,env){
   if(path==="/account/mail"&&request.method==="GET")return await memberMailSetupPage(env,session);
   if(session?.role==="member"){
    const {memberMailSetupState}=await import("./mail-registry.mjs"),state=await memberMailSetupState(db,session);
-   const allowed=(request.method==="POST"&&["/account/mail","/logout","/account/password"].includes(path))||(request.method==="GET"&&path==="/account");
+   const allowed=(request.method==="POST"&&["/account/mail","/logout","/account/password","/account/sessions"].includes(path))||(request.method==="GET"&&path==="/account");
    if(state&&!state.ready&&!allowed)return request.method==="GET"?redirect("/account/mail"):json({error:"Mail setup required"},403);
   }
  }
@@ -8491,7 +8560,7 @@ async function handleRequest(request,env){
  if(request.method==="GET"&&path==="/admin/administrators"){const session=await readSession(db,cookie(request));return administratorsPage(env,session);}
  if(request.method==="GET"&&path.startsWith("/admin/hub/")){const key=path.slice("/admin/hub/".length);if(!Object.hasOwn(OX_ADMIN_HUBS,key))return json({error:"Not found"},404);const session=await readSession(db,cookie(request));if(!session)return loginEntry(path);if(session.role!=="admin")return json({error:"Forbidden"},403);return await oxAdminHub(env,session,key);}
  if(request.method==="GET"&&(path==="/admin"||path==="/admin/accounts")){const session=await readSession(db,cookie(request));if(!session)return loginEntry(path);if(session.role!=="admin")return json({error:"Forbidden"},403);return path==="/admin"?await adminOverview(env,session):await adminPage(db,"",200,memberModeEnabled(env),"",productionReady(env)&&await systemAdmin(db,session),env.POPPOO_MAIL_LOGIN_ENABLED==="true",url); }
- if(request.method!=="POST"||!["/lifecycle/detail","/admin/lifecycle/detail","/setup","/login","/logout","/account/recovery","/account/mail","/admin/mail/test","/admin/mail/reconcile","/admin/mail/common","/admin/mail/migrate","/admin/accounts","/admin/suspend","/admin/invite","/admin/account-delete","/admin/administrators","/admin/account-links","/admin/account-links/recovery","/staff/work","/staff/work/note","/staff/meetings","/staff/requests","/staff/resources","/staff/notices","/admin/staff-notices","/projects","/admin/projects","/admin/projects/recovery","/admin/news-reservations","/member-support/reflections","/account/link","/account/start","/account/switch","/admin/organization","/admin/management","/management/contact","/management/meeting-outcome","/management/followups","/management/goals","/activate","/member/rank/save","/manager/rank/save","/admin/rank/save","/admin/rank/news","/admin/social-link","/profile/save","/profile/withdraw","/avatars/upload","/avatars/withdraw","/schedule/save","/schedule/delete","/schedule/collab","/schedule/recurring/save","/schedule/recurring/exception","/schedule/recurring/occurrence","/schedule/live/start","/schedule/live/end","/schedule/live/extend","/schedule/live/adhoc","/schedule/live/url","/activity/save","/activity/delete","/activity/publish","/notices/read","/notices/target-read","/collab-board/create","/collab-board/edit","/collab-board/join","/collab-board/withdraw","/collab-board/review","/collab-board/state","/admin/collab-board/state","/surveys/answer","/admin/surveys/create","/admin/surveys/state","/admin/surveys/edit","/admin/surveys/delete","/applications/submit","/applications/withdraw","/admin/notice-create","/admin/notice-toggle","/admin/notice-metadata","/admin/notice-target-save","/admin/notice-delete","/admin/application-review","/admin/collab-publish","/admin/collab-reconcile","/admin/review","/admin/review-bulk","/admin/reconcile","/account/password","/account/discord/save","/account/discord/delete","/account/discord/test","/communication-center/read","/member-support/goals/save","/member-support/goals/state","/member-support/goals/event","/member-support/requests/create","/member-support/requests/reply","/member-support/requests/state","/admin/member-support/requests/reply","/admin/member-support/requests/state","/admin/member-support/requests/route","/admin/member-support/delegate","/staff/support-desk","/staff/partners","/member-voice","/admin/member-voice","/achievements","/admin/achievements","/admin/achievements/image-save","/admin/incidents","/admin/retention","/admin/config-history","/management/handover","/admin/recurring","/admin/organization/hierarchy","/member-support/plan","/admin/member-support/resources/save","/admin/member-support/resources/state","/admin/member-support/resources/image-save","/admin/cms-media/upload","/admin/cms-media/publish","/admin/cms-media/reconcile","/admin/cms-media/recover","/admin/cms-media/cleanup","/admin/media-migration/stage","/admin/media-migration/finalize","/admin/media-migration/stage-event","/admin/media-migration/finalize-event","/admin/media-migration/stage-profile","/admin/media-migration/finalize-profile","/admin/media-migration/recovery","/admin/member-support/assign","/admin/reset-account","/admin/member-email","/admin/notification-retry","/messages/send","/messages/read","/admin/messages/send","/admin/messages/read","/messages/read-all","/admin/messages/read-all","/admin/tasks/save","/events/save","/events/withdraw","/admin/events/master-create","/admin/events/master-link","/admin/events/master-edit","/admin/events/master-merge","/admin/events/master-reconcile","/admin/events/master-recover","/admin/events/media-cleanup","/admin/events/master-image-save","/admin/events/connect","/admin/events/bulk-add","/admin/events/add","/admin/events/edit","/admin/events/publish","/admin/events/return","/admin/events/remove","/admin/events/reconcile"].includes(path))return json({error:"Not found"},404);
+ if(request.method!=="POST"||!["/lifecycle/detail","/admin/lifecycle/detail","/setup","/login","/logout","/account/recovery","/account/mail","/admin/mail/test","/admin/mail/reconcile","/admin/mail/common","/admin/mail/migrate","/admin/accounts","/admin/suspend","/admin/invite","/admin/account-delete","/admin/administrators","/admin/account-links","/admin/account-links/recovery","/staff/work","/staff/work/note","/staff/meetings","/staff/requests","/staff/resources","/staff/notices","/admin/staff-notices","/projects","/admin/projects","/admin/projects/recovery","/admin/news-reservations","/member-support/reflections","/account/link","/account/start","/account/switch","/admin/organization","/admin/management","/management/contact","/management/meeting-outcome","/management/followups","/management/goals","/activate","/member/rank/save","/manager/rank/save","/admin/rank/save","/admin/rank/news","/admin/social-link","/profile/save","/profile/withdraw","/avatars/upload","/avatars/withdraw","/schedule/save","/schedule/delete","/schedule/collab","/schedule/recurring/save","/schedule/recurring/exception","/schedule/recurring/occurrence","/schedule/live/start","/schedule/live/end","/schedule/live/extend","/schedule/live/adhoc","/schedule/live/url","/activity/save","/activity/delete","/activity/publish","/notices/read","/notices/target-read","/collab-board/create","/collab-board/edit","/collab-board/join","/collab-board/withdraw","/collab-board/review","/collab-board/state","/admin/collab-board/state","/surveys/answer","/admin/surveys/create","/admin/surveys/state","/admin/surveys/edit","/admin/surveys/delete","/applications/submit","/applications/withdraw","/admin/notice-create","/admin/notice-toggle","/admin/notice-metadata","/admin/notice-target-save","/admin/notice-delete","/admin/application-review","/admin/collab-publish","/admin/collab-reconcile","/admin/review","/admin/review-bulk","/admin/reconcile","/account/password","/account/sessions","/account/discord/save","/account/discord/delete","/account/discord/test","/communication-center/read","/member-support/goals/save","/member-support/goals/state","/member-support/goals/event","/member-support/requests/create","/member-support/requests/reply","/member-support/requests/state","/admin/member-support/requests/reply","/admin/member-support/requests/state","/admin/member-support/requests/route","/admin/member-support/delegate","/staff/support-desk","/staff/partners","/member-voice","/admin/member-voice","/achievements","/admin/achievements","/admin/achievements/image-save","/admin/incidents","/admin/retention","/admin/config-history","/management/handover","/admin/recurring","/admin/organization/hierarchy","/member-support/plan","/admin/member-support/resources/save","/admin/member-support/resources/state","/admin/member-support/resources/image-save","/admin/cms-media/upload","/admin/cms-media/publish","/admin/cms-media/reconcile","/admin/cms-media/recover","/admin/cms-media/cleanup","/admin/media-migration/stage","/admin/media-migration/finalize","/admin/media-migration/stage-event","/admin/media-migration/finalize-event","/admin/media-migration/stage-profile","/admin/media-migration/finalize-profile","/admin/media-migration/recovery","/admin/member-support/assign","/admin/reset-account","/admin/member-email","/admin/notification-retry","/messages/send","/messages/read","/admin/messages/send","/admin/messages/read","/messages/read-all","/admin/messages/read-all","/admin/tasks/save","/events/save","/events/withdraw","/admin/events/master-create","/admin/events/master-link","/admin/events/master-edit","/admin/events/master-merge","/admin/events/master-reconcile","/admin/events/master-recover","/admin/events/media-cleanup","/admin/events/master-image-save","/admin/events/connect","/admin/events/bulk-add","/admin/events/add","/admin/events/edit","/admin/events/publish","/admin/events/return","/admin/events/remove","/admin/events/reconcile"].includes(path))return json({error:"Not found"},404);
  const origin=request.headers.get("Origin");
  if(origin!==url.origin||["cross-site","same-site"].includes(request.headers.get("Sec-Fetch-Site")))return json({error:"Cross-origin request rejected"},403);
 
@@ -8609,6 +8678,7 @@ async function handleRequest(request,env){
  return await mutateMemberDiscord(env,session,form,path);
  }
  if(path==="/account/password"){const session=await readSession(db,cookie(request));if(!session||(session.role!=="admin"&&!memberModeEnabled(env)))return json({error:"Forbidden"},403);return await changePassword(env,session,form);}
+ if(path==="/account/sessions"){const session=await readMailSession(db,cookie(request));if(!session||(session.role!=="admin"&&!memberModeEnabled(env)))return json({error:"Forbidden"},403);return await accountSessionAction(env,session,form);}
  if(path.startsWith("/avatars/")){
  const session=await readSession(db,cookie(request));if(session?.role!=="member"||!memberModeEnabled(env))return json({error:"Forbidden"},403);
  if(path==="/avatars/upload"){step="avatar-upload";return await uploadAvatar(env,session,form);}
