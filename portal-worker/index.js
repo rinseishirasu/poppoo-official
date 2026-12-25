@@ -5772,6 +5772,21 @@ async function audit(db,actor,action,target){
  await db.prepare("INSERT INTO audit_log(id,actor_id,action,target_id) VALUES (?,?,?,?)").bind(crypto.randomUUID(),actor,action,target).run();
 }
 function redirect(path,setCookie){const headers=new Headers({"Location":path,"Cache-Control":"no-store"});if(setCookie)headers.set("Set-Cookie",setCookie);return new Response(null,{status:303,headers});}
+// Apply a baseline to final portal and API responses without changing existing
+// route-specific CSP, cache directives, CORS, cookies or redirect destinations.
+export function securePortalResponse(response){
+ const html=/^text\/html(?:\s*;|$)/i.test(response.headers.get("Content-Type")||"");
+ const changes=new Map();
+ if(response.headers.get("X-Content-Type-Options")!=="nosniff")changes.set("X-Content-Type-Options","nosniff");
+ if(html){
+  if(response.headers.get("X-Frame-Options")!=="DENY")changes.set("X-Frame-Options","DENY");
+  if(!response.headers.has("Referrer-Policy"))changes.set("Referrer-Policy","no-referrer");
+ }
+ if(!changes.size)return response;
+ const hardened=new Response(response.body,response);
+ for(const [name,value] of changes)hardened.headers.set(name,value);
+ return hardened;
+}
 // Request-local CSRF stabilization; no shared mutable Worker state.
 const csrfCookieName="__Host-poppoo_csrf";
 const csrfCookieValue=request=>{
@@ -8855,7 +8870,7 @@ export default {
   if(defer&&request.method==="POST"&&response.status===303&&["/profile/save","/avatars/upload","/media/upload","/admin/media/proxy-upload","/activity/publish","/applications/submit","/schedule/collab","/messages/send","/events/save","/events/withdraw"].includes(new URL(request.url).pathname)&&notificationEnabled(env)){
    defer(deliverNotifications(env).catch(()=>{}));
   }
-  return await preserveCsrf(request,response);
+  return securePortalResponse(await preserveCsrf(request,response));
  };
  // Health is read-only, and must remain accessible while admission is closed.
  if(!dbReleaseTrackingConfigured(env)||dbReleaseHealthRequest(request))return run(ctx?p=>ctx.waitUntil(p):null);
