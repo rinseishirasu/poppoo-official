@@ -486,5 +486,19 @@
     "recurrenceRuleRevision": 1,
     "id": "bd862ba8-1681-4906-ab16-7905007c81ab",
     "recurrenceAuthorityEpoch": 0
+  },
+  {
+    "date": "2026-12-26",
+    "time": "23:00",
+    "title": "夜のよりみち",
+    "platform": "REALITY",
+    "url": "",
+    "id": "71f4c374-a65b-40c7-9c25-a6ac2315084a",
+    "memberId": "rinsei_shirasu",
+    "talent": "白栖 凜生",
+    "published": true,
+    "scheduleSource": "member",
+    "endDate": "2026-12-27",
+    "endTime": "00:00"
   }
 ]
