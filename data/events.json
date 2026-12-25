@@ -46,5 +46,22 @@
     "style": "casual",
     "kind": "app",
     "organizer": ""
+  },
+  {
+    "id": "6347bf6f-a154-4d88-8346-6aa71b349e94",
+    "memberId": "rinsei_shirasu",
+    "published": true,
+    "masterId": "b1f6474d-defe-453b-af6c-72aa65e2e75c",
+    "title": "選べる！みんな大好きねこさん・うさぎさん",
+    "goal": "リベンジ1位🥇",
+    "message": "8月のリベンジを果たす！目指せ1位！！",
+    "result": "",
+    "url": "",
+    "start": "2026-12-28T09:00:00.000Z",
+    "end": "2027-01-03T15:00:00.000Z",
+    "style": "serious",
+    "kind": "app",
+    "organizer": "",
+    "newsId": "event-6347bf6f-a154-4d88-8346-6aa71b349e94"
   }
 ]
