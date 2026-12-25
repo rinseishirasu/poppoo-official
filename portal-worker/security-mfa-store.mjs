@@ -1,6 +1,6 @@
 // Enrollment and single-use authentication state for the reviewed MFA schema.
-// No route enables or requires MFA yet. Callers must verify the password first,
-// perform CSRF/origin checks, and never issue an unproved protected session.
+// Login and linked mode switching use the common admission decision. Enrollment
+// remains disabled pending integration of the recovery and management paths.
 import {generateTotpSecret,sealTotpSecret,openTotpSecret,matchTotpStep,generateRecoveryCode,recoveryCodeDigest,mfaCryptoReady} from "./security-mfa-crypto.mjs";
 const names=Object.freeze({
  security_mfa_factors:"table",security_mfa_enrollments:"table",security_mfa_recovery_codes:"table",security_mfa_session_proofs:"table",
@@ -99,4 +99,27 @@ export async function clearExpiredMfaState(db,t=clock()){
   db.prepare("DELETE FROM security_mfa_enrollments WHERE expires_at<=?").bind(t),
   db.prepare("DELETE FROM security_mfa_session_proofs WHERE used=0 AND admit_until<=?").bind(t)
  ]);
+}
+
+// Runtime entry points: an absent schema remains compatible only during the
+// explicitly unconfigured pre-migration period. Incomplete schema fails closed.
+// This check is independent of any enrollment UI/feature switch.
+export async function prepareMfaLogin(env,account,tokenHash,submitted,t=clock()){
+ if(!Array.isArray(submitted)||submitted.length>1||submitted.some(v=>typeof v!=="string"||v.length>39))return {status:"denied"};
+ const state=await mfaSchemaState(env.DB);
+ if(state==="absent"&&env.SECURITY_MFA_MASTER_KEY===undefined)return {status:"not-required"};
+ if(state!=="ready")return {status:"unavailable"};
+ return claimMfaAdmission(env,account,tokenHash,submitted[0]||"",t);
+}
+export async function prepareMfaModeTransfer(env,sourceId,sourceHash,targetId,targetHash,t,sourceExpiry){
+ if(!validTime(t)||!validTime(sourceExpiry)||sourceExpiry<=t)return null;
+ const db=env.DB,state=await mfaSchemaState(db);
+ if(state==="absent"&&env.SECURITY_MFA_MASTER_KEY===undefined)return {statements:[],expiresAt:Number.MAX_SAFE_INTEGER};
+ if(state!=="ready")return null;
+ const source=await db.prepare("SELECT verified_at FROM security_mfa_session_proofs WHERE token_hash=? AND account_id=? AND used=1").bind(sourceHash,sourceId).first();
+ // Preserve legacy lifetime rules for unenrolled accounts. A protected source
+ // never extends its original factor assurance or existing session lifetime.
+ const expiresAt=source?Math.min(sourceExpiry,source.verified_at+3600):Number.MAX_SAFE_INTEGER;
+ if(!Number.isSafeInteger(expiresAt)||expiresAt<=t)return null;
+ return {statements:[transferMfaProofStatement(db,sourceId,sourceHash,targetId,targetHash,t)],expiresAt};
 }

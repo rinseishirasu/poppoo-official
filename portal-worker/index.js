@@ -123,8 +123,9 @@ export async function verifyPassword(password,stored,env){
 }
 // D1 meta.changes includes trigger writes. RETURNING counts only directly affected rows.
 const oneAffected=result=>result?.success===true&&Array.isArray(result.results)&&result.results.length===1&&result.results[0]?.affected===1;
-export async function createSession(db,accountId,expectedHash,expectedEmail=null){
- const token=randomToken(),t=Math.floor(Date.now()/1000),expires=t+MEMBER_SESSION_SECONDS;
+export async function createSession(db,accountId,expectedHash,expectedEmail=null,token=randomToken()){
+ if(typeof token!=="string"||! /^[a-f0-9]{64}$/.test(token))throw Error("Invalid session token");
+ const t=Math.floor(Date.now()/1000),expires=t+MEMBER_SESSION_SECONDS;
  const result=await db.prepare("INSERT INTO sessions(token_hash,account_id,expires_at) SELECT ?,id,CASE WHEN role='admin' THEN ? ELSE ? END FROM accounts WHERE id=? AND status='active' AND password_hash=? AND (? IS NULL OR email=?) RETURNING 1 AS affected").bind(await digest(token),t+ADMIN_SESSION_SECONDS,expires,accountId,expectedHash,expectedEmail,expectedEmail).all();
  if(!oneAffected(result))throw new Error("Account unavailable");
  return {token,expires};
@@ -173,7 +174,7 @@ const PORTAL_NAV={
  member:[["home","/","HOME","ダッシュボード"],["mxActivity","/member/activity","ACTIVITY HUB","配信活動の入口"],["mxContact","/member/contact","CONTACT HUB","連絡の入口"],["mxProfile","/member/profile","MY PAGE","マイページの入口"],["mxOther","/member/more","MORE","その他の機能"],["profile","/profile","PROFILE","プロフィール"],["avatars","/avatars","AVATAR","画像管理"],["schedule","/schedule","SCHEDULE","配信予定"],["events","/events","EVENTS","参加イベント"],["activity","/activity","ACTIVITY","活動・記念日"],["notices","/notices","NOTICES","お知らせ"],["messages","/messages","MESSAGES","個別メッセージ"],["applications","/applications","REQUESTS","各種申請"],["account","/account","ACCOUNT","アカウント設定"]],
  admin:[["admin","/admin","DASHBOARD","運営ダッシュボード"],["oxAdminReview","/admin/hub/review","REVIEW HUB","審査・承認の入口"],["oxAdminPeople","/admin/hub/people","MEMBER HUB","メンバー管理の入口"],["oxAdminWork","/admin/hub/work","WORK HUB","運営業務の入口"],["oxAdminMore","/admin/hub/more","MORE","その他の管理機能"],["adminAccounts","/admin/accounts","ACCOUNTS","アカウント管理"],["reviews","/admin/reviews","REVIEWS","プロフィール・画像審査"],["operations","/admin/operations","OPERATIONS","運営連絡・申請管理"],["adminEvents","/admin/events","EVENTS","参加イベント管理"],["notificationLog","/admin/notifications","DISCORD","通知履歴"],["adminMessages","/admin/messages","MESSAGES","個別メッセージ"],["activityReport","/admin/activity-report","REPORT","活動状況集計"],["tasks","/admin/tasks","TASKS","運営タスク"],["dossier","/admin/dossier","MEMBERS","メンバーカルテ"],["audit","/admin/audit","AUDIT","監査履歴"],["account","/account","ACCOUNT","アカウント設定"]]
 };
-const PORTAL_TITLES={communicationCenter:"通知センター",surveys:"アンケート",liverRank:"配信者ランク管理",mailSetup:"メール受信設定",oxStaffWork:"担当業務",oxStaffContact:"運営連絡・会議",oxStaffPeople:"組織・役職",oxStaffMore:"その他の運営機能",oxStaffNotices:"運営連絡",oxStaffMeetings:"運営会議・議事録",oxStaffRequests:"部署間業務依頼",oxStaffResources:"運営資料",oxStaffSupport:"担当問い合わせ",oxStaffPermissions:"有効権限・付与元診断",oxStaffUpdates:"部署の引継ぎ連絡",oxAdminReview:"審査・承認",oxAdminPeople:"メンバー管理",oxAdminWork:"運営業務",oxAdminMore:"その他の管理機能",mxPortals:"ポータル一覧",mxRequests:"申請状況",mxActivity:"配信活動",mxContact:"連絡",mxProfile:"マイページ",mxOther:"その他の機能",departmentWork:"部署の業務・営業管理",portalCalendar:"配信・参加イベントカレンダー",accountIntegration:"アカウント統合・モード切替",staffHome:"STAFF PORTAL",staffOrganization:"運営組織図",managementContact:"担当者との個別連絡・面談",managerCenter:"MANAGER CENTER",myManagers:"担当マネージャー",managementHistory:"担当変更履歴",events:"参加イベント",adminEvents:"参加イベント管理",accountDelete:"アカウント削除確認",administrators:"運営管理者管理",csrf:"操作画面の再読み込み",setup:"初期管理者登録",login:"ログイン",activate:"初回パスワード設定",home:"ダッシュボード",admin:"運営ダッシュボード",adminAccounts:"アカウント管理",profile:"プロフィール変更申請",avatars:"アバター画像管理",schedule:"配信スケジュール",activity:"活動記録・記念日",notices:"運営からのお知らせ",applications:"各種申請",operations:"運営連絡・申請管理",reviews:"プロフィール・画像審査",account:"アカウント設定",audit:"監査履歴",notificationLog:"Discord通知履歴",messages:"個別メッセージ",adminMessages:"個別メッセージ",activityReport:"活動状況集計",tasks:"運営タスク管理",dossier:"メンバーカルテ"};
+const PORTAL_TITLES={mfaRecoveryCodes:"多要素認証の復旧コード",communicationCenter:"通知センター",surveys:"アンケート",liverRank:"配信者ランク管理",mailSetup:"メール受信設定",oxStaffWork:"担当業務",oxStaffContact:"運営連絡・会議",oxStaffPeople:"組織・役職",oxStaffMore:"その他の運営機能",oxStaffNotices:"運営連絡",oxStaffMeetings:"運営会議・議事録",oxStaffRequests:"部署間業務依頼",oxStaffResources:"運営資料",oxStaffSupport:"担当問い合わせ",oxStaffPermissions:"有効権限・付与元診断",oxStaffUpdates:"部署の引継ぎ連絡",oxAdminReview:"審査・承認",oxAdminPeople:"メンバー管理",oxAdminWork:"運営業務",oxAdminMore:"その他の管理機能",mxPortals:"ポータル一覧",mxRequests:"申請状況",mxActivity:"配信活動",mxContact:"連絡",mxProfile:"マイページ",mxOther:"その他の機能",departmentWork:"部署の業務・営業管理",portalCalendar:"配信・参加イベントカレンダー",accountIntegration:"アカウント統合・モード切替",staffHome:"STAFF PORTAL",staffOrganization:"運営組織図",managementContact:"担当者との個別連絡・面談",managerCenter:"MANAGER CENTER",myManagers:"担当マネージャー",managementHistory:"担当変更履歴",events:"参加イベント",adminEvents:"参加イベント管理",accountDelete:"アカウント削除確認",administrators:"運営管理者管理",csrf:"操作画面の再読み込み",setup:"初期管理者登録",login:"ログイン",activate:"初回パスワード設定",home:"ダッシュボード",admin:"運営ダッシュボード",adminAccounts:"アカウント管理",profile:"プロフィール変更申請",avatars:"アバター画像管理",schedule:"配信スケジュール",activity:"活動記録・記念日",notices:"運営からのお知らせ",applications:"各種申請",operations:"運営連絡・申請管理",reviews:"プロフィール・画像審査",account:"アカウント設定",audit:"監査履歴",notificationLog:"Discord通知履歴",messages:"個別メッセージ",adminMessages:"個別メッセージ",activityReport:"活動状況集計",tasks:"運営タスク管理",dossier:"メンバーカルテ"};
 const PORTAL_NAV_GROUPS={
  member:[["ホーム",["home"]],["配信活動",["schedule","events","activity"]],["連絡",["notices","messages"]],["マイページ",["profile","avatars"]],["その他",["applications","account","mxOther"]]],
  admin:[["ホーム",["admin"]],["審査・承認",["reviews","adminEvents"]],["メンバー管理",["adminAccounts","dossier","activityReport"]],["運営業務",["operations","tasks","adminMessages","notificationLog"]],["その他・設定",["audit","account","oxAdminMore"]]]
@@ -1042,11 +1043,11 @@ const LOGIN_STYLE=`
  .rb-login main{border-radius:0 0 18px 18px}
 }`;
 const LOGIN_INTRO='<div class="rb-welcome"><small>POPPŌ ACCOUNT</small><strong>ぽっぽー 共通ポータル</strong><p>配信予定の管理も、運営との連絡も、ここから。</p></div>';
-function page(mode,message="",status=200,content="",role="",context="",search="",resume=""){
+function page(mode,message="",status=200,content="",role="",context="",search="",resume="",mfaLogin=false,cmsLogin=""){
  const nonce=randomToken(),csrf=randomToken(),kind=portalRole(mode,role),title=PORTAL_TITLES[mode]||"ポータル";
  const mediaForm=content.includes('data-media-intake="true"')||/<form\b[^>]*\baction="\/(?:avatars\/upload|events\/save|admin\/events\/(?:add|edit|master-image-save)|admin\/achievements\/image-save|admin\/member-support\/resources\/image-save|admin\/cms-media\/upload|admin\/media\/proxy-upload)"[^>]*>/.test(content);
  const setup=mode==="setup",auth=!kind,quickPrefs=kind&&content.includes('<section class="portal-section ox-quick" data-mx-quick-key=');
- const form=kind||mode==="activate"||mode==="csrf"||mode==="mailSetup"||mode==="mailRecovery"?content:'<p class="portal-auth-intro">'+(setup?"運営管理者の初期設定を行います。":"登録済みのログインID（メールアドレス）を入力してください。")+'</p><form method="post" action="'+(setup?"/setup":mode==="login"&&Object.hasOwn(BOOKMARKS,resume)?"/login?open="+resume:"/login")+'">'+(setup?'<label>初期設定Secret<input name="secret" type="password" required autocomplete="off" maxlength="1024"></label>':'')+'<label>メールアドレス<input name="email" type="email" required maxlength="254" autocomplete="username"></label><label>パスワード<input name="password" type="password" required '+(setup?'minlength="20" autocomplete="new-password"':'autocomplete="current-password"')+' maxlength="1024"></label><button>'+(setup?"初期管理者を登録":"ログイン")+'</button></form>'+(mode==="login"?content:"");
+ const form=kind||mode==="activate"||mode==="csrf"||mode==="mailSetup"||mode==="mailRecovery"||mode==="mfaRecoveryCodes"?content:'<p class="portal-auth-intro">'+(setup?"運営管理者の初期設定を行います。":"登録済みのログインID（メールアドレス）を入力してください。")+'</p><form method="post" action="'+(setup?"/setup":mode==="login"&&cmsChallenge(cmsLogin)?"/login?cms="+cmsLogin:mode==="login"&&Object.hasOwn(BOOKMARKS,resume)?"/login?open="+resume:"/login")+'">'+(setup?'<label>初期設定Secret<input name="secret" type="password" required autocomplete="off" maxlength="1024"></label>':'')+'<label>メールアドレス<input name="email" type="email" required maxlength="254" autocomplete="username"></label><label>パスワード<input name="password" type="password" required '+(setup?'minlength="20" autocomplete="new-password"':'autocomplete="current-password"')+' maxlength="1024"></label>'+(!setup&&mode==="login"&&mfaLogin?'<label>認証コード（MFA設定済みの場合）<input name="mfa" type="password" autocomplete="one-time-code" maxlength="39"></label><p>認証アプリの6桁コード、または未使用の復旧コードを入力してください。</p>':"")+'<button>'+(setup?"初期管理者を登録":"ログイン")+'</button></form>'+(mode==="login"?content:"");
  const logout=kind?'<form method="post" action="/logout"><button>ログアウト</button></form>':"";
  const nav=kind?portalSidebar(kind,mode,context):"";
  const staffMode=context==="staff"||mode.startsWith("oxStaff")||["staffHome","staffOrganization","departmentWork"].includes(mode),managerMode=context==="manager"||mode==="managerCenter",portalName=managerMode?"MANAGER CENTER":staffMode?"STAFF PORTAL":kind==="admin"?"ADMIN CENTER":"MEMBER PORTAL";
@@ -5408,7 +5409,8 @@ function resumeKey(url){
  return keys.length===1&&Object.hasOwn(BOOKMARKS,keys[0])?keys[0]:"";
 }
 function portalLogin(env,url,message="",status=200){
- return page("login",message,status,mailAccountRecoveryReady(env)?'<p><a href="/account/recovery">パスワードをお忘れの方</a></p>':"","","","",resumeKey(url));
+ const cms=url.searchParams.get("cms");
+ return page("login",message,status,mailAccountRecoveryReady(env)?'<p><a href="/account/recovery">パスワードをお忘れの方</a></p>':"","","","",resumeKey(url),env.SECURITY_MFA_MASTER_KEY!==undefined,cmsEventsEnabled(env)&&cmsChallenge(cms)?cms:"");
 }
 async function loginDestination(env,request,account,cms){
  if(account.role==="admin"&&cmsEventsEnabled(env)&&cmsChallenge(cms))return "/admin/events/connect?challenge="+cms;
@@ -5559,9 +5561,10 @@ async function accountPage(env,session,message="",status=200,request=null){
  const appearance=await startForm(env,session,request,secondary);
  const loginHistory=await accountLoginHistory(env,session,request,secondary);
  const sessionPanel=await accountSessionPanel(env,session,request,secondary);
+ const mfaPanel=!secondary&&env.PORTAL_TEST_MODE==="true"&&env.PORTAL_PRODUCTION_ENABLED!=="true"&&env.POPPOO_SECURITY_MFA_TEST_ENROLLMENT_ENABLED==="true"?'<p><a href="/account/mfa">多要素認証（MFA）設定 — 試験用</a></p>':"";
  const password=(secondary?'<p>統合ログインのパスワード変更は管理者モードで行ってください。</p>':!pepperReady(env)?'<p>新方式の設定が完了していません。</p>':'<form method="post" action="/account/password"><label>現在のパスワード<input type="password" name="current" autocomplete="current-password" required maxlength="1024"></label><label>新しいパスワード（20文字以上、長いランダムな文字列を推奨）<input type="password" name="password" autocomplete="new-password" required minlength="20" maxlength="1024"></label><label>再入力<input type="password" name="confirm" autocomplete="new-password" required minlength="20" maxlength="1024"></label><button>変更して全端末からログアウト</button></form>');
  const nav=memberTaskNav([["登録情報","#rb-account-identity"],["連携・通知","#rb-account-links"],...(appearance?[["初期表示","#rb-account-start"]]:[]),["セキュリティ","#rb-account-security"]]);
- const content='<div class="rb-account-work">'+nav+'<div class="rb-account-grid"><div><section class="rb-account-panel" id="rb-account-identity"><h2>登録情報</h2><p>登録メールアドレス：'+esc(a.email)+'</p><p>現在のモード：'+(session.role==="admin"?"管理者":"メンバー")+'</p></section><section class="rb-account-panel" id="rb-account-links"><h2>連携・通知</h2>'+(integration+mailLink+discord||'<p>現在利用できる連携設定はありません。</p>')+'</section>'+(appearance?'<div id="rb-account-start">'+appearance+'</div>':"")+'</div><section class="rb-account-panel" id="rb-account-security"><h2>セキュリティ</h2>'+(legacy?'<p class="portal-notice">旧方式のパスワードです。新方式へ変更してください。</p>':"")+password+loginHistory+sessionPanel+'</section></div></div>';
+ const content='<div class="rb-account-work">'+nav+'<div class="rb-account-grid"><div><section class="rb-account-panel" id="rb-account-identity"><h2>登録情報</h2><p>登録メールアドレス：'+esc(a.email)+'</p><p>現在のモード：'+(session.role==="admin"?"管理者":"メンバー")+'</p></section><section class="rb-account-panel" id="rb-account-links"><h2>連携・通知</h2>'+(integration+mailLink+discord||'<p>現在利用できる連携設定はありません。</p>')+'</section>'+(appearance?'<div id="rb-account-start">'+appearance+'</div>':"")+'</div><section class="rb-account-panel" id="rb-account-security"><h2>セキュリティ</h2>'+(legacy?'<p class="portal-notice">旧方式のパスワードです。新方式へ変更してください。</p>':"")+password+loginHistory+sessionPanel+mfaPanel+'</section></div></div>';
  return page("account",message,status,content,session.role);
 }
 async function changePassword(env,session,form){
@@ -6486,8 +6489,7 @@ async function cmsConnectPage(request,env,url){
  const session=await readSession(env.DB,cookie(request));
  if(session?.role==="admin")return page("adminEvents","",200,'<h2>公式HP Adminとの接続</h2><p>公式HP Adminのイベント管理に限り、最大10分間の操作権限を付与します。GitHubへのログイン権限やポータルの全機能を共有するものではありません。</p><form method="post" action="/admin/events/connect">'+hInput("challenge",challenge)+'<label><input type="checkbox" name="confirm" value="yes" required> 公式HPのイベント管理画面へ接続する</label><button>接続を許可</button></form>');
  if(session)return json({error:"Administrator account required; sign out of the member portal first"},403);
- const p=page("login","公式HP Adminとの接続にはポータル管理者認証が必要です。"),html=await p.text();
- return new Response(html.replace('action="/login"','action="/login?cms='+challenge+'"').replace('</main>','<p><a href="/admin/events/connect?challenge='+challenge+'">既存のポータルログインを確認する</a></p></main>'),{status:p.status,headers:p.headers});
+ return page("login","公式HP Adminとの接続にはポータル管理者認証が必要です。",200,'<p><a href="/admin/events/connect?challenge='+challenge+'">既存のポータルログインを確認する</a></p>',"","","","",env.SECURITY_MFA_MASTER_KEY!==undefined,challenge);
 }
 async function grantCmsEventSession(env,session,request,f){
  const challenge=f.get("challenge"),db=env.DB;
@@ -7928,21 +7930,27 @@ async function switchAccountContext(env,session,request,form){
  if(!link)return json({error:"Link unavailable"},409);
  let results,expires;
  try{
+ const {prepareMfaModeTransfer}=await import("./security-mfa-store.mjs");
+ const mfaTransfer=await prepareMfaModeTransfer(env,session.id,old,target==="member"?link.member_id:link.admin_id,hash,t,link.source_expiry);
+ if(!mfaTransfer)return json({error:"Mode switch unavailable; sign in again"},409);
+ const proof=mfaTransfer.statements,offset=proof.length;
  if(target==="member"){
- expires=Math.min(link.source_expiry,t+ADMIN_SESSION_SECONDS);
+ expires=Math.min(link.source_expiry,t+ADMIN_SESSION_SECONDS,mfaTransfer.expiresAt);
  results=await db.batch([
+ ...proof,
  db.prepare("INSERT INTO account_link_session_grants(token_hash,link_id,link_revision,source_hash,expires_at) SELECT ?,id,revision,?,? FROM account_links_active WHERE id=? AND revision=? AND admin_id=? AND EXISTS(SELECT 1 FROM sessions WHERE token_hash=? AND account_id=? AND expires_at>=? AND created_at>datetime('now','-1 hour'))").bind(hash,old,expires,link.id,link.revision,session.id,old,session.id,expires),
  db.prepare("INSERT INTO sessions(token_hash,account_id,expires_at) SELECT g.token_hash,l.member_id,g.expires_at FROM account_link_session_grants g JOIN account_links_active l ON l.id=g.link_id AND l.revision=g.link_revision WHERE g.token_hash=? AND g.source_hash=? RETURNING 1 AS affected").bind(hash,old),
  db.prepare("DELETE FROM sessions WHERE token_hash=? AND EXISTS(SELECT 1 FROM sessions WHERE token_hash=?) RETURNING 1 AS affected").bind(old,hash)]);
- if(!oneAffected(results[1])||!oneAffected(results[2]))return json({error:"Mode switch unavailable"},409);
+ if(!oneAffected(results[offset+1])||!oneAffected(results[offset+2]))return json({error:"Mode switch unavailable"},409);
  }else{
  const current=form.get("current");
  if(typeof current!=="string"||encoder.encode(current).length>1024||!await verifyPassword(current,link.ah,env))return json({error:"Current password incorrect"},403);
- expires=t+ADMIN_SESSION_SECONDS;
+ expires=Math.min(t+ADMIN_SESSION_SECONDS,mfaTransfer.expiresAt);
  results=await db.batch([
+ ...proof,
  db.prepare("INSERT INTO sessions(token_hash,account_id,expires_at) SELECT ?,l.admin_id,? FROM account_links_active l JOIN accounts a ON a.id=l.admin_id JOIN sessions s ON s.account_id=l.member_id JOIN account_link_session_grants g ON g.token_hash=s.token_hash AND g.link_id=l.id AND g.link_revision=l.revision WHERE l.id=? AND l.revision=? AND l.member_id=? AND s.token_hash=? AND s.expires_at>? AND g.expires_at>? AND a.password_hash=? RETURNING 1 AS affected").bind(hash,expires,link.id,link.revision,session.id,old,t,t,link.ah),
  db.prepare("DELETE FROM sessions WHERE token_hash=? AND EXISTS(SELECT 1 FROM sessions WHERE token_hash=?) RETURNING 1 AS affected").bind(old,hash)]);
- if(!oneAffected(results[0])||!oneAffected(results[1]))return json({error:"Mode switch unavailable"},409);
+ if(!oneAffected(results[offset])||!oneAffected(results[offset+1]))return json({error:"Mode switch unavailable"},409);
  }
  }catch{return json({error:"Mode switch rejected"},409);}
  try{await audit(db,session.id,"account.context."+target,link.id);}catch{}
@@ -8439,6 +8447,7 @@ async function handleRequest(request,env){
  if(!personalDiscordConfigured(env)||!session||session.role!=="member"||!memberModeEnabled(env))return json({error:"Forbidden"},403);
  return await memberDiscordPage(env,session);
  }
+ if(request.method==="GET"&&path==="/account/mfa"){const {mfaEnrollmentPage}=await import("./security-mfa-enrollment.mjs");return mfaEnrollmentPage(env,await readMailSession(db,cookie(request)),null,{page,json,esc,verifyPassword,limit,audit,clearSessionCookie,csrfCookieHeader});}
  if(request.method==="GET"&&path==="/account"){const session=await readMailSession(db,cookie(request));if(!session)return loginEntry(path);if(session.role!=="admin"&&(!memberModeEnabled(env)||env.PORTAL_MAINTENANCE==="true"))return json({error:"Forbidden"},403);return await accountPage(env,session,"",200,request);}
  if(request.method==="GET"&&["/messages","/admin/messages","/admin/activity-report","/messages/updates","/admin/messages/updates","/admin/tasks","/admin/dossier"].includes(path)){
  const session=await readSession(db,cookie(request));const admin=path.startsWith("/admin/");if(!session&&browserVisit(request)&&["/messages","/admin/messages"].includes(path))return loginEntry(path);if(!session||session.role!==(admin?"admin":"member")||(!admin&&!memberModeEnabled(env)))return json({error:"Forbidden"},403);
@@ -8560,7 +8569,7 @@ async function handleRequest(request,env){
  if(request.method==="GET"&&path==="/admin/administrators"){const session=await readSession(db,cookie(request));return administratorsPage(env,session);}
  if(request.method==="GET"&&path.startsWith("/admin/hub/")){const key=path.slice("/admin/hub/".length);if(!Object.hasOwn(OX_ADMIN_HUBS,key))return json({error:"Not found"},404);const session=await readSession(db,cookie(request));if(!session)return loginEntry(path);if(session.role!=="admin")return json({error:"Forbidden"},403);return await oxAdminHub(env,session,key);}
  if(request.method==="GET"&&(path==="/admin"||path==="/admin/accounts")){const session=await readSession(db,cookie(request));if(!session)return loginEntry(path);if(session.role!=="admin")return json({error:"Forbidden"},403);return path==="/admin"?await adminOverview(env,session):await adminPage(db,"",200,memberModeEnabled(env),"",productionReady(env)&&await systemAdmin(db,session),env.POPPOO_MAIL_LOGIN_ENABLED==="true",url); }
- if(request.method!=="POST"||!["/lifecycle/detail","/admin/lifecycle/detail","/setup","/login","/logout","/account/recovery","/account/mail","/admin/mail/test","/admin/mail/reconcile","/admin/mail/common","/admin/mail/migrate","/admin/accounts","/admin/suspend","/admin/invite","/admin/account-delete","/admin/administrators","/admin/account-links","/admin/account-links/recovery","/staff/work","/staff/work/note","/staff/meetings","/staff/requests","/staff/resources","/staff/notices","/admin/staff-notices","/projects","/admin/projects","/admin/projects/recovery","/admin/news-reservations","/member-support/reflections","/account/link","/account/start","/account/switch","/admin/organization","/admin/management","/management/contact","/management/meeting-outcome","/management/followups","/management/goals","/activate","/member/rank/save","/manager/rank/save","/admin/rank/save","/admin/rank/news","/admin/social-link","/profile/save","/profile/withdraw","/avatars/upload","/avatars/withdraw","/schedule/save","/schedule/delete","/schedule/collab","/schedule/recurring/save","/schedule/recurring/exception","/schedule/recurring/occurrence","/schedule/live/start","/schedule/live/end","/schedule/live/extend","/schedule/live/adhoc","/schedule/live/url","/activity/save","/activity/delete","/activity/publish","/notices/read","/notices/target-read","/collab-board/create","/collab-board/edit","/collab-board/join","/collab-board/withdraw","/collab-board/review","/collab-board/state","/admin/collab-board/state","/surveys/answer","/admin/surveys/create","/admin/surveys/state","/admin/surveys/edit","/admin/surveys/delete","/applications/submit","/applications/withdraw","/admin/notice-create","/admin/notice-toggle","/admin/notice-metadata","/admin/notice-target-save","/admin/notice-delete","/admin/application-review","/admin/collab-publish","/admin/collab-reconcile","/admin/review","/admin/review-bulk","/admin/reconcile","/account/password","/account/sessions","/account/discord/save","/account/discord/delete","/account/discord/test","/communication-center/read","/member-support/goals/save","/member-support/goals/state","/member-support/goals/event","/member-support/requests/create","/member-support/requests/reply","/member-support/requests/state","/admin/member-support/requests/reply","/admin/member-support/requests/state","/admin/member-support/requests/route","/admin/member-support/delegate","/staff/support-desk","/staff/partners","/member-voice","/admin/member-voice","/achievements","/admin/achievements","/admin/achievements/image-save","/admin/incidents","/admin/retention","/admin/config-history","/management/handover","/admin/recurring","/admin/organization/hierarchy","/member-support/plan","/admin/member-support/resources/save","/admin/member-support/resources/state","/admin/member-support/resources/image-save","/admin/cms-media/upload","/admin/cms-media/publish","/admin/cms-media/reconcile","/admin/cms-media/recover","/admin/cms-media/cleanup","/admin/media-migration/stage","/admin/media-migration/finalize","/admin/media-migration/stage-event","/admin/media-migration/finalize-event","/admin/media-migration/stage-profile","/admin/media-migration/finalize-profile","/admin/media-migration/recovery","/admin/member-support/assign","/admin/reset-account","/admin/member-email","/admin/notification-retry","/messages/send","/messages/read","/admin/messages/send","/admin/messages/read","/messages/read-all","/admin/messages/read-all","/admin/tasks/save","/events/save","/events/withdraw","/admin/events/master-create","/admin/events/master-link","/admin/events/master-edit","/admin/events/master-merge","/admin/events/master-reconcile","/admin/events/master-recover","/admin/events/media-cleanup","/admin/events/master-image-save","/admin/events/connect","/admin/events/bulk-add","/admin/events/add","/admin/events/edit","/admin/events/publish","/admin/events/return","/admin/events/remove","/admin/events/reconcile"].includes(path))return json({error:"Not found"},404);
+ if(request.method!=="POST"||!["/lifecycle/detail","/admin/lifecycle/detail","/setup","/login","/logout","/account/recovery","/account/mail","/admin/mail/test","/admin/mail/reconcile","/admin/mail/common","/admin/mail/migrate","/admin/accounts","/admin/suspend","/admin/invite","/admin/account-delete","/admin/administrators","/admin/account-links","/admin/account-links/recovery","/staff/work","/staff/work/note","/staff/meetings","/staff/requests","/staff/resources","/staff/notices","/admin/staff-notices","/projects","/admin/projects","/admin/projects/recovery","/admin/news-reservations","/member-support/reflections","/account/link","/account/start","/account/switch","/admin/organization","/admin/management","/management/contact","/management/meeting-outcome","/management/followups","/management/goals","/activate","/member/rank/save","/manager/rank/save","/admin/rank/save","/admin/rank/news","/admin/social-link","/profile/save","/profile/withdraw","/avatars/upload","/avatars/withdraw","/schedule/save","/schedule/delete","/schedule/collab","/schedule/recurring/save","/schedule/recurring/exception","/schedule/recurring/occurrence","/schedule/live/start","/schedule/live/end","/schedule/live/extend","/schedule/live/adhoc","/schedule/live/url","/activity/save","/activity/delete","/activity/publish","/notices/read","/notices/target-read","/collab-board/create","/collab-board/edit","/collab-board/join","/collab-board/withdraw","/collab-board/review","/collab-board/state","/admin/collab-board/state","/surveys/answer","/admin/surveys/create","/admin/surveys/state","/admin/surveys/edit","/admin/surveys/delete","/applications/submit","/applications/withdraw","/admin/notice-create","/admin/notice-toggle","/admin/notice-metadata","/admin/notice-target-save","/admin/notice-delete","/admin/application-review","/admin/collab-publish","/admin/collab-reconcile","/admin/review","/admin/review-bulk","/admin/reconcile","/account/password","/account/sessions","/account/mfa","/account/discord/save","/account/discord/delete","/account/discord/test","/communication-center/read","/member-support/goals/save","/member-support/goals/state","/member-support/goals/event","/member-support/requests/create","/member-support/requests/reply","/member-support/requests/state","/admin/member-support/requests/reply","/admin/member-support/requests/state","/admin/member-support/requests/route","/admin/member-support/delegate","/staff/support-desk","/staff/partners","/member-voice","/admin/member-voice","/achievements","/admin/achievements","/admin/achievements/image-save","/admin/incidents","/admin/retention","/admin/config-history","/management/handover","/admin/recurring","/admin/organization/hierarchy","/member-support/plan","/admin/member-support/resources/save","/admin/member-support/resources/state","/admin/member-support/resources/image-save","/admin/cms-media/upload","/admin/cms-media/publish","/admin/cms-media/reconcile","/admin/cms-media/recover","/admin/cms-media/cleanup","/admin/media-migration/stage","/admin/media-migration/finalize","/admin/media-migration/stage-event","/admin/media-migration/finalize-event","/admin/media-migration/stage-profile","/admin/media-migration/finalize-profile","/admin/media-migration/recovery","/admin/member-support/assign","/admin/reset-account","/admin/member-email","/admin/notification-retry","/messages/send","/messages/read","/admin/messages/send","/admin/messages/read","/messages/read-all","/admin/messages/read-all","/admin/tasks/save","/events/save","/events/withdraw","/admin/events/master-create","/admin/events/master-link","/admin/events/master-edit","/admin/events/master-merge","/admin/events/master-reconcile","/admin/events/master-recover","/admin/events/media-cleanup","/admin/events/master-image-save","/admin/events/connect","/admin/events/bulk-add","/admin/events/add","/admin/events/edit","/admin/events/publish","/admin/events/return","/admin/events/remove","/admin/events/reconcile"].includes(path))return json({error:"Not found"},404);
  const origin=request.headers.get("Origin");
  if(origin!==url.origin||["cross-site","same-site"].includes(request.headers.get("Sec-Fetch-Site")))return json({error:"Cross-origin request rejected"},403);
 
@@ -8587,7 +8596,7 @@ async function handleRequest(request,env){
   }
   if(action==="redeem"){
    if(!passwordValid(password)||password!==form.get("confirm"))return mailAccountRecoveryPage("入力内容を確認してください。",400);
-   try{if(await redeemMailAccountRecovery(env,(form.get("token")||"").trim(),password,hashPassword))return page("login","パスワードを再設定しました。新しいパスワードでログインしてください。");}catch{}
+   try{if(await redeemMailAccountRecovery(env,(form.get("token")||"").trim(),password,hashPassword))return portalLogin(env,url,"パスワードを再設定しました。新しいパスワードでログインしてください。");}catch{}
    return mailAccountRecoveryPage("コードが無効または期限切れです。",400);
   }
   return json({error:"Invalid action"},400);
@@ -8678,6 +8687,7 @@ async function handleRequest(request,env){
  return await mutateMemberDiscord(env,session,form,path);
  }
  if(path==="/account/password"){const session=await readSession(db,cookie(request));if(!session||(session.role!=="admin"&&!memberModeEnabled(env)))return json({error:"Forbidden"},403);return await changePassword(env,session,form);}
+ if(path==="/account/mfa"){const {mfaEnrollmentPage}=await import("./security-mfa-enrollment.mjs");return mfaEnrollmentPage(env,await readMailSession(db,cookie(request)),form,{page,json,esc,verifyPassword,limit,audit,clearSessionCookie,csrfCookieHeader});}
  if(path==="/account/sessions"){const session=await readMailSession(db,cookie(request));if(!session||(session.role!=="admin"&&!memberModeEnabled(env)))return json({error:"Forbidden"},403);return await accountSessionAction(env,session,form);}
  if(path.startsWith("/avatars/")){
  const session=await readSession(db,cookie(request));if(session?.role!=="member"||!memberModeEnabled(env))return json({error:"Forbidden"},403);
@@ -8907,18 +8917,29 @@ async function handleRequest(request,env){
  try{await audit(db,null,"login.failure",account?.id||null);}catch{}
  return portalLogin(env,url,"メールアドレスまたはパスワードを確認してください。",401);
  }
+ // All password entry paths converge on the same canonical MFA decision and
+ // exactly the same new token. No old session is revoked on a failed MFA check.
+ step="mfa-admission";
+ const token=randomToken(),tokenHash=await digest(token);
+ const {prepareMfaLogin}=await import("./security-mfa-store.mjs");
+ const mfa=await prepareMfaLogin(env,account,tokenHash,form.getAll("mfa"));
+ if(mfa.status==="unavailable")return portalLogin(env,url,"認証設定を確認中です。時間をおいてお試しください。",503);
+ if(!["not-required","verified"].includes(mfa.status)){
+  try{await audit(db,null,"login.failure",account.id);}catch{}
+  return portalLogin(env,url,"メールアドレス、パスワード、または認証コードを確認してください。",401);
+ }
  await revokeSession(db,cookie(request));
  step="session-create";
  let session;
  if(legacyLogin){
-  const {claimLegacyLoginSession}=await import("./mail-migration.mjs"),token=randomToken();
-  if(!await claimLegacyLoginSession(db,email,account,await digest(token)))return portalLogin(env,url,"メールアドレスまたはパスワードを確認してください。",401);
+  const {claimLegacyLoginSession}=await import("./mail-migration.mjs");
+  if(!await claimLegacyLoginSession(db,email,account,tokenHash))return portalLogin(env,url,"メールアドレス、パスワード、または認証コードを確認してください。",401);
   session={token};
  }else if(linkedOfficialLogin){
-  const {claimLinkedOfficialSession}=await import("./mail-linked-login.mjs"),token=randomToken();
-  if(!await claimLinkedOfficialSession(db,email,account,await digest(token)))return portalLogin(env,url,"メールアドレスまたはパスワードを確認してください。",401);
+  const {claimLinkedOfficialSession}=await import("./mail-linked-login.mjs");
+  if(!await claimLinkedOfficialSession(db,email,account,tokenHash))return portalLogin(env,url,"メールアドレス、パスワード、または認証コードを確認してください。",401);
   session={token};
- }else session=await createSession(db,account.id,account.password_hash,account.email||email);
+ }else session=await createSession(db,account.id,account.password_hash,account.email||email,token);
  try{await audit(db,account.id,"login",account.id);}catch{}
  const cms=url.searchParams.get("cms");
  return redirect(await loginDestination(env,request,account,cms),sessionCookie(session.token,account.role));
