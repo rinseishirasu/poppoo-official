@@ -14,18 +14,25 @@ flag or modify production D1/Cloudflare bindings on the basis of these tests.
   a live canonical MFA-proved session, and a new TOTP or recovery-code proof.
 * Only ES256 (P-256) / attestation none / required user verification / exact
   HTTPS origin and RP ID are supported initially. Device/browser ceremony
-  compatibility is not yet certified. The store is test-only and there is no
-  HTTP/browser registration or assertion endpoint in this commit.
+  compatibility is not yet certified. Test-only HTTP/browser routes are
+  connected: /account/passkey, /auth/passkey/complete and /security/passkey.js.
+  The standard login form accepts an explicit passkey-start submit action.
 * Test bindings: PORTAL_TEST_MODE=true, production explicitly not enabled,
   POPPOO_SECURITY_PASSKEY_TEST_ENABLED=true, a separately configured valid
   SECURITY_MFA_MASTER_KEY, and SECURITY_PASSKEY_ORIGIN / SECURITY_PASSKEY_RP_ID
   matching the actual test origin and host. No secret values in code or logs.
-* Future route integration must verify the upstream password or equivalent
-  pre-authentication state, bind the challenge to a server-controlled browser
-  context, validate CSRF/origin, maintain all canonical/legacy/linked login
-  guards, and issue a session only using the verified admission token.
-  Physical/browser authenticator tests and safe factor replacement/recovery
-  must complete before production use or administrator MFA requirements.
+* The test-only HTTP flow verifies the password before assertion initiation;
+  the challenge is bound to the account/password snapshot, browser CSRF cookie,
+  login identifier and destination. Both requests use the existing origin/CSRF
+  and IP checks; completion issues a session only after verified passkey proof.
+  The registration flow requires fresh existing MFA and revokes all sessions
+  on completion. No password or MFA code is carried into the ceremony page.
+  Browser script is same-origin, no-store, and CSP nonce protected.
+* CI runs a real Chromium virtual CTAP2 authenticator against isolated Worker
+  HTTP routes backed by migrated in-memory SQLite (no provider calls). It
+  verifies registration, session revocation, login, and passkey session proof.
+  Physical authenticator/Safari/mobile and production D1 tests, safe factor
+  replacement/recovery and release review remain required before production.
 
 ## Login risk detection
 

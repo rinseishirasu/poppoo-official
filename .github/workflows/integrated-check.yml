@@ -111,6 +111,7 @@ jobs:
       - run: node --experimental-sqlite --test portal-worker/tests/security_mfa_login.mjs
       - run: node --test portal-worker/tests/security_passkey_crypto.mjs
       - run: node --experimental-sqlite --test portal-worker/tests/security_passkey_store.mjs
+      - run: node --experimental-sqlite --test portal-worker/tests/security_passkey_http.mjs
       - run: node --experimental-sqlite --test portal-worker/tests/security_login_risk.mjs
       - run: node --test portal-worker/tests/mail_routing.mjs
       - run: node --experimental-sqlite --test portal-worker/tests/mail_registry.mjs
@@ -280,6 +281,7 @@ jobs:
       # A cache miss or cache service failure must not skip validation.
       - run: npx playwright install --with-deps chromium
       - run: node scripts/check-media-compression-browser.mjs
+      - run: node --experimental-sqlite scripts/check-passkey-browser.mjs
 
   # Keep the existing release-required job name. A skipped or failed child
   # can never be reported as a successful full public-browser check.

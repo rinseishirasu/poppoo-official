@@ -1,7 +1,8 @@
 // Dormant/test-only second factor. Account passwords are verified by the
 // trusted upstream caller; enrollment additionally consumes a fresh existing
 // TOTP/recovery factor. The browser binding must be a server-controlled digest.
-// No HTTP route or production feature activation is wired here.
+// The test-only HTTP route is wired by security-passkey-ui.mjs/index.js.
+// No production activation is wired here.
 import {mfaSchemaState,claimMfaAdmission} from "./security-mfa-store.mjs";
 import {mfaCryptoReady} from "./security-mfa-crypto.mjs";
 import {passkeyBytes,passkeyHash,passkeyChallenge,passkeyUserHandle,passkeyRp,passkeyRegistrationOptions,passkeyAssertionOptions,verifyPasskeyRegistration,verifyPasskeyAssertion} from "./security-passkey-crypto.mjs";
