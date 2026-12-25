@@ -281,7 +281,7 @@
     "date": "2026-12-28",
     "time": "08:00",
     "endDate": "2026-12-28",
-    "endTime": "08:25",
+    "endTime": "09:00",
     "title": "【朝活】あさのよりみち",
     "platform": "REALITY",
     "url": "",
@@ -292,7 +292,8 @@
     "recurrenceKey": "9d393433-3457-4a92-9855-36d90055e159:2026-12-28",
     "recurrenceRuleRevision": 1,
     "id": "4b268798-393f-45ba-966b-bee608179e62",
-    "recurrenceAuthorityEpoch": 0
+    "recurrenceAuthorityEpoch": 0,
+    "recurrenceEdited": true
   },
   {
     "date": "2026-12-15",
