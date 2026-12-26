@@ -488,17 +488,25 @@
     "recurrenceAuthorityEpoch": 0
   },
   {
+    "published": true,
+    "memberId": "itsumin",
+    "talent": "いつみん",
     "date": "2026-12-26",
-    "time": "23:00",
-    "title": "夜のよりみち",
+    "time": "21:00",
+    "title": "【飲み雑】暴走会？忘年会？",
     "platform": "REALITY",
     "url": "",
-    "id": "71f4c374-a65b-40c7-9c25-a6ac2315084a",
-    "memberId": "rinsei_shirasu",
-    "talent": "白栖 凜生",
-    "published": true,
-    "scheduleSource": "member",
-    "endDate": "2026-12-27",
-    "endTime": "00:00"
+    "memberIds": [
+      "itsumin",
+      "kakao_choco",
+      "dondoko",
+      "rinsei_shirasu"
+    ],
+    "guests": [],
+    "format": "collab",
+    "endDate": "2026-12-26",
+    "endTime": "22:00",
+    "id": "438bc9b7-89ab-4e12-8469-3fb495ce5d40",
+    "scheduleSource": "admin"
   }
 ]
