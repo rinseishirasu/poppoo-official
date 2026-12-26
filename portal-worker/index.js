@@ -2699,6 +2699,13 @@ async function adminOverview(env,session){
 
 // The original admin role is retained for existing operational routes.
 // Administrator management requires a separate live system-authority check.
+// Explicit future rollout flag; existing production behavior stays unchanged
+// until MFA enrollment/recovery readiness and release authorization.
+const criticalStepUpEnabled=env=>env.POPPOO_SECURITY_STEP_UP_ENABLED==="true";
+const stepUpField=(enabled,role="admin")=>enabled?'<label>新しい認証コード（認証アプリまたは未使用の復旧コード）<input type="password" name="mfa" autocomplete="one-time-code" maxlength="39"'+(role==="admin"?' required':'')+'></label><p>'+(role==="admin"?"重要操作には新しい認証コードが必要です。":"多要素認証を設定済みの場合は新しい認証コードを入力してください。")+'</p>':"";
+const confirmOperationStepUp=async(env,session,form,passwordHash)=>!criticalStepUpEnabled(env)||await (await import("./security-step-up.mjs")).confirmCriticalStepUp(env,session,form,passwordHash);
+const criticalLiveGuard=env=>criticalStepUpEnabled(env)?" AND EXISTS(SELECT 1 FROM sessions proof_session JOIN accounts proof_actor ON proof_actor.id=proof_session.account_id WHERE proof_session.token_hash=? AND proof_actor.id=? AND proof_actor.role=? AND proof_actor.status='active' AND proof_session.expires_at>unixepoch() AND (proof_actor.role<>'admin' OR proof_session.created_at>datetime('now','-1 hour')))":"";
+const criticalLiveArgs=(env,s)=>criticalStepUpEnabled(env)?[s.mailContextHash,s.id,s.role]:[];
 const ADMIN_GUARD="EXISTS(SELECT 1 FROM administrator_authority p JOIN accounts a ON a.id=p.account_id WHERE p.account_id=? AND p.level='system' AND a.role='admin' AND a.status='active')";
 const adminLevelLabel=level=>level==="system"?"システム管理者":level==="operations"?"運営管理者":"権限未設定";
 const adminLevelValid=level=>["system","operations"].includes(level);
@@ -2713,7 +2720,7 @@ async function administratorsPage(env,session,issued="",message="",status=200){
  const db=env.DB;
  if(!await systemAdmin(db,session))return json({error:"Forbidden"},403);
  const rows=(await db.prepare("SELECT a.id,a.email,a.status,p.level,p.display_name FROM accounts a LEFT JOIN administrator_authority p ON p.account_id=a.id WHERE a.role='admin' AND NOT EXISTS(SELECT 1 FROM account_deletions d WHERE d.account_id=a.id) ORDER BY p.level DESC,a.email").all()).results;
- const password='<label>現在の自分のパスワード<input name="current" type="password" autocomplete="current-password" maxlength="1024" required></label>';
+ const password='<label>現在の自分のパスワード<input name="current" type="password" autocomplete="current-password" maxlength="1024" required></label>'+stepUpField(criticalStepUpEnabled(env));
  const levels=selected=>'<label>管理権限<select name="level"><option value="operations"'+(selected==="operations"?" selected":"")+'>運営管理者</option><option value="system"'+(selected==="system"?" selected":"")+'>システム管理者</option></select></label>';
  const form=(a,action,label,extra="")=>'<form method="post" action="/admin/administrators">'+hInput("id",a.id)+hInput("action",action)+extra+password+'<label><input type="checkbox" name="confirm" value="yes" required>対象と操作内容を確認しました</label><button>'+esc(label)+'</button></form>';
  const list=rows.map(a=>'<article><h3>'+esc(a.display_name||"権限未設定")+'</h3><p>'+esc(a.email)+' / '+esc(adminLevelLabel(a.level))+' / '+esc(accountLabels[a.status]||a.status)+'</p>'+(a.id===session.id?'<p>自分のアカウントは変更できません。</p>':!a.level?'<p>権限設定が不足しています。システム担当者に確認してください。</p>':!productionReady(env)?'<p>管理者操作は停止中です。</p>':'<details><summary>管理操作</summary>'+form(a,"invite",a.status==="invited"?"招待コード再発行":"利用再開・パスワード再設定")+(a.status!=="suspended"?form(a,"suspend","利用停止・全セッション失効"):"")+(a.status==="active"?form(a,"level","権限を変更",levels(a.level)):"")+accountDeleteLink(a,true)+'</details>')+'</article>').join("");
@@ -2729,7 +2736,8 @@ async function mutateAdministrators(env,session,form){
  if(!await limit(db,"admin-management:"+session.id,5))return json({error:"Too many attempts"},429);
  const actor=await db.prepare("SELECT password_hash FROM accounts WHERE id=? AND role='admin' AND status='active' AND "+ADMIN_GUARD).bind(session.id,session.id).first();
  if(!actor||!await verifyPassword(current,actor.password_hash,env))return json({error:"Current password incorrect"},403);
- const actorGuard=ADMIN_GUARD+" AND EXISTS(SELECT 1 FROM accounts WHERE id=? AND password_hash=?)",actorArgs=[session.id,session.id,actor.password_hash];
+ if(!await confirmOperationStepUp(env,session,form,actor.password_hash))return json({error:"Fresh MFA confirmation required"},403);
+ const actorGuard=ADMIN_GUARD+" AND EXISTS(SELECT 1 FROM accounts WHERE id=? AND password_hash=?)"+criticalLiveGuard(env),actorArgs=[session.id,session.id,actor.password_hash,...criticalLiveArgs(env,session)];
  const operation=crypto.randomUUID();
  if(action==="issue"){
   const name=getText(form,"display_name",80,true),email=String(form.get("email")||"").trim().toLowerCase();
@@ -2778,9 +2786,9 @@ async function mutateAdministrators(env,session,form){
 }
 
 // Member login email is operator-managed; never change account identity or credentials.
-function memberEmailEditor(a,enabled){
+function memberEmailEditor(a,enabled,stepUp=false){
  if(!enabled||a.role!=="member")return "";
- return '<details><summary>メールアドレス変更</summary><form method="post" action="/admin/member-email">'+hInput("id",a.id)+hInput("expected_email",a.email)+'<p>現在のアドレス：'+esc(a.email)+'</p><label>新しいメールアドレス<input name="new_email" type="email" maxlength="254" required autocomplete="off"></label><label>新しいメールアドレス（確認）<input name="confirm_email" type="email" maxlength="254" required autocomplete="off"></label><label>運営管理者の現在のパスワード<input name="current" type="password" maxlength="1024" autocomplete="current-password" required></label><p>現在のパスワード・プロフィールは維持します。ログイン中の端末と未使用の招待コードは無効になります。初回設定待ちの場合は招待コードを再発行してください。</p><label><input type="checkbox" name="confirm" value="yes" required>本人確認を行い、新しいメールアドレスを確認しました</label><button>メールアドレスを変更</button></form></details>';
+ return '<details><summary>メールアドレス変更</summary><form method="post" action="/admin/member-email">'+hInput("id",a.id)+hInput("expected_email",a.email)+'<p>現在のアドレス：'+esc(a.email)+'</p><label>新しいメールアドレス<input name="new_email" type="email" maxlength="254" required autocomplete="off"></label><label>新しいメールアドレス（確認）<input name="confirm_email" type="email" maxlength="254" required autocomplete="off"></label><label>運営管理者の現在のパスワード<input name="current" type="password" maxlength="1024" autocomplete="current-password" required></label>'+stepUpField(stepUp)+'<p>現在のパスワード・プロフィールは維持します。ログイン中の端末と未使用の招待コードは無効になります。初回設定待ちの場合は招待コードを再発行してください。</p><label><input type="checkbox" name="confirm" value="yes" required>本人確認を行い、新しいメールアドレスを確認しました</label><button>メールアドレスを変更</button></form></details>';
 }
 // The ledger may not exist before the additive DB release. Once installed,
  // enforce its reservations even when the legacy login flag is switched off.
@@ -2799,15 +2807,16 @@ async function changeMemberEmail(env,session,form){
  if(!await limit(db,"member-email:"+session.id,5))return json({error:"Too many attempts"},429);
  const actor=await db.prepare("SELECT password_hash FROM accounts WHERE id=? AND role='admin' AND status='active'").bind(session.id).first();
  if(!actor||!await verifyPassword(current,actor.password_hash,env))return json({error:"Current password incorrect"},403);
+ if(!await confirmOperationStepUp(env,session,form,actor.password_hash))return json({error:"Fresh MFA confirmation required"},403);
  const operation=crypto.randomUUID(),legacyGuard=await legacyReservationGuard(db);
  const results=await db.batch([
-  db.prepare("UPDATE accounts SET email=?,updated_at=CURRENT_TIMESTAMP WHERE id=? AND role='member' AND email=? AND NOT EXISTS(SELECT 1 FROM accounts other WHERE other.email=? AND other.id<>accounts.id) AND EXISTS(SELECT 1 FROM accounts actor WHERE actor.id=? AND actor.role='admin' AND actor.status='active' AND actor.password_hash=?)"+legacyGuard+" RETURNING 1 AS affected").bind(email,id,previous,email,session.id,actor.password_hash,...(legacyGuard?[email]:[])),
+  db.prepare("UPDATE accounts SET email=?,updated_at=CURRENT_TIMESTAMP WHERE id=? AND role='member' AND email=? AND NOT EXISTS(SELECT 1 FROM accounts other WHERE other.email=? AND other.id<>accounts.id) AND EXISTS(SELECT 1 FROM accounts actor WHERE actor.id=? AND actor.role='admin' AND actor.status='active' AND actor.password_hash=?)"+legacyGuard+criticalLiveGuard(env)+" RETURNING 1 AS affected").bind(email,id,previous,email,session.id,actor.password_hash,...(legacyGuard?[email]:[]),...criticalLiveArgs(env,session)),
   adminMutationAudit(db,operation,session.id,"member.email.change",id),
   db.prepare("DELETE FROM sessions WHERE account_id=? AND "+auditGuard).bind(id,operation,session.id,id),
   db.prepare("DELETE FROM activation_tokens WHERE account_id=? AND "+auditGuard).bind(id,operation,session.id,id)
  ]);
  if(!oneAffected(results[0]))return json({error:"Email already registered, member unavailable, or account changed; reopen account list"},409);
- return adminPage(db,"メールアドレスを変更しました。本人へ新しいログイン情報を案内してください。初回設定待ちの場合は招待コードを再発行してください。",200,memberModeEnabled(env),"",false,env.POPPOO_MAIL_LOGIN_ENABLED==="true");
+ return adminPage(db,"メールアドレスを変更しました。本人へ新しいログイン情報を案内してください。初回設定待ちの場合は招待コードを再発行してください。",200,memberModeEnabled(env),"",false,env.POPPOO_MAIL_LOGIN_ENABLED==="true",undefined,criticalStepUpEnabled(env));
 }
 
 // A deletion is one D1 statement. The migration's trigger verifies the live
@@ -2900,7 +2909,7 @@ async function accountDeletePage(env,session,id,request){
  const token=await deletionProof(request,session,a,expiry,counts);
  proof=hInput("impact_expiry",expiry)+hInput("impact_proof",token)+'<p>確認情報の有効期限は5分間です。関連件数が変化した場合は再確認してください。</p><label>削除対象のメールアドレスを入力<input name="impact_email" type="email" required maxlength="254" autocomplete="off"></label>';
  }
- return page("accountDelete","",200,'<p><a href="'+back+'">一覧へ戻る</a></p><article><h2>アカウント削除の確認</h2><p>対象：'+esc(a.email)+' / '+esc(a.role==="admin"?"管理者":a.member_id)+'</p><p>処理方式：'+esc(mode)+'</p><p>削除後は元に戻せません。メールアドレスは再利用できます。公式HPは変更しません。履歴保持削除の場合、メンバーIDは履歴との紐づけのため保持され、同一IDの再発行はできません。</p>'+impact+'<form method="post" action="/admin/account-delete">'+hInput("id",a.id)+hInput("expected_email",a.email)+hInput("expected_role",a.role)+hInput("expected_mode",a.mode)+proof+'<label>現在の自分のパスワード<input name="current" type="password" autocomplete="current-password" maxlength="1024" required></label><label><input type="checkbox" name="confirm" value="yes" required>対象・削除方式を確認し、削除に同意します</label><button>アカウントを削除する</button></form></article>',"admin");
+ return page("accountDelete","",200,'<p><a href="'+back+'">一覧へ戻る</a></p><article><h2>アカウント削除の確認</h2><p>対象：'+esc(a.email)+' / '+esc(a.role==="admin"?"管理者":a.member_id)+'</p><p>処理方式：'+esc(mode)+'</p><p>削除後は元に戻せません。メールアドレスは再利用できます。公式HPは変更しません。履歴保持削除の場合、メンバーIDは履歴との紐づけのため保持され、同一IDの再発行はできません。</p>'+impact+'<form method="post" action="/admin/account-delete">'+hInput("id",a.id)+hInput("expected_email",a.email)+hInput("expected_role",a.role)+hInput("expected_mode",a.mode)+proof+'<label>現在の自分のパスワード<input name="current" type="password" autocomplete="current-password" maxlength="1024" required></label>'+stepUpField(criticalStepUpEnabled(env))+'<label><input type="checkbox" name="confirm" value="yes" required>対象・削除方式を確認し、削除に同意します</label><button>アカウントを削除する</button></form></article>',"admin");
 }
 async function deleteStoppedAccount(env,session,form,request){
  const db=env.DB;
@@ -2918,12 +2927,13 @@ async function deleteStoppedAccount(env,session,form,request){
  if(!await limit(db,"account-deletion:"+session.id,5))return json({error:"Too many attempts"},429);
  const actor=await db.prepare("SELECT password_hash FROM accounts WHERE id=? AND role='admin' AND status='active' AND "+ADMIN_GUARD).bind(session.id,session.id).first();
  if(!actor||!await verifyPassword(current,actor.password_hash,env))return json({error:"Current password incorrect"},403);
- const result=await db.prepare("INSERT INTO account_deletions(account_id,mode,actor_id) SELECT id,mode,? FROM account_deletion_candidates WHERE id=? AND email=? AND role=? AND mode=? AND id<>? AND "+ADMIN_GUARD+" AND EXISTS(SELECT 1 FROM accounts WHERE id=? AND password_hash=?) RETURNING 1 AS affected").bind(session.id,id,email,role,mode,session.id,session.id,session.id,actor.password_hash).all();
+ if(!await confirmOperationStepUp(env,session,form,actor.password_hash))return json({error:"Fresh MFA confirmation required"},403);
+ const result=await db.prepare("INSERT INTO account_deletions(account_id,mode,actor_id) SELECT id,mode,? FROM account_deletion_candidates WHERE id=? AND email=? AND role=? AND mode=? AND id<>? AND "+ADMIN_GUARD+" AND EXISTS(SELECT 1 FROM accounts WHERE id=? AND password_hash=?)"+criticalLiveGuard(env)+" RETURNING 1 AS affected").bind(session.id,id,email,role,mode,session.id,session.id,session.id,actor.password_hash,...criticalLiveArgs(env,session)).all();
  if(!oneAffected(result))return page("accountDelete","状態または削除方式が変更されました。対象一覧から確認し直してください。",409,adminBack,"admin");
  return redirect(role==="admin"?"/admin/administrators":"/admin/accounts");
 }
 
-async function adminPage(db,message="",status=200,testEnabled=false,issued="",canDelete=false,mailLogin=false,url=new URL("https://portal.invalid/admin/accounts")){
+async function adminPage(db,message="",status=200,testEnabled=false,issued="",canDelete=false,mailLogin=false,url=new URL("https://portal.invalid/admin/accounts"),stepUp=false){
  const f=adminPeopleFilter(url,{roles:true});if(!f)return json({error:"Invalid filter"},400);
  const rows=(await db.prepare("SELECT a.id,a.email,a.member_id,a.role,a.status,CASE WHEN d.account_id IS NULL THEN 0 ELSE 1 END AS archived FROM accounts a LEFT JOIN account_deletions d ON d.account_id=a.id ORDER BY a.role,a.email").all()).results;
  let members=[],warning="";try{members=await publishedMembers();}catch{warning="<p>公開メンバー情報を取得できません。アカウント発行は停止中です。</p>";}
@@ -2932,7 +2942,7 @@ async function adminPage(db,message="",status=200,testEnabled=false,issued="",ca
 
  const labels={active:"有効",invited:"初回設定待ち",suspended:"利用停止"};
  const current=rows.filter(a=>!a.archived),searched=current.filter(a=>(f.role==="all"||a.role===f.role)&&f.match(a.member_id,a.id,members.find(m=>m.id===a.member_id)?.name)),matched=searched.filter(a=>f.state==="all"||a.status===f.state);
- const list=matched.slice(f.offset,f.offset+50).map(a=>'<article><strong>'+esc(members.find(m=>m.id===a.member_id)?.name||a.member_id||"運営管理者")+'</strong><p>'+esc(a.email)+'<br>'+esc(a.role==="admin"?"管理者":"メンバー")+'<br>'+esc(labels[a.status]||a.status)+'</p>'+(a.role==="member"?'<p><a href="/admin/dossier?member='+encodeURIComponent(a.id)+'">メンバーカルテ</a></p>':"")+'<details><summary>アカウント管理操作</summary>'+memberEmailEditor(a,testEnabled&&!(mailLogin&&a.email.toLowerCase().endsWith("@poppoo.jp")))+accountDeleteLink(a,canDelete&&testEnabled&&a.role==="member")+(testEnabled&&a.role==="member"&&a.status==="invited"?'<form method="post" action="/admin/invite"><input type="hidden" name="id" value="'+esc(a.id)+'"><button>招待コードを発行・再発行</button></form>':"")+(testEnabled&&a.role==="member"&&a.status!=="invited"?'<form method="post" action="/admin/reset-account"><input type="hidden" name="id" value="'+esc(a.id)+'"><label><input type="checkbox" name="confirm" value="yes" required>本人確認済み・旧パスワードと全セッションを無効にする</label><button>'+(a.status==="suspended"?"利用再開・再招待":"パスワード再設定・再招待")+'</button></form>':"")+(a.role==="member"&&a.status!=="suspended"?'<form method="post" action="/admin/suspend"><input type="hidden" name="id" value="'+esc(a.id)+'"><label><span>利用停止を実行する場合のみ押してください</span><button>利用停止・セッション失効</button></label></form>':"")+'</details></article>').join("");
+ const list=matched.slice(f.offset,f.offset+50).map(a=>'<article><strong>'+esc(members.find(m=>m.id===a.member_id)?.name||a.member_id||"運営管理者")+'</strong><p>'+esc(a.email)+'<br>'+esc(a.role==="admin"?"管理者":"メンバー")+'<br>'+esc(labels[a.status]||a.status)+'</p>'+(a.role==="member"?'<p><a href="/admin/dossier?member='+encodeURIComponent(a.id)+'">メンバーカルテ</a></p>':"")+'<details><summary>アカウント管理操作</summary>'+memberEmailEditor(a,testEnabled&&!(mailLogin&&a.email.toLowerCase().endsWith("@poppoo.jp")),stepUp)+accountDeleteLink(a,canDelete&&testEnabled&&a.role==="member")+(testEnabled&&a.role==="member"&&a.status==="invited"?'<form method="post" action="/admin/invite"><input type="hidden" name="id" value="'+esc(a.id)+'"><button>招待コードを発行・再発行</button></form>':"")+(testEnabled&&a.role==="member"&&a.status!=="invited"?'<form method="post" action="/admin/reset-account"><input type="hidden" name="id" value="'+esc(a.id)+'"><label><input type="checkbox" name="confirm" value="yes" required>本人確認済み・旧パスワードと全セッションを無効にする</label><button>'+(a.status==="suspended"?"利用再開・再招待":"パスワード再設定・再招待")+'</button></form>':"")+(a.role==="member"&&a.status!=="suspended"?'<form method="post" action="/admin/suspend"><input type="hidden" name="id" value="'+esc(a.id)+'"><label><span>利用停止を実行する場合のみ押してください</span><button>利用停止・セッション失効</button></label></form>':"")+'</details></article>').join("");
  const form=!testEnabled?"<p>アカウント発行は現在停止しています。</p>":eligible.length?'<form method="post" action="/admin/accounts"><label>公開メンバー<select name="member_id" required><option value="">選択してください</option>'+eligible.map(m=>'<option value="'+esc(m.id)+'">'+esc(m.name+(mailLogin?" / "+m.loginAddress:""))+'</option>').join("")+'</select></label>'+(mailLogin?'<p>ログイン用メールアドレスはMEMBER IDから自動設定します。転送先は本人が初回ログイン後に設定します。</p>':'<label>メールアドレス<input name="email" type="email" required maxlength="254"></label>')+'<button>アカウントを仮発行</button></form>':"<p>発行可能な公開メンバーはいません。</p>";
  const metrics='<div class="portal-metrics">'+[["すべて","all"],...Object.entries(labels).map(([v,l])=>[l,v])].map(([l,v])=>'<a class="portal-metric" href="'+esc("/admin/accounts?state="+v+"&role="+f.role+"&q="+encodeURIComponent(f.q))+'"><small>'+esc(l)+'</small><strong>'+searched.filter(a=>v==="all"||a.status===v).length+'件</strong></a>').join("")+'</div>';
  return page("adminAccounts",message,status,'<div class="rb-staff-home rb-support-work">'+adminBack+'<div class="portal-hero"><small>ACCOUNT MANAGEMENT</small><h2>アカウント管理</h2></div><div class="rb-manager-detail-actions"><a href="/admin/dossier">メンバーカルテ</a><a href="/admin/activity-report">活動状況集計</a></div>'+"<p>運営専用。"+(testEnabled?"招待機能が利用できます。":"招待機能は停止中です。")+"</p>"+(issued?'<article><h2>招待コード（24時間有効）</h2><label>一度だけ表示します<input readonly value="'+esc(issued)+'"></label><p><a href="/activate">初回設定ページ</a></p></article>':"")+'<section class="rb-staff-panel"><details><summary>アカウント仮発行</summary>'+warning+form+'</details></section>'+metrics+'<section class="rb-staff-panel"><h2>登録済みアカウント</h2>'+adminPeopleControls("/admin/accounts",f,true)+'<p>該当 '+matched.length+'件</p>'+(list||"<p>該当するアカウントはありません。</p>")+'<p>'+adminPeoplePager("/admin/accounts",f,matched.length)+'</p></section>'+(canDelete?'<h2>削除済み（履歴保持）</h2>'+(rows.filter(a=>a.archived).map(a=>'<p>'+esc(a.role==="admin"?"運営管理者":members.find(m=>m.id===a.member_id)?.name||a.member_id)+' / '+esc(a.id)+'</p>').join("")||"<p>該当なし</p>"):"")+'</div>');
@@ -5526,7 +5536,7 @@ async function accountSessionPanel(env,session,request,secondary){
   const rows=await ownActiveSessions(env.DB,session);
   const canRevoke=env.PORTAL_MAINTENANCE!=="true";
   const items=rows.map(r=>'<article class="portal-tile"><p><strong>'+(r.current?"現在のセッション":r.role==="admin"?"運営用セッション":"メンバー用セッション")+'</strong></p><p>開始：'+esc(displayJst(r.createdAt))+' / 有効期限：'+esc(sessionExpiryLabel(r.expiresAt))+'</p>'+(!r.current&&r.selector&&canRevoke?'<form method="post" action="/account/sessions">'+hInput("action","one")+hInput("selection",r.selector)+'<label><input type="checkbox" name="confirm" value="yes" required> このセッションを失効させる</label><button>ログアウトさせる</button></form>':"")+'</article>').join("");
-  const all=canRevoke&&rows.some(r=>r.current)&&pepperReady(env)&&kdfConfigValid(env)?'<h4>全端末からログアウト</h4><p>現在のセッションと統合アカウントに属するセッションを失効させます。再ログインが必要です。</p><form method="post" action="/account/sessions">'+hInput("action","all")+'<label>現在のパスワード<input type="password" name="current" maxlength="1024" autocomplete="current-password" required></label><label><input type="checkbox" name="confirm" value="yes" required> 全セッションを失効させる</label><button>全端末からログアウト</button></form>':"";
+  const all=canRevoke&&rows.some(r=>r.current)&&pepperReady(env)&&kdfConfigValid(env)?'<h4>全端末からログアウト</h4><p>現在のセッションと統合アカウントに属するセッションを失効させます。再ログインが必要です。</p><form method="post" action="/account/sessions">'+hInput("action","all")+'<label>現在のパスワード<input type="password" name="current" maxlength="1024" autocomplete="current-password" required></label>'+stepUpField(criticalStepUpEnabled(env),session.role)+'<label><input type="checkbox" name="confirm" value="yes" required> 全セッションを失効させる</label><button>全端末からログアウト</button></form>':"";
   return heading+'<p>有効なセッションを最大'+sessionControlLimit+'件表示します。端末の機種名やIPアドレスは表示しません。</p>'+(items||'<p>表示できるセッションがありません。</p>')+all;
  }catch{return heading+'<p>現在セッション情報を取得できません。</p>';}
 }
@@ -5541,6 +5551,7 @@ async function accountSessionAction(env,session,form){
   if(!await limit(db,"session-control-proof:"+session.id,5))return json({error:"Too many attempts"},429);
   const account=await db.prepare("SELECT a.password_hash FROM accounts a JOIN sessions s ON s.account_id=a.id WHERE a.id=? AND a.role=? AND a.status='active' AND a.password_hash<>'linked-secondary-disabled-v1' AND s.token_hash=? AND s.expires_at>? AND (a.role<>'admin' OR s.created_at>datetime('now','-1 hour'))").bind(session.id,session.role,session.mailContextHash,now()).first();
   if(!account||!await verifyPassword(password,account.password_hash,env))return json({error:"Authentication failed"},403);
+  if(!await confirmOperationStepUp(env,session,form,account.password_hash))return json({error:"Fresh MFA confirmation required"},403);
   result=await revokeOwnSessions(db,session,{action,passwordHash:account.password_hash});
  }else{
   if(form.getAll("selection").length!==1||form.getAll("current").length!==0)return json({error:"Invalid session selection"},400);
@@ -5570,7 +5581,7 @@ async function accountPage(env,session,message="",status=200,request=null){
  }
  const mfaPanel=!secondary&&env.PORTAL_TEST_MODE==="true"&&env.PORTAL_PRODUCTION_ENABLED!=="true"&&env.POPPOO_SECURITY_MFA_TEST_ENROLLMENT_ENABLED==="true"?'<p><a href="/account/mfa">多要素認証（MFA）設定 — 試験用</a></p>':"";
  const passkeyPanel=!secondary&&request&&env.POPPOO_SECURITY_PASSKEY_TEST_ENABLED==="true"&&(await import("./security-passkey-ui.mjs")).passkeyUiAvailable(env,new URL(request.url))?'<p><a href="/account/passkey">パスキー設定 — 試験用</a></p>':"";
- const password=(secondary?'<p>統合ログインのパスワード変更は管理者モードで行ってください。</p>':!pepperReady(env)?'<p>新方式の設定が完了していません。</p>':'<form method="post" action="/account/password"><label>現在のパスワード<input type="password" name="current" autocomplete="current-password" required maxlength="1024"></label><label>新しいパスワード（20文字以上、長いランダムな文字列を推奨）<input type="password" name="password" autocomplete="new-password" required minlength="20" maxlength="1024"></label><label>再入力<input type="password" name="confirm" autocomplete="new-password" required minlength="20" maxlength="1024"></label><button>変更して全端末からログアウト</button></form>');
+ const password=(secondary?'<p>統合ログインのパスワード変更は管理者モードで行ってください。</p>':!pepperReady(env)?'<p>新方式の設定が完了していません。</p>':'<form method="post" action="/account/password"><label>現在のパスワード<input type="password" name="current" autocomplete="current-password" required maxlength="1024"></label>'+stepUpField(criticalStepUpEnabled(env),session.role)+'<label>新しいパスワード（20文字以上、長いランダムな文字列を推奨）<input type="password" name="password" autocomplete="new-password" required minlength="20" maxlength="1024"></label><label>再入力<input type="password" name="confirm" autocomplete="new-password" required minlength="20" maxlength="1024"></label><button>変更して全端末からログアウト</button></form>');
  const nav=memberTaskNav([["登録情報","#rb-account-identity"],["連携・通知","#rb-account-links"],...(appearance?[["初期表示","#rb-account-start"]]:[]),["セキュリティ","#rb-account-security"]]);
  const content='<div class="rb-account-work">'+nav+'<div class="rb-account-grid"><div><section class="rb-account-panel" id="rb-account-identity"><h2>登録情報</h2><p>登録メールアドレス：'+esc(a.email)+'</p><p>現在のモード：'+(session.role==="admin"?"管理者":"メンバー")+'</p></section><section class="rb-account-panel" id="rb-account-links"><h2>連携・通知</h2>'+(integration+mailLink+discord||'<p>現在利用できる連携設定はありません。</p>')+'</section>'+(appearance?'<div id="rb-account-start">'+appearance+'</div>':"")+'</div><section class="rb-account-panel" id="rb-account-security"><h2>セキュリティ</h2>'+(legacy?'<p class="portal-notice">旧方式のパスワードです。新方式へ変更してください。</p>':"")+password+loginAlerts+loginHistory+sessionPanel+mfaPanel+passkeyPanel+'</section></div></div>';
  return page("account",message,status,content,session.role);
@@ -5583,8 +5594,9 @@ async function changePassword(env,session,form){
  if(!await limit(db,"password-change:"+session.id,5))return json({error:"Too many attempts"},429);
  const a=await db.prepare("SELECT password_hash FROM accounts WHERE id=? AND status='active'").bind(session.id).first();
  if(!a||!await verifyPassword(old,a.password_hash,env))return accountPage(env,session,"現在のパスワードを確認してください。",401);
+ if(!await confirmOperationStepUp(env,session,form,a.password_hash))return accountPage(env,session,"新しい認証コードを確認してください。",403);
  const hash=await hashPassword(password,env);
- const results=await db.batch([db.prepare("UPDATE accounts SET password_hash=?,updated_at=CURRENT_TIMESTAMP WHERE id=? AND status='active' AND password_hash=? RETURNING 1 AS affected").bind(hash,session.id,a.password_hash),db.prepare("DELETE FROM sessions WHERE account_id=? AND EXISTS(SELECT 1 FROM accounts WHERE id=? AND password_hash=?)").bind(session.id,session.id,hash)]);
+ const results=await db.batch([db.prepare("UPDATE accounts SET password_hash=?,updated_at=CURRENT_TIMESTAMP WHERE id=? AND status='active' AND password_hash=?"+criticalLiveGuard(env)+" RETURNING 1 AS affected").bind(hash,session.id,a.password_hash,...criticalLiveArgs(env,session)),db.prepare("DELETE FROM sessions WHERE account_id=? AND EXISTS(SELECT 1 FROM accounts WHERE id=? AND password_hash=?)").bind(session.id,session.id,hash)]);
  if(!oneAffected(results[0]))return json({error:"Account changed; sign in again"},409);
  return redirect("/",clearSessionCookie());
 }
@@ -5604,7 +5616,7 @@ async function resetMemberAccount(env,session,form){
  db.prepare("DELETE FROM activation_tokens WHERE account_id=? AND token_hash<>? AND EXISTS(SELECT 1 FROM activation_tokens WHERE token_hash=? AND account_id=?)").bind(id,hash,hash,id)
  ]);
  if(!oneAffected(result[0])||!oneAffected(result[1]))return json({error:"Reset unavailable; refresh account list"},409);
- return adminPage(db,"再設定用コードを発行しました。本人にのみ安全に渡してください。",200,true,token,false,env.POPPOO_MAIL_LOGIN_ENABLED==="true");
+ return adminPage(db,"再設定用コードを発行しました。本人にのみ安全に渡してください。",200,true,token,false,env.POPPOO_MAIL_LOGIN_ENABLED==="true",undefined,criticalStepUpEnabled(env));
 }
 async function portalHealth(env){
  const db=env.DB;
@@ -7811,7 +7823,7 @@ async function accountLinkAdminPage(env,session){
  const links=accountLinkAuthEnabled(env)?(await db.prepare("SELECT id,admin_id,member_id,state,revision FROM account_links ORDER BY created_at DESC LIMIT 501").all()).results:[];
  if(links.length>500)return json({error:"Link capacity exceeded"},503);
  const options=role=>'<option value="">選択してください</option>'+accounts.filter(x=>x.role===role&&(role!=="admin"||x.id!==session.id)&&!links.some(l=>[l.admin_id,l.member_id].includes(x.id))).map(x=>'<option value="'+esc(x.id)+'">'+esc((x.display_name||x.member_id||"")+' / '+x.email)+'</option>').join("");
- const password='<label>現在の自分のパスワード<input name="current" type="password" required maxlength="1024" autocomplete="current-password"></label>';
+ const password='<label>現在の自分のパスワード<input name="current" type="password" required maxlength="1024" autocomplete="current-password"></label>'+stepUpField(criticalStepUpEnabled(env));
  const confirm='<label><input type="checkbox" name="confirm" value="yes" required>対象者と操作内容を確認しました</label>';
  const recoverable=recovery?(await db.prepare(`SELECT l.id,l.revision,a.email AS admin_email,m.email AS member_email,m.status,
    (SELECT i.id FROM account_link_recovery_issues i WHERE i.link_id=l.id ORDER BY i.rowid DESC LIMIT 1) AS last_issue
@@ -7832,6 +7844,7 @@ async function issueAccountRecovery(env,session,request,form){
  if(!await limit(db,"account-recovery:"+session.id,5))return json({error:"Too many attempts"},429);
  const actor=await db.prepare("SELECT password_hash FROM accounts WHERE id=?").bind(session.id).first();
  if(!actor||!await verifyPassword(current,actor.password_hash,env))return json({error:"Current password incorrect"},403);
+ if(!await confirmOperationStepUp(env,session,form,actor.password_hash))return json({error:"Fresh MFA confirmation required"},403);
  const token=randomToken(),tokenHash=await digest(token),source=await digest(cookie(request));
  const issued=await db.prepare(`INSERT INTO account_link_recovery_issues(id,link_id,actor_id,token_hash,expires_at)
    SELECT ?,l.id,a.id,?,unixepoch()+3600 FROM account_links l JOIN accounts a ON a.id=?
@@ -7876,9 +7889,10 @@ async function mutateAccountLinkRequest(env,session,form){
  if(!state.allowed)return administrativeThrottleResponse(state,back);
  const actor=await db.prepare("SELECT password_hash FROM accounts WHERE id=? AND EXISTS(SELECT 1 FROM management_system_actors WHERE id=?)").bind(session.id,session.id).first();
  if(!actor||!await verifyPassword(current,actor.password_hash,env))return json({error:"Current password incorrect"},403);
+ if(!await confirmOperationStepUp(env,session,form,actor.password_hash))return json({error:"Fresh MFA confirmation required"},403);
  const refund=await db.prepare("UPDATE login_limits SET attempts=attempts-1 WHERE bucket_hash=? AND window_until=? AND attempts>0").bind(await digest(passwordKey),state.windowUntil).run();
  if(refund.success!==true)return json({error:"Account link authorization unavailable"},503);
- const guard="EXISTS(SELECT 1 FROM management_system_actors WHERE id=?) AND EXISTS(SELECT 1 FROM accounts WHERE id=? AND password_hash=?)",args=[session.id,session.id,actor.password_hash];
+ const guard="EXISTS(SELECT 1 FROM management_system_actors WHERE id=?) AND EXISTS(SELECT 1 FROM accounts WHERE id=? AND password_hash=?)"+criticalLiveGuard(env),args=[session.id,session.id,actor.password_hash,...criticalLiveArgs(env,session)];
  let q;
  if(action==="approve"){
  const admin=form.get("admin"),member=form.get("member");
@@ -8630,7 +8644,7 @@ async function handleRequest(request,env){
  if(request.method==="GET"&&path==="/admin/management")return managementAdminPage(env,await readSession(db,cookie(request)));
  if(request.method==="GET"&&path==="/admin/administrators"){const session=await readSession(db,cookie(request));return administratorsPage(env,session);}
  if(request.method==="GET"&&path.startsWith("/admin/hub/")){const key=path.slice("/admin/hub/".length);if(!Object.hasOwn(OX_ADMIN_HUBS,key))return json({error:"Not found"},404);const session=await readSession(db,cookie(request));if(!session)return loginEntry(path);if(session.role!=="admin")return json({error:"Forbidden"},403);return await oxAdminHub(env,session,key);}
- if(request.method==="GET"&&(path==="/admin"||path==="/admin/accounts")){const session=await readSession(db,cookie(request));if(!session)return loginEntry(path);if(session.role!=="admin")return json({error:"Forbidden"},403);return path==="/admin"?await adminOverview(env,session):await adminPage(db,"",200,memberModeEnabled(env),"",productionReady(env)&&await systemAdmin(db,session),env.POPPOO_MAIL_LOGIN_ENABLED==="true",url); }
+ if(request.method==="GET"&&(path==="/admin"||path==="/admin/accounts")){const session=await readSession(db,cookie(request));if(!session)return loginEntry(path);if(session.role!=="admin")return json({error:"Forbidden"},403);return path==="/admin"?await adminOverview(env,session):await adminPage(db,"",200,memberModeEnabled(env),"",productionReady(env)&&await systemAdmin(db,session),env.POPPOO_MAIL_LOGIN_ENABLED==="true",url,criticalStepUpEnabled(env)); }
  if(request.method!=="POST"||!["/lifecycle/detail","/admin/lifecycle/detail","/setup","/login","/auth/passkey/complete","/logout","/account/recovery","/account/mail","/admin/mail/test","/admin/mail/reconcile","/admin/mail/common","/admin/mail/migrate","/admin/accounts","/admin/suspend","/admin/invite","/admin/account-delete","/admin/administrators","/admin/account-links","/admin/account-links/recovery","/staff/work","/staff/work/note","/staff/meetings","/staff/requests","/staff/resources","/staff/notices","/admin/staff-notices","/projects","/admin/projects","/admin/projects/recovery","/admin/news-reservations","/member-support/reflections","/account/link","/account/start","/account/switch","/admin/organization","/admin/management","/management/contact","/management/meeting-outcome","/management/followups","/management/goals","/activate","/member/rank/save","/manager/rank/save","/admin/rank/save","/admin/rank/news","/admin/social-link","/profile/save","/profile/withdraw","/avatars/upload","/avatars/withdraw","/schedule/save","/schedule/delete","/schedule/collab","/schedule/recurring/save","/schedule/recurring/exception","/schedule/recurring/occurrence","/schedule/live/start","/schedule/live/end","/schedule/live/extend","/schedule/live/adhoc","/schedule/live/url","/activity/save","/activity/delete","/activity/publish","/notices/read","/notices/target-read","/collab-board/create","/collab-board/edit","/collab-board/join","/collab-board/withdraw","/collab-board/review","/collab-board/state","/admin/collab-board/state","/surveys/answer","/admin/surveys/create","/admin/surveys/state","/admin/surveys/edit","/admin/surveys/delete","/applications/submit","/applications/withdraw","/admin/notice-create","/admin/notice-toggle","/admin/notice-metadata","/admin/notice-target-save","/admin/notice-delete","/admin/application-review","/admin/collab-publish","/admin/collab-reconcile","/admin/review","/admin/review-bulk","/admin/reconcile","/account/password","/account/sessions","/account/mfa","/account/passkey","/account/discord/save","/account/discord/delete","/account/discord/test","/communication-center/read","/member-support/goals/save","/member-support/goals/state","/member-support/goals/event","/member-support/requests/create","/member-support/requests/reply","/member-support/requests/state","/admin/member-support/requests/reply","/admin/member-support/requests/state","/admin/member-support/requests/route","/admin/member-support/delegate","/staff/support-desk","/staff/partners","/member-voice","/admin/member-voice","/achievements","/admin/achievements","/admin/achievements/image-save","/admin/incidents","/admin/retention","/admin/config-history","/management/handover","/admin/recurring","/admin/organization/hierarchy","/member-support/plan","/admin/member-support/resources/save","/admin/member-support/resources/state","/admin/member-support/resources/image-save","/admin/cms-media/upload","/admin/cms-media/publish","/admin/cms-media/reconcile","/admin/cms-media/recover","/admin/cms-media/cleanup","/admin/media-migration/stage","/admin/media-migration/finalize","/admin/media-migration/stage-event","/admin/media-migration/finalize-event","/admin/media-migration/stage-profile","/admin/media-migration/finalize-profile","/admin/media-migration/recovery","/admin/member-support/assign","/admin/reset-account","/admin/member-email","/admin/notification-retry","/messages/send","/messages/read","/admin/messages/send","/admin/messages/read","/messages/read-all","/admin/messages/read-all","/admin/tasks/save","/events/save","/events/withdraw","/admin/events/master-create","/admin/events/master-link","/admin/events/master-edit","/admin/events/master-merge","/admin/events/master-reconcile","/admin/events/master-recover","/admin/events/media-cleanup","/admin/events/master-image-save","/admin/events/connect","/admin/events/bulk-add","/admin/events/add","/admin/events/edit","/admin/events/publish","/admin/events/return","/admin/events/remove","/admin/events/reconcile"].includes(path))return json({error:"Not found"},404);
  const origin=request.headers.get("Origin");
  if(origin!==url.origin||["cross-site","same-site"].includes(request.headers.get("Sec-Fetch-Site")))return json({error:"Cross-origin request rejected"},403);
@@ -8701,8 +8715,8 @@ async function handleRequest(request,env){
  if(path==="/account/start")return await saveStart(env,await readSession(db,cookie(request)),form);
  if(path==="/account/link")return activateAccountLink(env,await readSession(db,cookie(request)),request,form);
  if(path==="/account/switch")return switchAccountContext(env,await readSession(db,cookie(request)),request,form);
- if(path==="/admin/account-links/recovery")return await issueAccountRecovery(env,await readSession(db,cookie(request)),request,form);
- if(path==="/admin/account-links")return mutateAccountLinkRequest(env,await readSession(db,cookie(request)),form);
+ if(path==="/admin/account-links/recovery")return await issueAccountRecovery(env,await readMailSession(db,cookie(request)),request,form);
+ if(path==="/admin/account-links")return mutateAccountLinkRequest(env,await readMailSession(db,cookie(request)),form);
  if(path==="/member-support/plan")return await saveMonthlyPlan(env,await readSession(db,cookie(request)),request,form);
  if(path==="/member-support/reflections")return await saveMemberReflection(env,await readSession(db,cookie(request)),request,form);
  if(path===newsReservationPath)return await mutateScheduledNews(env,await readSession(db,cookie(request)),request,form);
@@ -8762,7 +8776,7 @@ async function handleRequest(request,env){
  if(!session||session.role!=="member"||!memberModeEnabled(env))return json({error:"Forbidden"},403);
  return await mutateMemberDiscord(env,session,form,path);
  }
- if(path==="/account/password"){const session=await readSession(db,cookie(request));if(!session||(session.role!=="admin"&&!memberModeEnabled(env)))return json({error:"Forbidden"},403);return await changePassword(env,session,form);}
+ if(path==="/account/password"){const session=await readMailSession(db,cookie(request));if(!session||(session.role!=="admin"&&!memberModeEnabled(env)))return json({error:"Forbidden"},403);return await changePassword(env,session,form);}
  if(path==="/account/passkey"){
   const {passkeyUiAvailable,passkeyEnrollmentPage}=await import("./security-passkey-ui.mjs");
   if(!passkeyUiAvailable(env,url))return json({error:"Not found"},404);
@@ -8842,7 +8856,7 @@ async function handleRequest(request,env){
  }
  if(path.startsWith("/admin/")){
  step="admin-session";
- const session=await readSession(db,cookie(request));if(session?.role!=="admin")return json({error:"Forbidden"},403);
+ const session=await (criticalStepUpEnabled(env)&&["/admin/account-delete","/admin/administrators","/admin/member-email"].includes(path)?readMailSession:readSession)(db,cookie(request));if(session?.role!=="admin")return json({error:"Forbidden"},403);
  if(path==="/admin/account-delete")return await deleteStoppedAccount(env,session,form,request);
  if(path==="/admin/administrators")return await mutateAdministrators(env,session,form);
  if(path==="/admin/tasks/save")return await saveTask(env,session,form);
@@ -8912,7 +8926,7 @@ async function handleRequest(request,env){
  if(path==="/admin/accounts"){
  if(!memberModeEnabled(env)||!pepperReady(env)||!kdfConfigValid(env))return json({error:"Account issuance disabled"},403);
  const memberId=form.get("member_id")||"",mailLogin=env.POPPOO_MAIL_LOGIN_ENABLED==="true";
- const issuancePage=(message,status)=>adminPage(db,message,status,memberModeEnabled(env),"",false,mailLogin);
+ const issuancePage=(message,status)=>adminPage(db,message,status,memberModeEnabled(env),"",false,mailLogin,undefined,criticalStepUpEnabled(env));
  if((!mailLogin&&!validEmail(email))||! /^[A-Za-z0-9_-]{1,100}$/.test(memberId))return await issuancePage("入力内容を確認してください。",400);
  // Issuance uses the same public, read-only registry as the account selection page.
  step="account-registry";
@@ -8937,7 +8951,7 @@ async function handleRequest(request,env){
   const result=await db.batch([db.prepare("DELETE FROM activation_tokens WHERE account_id IN (SELECT id FROM accounts WHERE id=? AND role='member' AND status='invited')").bind(id),db.prepare("INSERT INTO activation_tokens(token_hash,account_id,expires_at) SELECT ?,id,? FROM accounts WHERE id=? AND role='member' AND status='invited' RETURNING 1 AS affected").bind(tokenHash,now()+86400,id)]);
   if(!oneAffected(result[1]))return json({error:"Account not eligible"},409);
   step="invite-display";
-  return await adminPage(db,"招待コードを発行しました。",200,true,token,false,env.POPPOO_MAIL_LOGIN_ENABLED==="true");
+  return await adminPage(db,"招待コードを発行しました。",200,true,token,false,env.POPPOO_MAIL_LOGIN_ENABLED==="true",undefined,criticalStepUpEnabled(env));
  }
  if(path!=="/admin/suspend")return json({error:"Not found"},404);
  const mailSchema=await db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='mail_member_routes'").first();

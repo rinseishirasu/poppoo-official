@@ -112,6 +112,7 @@ jobs:
       - run: node --test portal-worker/tests/security_passkey_crypto.mjs
       - run: node --experimental-sqlite --test portal-worker/tests/security_passkey_store.mjs
       - run: node --experimental-sqlite --test portal-worker/tests/security_passkey_http.mjs
+      - run: node --experimental-sqlite --test portal-worker/tests/security_step_up.mjs
       - run: node --experimental-sqlite --test portal-worker/tests/security_login_risk.mjs
       - run: node --test portal-worker/tests/mail_routing.mjs
       - run: node --experimental-sqlite --test portal-worker/tests/mail_registry.mjs

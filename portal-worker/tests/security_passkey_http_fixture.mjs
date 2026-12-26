@@ -32,6 +32,15 @@ export async function httpFixture(){
  assert.deepEqual(await claimMfaAdmission(env,account,hash(token),r.recoveryCodes[0],clock()),{status:"verified",method:"recovery"});
  add(account.id,token);
  const factor=sql.prepare("SELECT factor_id FROM security_mfa_factors WHERE account_id=?").get(account.id).factor_id;
+ const enrollAdmin=async()=>{
+  const a=sql.prepare("SELECT id,role,email,password_hash FROM accounts WHERE id='system'").get();
+  const before=hash("admin-initial"),after=hash("admin-mfa-session"),t=clock();add(a.id,before);
+  const principal={id:a.id,role:a.role,mailContextHash:hash(before)};
+  const pending=await beginMfaEnrollment(env,principal,a.password_hash,t);assert.ok(pending);
+  const result=await confirmMfaEnrollment(env,principal,pending.enrollmentId,await totpCode(pending.secret,t-30),t);assert.ok(result);
+  assert.deepEqual(await claimMfaAdmission(env,a,hash(after),result.recoveryCodes[0],clock()),{status:"verified",method:"recovery"});add(a.id,after);
+  return {token:after,recoveryCodes:result.recoveryCodes,secret:pending.secret};
+ };
  const cookies=(session,c)=>[session?"__Host-poppoo_session="+session:"",c?"__Host-poppoo_csrf="+c:""].filter(Boolean).join("; ");
  const post=(path,fields,opts={})=>{
   const body=new URLSearchParams(fields);if(!body.has("csrf"))body.set("csrf",opts.csrf||csrf);
@@ -41,6 +50,6 @@ export async function httpFixture(){
  const get=(path,opts={})=>worker.fetch(new Request(origin+path,{headers:{Cookie:cookies(opts.token,opts.csrf||csrf),Accept:"text/html"}}),opts.env||env);
  const count=(table,where="1")=>sql.prepare("SELECT count(*) n FROM "+table+" WHERE "+where).get().n;
  const proof=t=>sql.prepare("SELECT method,used FROM security_mfa_session_proofs WHERE token_hash=?").get(hash(t));
- return {sql,db,env,account,token,ordinaryToken,factor,recoveryCodes:r.recoveryCodes,secret:m.secret,post,get,count,proof,close:()=>sql.close(),readSession:t=>readSession(db,t)};
+ return {sql,db,env,account,token,ordinaryToken,factor,enrollAdmin,recoveryCodes:r.recoveryCodes,secret:m.secret,post,get,count,proof,close:()=>sql.close(),readSession:t=>readSession(db,t)};
  }catch(e){sql.close();throw e;}
 }
