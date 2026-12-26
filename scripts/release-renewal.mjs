@@ -74,8 +74,34 @@ export function isPortalSender(b){
    && b.allowed_sender_addresses[0]==="noreply@poppoo.jp"
    && b.destination_address==null && b.allowed_destination_addresses==null;
 }
+// Only a preconfigured public read limiter may be inherited. Its fixed window
+// matches the Worker's Retry-After. The site chooses its own tested threshold.
+const limiterName="POPPOO_PUBLIC_API_LIMITER",limiterFlag="POPPOO_SECURITY_PUBLIC_LIMIT_ENABLED";
+export function publicLimitSnapshot(bindings){
+ const flags=bindings.filter(b=>b.name===limiterFlag);
+ const limits=bindings.filter(b=>b.name===limiterName||b.type==="ratelimit");
+ demand(flags.length<=1&&flags.every(b=>b.type==="plain_text"&&["true","false"].includes(b.text)),"PUBLIC_LIMIT_FLAG_INVALID");
+ demand(limits.length<=1&&(!flags.length||flags[0].text!=="true"||limits.length===1),"PUBLIC_LIMIT_BINDING_REQUIRED");
+ if(!limits.length)return null;
+ const b=limits[0],s=b.simple;
+ demand(b.name===limiterName&&b.type==="ratelimit"&&typeof b.namespace_id==="string"&&/^[1-9][0-9]*$/.test(b.namespace_id)
+  &&Object.keys(b).every(k=>["name","type","namespace_id","simple"].includes(k))
+  &&s&&Number.isSafeInteger(s.limit)&&s.limit>0&&s.period===60
+  &&Object.keys(s).every(k=>["limit","period","mitigation_timeout"].includes(k))
+  &&(!Object.hasOwn(s,"mitigation_timeout")||s.mitigation_timeout===0),"PUBLIC_LIMIT_BINDING_INVALID");
+ return [b.namespace_id,s.limit,s.period];
+}
+function assertLimitInheritance(existing,planned){
+ publicLimitSnapshot(existing);
+ demand(!planned.some(b=>b.type==="ratelimit"),"PUBLIC_LIMIT_INHERIT_REQUIRED");
+ for(const name of [limiterName,limiterFlag]){
+  const entries=planned.filter(b=>b.name===name);
+  demand(entries.length===existing.filter(b=>b.name===name).length&&entries.every(b=>b.type==="inherit"&&Object.keys(b).length===2),"PUBLIC_LIMIT_INHERIT_REQUIRED");
+ }
+}
 // Resolve inherited types against the settings snapshot before any mutation.
 export function variableCount(existing,planned){
+ assertLimitInheritance(existing,planned);
  const prior=new Map(existing.map(x=>[x.name,x]));
  const sender="POPPOO_MAIL_SENDER";
  if(existing.some(b=>b.type==="send_email"||b.name===sender)){
@@ -87,7 +113,7 @@ export function variableCount(existing,planned){
   if(b?.type==="send_email"||x.name===sender)demand(isPortalSender(b),"MAIL_SENDER_SCOPE");
   return b?.type;
  });
- demand(resolved.every(t=>["plain_text","json","secret_text","d1","kv_namespace","send_email"].includes(t)),"PLANNED_BINDING_TYPE_UNKNOWN");
+ demand(resolved.every(t=>["plain_text","json","secret_text","d1","kv_namespace","send_email","ratelimit"].includes(t)),"PLANNED_BINDING_TYPE_UNKNOWN");
  return resolved.filter(t=>["plain_text","json","secret_text"].includes(t)).length;
 }
 export function validateReleaseBindings(existing,planned,label="VARIABLE_COUNT_LIMIT"){
@@ -190,7 +216,8 @@ function maintenanceHealth(h){return h.ok===true&&h.revision===REV&&h.schemaRead
 function normalHealth(h,normal){return h.ok===true&&h.revision===REV&&h.schemaReady===true&&h.featureConfigurationValid===true&&h.productionEnabled===true&&h.publicationEnabled===true&&h.maintenanceEnabled===false&&h.scheduledPublicationEnabled===true&&h.auditDiffSchemaReady===true&&h.passwordKdfConfigValid===true&&h.discordEnabled===(normal.PORTAL_DISCORD_ENABLED==="true");}
 // Only non-secret settings are hashed; no credentials are persisted.
 function bindingDigest(bindings){
- return createHash("sha256").update(JSON.stringify(bindings.filter(b=>!Object.hasOwn(critical,b.name)).map(b=>[b.name,b.type,b.type==="plain_text"?b.text:b.type==="json"?b.json:b.type==="d1"?b.id:b.type==="kv_namespace"?b.namespace_id:b.type==="send_email"?[b.allowed_sender_addresses,b.destination_address,b.allowed_destination_addresses]:null]).sort((a,b)=>a[0].localeCompare(b[0])))).digest("hex");
+ const limit=publicLimitSnapshot(bindings);
+ return createHash("sha256").update(JSON.stringify(bindings.filter(b=>!Object.hasOwn(critical,b.name)).map(b=>[b.name,b.type,b.type==="plain_text"?b.text:b.type==="json"?b.json:b.type==="d1"?b.id:b.type==="kv_namespace"?b.namespace_id:b.type==="ratelimit"?limit:b.type==="send_email"?[b.allowed_sender_addresses,b.destination_address,b.allowed_destination_addresses]:null]).sort((a,b)=>a[0].localeCompare(b[0])))).digest("hex");
 }
 function loadMigrations(sha){
  const m=git("ls-tree","-r","--name-only",sha,"portal-worker/migrations").split("\n").filter(x=>/\/\d{4}_.+\.sql$/.test(x)).map(path=>({path,name:path.split("/").pop(),version:Number(path.split("/").pop().slice(0,4)),sql:source(sha,path)})).sort((a,b)=>a.version-b.version);

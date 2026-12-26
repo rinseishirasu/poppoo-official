@@ -47,6 +47,11 @@ function fixture(fault="",ledger="verified"){
  if(ledger==="verified"){db.exec("CREATE TABLE d1_migrations(id INTEGER PRIMARY KEY,name TEXT UNIQUE,applied_at TEXT DEFAULT CURRENT_TIMESTAMP)");for(const m of history.filter(m=>m.version>70))db.prepare("INSERT INTO d1_migrations(name) VALUES (?)").run(m.name);}
  const rows=sql=>db.prepare(sql).all(),writes=[],logs=[];let head=plan.base,revision=prepared.baseRevision,ver=1,locked=false,content,settingsContent,maintenance=false;
  let bindings=[...Object.entries(normal).map(([name,text])=>({name,type:"plain_text",text})),{name:"DB",type:"d1",id},{name:"RELEASE_CONTROL_DB",type:"d1",id:controlId},{name:"MEDIA_KV",type:"kv_namespace",namespace_id:"a".repeat(32)},{name:"PASSWORD_PEPPER",type:"secret_text"},{name:"GITHUB_PUBLISH_TOKEN",type:"secret_text"}];
+ const withLimit=fault.startsWith("limit-");
+ if(withLimit){
+  bindings.push({name:"POPPOO_SECURITY_PUBLIC_LIMIT_ENABLED",type:"plain_text",text:"true"});
+  if(fault!=="limit-missing")bindings.push({name:"POPPOO_PUBLIC_API_LIMITER",type:"ratelimit",namespace_id:"1010",simple:{limit:120,period:60}});
+ }
  const version=()=>String(ver).repeat(8)+"-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
  const touch=s=>{writes.push(s);if(fault===s)throw Error("fixture:"+s);};
  const readHealth=async()=>({ok:true,revision:"renewal-update-rc1",hotfixRevision:revision,dbReleaseGateVersion:1,dbReleaseTrackingVersion:1,dbReleaseTrackingReady:true,dbReleaseTrackingClosed:barrierClosed,dbReleaseGateActive:maintenance,schemaReady:true,featureConfigurationValid:true,productionEnabled:!maintenance,publicationEnabled:!maintenance,maintenanceEnabled:maintenance,scheduledPublicationEnabled:!maintenance,auditDiffSchemaReady:true,passwordKdfConfigValid:true,discordEnabled:!maintenance});
@@ -59,10 +64,13 @@ function fixture(fault="",ledger="verified"){
    const next=JSON.parse(await o.body.get("settings").text()).bindings;
    const stage=maintenance?"exit":"enter";if(stage==="enter")assert.ok(settingsContent);touch(stage);
    bindings=next.map(b=>b.type==="inherit"?bindings.find(x=>x.name===b.name):b);
+   if(fault==="limit-enter"&&stage==="enter")bindings.find(b=>b.type==="ratelimit").namespace_id="1011";
    maintenance=bindings.find(b=>b.name==="PORTAL_MAINTENANCE").text==="true";ver++;return {};
   }
   if(p===wp&&o.method==="PUT"){
-   touch("upload");assert.equal(maintenance,true);const meta=JSON.parse(await o.body.get("metadata").text());assert.ok(meta.bindings.every(b=>b.type==="inherit"));assert.ok((await o.body.get("index.js").text()).includes('hotfixRevision:"'+prepared.targetRevision+'"'));revision=prepared.targetRevision;ver++;return {};
+   touch("upload");assert.equal(maintenance,true);const meta=JSON.parse(await o.body.get("metadata").text());assert.ok(meta.bindings.every(b=>b.type==="inherit"));if(withLimit)assert.deepEqual(meta.bindings.find(b=>b.name==="POPPOO_PUBLIC_API_LIMITER"),{name:"POPPOO_PUBLIC_API_LIMITER",type:"inherit"});
+   if(fault==="limit-upload")bindings.find(b=>b.type==="ratelimit").simple.limit++;
+   assert.ok((await o.body.get("index.js").text()).includes('hotfixRevision:"'+prepared.targetRevision+'"'));revision=prepared.targetRevision;ver++;return {};
   }
   throw Error("unexpected worker path");
  };
@@ -113,3 +121,17 @@ for(const [fault,expected] of [["lock",["lock"]],["settings",["lock","settings"]
  if(!["lock","settings","settings-readback","enter"].includes(fault))assert.equal(x.maintenance,true);
  assert.equal(signature(x.rows(schemaSql)),["sql-timeout-after-commit","upload","publish","pages","exit"].includes(fault)?spec.target.schema:spec.baseline.schema);
  }finally{x.db.close();}});
+test("existing public limiter survives maintenance, upload and exit",async()=>{
+ const x=fixture("limit-ok");
+ try{assert.equal((await run(x)).status,"applied");assert.equal(x.maintenance,false);}
+ finally{x.db.close();}
+});
+for(const [fault,writes] of [["limit-missing",[]],["limit-enter",["lock","settings","enter"]],["limit-upload",["lock","settings","enter","checkpoint","sql","upload"]]]){
+ test("stop before publication on "+fault,async()=>{
+  const x=fixture(fault);
+  try{
+   await assert.rejects(run(x),/PUBLIC_LIMIT_BINDING_REQUIRED|DB_ADAPTER_BINDING_CHANGED/);
+   assert.deepEqual(x.writes,writes);assert.equal(x.head,spec.prepared.plan.base);
+  }finally{x.db.close();}
+ });
+}

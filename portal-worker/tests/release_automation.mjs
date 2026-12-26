@@ -289,3 +289,15 @@ test("Reborn direct CLI initializes its exact scope before preflight; no credent
   assert.equal(r.status,1,r.stderr);assert.match(r.stderr,/RELEASE_STOP: LOCAL_CREDENTIALS_REQUIRED/);
  }finally{rmSync(cwd,{recursive:true,force:true});}
 });
+test("code-only settings comparison preserves the public read limit across control changes",async()=>{
+ const rate={name:"POPPOO_PUBLIC_API_LIMITER",type:"ratelimit",namespace_id:"1001",simple:{limit:75,period:60}};
+ const flag={name:"POPPOO_SECURITY_PUBLIC_LIMIT_ENABLED",type:"plain_text",text:"true"};
+ const stored=[...bindingsOf(strictControls),flag,rate],active=[...bindingsOf(liveControls),flag];
+ const {bindings,overrides}=await resolveFixture(stored,[...active,structuredClone(rate)]);
+ assert.deepEqual(bindingList(bindings,overrides).find(b=>b.name===rate.name),{name:rate.name,type:"inherit"});
+ for(const change of [{namespace_id:"1002"},{simple:{limit:80,period:60}}]){
+  await assert.rejects(resolveFixture(stored,[...active,{...rate,...change}]),/BINDINGS_CHANGED/);
+ }
+ await assert.rejects(resolveFixture(stored,[...active,{...rate,simple:{limit:75,period:10}}]),/PUBLIC_LIMIT_BINDING_INVALID/);
+ await assert.rejects(resolveFixture(stored,active),/BINDINGS_CHANGED|PUBLIC_LIMIT_BINDING_REQUIRED/);
+});

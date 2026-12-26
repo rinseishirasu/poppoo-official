@@ -1,7 +1,7 @@
 // Phase 3-D: production API adapter; no CLI or secret-bearing workflow yet.
 import {attemptRef} from "./db-release-restart.mjs";
 import {createHash} from "node:crypto";
-import {request,bindingList,validateReleaseBindings,multipart,signature,schemaSql,ensureNotBusy,normalHealth,waitPublished,poll,bindingDigest,isPortalSender} from "./release-renewal.mjs";
+import {request,bindingList,validateReleaseBindings,multipart,signature,schemaSql,ensureNotBusy,normalHealth,waitPublished,poll,bindingDigest,isPortalSender,publicLimitSnapshot} from "./release-renewal.mjs";
 import {controlSnapshot} from "./release-automation.mjs";
 import {assertDbRead,verifyLedger,validateBookmark} from "./db-release-inspect.mjs";
 import {approvedBatches,assertExactBatch,strictControls} from "./db-release-execute.mjs";
@@ -70,7 +70,11 @@ const countsSql="SELECT role,status,COUNT(*) AS n FROM accounts GROUP BY role,st
 const tableSql="SELECT name FROM sqlite_master WHERE type='table' AND name='d1_migrations'",ledgerSql="SELECT name FROM d1_migrations ORDER BY name";
 const busyExtra="SELECT COUNT(*) AS n FROM private_media_objects WHERE state='reserved'";
 const normalControls=c=>c.PORTAL_MAINTENANCE==="false"&&c.PORTAL_PRODUCTION_ENABLED==="true"&&c.PORTAL_PUBLICATION_ENABLED==="true"&&c.PORTAL_TEST_MODE==="false"&&c.PORTAL_RECOVERY_ENABLED==="false";
-const frozenBindings=b=>digest(JSON.stringify(b.filter(x=>!Object.hasOwn(strictControls,x.name)).map(x=>[x.name,x.type,x.type==="plain_text"?x.text:x.type==="json"?x.json:x.type==="d1"?x.id:x.type==="kv_namespace"?x.namespace_id:null]).sort((a,b)=>a[0].localeCompare(b[0]))));
+// Preserve prior checkpoint hashes for all environments without a limiter.
+const frozenBindings=b=>{
+ const limit=publicLimitSnapshot(b);
+ return digest(JSON.stringify(b.filter(x=>!Object.hasOwn(strictControls,x.name)).map(x=>[x.name,x.type,x.type==="plain_text"?x.text:x.type==="json"?x.json:x.type==="d1"?x.id:x.type==="kv_namespace"?x.namespace_id:x.type==="ratelimit"?limit:null]).sort((a,b)=>a[0].localeCompare(b[0]))));
+};
 // /settings may describe the failed newest upload instead of the deployed
 // rollback. Never accept differences outside the six reviewed controls.
 // Preserve the legacy frozenBindings digest for the encrypted old snapshot.

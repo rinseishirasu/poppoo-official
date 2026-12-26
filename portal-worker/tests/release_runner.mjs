@@ -114,3 +114,30 @@ assert.throws(()=>validateReleaseBindings([sender],[]),/MAIL_SENDER/);
 assert.throws(()=>validateReleaseBindings([sender],[sender]),/MAIL_SENDER/);
 assert.throws(()=>validateReleaseBindings([sender],[keepSender,keepSender]),/MAIL_SENDER/);
 assert.throws(()=>validateReleaseBindings([],[{name:"UNSUPPORTED",type:"unknown"}]),/PLANNED_BINDING_TYPE_UNKNOWN/);
+
+// A release can only carry an existing limiter and switch forward, never create
+// or reconfigure them. The limiter is a resource, the switch is a variable.
+const limiter={name:"POPPOO_PUBLIC_API_LIMITER",type:"ratelimit",namespace_id:"1001",simple:{period:60,limit:120}};
+const enabled={name:"POPPOO_SECURITY_PUBLIC_LIMIT_ENABLED",type:"plain_text",text:"true"};
+const inherit=b=>({name:b.name,type:"inherit"});
+const publicPlan=[limiter,enabled].map(inherit);
+assert.equal(validateReleaseBindings([limiter,enabled],[...publicPlan,...vars]),64);
+assert.equal(validateReleaseBindings([limiter],[inherit(limiter)]),0);
+assert.equal(validateReleaseBindings([{...enabled,text:"false"}],[inherit(enabled)]),1);
+assert.equal(bindingDigest([limiter]),bindingDigest([{...limiter,simple:{limit:120,period:60,mitigation_timeout:0}}]));
+for(const item of [{...limiter,namespace_id:"1002"},{...limiter,simple:{period:60,limit:121}}]){
+ assert.notEqual(bindingDigest([limiter]),bindingDigest([item]));
+}
+for(const bad of [[enabled],[limiter,limiter],[enabled,enabled,limiter],[{...enabled,text:"1"}],
+ [{...limiter,name:"OTHER"}],[{...limiter,type:"plain_text"}],[{...limiter,namespace_id:"0"}],
+ [{...limiter,namespace_id:1001}],[{...limiter,simple:null}],
+ ...[{period:10},{limit:0},{limit:1.5},{limit:"120"},{mitigation_timeout:120},{unknown:true}].map(delta=>[{...limiter,simple:{...limiter.simple,...delta}}])]){
+ assert.throws(()=>validateReleaseBindings(bad,bad.map(inherit)),/PUBLIC_LIMIT/);
+}
+for(const plan of [[inherit(enabled)],[inherit(limiter)],publicPlan.concat(inherit(limiter)),
+ [limiter,inherit(enabled)],[inherit(limiter),{...enabled,text:"false"}],[{...inherit(limiter),version_id:"other"},inherit(enabled)]]){
+ assert.throws(()=>validateReleaseBindings([limiter,enabled],plan),/PUBLIC_LIMIT_INHERIT/);
+}
+assert.throws(()=>validateReleaseBindings([], [limiter]),/PUBLIC_LIMIT_INHERIT/);
+assert.throws(()=>validateReleaseBindings([], [inherit(limiter)]),/PUBLIC_LIMIT_INHERIT/);
+console.log("PASS public limiter inheritance, count and drift checks");

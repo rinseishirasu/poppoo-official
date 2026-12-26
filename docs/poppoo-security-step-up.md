@@ -67,3 +67,20 @@ writes. Verify allowed origins, alternate Worker host routes, WAF and bot
 rules in staging before rollout. Revert the flag first if traffic is blocked.
 No binding or edge configuration was deployed. KDF stays at 100000 until
 actual Workers runtime compatibility and resource use are measured.
+
+### Release checks for the optional limiter
+
+The shared release planner only inherits the existing switch and limiter.
+Configure neither through the release job. The supported shape is one
+`ratelimit` named `POPPOO_PUBLIC_API_LIMITER` with a positive decimal string
+`namespace_id`, positive integer `simple.limit`, `simple.period` of 60 and no
+extended mitigation timeout. A missing switch means OFF. An explicit switch
+must be plain text `true` or `false`. ON without the binding blocks planning.
+
+Code-only settings comparison and the standard DB adapter now include the
+namespace and budget in their checks. Legacy incident-specific replay paths
+remain restricted. Historical checkpoint formats without this binding stay
+unchanged. Rehearse readback and inheritance on staging with the actual
+Cloudflare settings response before activation. If a field is unavailable,
+stop and review the response shape without logging raw settings. Keep
+deployment approval and scope checks separate from these offline tests.
