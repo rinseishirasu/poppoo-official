@@ -21,7 +21,7 @@ export async function confirmCriticalStepUp(env,session,form,passwordHash){
  if(!code)return false;
  // Reuse the proven TOTP/recovery CAS. Its random grant is never returned
  // to the caller and is removed only if the original session is still live.
- const grant=random(),proof=await claimMfaAdmission(env,account,grant,code);
+ const grant=random(),proof=await claimMfaAdmission(env,account,grant,code,Math.floor(Date.now()/1000),"critical-operation");
  if(proof.status!=="verified"||!["totp","recovery"].includes(proof.method))return false;
  const result=await db.prepare("DELETE FROM security_mfa_session_proofs WHERE token_hash=? AND account_id=? AND factor_account_id=? AND factor_id=? AND used=0 AND admit_until>unixepoch() AND "+live+" RETURNING 1 AS affected").bind(grant,account.id,account.id,account.factor_id,...args).all();
  return one(result);
