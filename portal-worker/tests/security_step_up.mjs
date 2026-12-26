@@ -93,3 +93,26 @@ test("account integration approvals and recovery issuance require distinct fresh
  assert.equal(f.count("account_link_recovery_issues"),1);
  assert.equal(f.count("security_mfa_session_proofs","used=0"),0);
 });
+test("member account issuance, invitation, reset and suspension independently require password and fresh admin MFA",async t=>{
+ const f=await fixture(t),admin=await f.enrollAdmin(),env=f.on,opts={env,token:admin.token};
+ t.mock.method(globalThis,"fetch",async input=>{assert.ok(String(input).endsWith("/data/talents.json"));return Response.json([{id:"fixture-new-member",name:"Fixture new member",published:true}]);});
+ let r=await f.get("/admin/accounts",opts);assert.equal(r.status,200);const html=await r.text();assert.match(html,/name="current"/);assert.match(html,/name="mfa"/);
+ const fields={member_id:"fixture-new-member",email:"new-member@example.invalid"};
+ r=await f.post("/admin/accounts",fields,opts);assert.equal(r.status,403);
+ r=await f.post("/admin/accounts",{...fields,current:password,mfa:admin.recoveryCodes[1]},opts);assert.equal(r.status,303);
+ const row=f.sql.prepare("SELECT id,status FROM accounts WHERE email=?").get(fields.email);assert.equal(row.status,"invited");
+ const invite={id:row.id,current:password,mfa:admin.recoveryCodes[2]};
+ r=await f.post("/admin/invite",invite,opts);assert.equal(r.status,200);assert.equal(f.sql.prepare("SELECT count(*) n FROM activation_tokens WHERE account_id=?").get(row.id).n,1);
+ f.sql.prepare("UPDATE accounts SET status='active',password_hash=? WHERE id=?").run(f.account.password_hash,row.id);
+ r=await f.post("/admin/reset-account",{id:row.id,confirm:"yes",current:password,mfa:admin.recoveryCodes[2]},opts);assert.equal(r.status,403);assert.equal(f.sql.prepare("SELECT status FROM accounts WHERE id=?").get(row.id).status,"active");
+ r=await f.post("/admin/reset-account",{id:row.id,confirm:"yes",current:password,mfa:admin.recoveryCodes[3]},opts);assert.equal(r.status,200);assert.equal(f.sql.prepare("SELECT status FROM accounts WHERE id=?").get(row.id).status,"invited");
+ // Enrollment proof, two prior operations and a replay have already
+ // spent the MFA bucket. A real user waits for its 15-minute expiry.
+ r=await f.post("/admin/suspend",{id:row.id,current:password,mfa:admin.recoveryCodes[4]},opts);assert.equal(r.status,403);
+ assert.equal(f.sql.prepare("SELECT status FROM accounts WHERE id=?").get(row.id).status,"invited");
+ f.sql.exec("UPDATE login_limits SET window_until=unixepoch()-1");
+ r=await f.post("/admin/suspend",{id:row.id,current:password,mfa:admin.recoveryCodes[4]},opts);assert.equal(r.status,303);
+ assert.equal(f.sql.prepare("SELECT status FROM accounts WHERE id=?").get(row.id).status,"suspended");
+ assert.equal(f.sql.prepare("SELECT count(*) n FROM activation_tokens WHERE account_id=?").get(row.id).n,0);
+ assert.equal(f.count("security_mfa_session_proofs","used=0"),0);
+});
