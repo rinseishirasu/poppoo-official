@@ -56,18 +56,18 @@ export async function confirmMfaEnrollment(env,session,enrollmentId,submitted,t=
  if(results.length!==1+digests.length||!results.every(one))return null;
  return {recoveryCodes:codes};
 }
-async function spendMfaAttempt(db,accountId,t){
- const bucket=hex(await crypto.subtle.digest("SHA-256",new TextEncoder().encode("poppoo-mfa-login:"+accountId)));
+async function spendMfaAttempt(db,accountId,t,purpose="login"){
+ const bucket=hex(await crypto.subtle.digest("SHA-256",new TextEncoder().encode((purpose==="recovery-rotation"?"poppoo-mfa-recovery-rotation:":"poppoo-mfa-login:")+accountId)));
  const r=await db.prepare("INSERT INTO login_limits(bucket_hash,attempts,window_until) VALUES (?,1,?) ON CONFLICT(bucket_hash) DO UPDATE SET attempts=CASE WHEN window_until<=? THEN 1 ELSE MIN(attempts+1,1000000) END,window_until=CASE WHEN window_until<=? THEN excluded.window_until ELSE window_until END RETURNING attempts,window_until").bind(bucket,t+900,t,t).first();
  return !!r&&Number.isSafeInteger(r.attempts)&&r.attempts>=1&&r.attempts<=5&&Number.isSafeInteger(r.window_until)&&r.window_until>t&&r.window_until<=t+900;
 }
-export async function claimMfaAdmission(env,account,tokenHash,submitted,t=clock()){
+export async function claimMfaAdmission(env,account,tokenHash,submitted,t=clock(),purpose="login"){
  // The upstream route must have verified the current password before calling.
- if(!accountValid(account)||!hex64(tokenHash)||!validTime(t))return {status:"denied"};
+ if(!accountValid(account)||!hex64(tokenHash)||!validTime(t)||!["login","recovery-rotation"].includes(purpose))return {status:"denied"};
  const db=env.DB,row=await db.prepare("SELECT a.id,f.factor_id,f.sealed_secret,f.last_step FROM accounts a LEFT JOIN security_mfa_factors f ON f.account_id=a.id WHERE a.id=? AND a.role=? AND a.email=? AND a.status='active' AND a.password_hash=?").bind(...accountArgs(account)).first();
  if(!row)return {status:"denied"};
  if(!row.factor_id)return {status:"not-required"};
- if(!mfaCryptoReady(env)||!await spendMfaAttempt(db,account.id,t))return {status:"denied"};
+ if(!mfaCryptoReady(env)||!await spendMfaAttempt(db,account.id,t,purpose))return {status:"denied"};
  const op=random();
  let update,grant;
  if(typeof submitted==="string"&&/^\d{6}$/.test(submitted)){

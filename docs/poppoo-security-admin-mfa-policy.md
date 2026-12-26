@@ -40,8 +40,12 @@ system administrator for a new controlled onboarding process.
 A valid recovery code permits password + one-time recovery login under the
 existing replay guard. No password-only factor reset, automatic MFA removal,
 or break-glass portal bypass exists. Rolling back the mandatory flag does not
-disable MFA of already enrolled accounts. Recovery code replenishment and
-authenticated factor replacement are separate unfinished tasks; loss of both
+disable MFA of already enrolled accounts. Recovery code replenishment is available on the staged administrator MFA page:
+current password, fresh TOTP or unused recovery code, and live verified session
+are required. Eight replacement codes are shown once; all old codes and all
+canonical/linked sessions are revoked. Rotation has its own five-attempt per
+15-minute factor limit, in addition to the existing login and mutation limits.
+Authenticated factor replacement remains unfinished; loss of both
 the authenticator and all recovery codes requires verified operational
 recovery, not self-service. Keep the mandatory flag OFF in production until
 these procedures, real D1/real authenticator tests and release safety review

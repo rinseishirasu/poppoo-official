@@ -1,0 +1,32 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {httpFixture,password,tokenFrom} from "./security_passkey_http_fixture.mjs";
+import {rotateAdminRecoveryCodes} from "../security-mfa-recovery-rotation.mjs";
+import {hash} from "./security_passkey_http_fixture.mjs";
+const envFor=f=>({...f.env,PORTAL_TEST_MODE:"false",PORTAL_PRODUCTION_ENABLED:"true",POPPOO_SECURITY_ADMIN_MFA_ENROLLMENT_ENABLED:"true",POPPOO_SECURITY_ADMIN_MFA_REQUIRED:"true"});
+const rotate=(f,env,token,code,current=password)=>f.post("/account/mfa",{action:"rotate",current,mfa:code,acknowledge:"yes"},{env,token});
+test("password and fresh one-use factor rotate recovery codes atomically and revoke every admin session",async t=>{
+ const f=await httpFixture();t.after(f.close);const env=envFor(f),admin=await f.enrollAdmin();
+ const factor=f.sql.prepare("SELECT factor_id FROM security_mfa_factors WHERE account_id='system'").get().factor_id;
+ let r=await f.get("/account/mfa",{env,token:admin.token});assert.equal(r.status,200);assert.match(await r.text(),/復旧コードを再発行/);
+ r=await rotate(f,env,admin.token,admin.recoveryCodes[1],"wrong");assert.equal(r.status,401);
+ assert.equal(f.count("security_mfa_recovery_codes","account_id='system' AND consumed_at IS NULL"),7);
+ r=await rotate(f,env,admin.token,admin.recoveryCodes[0]);assert.equal(r.status,401);
+ const other=tokenFrom(await f.post("/login",{email:"system@example.invalid",password,mfa:admin.recoveryCodes[2]},{env}));assert.ok(other);
+ r=await rotate(f,env,admin.token,admin.recoveryCodes[1]);assert.equal(r.status,200);
+ assert.equal(r.headers.get("Referrer-Policy"),"no-referrer");const html=await r.text(),codes=[...html.matchAll(/<code>((?:[A-F0-9]{4}-){7}[A-F0-9]{4})<\/code>/g)].map(x=>x[1]);assert.equal(codes.length,8);
+ assert.equal(f.count("security_mfa_recovery_codes","account_id='system'"),8);assert.equal(f.count("security_mfa_recovery_codes","account_id='system' AND consumed_at IS NULL"),8);
+ assert.equal(f.sql.prepare("SELECT factor_id FROM security_mfa_factors WHERE account_id='system'").get().factor_id,factor);
+ assert.equal(await f.readSession(admin.token),null);assert.equal(await f.readSession(other),null);
+ assert.ok(!JSON.stringify(f.sql.prepare("SELECT * FROM security_mfa_recovery_codes WHERE account_id='system'").all()).includes(codes[0]));
+ r=await f.post("/login",{email:"system@example.invalid",password,mfa:admin.recoveryCodes[3]},{env});assert.equal(r.status,401);
+ r=await f.post("/login",{email:"system@example.invalid",password,mfa:codes[0]},{env});assert.equal(r.status,303);assert.ok(tokenFrom(r));
+});
+test("concurrent rotations allow only one successful replacement even with distinct codes",async t=>{
+ const f=await httpFixture();t.after(f.close);const env=envFor(f),a=await f.enrollAdmin();
+ const account=f.sql.prepare("SELECT id,role,email,password_hash FROM accounts WHERE id='system'").get(),session={id:"system",role:"admin",mailContextHash:hash(a.token)};
+ const results=await Promise.all([rotateAdminRecoveryCodes(env,session,account,a.recoveryCodes[1]),rotateAdminRecoveryCodes(env,session,account,a.recoveryCodes[2])]);
+ assert.equal(results.filter(x=>x?.length===8).length,1);
+ assert.equal(f.count("security_mfa_recovery_codes","account_id='system' AND consumed_at IS NULL"),8);
+ assert.equal(f.count("security_mfa_session_proofs","account_id='system'"),0);
+});
