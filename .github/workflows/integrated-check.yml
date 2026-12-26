@@ -114,6 +114,7 @@ jobs:
       - run: node --experimental-sqlite --test portal-worker/tests/security_passkey_http.mjs
       - run: node --experimental-sqlite --test portal-worker/tests/security_step_up.mjs
       - run: node --experimental-sqlite --test portal-worker/tests/security_step_up_privileges.mjs
+      - run: node --experimental-sqlite --test portal-worker/tests/security_switch_public.mjs
       - run: node --experimental-sqlite --test portal-worker/tests/security_admin_mfa_readiness.mjs
       - run: node --experimental-sqlite --test portal-worker/tests/security_admin_mfa_policy.mjs
       - run: node --experimental-sqlite --test portal-worker/tests/security_mfa_recovery_rotation.mjs

@@ -7951,7 +7951,7 @@ async function accountIntegrationPage(env,session){
  const qualifications=live&&managementEnabled(env)?(await db.prepare("SELECT account_id FROM management_active_staff WHERE account_id IN (?,?)").bind(link.admin_id,link.member_id).all()).results:[];
  const staff=live&&staffPortalEnabled(env)?(await db.prepare("SELECT account_id FROM organization_active_staff WHERE account_id IN (?,?)").bind(link.admin_id,link.member_id).all()).results:[];
  const operational=(label,href,rows)=>{const q=rows[0];if(!q)return "";return '<li><strong>'+label+'</strong>：'+(q.account_id===session.id?'<a href="'+href+'">開く</a>':'上のモード切替後に利用できます（'+(q.account_id===link.admin_id?"管理者":"所属ライバー")+'モード）')+'</li>';};
- const form=live?'<form method="post" action="/account/switch">'+hInput("revision",link.revision)+hInput("target",session.role==="admin"?"member":"admin")+(session.role==="member"?'<label>統合ログインのパスワード<input type="password" name="current" maxlength="1024" autocomplete="current-password" required></label>':"")+'<button>'+(session.role==="admin"?"MEMBER PORTALへ切替":"ADMIN CENTERへ切替")+'</button></form>':'<p>統合アクセス停止中です。運営に復旧を依頼してください。</p>';
+ const form=live?'<form method="post" action="/account/switch">'+hInput("revision",link.revision)+hInput("target",session.role==="admin"?"member":"admin")+(session.role==="member"||criticalStepUpEnabled(env)?'<label>統合ログインのパスワード<input type="password" name="current" maxlength="1024" autocomplete="current-password" required></label>':"")+stepUpField(criticalStepUpEnabled(env))+'<button>'+(session.role==="admin"?"MEMBER PORTALへ切替":"ADMIN CENTERへ切替")+'</button></form>':'<p>統合アクセス停止中です。運営に復旧を依頼してください。</p>';
  return page("accountIntegration","",200,back+'<h2>統合アカウント</h2><p>ログイン：'+esc(link.login_email)+'</p>'+(officialAlias?'<p>公式ログインID：'+esc(officialAlias.email)+'（統合パスワードを使用）</p>':"")+'<p>統合アカウントの復旧は運営へお問い合わせください。</p><p>現在のモード：'+(session.role==="admin"?"管理者":"所属ライバー")+'</p>'+form+'<h3>利用可能なポータル</h3><ul>'+(live?'<li>ADMIN CENTER・MEMBER PORTAL</li>':"")+operational("STAFF PORTAL","/staff",staff)+operational("MANAGER CENTER","/manager",qualifications)+'</ul>',session.role);
  }
  const pending=await db.prepare("SELECT q.id,q.revision,a.email AS admin_email,m.email AS member_email FROM account_link_pending q JOIN accounts a ON a.id=q.admin_id JOIN accounts m ON m.id=q.member_id WHERE q.admin_id=?").bind(session.id).first();
@@ -7982,6 +7982,12 @@ async function switchAccountContext(env,session,request,form){
  const old=await digest(cookie(request)),token=randomToken(),hash=await digest(token),t=now();
  const link=await db.prepare("SELECT l.*,s.expires_at AS source_expiry,a.password_hash AS ah FROM account_links_active l JOIN accounts a ON a.id=l.admin_id JOIN sessions s ON s.account_id=? AND s.token_hash=? WHERE ? IN(l.admin_id,l.member_id) AND l.revision=? AND s.expires_at>?").bind(session.id,old,session.id,Number(rev),t).first();
  if(!link)return json({error:"Link unavailable"},409);
+ if(criticalStepUpEnabled(env)){
+  const current=form.get("current");
+  if(typeof current!=="string"||!current||encoder.encode(current).length>1024||form.getAll("current").length!==1)return json({error:"Fresh authentication required"},403);
+  if(!await limit(db,"linked-switch-password:"+link.admin_id,5))return json({error:"Too many attempts"},429);
+  if(!await verifyPassword(current,link.ah,env)||!await (await import("./security-step-up.mjs")).confirmLinkedSwitch(env,session,link,old,form))return json({error:"Fresh authentication required"},403);
+ }
  let results,expires;
  try{
  const {prepareMfaModeTransfer}=await import("./security-mfa-store.mjs");
@@ -7998,7 +8004,7 @@ async function switchAccountContext(env,session,request,form){
  if(!oneAffected(results[offset+1])||!oneAffected(results[offset+2]))return json({error:"Mode switch unavailable"},409);
  }else{
  const current=form.get("current");
- if(typeof current!=="string"||encoder.encode(current).length>1024||!await verifyPassword(current,link.ah,env))return json({error:"Current password incorrect"},403);
+ if(!criticalStepUpEnabled(env)&&(typeof current!=="string"||encoder.encode(current).length>1024||!await verifyPassword(current,link.ah,env)))return json({error:"Current password incorrect"},403);
  expires=Math.min(t+ADMIN_SESSION_SECONDS,mfaTransfer.expiresAt);
  results=await db.batch([
  ...proof,
@@ -8454,6 +8460,10 @@ async function handleRequest(request,env){
  const url=new URL(request.url),path=url.pathname,db=env.DB;
  let step="request";
  try{
+ if(env.POPPOO_SECURITY_PUBLIC_LIMIT_ENABLED==="true"&&["/public/liver-ranks","/public/streaming"].includes(path)){
+  const limited=await (await import("./security-public-limit.mjs")).publicApiLimit(request,env);
+  if(limited)return limited;
+ }
  if(path==="/public/liver-ranks"){
   const api=await import("./liver-rank-public.mjs");
   return api.publicRankResponse(request,{enabled:env.POPPOO_LIVER_RANK_ENABLED==="true"&&env.POPPOO_LIVER_RANK_PUBLIC_ENABLED==="true"&&productionReady(env)&&publicationReady(env),load:async()=>{
@@ -8758,7 +8768,7 @@ async function handleRequest(request,env){
  if(path==="/management/contact")return mutateManagementContact(env,await readSession(db,cookie(request)),request,form);
  if(path==="/account/start")return await saveStart(env,await readSession(db,cookie(request)),form);
  if(path==="/account/link")return activateAccountLink(env,await readSession(db,cookie(request)),request,form);
- if(path==="/account/switch")return switchAccountContext(env,await readSession(db,cookie(request)),request,form);
+ if(path==="/account/switch")return await switchAccountContext(env,await readSession(db,cookie(request)),request,form);
  if(path==="/admin/account-links/recovery")return await issueAccountRecovery(env,await readMailSession(db,cookie(request)),request,form);
  if(path==="/admin/account-links")return mutateAccountLinkRequest(env,await readMailSession(db,cookie(request)),form);
  if(path==="/member-support/plan")return await saveMonthlyPlan(env,await readSession(db,cookie(request)),request,form);
