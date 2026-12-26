@@ -5596,7 +5596,8 @@ async function accountPage(env,session,message="",status=200,request=null){
    if(alerts.length)loginAlerts='<h3>セキュリティ通知</h3><p class="portal-notice">短時間に複数のログイン失敗が検出されました。身に覚えがない場合はパスワードとログイン中の端末を確認してください。</p><ul>'+alerts.map(date=>'<li>'+esc(displayJst(date))+'</li>').join("")+'</ul>';
   }catch{}
  }
- const mfaPanel=!secondary&&env.PORTAL_TEST_MODE==="true"&&env.PORTAL_PRODUCTION_ENABLED!=="true"&&env.POPPOO_SECURITY_MFA_TEST_ENROLLMENT_ENABLED==="true"?'<p><a href="/account/mfa">多要素認証（MFA）設定 — 試験用</a></p>':"";
+ const productionMfa=session.role==="admin"&&(await import("./security-admin-mfa-policy.mjs")).adminMfaEnrollmentEnabled(env);
+ const mfaPanel=!secondary&&(productionMfa||env.PORTAL_TEST_MODE==="true"&&env.PORTAL_PRODUCTION_ENABLED!=="true"&&env.POPPOO_SECURITY_MFA_TEST_ENROLLMENT_ENABLED==="true")?'<p><a href="/account/mfa">多要素認証（MFA）設定'+(productionMfa?"":" — 試験用")+'</a></p>':"";
  const passkeyPanel=!secondary&&request&&env.POPPOO_SECURITY_PASSKEY_TEST_ENABLED==="true"&&(await import("./security-passkey-ui.mjs")).passkeyUiAvailable(env,new URL(request.url))?'<p><a href="/account/passkey">パスキー設定 — 試験用</a></p>':"";
  const password=(secondary?'<p>統合ログインのパスワード変更は管理者モードで行ってください。</p>':!pepperReady(env)?'<p>新方式の設定が完了していません。</p>':'<form method="post" action="/account/password"><label>現在のパスワード<input type="password" name="current" autocomplete="current-password" required maxlength="1024"></label>'+stepUpField(criticalStepUpEnabled(env),session.role)+'<label>新しいパスワード（20文字以上、長いランダムな文字列を推奨）<input type="password" name="password" autocomplete="new-password" required minlength="20" maxlength="1024"></label><label>再入力<input type="password" name="confirm" autocomplete="new-password" required minlength="20" maxlength="1024"></label><button>変更して全端末からログアウト</button></form>');
  const nav=memberTaskNav([["登録情報","#rb-account-identity"],["連携・通知","#rb-account-links"],...(appearance?[["初期表示","#rb-account-start"]]:[]),["セキュリティ","#rb-account-security"]]);
@@ -6543,10 +6544,12 @@ async function grantCmsEventSession(env,session,request,f){
  const nonce=randomToken(),payload=JSON.stringify({type:"POPPOO_EVENT_AUTH",challenge,token,expires}).replace(/</g,"\\u003c");
  return new Response('<!doctype html><html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>イベント管理への接続</title><p>接続を許可しました。公式HP Adminへ戻ってください。</p><script nonce="'+nonce+'">if(window.opener){window.opener.postMessage('+payload+',"'+cmsEventOrigin(env)+'");window.close();}</script></html>',{headers:{"Content-Type":"text/html; charset=utf-8","Cache-Control":"no-store","Referrer-Policy":"no-referrer","Content-Security-Policy":"default-src 'none'; script-src 'nonce-"+nonce+"'; frame-ancestors 'none'; base-uri 'none'","X-Content-Type-Options":"nosniff","X-Robots-Tag":"noindex,nofollow"}});
 }
-async function cmsEventSession(db,request){
+async function cmsEventSession(env,request){
+ const db=env.DB;
  const token=(request.headers.get("Authorization")||"").match(/^Bearer ([a-f0-9]{64})$/)?.[1];
  if(!token)return null;const hash=await digest(token),t=now();
- const row=await db.prepare("SELECT a.id,a.member_id,a.role,c.token_hash AS cms_hash FROM cms_event_sessions c JOIN sessions s ON s.token_hash=c.parent_hash JOIN accounts a ON a.id=s.account_id WHERE c.token_hash=? AND c.expires_at>? AND s.expires_at>? AND s.created_at>datetime('now','-1 hour') AND a.role='admin' AND a.status='active'").bind(hash,t,t).first();
+ const row=await db.prepare("SELECT a.id,a.member_id,a.role,c.token_hash AS cms_hash,s.token_hash AS parent_hash FROM cms_event_sessions c JOIN sessions s ON s.token_hash=c.parent_hash JOIN accounts a ON a.id=s.account_id WHERE c.token_hash=? AND c.expires_at>? AND s.expires_at>? AND s.created_at>datetime('now','-1 hour') AND a.role='admin' AND a.status='active'").bind(hash,t,t).first();
+ if(row&&env.POPPOO_SECURITY_ADMIN_MFA_REQUIRED==="true"&&(await (await import("./security-admin-mfa-policy.mjs")).adminMfaSessionState(env,row.parent_hash,true))!=="allow")return null;
  return row||null;
 }
 async function cmsEventList(env,url){
@@ -6564,7 +6567,7 @@ async function cmsEventAPI(request,env,url){
  if(request.method==="OPTIONS")return wrap(new Response(null,{status:204}));
  try{
  if(!cmsEventsEnabled(env))return wrap(json({error:"CMS event management disabled"},503));
- const session=await cmsEventSession(env.DB,request);if(!session)return wrap(json({error:"CMS session expired"},401));
+ const session=await cmsEventSession(env,request);if(!session)return wrap(json({error:"CMS session expired"},401));
  if(!await limit(env.DB,"cms-event:"+session.id,120))return wrap(json({error:"Too many requests"},429));
  if(request.method==="GET"&&url.pathname==="/cms/events")return wrap(await cmsEventList(env,url));
  if(request.method!=="POST")return wrap(json({error:"Not found"},404));
@@ -8422,6 +8425,9 @@ function passkeyCompleteAction(env,url){
 }
 async function issueAuthenticatedSession(env,request,account,email,legacyLogin,linkedOfficialLogin,token,tokenHash){
  const db=env.DB,url=new URL(request.url);
+ const admission=env.POPPOO_SECURITY_ADMIN_MFA_REQUIRED==="true"?await (await import("./security-admin-mfa-policy.mjs")).adminMfaAdmissionState(env,account,tokenHash):"allow";
+ if(admission==="unavailable")return portalLogin(env,url,"管理者認証設定を確認中です。",503);
+ if(admission==="deny")return portalLogin(env,url,"管理者の多要素認証登録・復旧状況を運営へ確認してください。",403);
  await revokeSession(db,cookie(request));
  let session;
  if(legacyLogin){
@@ -8435,7 +8441,7 @@ async function issueAuthenticatedSession(env,request,account,email,legacyLogin,l
  }else session=await createSession(db,account.id,account.password_hash,account.email||email,token);
  try{await audit(db,account.id,"login",account.id);}catch{}
  const cms=url.searchParams.get("cms");
- return redirect(await loginDestination(env,request,account,cms),sessionCookie(session.token,account.role));
+ return redirect(admission==="enroll"?"/account/mfa":await loginDestination(env,request,account,cms),sessionCookie(session.token,account.role));
 }
 async function handleRequest(request,env){
  const url=new URL(request.url),path=url.pathname,db=env.DB;
@@ -8459,11 +8465,21 @@ async function handleRequest(request,env){
   }});
  }
  if(path==="/cms/events"||path.startsWith("/cms/events/"))return await cmsEventAPI(request,env,url);
- if(request.method==="GET"&&path==="/admin/events/connect")return await cmsConnectPage(request,env,url);
  if(request.method==="GET"&&path==="/health"){
  const state=await portalHealth(env);
  return json(state,state.schemaReady?200:503);
  }
+ if(env.POPPOO_SECURITY_ADMIN_MFA_REQUIRED==="true"&&/^[a-f0-9]{64}$/.test(cookie(request)||"")){
+  const state=await (await import("./security-admin-mfa-policy.mjs")).adminMfaSessionState(env,await digest(cookie(request)));
+  const reauth=request.method==="POST"&&["/login","/auth/passkey/complete","/logout"].includes(path);
+  const enrollment=state==="enroll"&&["GET","POST"].includes(request.method)&&path==="/account/mfa";
+  if(state!=="allow"&&!reauth&&!enrollment){
+   if(state==="enroll")return request.method==="GET"?redirect("/account/mfa"):json({error:"Administrator MFA enrollment required"},403);
+   if(state==="unavailable")return json({error:"Administrator MFA unavailable"},503);
+   return request.method==="GET"?redirect("/",clearSessionCookie()):json({error:"Administrator MFA required"},403);
+  }
+ }
+ if(request.method==="GET"&&path==="/admin/events/connect")return await cmsConnectPage(request,env,url);
  if(env.PORTAL_MAINTENANCE==="true"&&!(request.method==="GET"&&["/","/admin","/admin/accounts","/admin/reviews","/admin/operations","/admin/audit","/admin/diagnostics","/admin/system-monitor","/admin/recovery-center","/admin/incidents","/admin/config-history","/account","/admin/events","/admin/projects/recovery","/admin/news-reservations","/admin/rank/news"].includes(path))&&!(request.method==="POST"&&["/login","/logout","/admin/incidents","/admin/config-history","/admin/reconcile","/admin/collab-reconcile","/admin/events/reconcile","/admin/events/master-reconcile","/admin/events/master-recover","/admin/projects/recovery","/admin/news-reservations","/admin/rank/news"].includes(path)))return json({error:"Maintenance mode"},503);
  // Server-side onboarding gate, not just a hidden navigation link.
  // Enable only after verification and routing activation are available.

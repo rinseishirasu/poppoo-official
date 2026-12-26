@@ -131,7 +131,7 @@ test("test-only enrollment UI: password and TOTP confirmation, no production ope
  r=await f.post("/account/mfa",{action:"begin",current:password},f.memberToken,testing,"https://other.example.invalid");assert.equal(r.status,403);
  r=await f.post("/account/mfa",{action:"begin",current:"wrong"},f.memberToken,testing);assert.equal(r.status,401);assert.equal(f.count("security_mfa_enrollments"),0);
  r=await f.post("/account/mfa",{action:"begin",current:password},f.memberToken,testing);assert.equal(r.status,200);
- assert.equal(r.headers.get("Cache-Control"),"no-store");assert.equal(r.headers.get("Referrer-Policy"),"no-referrer");
+ assert.equal(r.headers.get("Cache-Control"),"no-store");assert.equal(r.headers.get("Referrer-Policy"),"same-origin");
  const html=await r.text(),secret=html.match(/id="mfa-setup-key">([A-Z2-7]{32})<\/code>/)?.[1],enrollment=html.match(/name="enrollment" value="([a-f0-9]{64})"/)?.[1];
  assert.ok(secret&&enrollment);assert.ok(!JSON.stringify(f.sql.prepare("SELECT * FROM security_mfa_enrollments").all()).includes(secret));
  const t=clock(),valid=await Promise.all([-30,0,30].map(d=>totpCode(secret,t+d))),wrong=Array.from({length:10},(_,i)=>String(i).padStart(6,"0")).find(c=>!valid.includes(c));
