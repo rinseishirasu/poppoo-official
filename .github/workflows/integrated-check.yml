@@ -62,7 +62,7 @@ jobs:
           node --experimental-sqlite scripts/db-release-plan.mjs "$base" "$(git rev-parse HEAD)"
           candidate=c4074bf98981ef26609c6b6eaa57f2ee0662d882
           git merge-base --is-ancestor "$candidate" HEAD
-          git diff --quiet --no-ext-diff "$candidate" HEAD -- . ':!scripts/consolidated-offline-plan.mjs' ':!scripts/check-consolidated-plan.mjs' ':!docs/poppoo-consolidated-release.md' ':!.github/workflows/integrated-check.yml'
+          git diff --quiet --no-ext-diff "$candidate" HEAD -- . ':!scripts/consolidated-offline-plan.mjs' ':!scripts/check-consolidated-plan.mjs' ':!scripts/check-consolidated-release.mjs' ':!scripts/consolidated-release-profile.mjs' ':!scripts/stage-consolidated-release.mjs' ':!docs/poppoo-consolidated-release.md' ':!.github/workflows/integrated-check.yml'
           node --experimental-sqlite --test scripts/check-consolidated-plan.mjs
           node --experimental-sqlite scripts/consolidated-offline-plan.mjs "$(git rev-parse origin/main)" "$candidate"
       - run: node --test scripts/check-public-analytics.mjs
@@ -237,6 +237,28 @@ jobs:
       - run: node --check assets/js/participation-events.js
       - run: node scripts/check-public-rc2.mjs
       - run: node scripts/check-i18n.mjs
+
+  consolidated-staging:
+    if: github.ref_name == 'development/consolidated-update-20261226'
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Rehearse the exact 82-file release with in-memory databases and simulated services
+        run: node --experimental-sqlite --test scripts/check-consolidated-release.mjs
+      - name: Verify exact release branch, independent push CI and all 82 files
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node --experimental-sqlite scripts/stage-consolidated-release.mjs
 
   public-browser-render:
     needs: change-scope

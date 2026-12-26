@@ -101,7 +101,7 @@ export function checkSchema(plan){
   plan.steps.reduce((n,s)=>n+s.objectsAdded,0)===35,"SCHEMA_DRIFT");
 }
 function inspectPayload(from,to){
- const scope=checkScope(changes(from,to));
+ const files=changes(from,to),scope=checkScope(files);
  const index=ref=>source(ref,"portal-worker/index.js");
  const old=index(from),next=index(to);
  check(revision(old)===27&&revision(next)===29&&[old,next].every(s=>gatePresent(s)&&trackingPresent(s)),"WORKER_GATE");
@@ -110,14 +110,18 @@ function inspectPayload(from,to){
  const plan=planFromGit(from,to);
  checkSchema(plan);
  const history=loadSql(from),pending=pendingMigrations(history,loadSql(to));
- const ledgerChecks=["verified","absent"].map(ledger=>replay(source(from,"portal-worker/install-v1.sql"),history,pending,plan,ledger));
- return {scope,modules:modules.length,from:113,to:123,objectsAdded:plan.steps.reduce((n,s)=>n+s.objectsAdded,0),schema:plan.targetSchemaSha256,ledgerChecks};
+ return {history,pending,plan,scope,files,modules};
 }
-export function offlinePlan(main,target){
+export function pinnedPayload(main,target){
  check(main===base&&target===candidate,"REFRESH_REQUIRED");
  const file=ref=>git("rev-parse",ref+":data/schedule.json");
  checkReferences(main,target,git("show","-s","--format=%P",target).split(" "),file(main),file(target));
- return {base,candidate,...inspectPayload(base,candidate),liveWrites:0,productionAuthorized:false};
+ return inspectPayload(main,target);
+}
+export function offlinePlan(main,target){
+ const {history,pending,plan,scope,modules}=pinnedPayload(main,target);
+ const ledgerChecks=["verified","absent"].map(ledger=>replay(source(main,"portal-worker/install-v1.sql"),history,pending,plan,ledger));
+ return {base,candidate,liveWrites:0,productionAuthorized:false,scope,modules:modules.length,from:113,to:123,objectsAdded:plan.steps.reduce((n,s)=>n+s.objectsAdded,0),schema:plan.targetSchemaSha256,ledgerChecks};
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
  try{
