@@ -17,7 +17,7 @@ export async function httpFixture(){
  const sql=new DatabaseSync(":memory:");
  try{
  sql.exec("PRAGMA foreign_keys=ON;");sql.exec(read("install-v1.sql"));
- for(const name of readdirSync(new URL("migrations/",root)).filter(n=>/^\d{4}_.*\.sql$/.test(n)&&Number(n.slice(0,4))>=10&&Number(n.slice(0,4))<=122).sort())sql.exec(read("migrations/"+name));
+ for(const name of readdirSync(new URL("migrations/",root)).filter(n=>/^\d{4}_.*\.sql$/.test(n)&&Number(n.slice(0,4))>=10&&Number(n.slice(0,4))<=123).sort())sql.exec(read("migrations/"+name));
  const stmt=(q,p=[])=>({bind:(...v)=>stmt(q,v),all:async()=>({success:true,results:sql.prepare(q).all(...p)}),first:async col=>{const row=sql.prepare(q).get(...p);return col?row?.[col]??null:row??null;},run:async()=>({success:true,meta:{changes:Number(sql.prepare(q).run(...p).changes)}})});
  const db={prepare:q=>stmt(q),batch:async items=>{sql.exec("BEGIN");try{const out=[];for(const s of items)out.push(await s.all());sql.exec("COMMIT");return out;}catch(e){sql.exec("ROLLBACK");throw e;}}};
  const env={DB:db,PASSWORD_PEPPER:"f1e2d3c4b5a69788".repeat(4),SECURITY_MFA_MASTER_KEY:"0123456789abcdef".repeat(4),SECURITY_PASSKEY_ORIGIN:origin,SECURITY_PASSKEY_RP_ID:new URL(origin).hostname,PORTAL_TEST_MODE:"true",POPPOO_SECURITY_PASSKEY_TEST_ENABLED:"true",POPPOO_SECURITY_MFA_TEST_ENROLLMENT_ENABLED:"true"};

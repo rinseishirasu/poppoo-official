@@ -8560,7 +8560,7 @@ async function handleRequest(request,env){
   if(!passkeyUiAvailable(env,url))return json({error:"Not found"},404);
   return await passkeyEnrollmentPage(env,url,await readMailSession(db,cookie(request)),null,{page,json,esc,verifyPassword,limit,audit,clearSessionCookie,csrfCookieHeader});
  }
- if(request.method==="GET"&&path==="/account/mfa"){const {mfaEnrollmentPage}=await import("./security-mfa-enrollment.mjs");return mfaEnrollmentPage(env,await readMailSession(db,cookie(request)),null,{page,json,esc,verifyPassword,limit,audit,clearSessionCookie,csrfCookieHeader});}
+ if(request.method==="GET"&&path==="/account/mfa"){const {mfaEnrollmentPage}=await import("./security-mfa-enrollment.mjs");return await mfaEnrollmentPage(env,await readMailSession(db,cookie(request)),null,{page,json,esc,verifyPassword,limit,audit,clearSessionCookie,csrfCookieHeader});}
  if(request.method==="GET"&&path==="/account"){const session=await readMailSession(db,cookie(request));if(!session)return loginEntry(path);if(session.role!=="admin"&&(!memberModeEnabled(env)||env.PORTAL_MAINTENANCE==="true"))return json({error:"Forbidden"},403);return await accountPage(env,session,"",200,request);}
  if(request.method==="GET"&&["/messages","/admin/messages","/admin/activity-report","/messages/updates","/admin/messages/updates","/admin/tasks","/admin/dossier"].includes(path)){
  const session=await readSession(db,cookie(request));const admin=path.startsWith("/admin/");if(!session&&browserVisit(request)&&["/messages","/admin/messages"].includes(path))return loginEntry(path);if(!session||session.role!==(admin?"admin":"member")||(!admin&&!memberModeEnabled(env)))return json({error:"Forbidden"},403);
@@ -8819,7 +8819,7 @@ async function handleRequest(request,env){
   if(!passkeyUiAvailable(env,url))return json({error:"Not found"},404);
   return await passkeyEnrollmentPage(env,url,await readMailSession(db,cookie(request)),form,{page,json,esc,verifyPassword,limit,audit,clearSessionCookie,csrfCookieHeader});
  }
- if(path==="/account/mfa"){const {mfaEnrollmentPage}=await import("./security-mfa-enrollment.mjs");return mfaEnrollmentPage(env,await readMailSession(db,cookie(request)),form,{page,json,esc,verifyPassword,limit,audit,clearSessionCookie,csrfCookieHeader});}
+ if(path==="/account/mfa"){const {mfaEnrollmentPage}=await import("./security-mfa-enrollment.mjs");return await mfaEnrollmentPage(env,await readMailSession(db,cookie(request)),form,{page,json,esc,verifyPassword,limit,audit,clearSessionCookie,csrfCookieHeader});}
  if(path==="/account/sessions"){const session=await readMailSession(db,cookie(request));if(!session||(session.role!=="admin"&&!memberModeEnabled(env)))return json({error:"Forbidden"},403);return await accountSessionAction(env,session,form);}
  if(path.startsWith("/avatars/")){
  const session=await readSession(db,cookie(request));if(session?.role!=="member"||!memberModeEnabled(env))return json({error:"Forbidden"},403);

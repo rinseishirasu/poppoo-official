@@ -45,17 +45,29 @@ current password, fresh TOTP or unused recovery code, and live verified session
 are required. Eight replacement codes are shown once; all old codes and all
 canonical/linked sessions are revoked. Rotation has its own five-attempt per
 15-minute factor limit, in addition to the existing login and mutation limits.
-Authenticated factor replacement remains unfinished; loss of both
+Authenticated TOTP replacement uses the administrator MFA page, requires the
+current password plus an independently unused existing factor and a live
+verified session, and confirms the new TOTP in a ten-minute session-bound
+challenge (five attempts). The old factor remains active until the new factor
+is committed. Atomic replacement revokes all old recovery codes, old passkeys,
+linked and canonical sessions, and pending authentication proofs; eight fresh
+recovery codes are displayed once. The migration adds only a table and three
+triggers, preserving the prior guards. Loss of both
 the authenticator and all recovery codes requires verified operational
 recovery, not self-service. Keep the mandatory flag OFF in production until
 these procedures, real D1/real authenticator tests and release safety review
 are complete. The existing link-insertion/reactivation triggers still block
 links involving a previously enrolled factor pending separate migration review.
 The status monitor continues to report enforcementReady=false until final
-recovery and activation review. No new DB migration in this change.
+recovery and activation review. Migration 0123 is pinned to exact reviewed
+SQL and the offline 113-to-123 migration rehearsal passed. Keep the existing
+production stage and enforcement flags off until final release review.
 
 ## Tests
 Isolated SQLite with actual Worker HTTP routes: staging enrollment,
 cross-scope isolation, one-time codes, prior unproved cookie and CMS bearer,
-invitation activation + expiry, linked mode, valid MFA and bad key. Browser
+invitation activation + expiry, linked mode, valid MFA and bad key. Factor
+replacement covers missing authorization, wrong and expired new code, separate
+sessions, concurrent confirmation, linked session and passkey invalidation,
+foreign keys, and injected transactional failure. Browser
 hardware and actual Cloudflare production execution remain untested.

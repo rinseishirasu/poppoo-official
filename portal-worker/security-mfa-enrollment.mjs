@@ -2,7 +2,7 @@
 // Never remove or replace an existing factor with password-only proof.
 import {adminMfaEnrollmentEnabled} from "./security-admin-mfa-policy.mjs";
 import {mfaCryptoReady} from "./security-mfa-crypto.mjs";
-import {mfaSchemaState,beginMfaEnrollment,confirmMfaEnrollment} from "./security-mfa-store.mjs";
+import {mfaSchemaState,mfaReplacementSchemaReady,beginMfaEnrollment,confirmMfaEnrollment} from "./security-mfa-store.mjs";
 const clock=()=>Math.floor(Date.now()/1000);
 export const mfaTestEnrollmentEnabled=env=>env.PORTAL_TEST_MODE==="true"&&env.PORTAL_PRODUCTION_ENABLED!=="true"&&env.PORTAL_MAINTENANCE!=="true"&&env.PORTAL_RECOVERY_ENABLED!=="true"&&env.POPPOO_SECURITY_MFA_TEST_ENROLLMENT_ENABLED==="true";
 const keyValid=v=>typeof v==="string"&&/^[a-f0-9]{64}$/.test(v);
@@ -31,7 +31,30 @@ export async function mfaEnrollmentPage(env,session,form,h){
  if(account.factor_id){
   const rotateForm='<p>再発行すると古い復旧コードはすべて無効になります。現在の認証アプリのコード、または未使用の復旧コードが必要です。</p><form method="post" action="/account/mfa"><input type="hidden" name="action" value="rotate"><label>現在のパスワード<input name="current" type="password" autocomplete="current-password" maxlength="1024" required></label><label>認証コードまたは未使用の復旧コード<input name="mfa" type="password" autocomplete="one-time-code" maxlength="39" required></label><label><input type="checkbox" name="acknowledge" value="yes" required>古い復旧コードを無効にして全端末からログアウトすることを確認しました。</label><button>復旧コードを再発行</button></form>';
   const registered='<p>多要素認証は登録済みです。登録済みの認証設定はパスワードだけでは解除できません。</p>';
-  if(!form)return render("",200,registered+(production?rotateForm:""));
+  const replacementReady=production&&await mfaReplacementSchemaReady(db);
+  const replaceStart='<h3>認証アプリの再登録</h3><p>現在の認証情報で本人確認し、新しい認証アプリのコードで再登録します。完了までは現在の認証アプリを利用できます。完了後、旧認証アプリ・旧復旧コード・登録済みパスキー・全端末のログインは無効になります。</p><form method="post" action="/account/mfa"><input type="hidden" name="action" value="replace-begin"><label>現在のパスワード<input name="current" type="password" autocomplete="current-password" maxlength="1024" required></label><label>認証コードまたは未使用の復旧コード<input name="mfa" type="password" autocomplete="one-time-code" maxlength="39" required></label><button>再登録を開始</button></form>';
+  const replaceConfirm=id=>'<form method="post" action="/account/mfa"><input type="hidden" name="action" value="replace-confirm"><input type="hidden" name="enrollment" value="'+esc(id)+'"><label>新しい認証アプリの6桁コード<input name="code" type="password" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" required></label><label><input type="checkbox" name="acknowledge" value="yes" required>旧認証情報・全端末のログインが無効になり、新しい復旧コードを保管することを確認しました。</label><button>再登録を確定</button></form>';
+  if(!form)return render("",200,registered+(production?rotateForm:"")+(replacementReady?replaceStart:""));
+  if(replacementReady&&form.get("action")==="replace-begin"&&fields(form,["action","current","mfa"])){
+   const current=form.get("current"),code=form.get("mfa");
+   if(typeof current!=="string"||!current||new TextEncoder().encode(current).length>1024||typeof code!=="string"||!code||code.length>39)return json({error:"Invalid input"},400);
+   if(!await limit(db,"mfa-replacement-begin:"+session.id,5))return json({error:"Too many attempts"},429);
+   if(!await verifyPassword(current,account.password_hash,env))return render("現在のパスワードを確認してください。",401,replaceStart);
+   const {beginAdminMfaReplacement}=await import("./security-mfa-replacement.mjs");
+   const pending=await beginAdminMfaReplacement(env,session,{...account,role:session.role},code);
+   if(!pending)return render("認証コードまたはログイン状態を確認してください。",401,replaceStart);
+   return render("",200,'<p>新しい認証アプリに手動でアカウントを追加してください。</p><dl><dt>アカウント名</dt><dd>POPPŌ / '+esc(account.email)+'</dd><dt>新しい設定キー</dt><dd><code id="mfa-replacement-key">'+esc(pending.secret)+'</code></dd><dt>種類</dt><dd>時間ベース（TOTP）、SHA-1、6桁、30秒</dd></dl><p>有効期限は10分です。完了するまで旧認証アプリを無効にしないでください。</p>'+replaceConfirm(pending.enrollmentId));
+  }
+  if(replacementReady&&form.get("action")==="replace-confirm"&&fields(form,["action","enrollment","code","acknowledge"])){
+   const id=form.get("enrollment"),code=form.get("code");
+   if(!keyValid(id)||typeof code!=="string"||!/^\d{6}$/.test(code)||form.get("acknowledge")!=="yes")return json({error:"Invalid input"},400);
+   if(!await limit(db,"mfa-replacement-confirm:"+session.id,10))return json({error:"Too many attempts"},429);
+   const {confirmAdminMfaReplacement}=await import("./security-mfa-replacement.mjs");
+   const result=await confirmAdminMfaReplacement(env,session,{...account,role:session.role},id,code);
+   if(!result)return render("新しい認証コード・有効期限を確認してください。設定キーを再表示するには再登録を開始し直してください。",401,replaceConfirm(id));
+   try{await audit(db,session.id,"security.mfa.factor.replace",session.id);}catch{}
+   return showRecoveryCodes(result.recoveryCodes,"認証アプリを再登録しました。");
+  }
   if(!production||form.get("action")!=="rotate"||!fields(form,["action","current","mfa","acknowledge"])||form.get("acknowledge")!=="yes")return json({error:"MFA already registered"},409);
   const current=form.get("current"),code=form.get("mfa");
   if(typeof current!=="string"||!current||new TextEncoder().encode(current).length>1024||typeof code!=="string"||!code||code.length>39)return json({error:"Invalid input"},400);

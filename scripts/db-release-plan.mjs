@@ -53,7 +53,8 @@ const liveMigrationPins=Object.freeze({
   "0119_security_mfa_revocation.sql": "b657415b69c06b43dd2344d77ce26c0c94a485f8",
   "0120_security_mfa_integrity.sql": "1a9bd4beb5d34aefd0f0bc450d9a7974eb973026",
   "0121_security_passkey_state.sql": "ca4c76e5d4e0a7999375c8df75fb992a35c18ec1",
-  "0122_security_passkey_integrity.sql": "c17d53b47185eefdef83118337ba0f94c12befa7"
+  "0122_security_passkey_integrity.sql": "c17d53b47185eefdef83118337ba0f94c12befa7",
+  "0123_security_mfa_replacement.sql": "28af5d5ab407bd090dc8282a9dbe353dfe434844"
 });
 export function classifyReviewedMigration(m){
  if(!Object.hasOwn(liveMigrationPins,m.name))return classifyAdditive(m.sql);
