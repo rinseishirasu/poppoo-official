@@ -1,0 +1,96 @@
+name: POPPOO consolidated 0123 read-only PLAN
+on:
+  push:
+    branches: [development/consolidated-plan-bootstrap, development/db-release-0123, main]
+    paths:
+      - '.github/workflows/production-consolidated-plan.yml'
+      - 'scripts/consolidated-0123-scope.mjs'
+      - 'scripts/consolidated-production-plan.mjs'
+      - 'scripts/check-consolidated-production-plan.mjs'
+      - 'docs/consolidated-0123-plan.md'
+  workflow_dispatch:
+    inputs:
+      approved_commit:
+        description: "Exact 40-character candidate SHA for a new read-only PLAN"
+        required: true
+        type: string
+permissions:
+  actions: read
+  contents: read
+jobs:
+  safety:
+    name: Offline PLAN validation
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      candidate: ${{ steps.scope.outputs.candidate }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: "22"
+      - name: Test scope, D1 and Cloudflare read restrictions without credentials
+        run: node --experimental-sqlite --experimental-test-module-mocks --test scripts/check-consolidated-production-plan.mjs
+      - id: scope
+        name: Replay fixed 0113 to 0123 SQL in memory and verify the 82-file diff
+        env:
+          REQUESTED: ${{ inputs.approved_commit }}
+        run: |
+          node --experimental-sqlite --input-type=module <<'NODE'
+          import {appendFileSync} from "node:fs";
+          import {git} from "./scripts/release-renewal.mjs";
+          import {original,reviewed,branch,assertBootstrap,applicationScope,rehearseScope} from "./scripts/consolidated-0123-scope.mjs";
+          const e=process.env;
+          let base=e.GITHUB_SHA, candidate;
+          if(e.GITHUB_REF_NAME==="development/consolidated-plan-bootstrap"){
+            assertBootstrap(base);
+            base=original;candidate=reviewed;
+          }else if(e.GITHUB_REF_NAME===branch){
+            candidate=base;base=git("rev-parse","HEAD^2");
+          }else if(e.GITHUB_REF_NAME==="main"){
+            candidate=git("rev-parse","refs/remotes/origin/"+branch);
+            if(e.GITHUB_EVENT_NAME==="workflow_dispatch"&&candidate!==e.REQUESTED)throw Error("C123_REQUEST_CHANGED");
+          }else throw Error("C123_REF");
+          const scope=applicationScope(base,candidate);
+          rehearseScope(scope);
+          console.log("C123_OFFLINE_OK",JSON.stringify({base,candidate,files:scope.files.length,migrations:scope.migrations.length,liveWrites:0}));
+          appendFileSync(e.GITHUB_OUTPUT,"candidate="+candidate+"\n");
+          NODE
+  read:
+    name: Read production only
+    needs: safety
+    if: >-
+      github.repository == 'rinseishirasu/poppoo-official' &&
+      github.ref == 'refs/heads/main' && github.actor == 'rinseishirasu' &&
+      github.triggering_actor == github.actor && github.run_attempt == 1 &&
+      (github.event_name == 'workflow_dispatch' ||
+       (github.event_name == 'push' && github.event.before == 'f8102b05e796ac6b45bea055f460699042b4c901'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: production-release-plan
+    concurrency:
+      group: poppoo-production-release
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: "22"
+      - name: Verify dedicated CI, Worker, D1, retained records and zone
+        env:
+          PLAN_CANDIDATE: ${{ needs.safety.outputs.candidate }}
+          PLAN_BEFORE: ${{ github.event.before }}
+          GITHUB_TOKEN: ${{ github.token }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          POPPOO_D1_DATABASE_ID: ${{ secrets.POPPOO_D1_DATABASE_ID }}
+          POPPOO_RELEASE_CONTROL_DB_ID: ${{ secrets.POPPOO_RELEASE_CONTROL_DB_ID }}
+        run: node --experimental-sqlite scripts/consolidated-production-plan.mjs
