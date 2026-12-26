@@ -17,15 +17,19 @@ try{
   const req=route.request(),url=new URL(req.url());
   if(url.origin!==origin)return route.abort();
   const headers=await req.allHeaders();
-  // The actual authenticated session landing is inspected by readSession;
-  // do not load a dashboard which needs live external registry data.
-  if(req.method()==="GET"&&url.pathname==="/"&&results.some(r=>r.path==="/auth/passkey/complete"&&r.status===303)){
-   return route.fulfill({status:200,contentType:"text/html",body:"<!doctype html><title>Fixture session landing</title><p>Session issued</p>"});
-  }
   const response=await worker.fetch(new Request(req.url(),{method:req.method(),headers:{...headers,"CF-Connecting-IP":"192.0.2.2"},...(req.method()==="POST"?{body:req.postDataBuffer()}:{})}),f.env);
   results.push({path:url.pathname,method:req.method(),status:response.status,token:tokenFrom(response),originMatches:headers.origin===origin,hasSession:headers.cookie?.includes("__Host-poppoo_session=")||false,hasCsrf:headers.cookie?.includes("__Host-poppoo_csrf=")||false});
   const outgoing=Object.fromEntries(response.headers);
   if(response.headers.getSetCookie().length)outgoing["set-cookie"]=response.headers.getSetCookie().join("\n");
+  // Playwright does not intercept every redirected URL. Assert the actual
+  // Worker status/location/cookies, then terminate at an isolated landing.
+  // The browser still receives the original Set-Cookie headers.
+  if(url.pathname==="/auth/passkey/complete"&&req.method()==="POST"&&response.status===303){
+   assert.equal(response.headers.get("Location"),"/");
+   delete outgoing.location;
+   outgoing["content-type"]="text/html; charset=utf-8";
+   return route.fulfill({status:200,headers:outgoing,body:"<!doctype html><title>Fixture session landing</title><p>Session issued</p>"});
+  }
   return route.fulfill({status:response.status,headers:outgoing,body:Buffer.from(await response.arrayBuffer())});
  });
  await context.addCookies([{name:"__Host-poppoo_session",value:f.token,url:origin+"/",secure:true,httpOnly:true,sameSite:"Strict"}]);

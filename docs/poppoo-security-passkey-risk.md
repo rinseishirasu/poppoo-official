@@ -33,6 +33,9 @@ flag or modify production D1/Cloudflare bindings on the basis of these tests.
 * CI runs a real Chromium virtual CTAP2 authenticator against isolated Worker
   HTTP routes backed by migrated in-memory SQLite (no provider calls). It
   verifies registration, session revocation, login, and passkey session proof.
+  For a successful login the harness checks the real 303 response/location
+  and delivers its session cookies to the browser at an isolated landing,
+  without following the fixture domain redirect or loading the live dashboard.
   Physical authenticator/Safari/mobile and production D1 tests, safe factor
   replacement/recovery and release review remain required before production.
 
