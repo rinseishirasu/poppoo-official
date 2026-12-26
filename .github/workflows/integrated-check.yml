@@ -60,6 +60,11 @@ jobs:
           git diff --exit-code "$base" origin/main -- portal-worker/migrations portal-worker/install-v1.sql scripts/db-release-plan.mjs
           git diff --exit-code "$base" HEAD -- .github/workflows/membership-update-check.yml docs/poppoo-membership-update.md portal-worker/membership-consent.mjs portal-worker/migrations/0114_membership_consent.sql portal-worker/tests/membership_consent.mjs
           node --experimental-sqlite scripts/db-release-plan.mjs "$base" "$(git rev-parse HEAD)"
+          candidate=c4074bf98981ef26609c6b6eaa57f2ee0662d882
+          git merge-base --is-ancestor "$candidate" HEAD
+          git diff --quiet --no-ext-diff "$candidate" HEAD -- . ':!scripts/consolidated-offline-plan.mjs' ':!scripts/check-consolidated-plan.mjs' ':!docs/poppoo-consolidated-release.md' ':!.github/workflows/integrated-check.yml'
+          node --experimental-sqlite --test scripts/check-consolidated-plan.mjs
+          node --experimental-sqlite scripts/consolidated-offline-plan.mjs "$(git rev-parse origin/main)" "$candidate"
       - run: node --test scripts/check-public-analytics.mjs
         if: ${{ hashFiles('scripts/check-public-analytics.mjs') != '' }}
       - run: node --experimental-sqlite --test portal-worker/tests/social_link_admin.mjs
