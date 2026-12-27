@@ -849,5 +849,42 @@
     "tags": [],
     "links": [],
     "profileFormat": 2
+  },
+  {
+    "id": "hujinohana_momo",
+    "published": true,
+    "name": "藤ノ華 桃",
+    "nameEn": "",
+    "imageColor": "",
+    "cohort": [
+      "2期生"
+    ],
+    "memberDisplayOrder": "",
+    "hideNewMemberBadge": false,
+    "isRetired": false,
+    "isManagement": false,
+    "managementSortOrder": "",
+    "roles": [],
+    "affiliationAgency": "",
+    "iconImage": "",
+    "avatarImages": [],
+    "catchphrase": "",
+    "bio": "",
+    "achievements": [],
+    "hiddenSections": [],
+    "birthday": "9月24日",
+    "debutDate": "2023-11-04",
+    "joinDate": "2026-12-27",
+    "anniversaries": [],
+    "activityStatus": "活動中",
+    "regularSchedule": "",
+    "fanName": "#心を桃やせ",
+    "oshiMark": "❤️‍🔥🥀",
+    "streamTag": "",
+    "fanArtTag": "",
+    "likes": "",
+    "tags": [],
+    "links": [],
+    "profileFormat": 2
   }
 ]
