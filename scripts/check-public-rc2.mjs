@@ -16,7 +16,10 @@ for(const file of ["talents.html","assets/js/pages.js","assets/js/search.js","as
 }
 assert.match(about,/assets\/js\/management\.js/);
 assert.match(management,/loadPublicData\("data\/talents\.json"\)/);
-assert.match(management,/managementMembers\(talents\)/);
+assert.match(management,/orderedMembers\(talents\.filter/);
+assert.doesNotMatch(management,/isManagement|managementMembers|managementSortOrder/);
+assert.doesNotMatch(about,/代表者|盛り上げ会長|運営メンバー兼所属ライバー/);
+assert.doesNotMatch(read("assets/js/search.js"),/settings\.(representative|chair)|代表者|盛り上げ会長/);
 assert.match(calendar,/overview\.open = true/);
 assert.match(calendar,/anniversary-day-count", events\.length/);
 assert.match(calendar,/count\.setAttribute\("aria-hidden", "true"\)/);

@@ -5,7 +5,8 @@ const talents=await loadPublicData("data/talents.json");
 const make=(tag,cls,value)=>{const el=document.createElement(tag);if(cls)el.className=cls;if(value!==undefined)el.textContent=value;return el};
 const empty=message=>target.replaceChildren(make("p","empty-state",publicText(message)));
 if(datasetFailed("data/talents.json")){empty("通信状況をご確認のうえ、もう一度お試しください。");return}
-const members=managementMembers(talents);
+// All current public members share one directory, independent of staff data.
+const members=orderedMembers(talents.filter(t=>t?.published===true&&t.isRetired!==true&&typeof t.id==="string"&&/^[A-Za-z0-9_-]+$/.test(t.id)&&typeof t.name==="string"&&t.name.trim()));
 if(!members.length){empty("参加メンバー情報は準備中です。公開準備が整い次第、こちらでご紹介します。");return}
 for(const t of members){
  const card=make("a","management-member");card.href="talent.html?id="+encodeURIComponent(t.id);

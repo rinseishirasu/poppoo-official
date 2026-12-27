@@ -1353,7 +1353,7 @@ for(const el of document.querySelectorAll("[data-info-label]"))el.textContent=pu
  const s=settings.find(x=>x?.published===true);if(!s)return;
  const set=(selector,key)=>{const el=document.querySelector(selector);if(el&&typeof s[key]==="string"&&s[key].trim()){el.textContent=s[key];el.lang=contentLanguage("settings",s,key);el.style.whiteSpace="pre-line"}};
  if(current==="about.html"){
- const fields={"運営者名":"operator","代表者":"representative","盛り上げ会長":"chair","設立・活動開始":"founded","活動拠点":"base"};
+ const fields={"運営者名":"operator","設立・活動開始":"founded","活動拠点":"base"};
  document.querySelectorAll(".about-overview .info-box").forEach(el=>{const label=el.querySelector("strong"),key=Object.keys(fields).find(k=>publicText(k)===label?.textContent),field=fields[key];if(field&&typeof s[field]==="string"&&s[field].trim()){const value=document.createElement("span");value.textContent=s[field];value.lang=contentLanguage("settings",s,field);el.replaceChildren(label,value)}});
  set(".about-lead","aboutLead");
  set("#about-community .about-policy-intro","communityPolicy");

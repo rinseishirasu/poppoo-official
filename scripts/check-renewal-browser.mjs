@@ -845,9 +845,10 @@ try{
   for(const width of [320,1440]){
    await open("about.html",width);
    await page.locator("#about-management .management-member").first().waitFor();
-   assert.equal(await page.locator("#about-management .management-member").count(),3);
+   assert.equal(await page.locator("#about-management .management-member").count(),4);
    assert.equal(await page.locator("#about-management .management-role").count(),0);
-   assert.doesNotMatch(await page.locator("#management-team-list").textContent(),/代表|盛り上げ会長|企画・調整部|広報・IT部門|非公開役職|退会済み役職/);
+   assert.match(await page.locator("#management-team-list").textContent(),/Fixture member/);
+   assert.doesNotMatch(await page.locator("main").textContent(),/代表者|盛り上げ会長|企画・調整部|広報・IT部門|非公開役職|退会済み役職|Private manager|Retired manager|運営メンバー兼所属ライバー/);
    for(const selector of [".management-info h3",".management-more",".management-placeholder"])await checkRenderedContrast("#about-management "+selector);
    await open("talents.html",width);
    assert.equal(await page.locator("#role-filter,.role-pill,.member-category-pill").count(),0);
