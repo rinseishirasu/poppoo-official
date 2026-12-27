@@ -3,7 +3,7 @@ import {test,mock} from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
 import {schemaSql} from "./release-renewal.mjs";
-import {original,reviewed,refreshFrom,previousCandidate,siteReviewed,sitePaths,reviewedFiles,published,branch,controls,assertBootstrap,applicationScope,requireGreen,certify} from "./consolidated-0123-scope.mjs";
+import {original,reviewed,refreshFrom,siteBase,priorRelease,previousCandidate,siteReviewed,sitePaths,reviewedFiles,published,branch,controls,assertBootstrap,applicationScope,requireGreen,certify} from "./consolidated-0123-scope.mjs";
 import * as real from "./db-release-control.mjs";
 globalThis.fetch=async()=>{throw Error("Unexpected connection")};
 // Only the isolated test process substitutes a synthetic retention result.
@@ -21,7 +21,7 @@ const env={GITHUB_ACTIONS:"true",GITHUB_REPOSITORY:repo,GITHUB_REPOSITORY_ID:"14
 const controlFiles=controls.map(p=>":100644 100644 "+"3".repeat(40)+" "+base+" M\t"+p).join("\n");
 test("only trusted main, its single bootstrap push or a fresh manual PLAN",()=>{
  assertInvocation(env);assertInvocation({...env,GITHUB_EVENT_NAME:"workflow_dispatch",PLAN_BEFORE:undefined});
- for(const patch of [{PLAN_CANDIDATE:siteReviewed},{PLAN_CANDIDATE:previousCandidate},{GITHUB_RUN_ATTEMPT:"2"},{GITHUB_EVENT_NAME:"pull_request"},{PLAN_BEFORE:original},{PLAN_BEFORE:reviewed},{GITHUB_REF:"refs/heads/"+branch},
+ for(const patch of [{PLAN_CANDIDATE:priorRelease},{GITHUB_SHA:siteBase},{PLAN_CANDIDATE:siteReviewed},{PLAN_CANDIDATE:previousCandidate},{GITHUB_RUN_ATTEMPT:"2"},{GITHUB_EVENT_NAME:"pull_request"},{PLAN_BEFORE:original},{PLAN_BEFORE:reviewed},{GITHUB_REF:"refs/heads/"+branch},
   {GITHUB_SHA:original},{GITHUB_SHA:refreshFrom},{GITHUB_REPOSITORY_ID:"1"},{GITHUB_WORKFLOW_REF:"another.yml"},{GITHUB_ACTOR:"other"},
   {GITHUB_TRIGGERING_ACTOR:"other"},{PLAN_CANDIDATE:"HEAD"},{DB_RELEASE_ENABLED:"true"},{DB_D1_TOKEN:"example"}])
   assert.throws(()=>assertInvocation({...env,...patch}),/C123_/);
@@ -29,7 +29,7 @@ test("only trusted main, its single bootstrap push or a fresh manual PLAN",()=>{
 function fixtureRead(fault=""){
  return (cmd,...args)=>{
   if(cmd==="show")return args.at(-1)===base?(fault==="stale"?original:refreshFrom):
-   (fault==="old-parent"?previousCandidate:siteReviewed)+" "+base;
+   (fault==="old-parent"?previousCandidate:priorRelease)+" "+base+(fault==="missing-site"?"":" "+siteReviewed);
   if(cmd==="merge-base")return args[0];
   if(cmd==="ls-tree"){
    const path=args.at(-1),sha=fault===args[0]+":"+path?"0".repeat(40):published[path];
@@ -46,7 +46,8 @@ test("only the five PLAN files on the pinned main, with the reviewed application
  for(const [fault,error] of [["stale",/C123_BASE/],["extra",/CONTROL_FILES/],["mode",/CONTROL_MODE/]])
   assert.throws(()=>assertBootstrap(base,fixtureRead(fault)),error);
  assert.throws(()=>applicationScope(base,candidate,fixtureRead()),/APPLICATION_DRIFT/);
- assert.throws(()=>applicationScope(base,candidate,fixtureRead("old-parent")),/PARENTS/);
+ for(const fault of ["old-parent","missing-site"])assert.throws(()=>applicationScope(base,candidate,fixtureRead(fault)),/PARENTS/);
+ assert.throws(()=>applicationScope(refreshFrom,siteReviewed,fixtureRead()),/C123_BASE/);
 });
 test("neither side may replace the current schedules, member data, share pages or sitemap",()=>{
  assert.equal(Object.keys(published).length,5);
@@ -54,14 +55,22 @@ test("neither side may replace the current schedules, member data, share pages o
   assert.throws(()=>applicationScope(base,candidate,fixtureRead(ref+":"+path)),/C123_PUBLISHED_DATA/);
  }
 });
-test("combined scope fixes the original 82 and exactly 13 public site changes, including the empty catalogue",()=>{
+test("combined scope fixes the original 82 and exactly 15 public site changes, including the empty catalogue",()=>{
  const row=(path,sha="3".repeat(40),add=false)=>":"+(add?"000000":"100644")+" 100644 "+
   (add?"0":"1").repeat(40)+" "+sha+" "+(add?"A":"M")+"\t"+path;
  const core=Array.from({length:82},(_,i)=>row((i<67?"portal-worker/":"scripts/")+i+".mjs"));
  const hp=sitePaths.map(p=>p==="data/showcase.json"?row(p,"fe51488c7066f6687ef680d6bfaa4f7768ef205c",true):row(p));
  const list=arr=>[...arr].sort((a,b)=>a.split("\t")[1].localeCompare(b.split("\t")[1])).join("\n");
  const check=(a=core,b=hp,expected=hp)=>reviewedFiles(list([...a,...b]),list(core),list(expected));
- assert.equal(check().length,95);
+ assert.equal(check().length,97);
+ const addedPaths=["assets/js/admin.js","scripts/check-renewal-responsive.mjs"];
+ const previousSite=hp.filter(line=>!addedPaths.includes(line.split("\t")[1]));
+ assert.equal(previousSite.length,13);
+ assert.throws(()=>check(core,previousSite),/SCOPE/);
+ for(const path of [...addedPaths,"assets/js/pages.js","assets/css/appearance.css","docs/public-hp-catalog.md","scripts/check-renewal-browser.mjs"]){
+  const changed=hp.map(s=>s.endsWith("\t"+path)?s.replace("3".repeat(40),"9".repeat(40)):s);
+  assert.throws(()=>check(core,changed),/SITE_DRIFT/);
+ }
  assert.throws(()=>check(core,[]),/SCOPE/);
  assert.throws(()=>check([...core,core[0]]),/SCOPE/);
  assert.throws(()=>check(core,hp.map(s=>s.replace("about.html","unexpected.html"))),/SCOPE/);
@@ -70,7 +79,7 @@ test("combined scope fixes the original 82 and exactly 13 public site changes, i
  assert.throws(()=>check(core,hp.map(s=>s.replace("100644","100755"))),/FILE_MODE/);
  const filled=hp.map(s=>s.replace("fe51488c7066f6687ef680d6bfaa4f7768ef205c","9".repeat(40)));
  assert.throws(()=>check(core,filled,filled),/CATALOG/);
- assert.throws(()=>applicationScope(refreshFrom,previousCandidate,fixtureRead()),/REVIEW/);
+ assert.throws(()=>applicationScope(siteBase,previousCandidate,fixtureRead()),/REVIEW/);
 });
 test("only fixed D1 reads, inventory and refs are reachable",async()=>{
  const calls=[],r=makeReaders(env,base,candidate,(...args)=>calls.push(args));
@@ -173,7 +182,7 @@ test("no production credentials in safety and no deployment interface",()=>{
  const [safety,read]=wf.split("\n  read:\n");
  assert.ok(read);assert.doesNotMatch(safety,/secrets\.|environment:|write/);
  assert.match(read,/refs\/heads\/main/);assert.match(read,/production-release-plan/);
- assert.match(read,/github\.event\.before == '57a6cc84b30429b9b17e8238d913152105f9333e'/);
+ assert.match(read,/github\.event\.before == '76606e0c165e7364843707f397998c16328b97f9'/);
  assert.doesNotMatch(wf,/production-db-release|RELEASE_GITHUB_TOKEN|DB_(?:WORKER|CONTROL|D1)_TOKEN|DB_RECOVERY|DB_RELEASE_ENABLED|: write|pull_request_target/);
  assert.equal((wf.match(/persist-credentials: false/g)||[]).length,2);
 });

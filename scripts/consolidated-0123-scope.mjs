@@ -10,12 +10,18 @@ export const original="f8102b05e796ac6b45bea055f460699042b4c901";
 export const reviewed="c4074bf98981ef26609c6b6eaa57f2ee0662d882";
 // The admin changes are already published. Only the five PLAN files may
 // change on top of this exact main. Never publish an older data snapshot.
-export const refreshFrom="57a6cc84b30429b9b17e8238d913152105f9333e";
+export const refreshFrom="76606e0c165e7364843707f397998c16328b97f9";
+// The site branch still carries the PLAN files from before PLAN #9.
+// Check its full application diff against that source base, then require
+// byte-identical raw records on top of the latest PLAN-only main.
+export const siteBase="57a6cc84b30429b9b17e8238d913152105f9333e";
+export const priorRelease="391fe1474aee2b818e61d748010115c45c68ac89";
 export const previousCandidate="8b9b57b5f98c0627ed210488b18cb36ff50b7dd4";
-export const siteReviewed="2bc96459ef8668e41292c087c6e6f902a191de1d";
+export const siteReviewed="214fdd1a9526aea5241e5c6b6e1900e799c246f0";
 export const sitePaths=Object.freeze([
   "about.html",
   "assets/css/appearance.css",
+  "assets/js/admin.js",
   "assets/js/contents.js",
   "assets/js/management.js",
   "assets/js/pages.js",
@@ -26,6 +32,7 @@ export const sitePaths=Object.freeze([
   "scripts/check-member-update.mjs",
   "scripts/check-public-rc2.mjs",
   "scripts/check-renewal-browser.mjs",
+  "scripts/check-renewal-responsive.mjs",
   "talents.html"
 ]);
 export const published=Object.freeze({
@@ -73,8 +80,8 @@ export function reviewedFiles(rows,app,site){
   requireOk(r,"FILE_MODE");return {path:r[3],status:r[2],sha:r[1]};
  });
  const names=new Set(files.map(f=>f.path));
- requireOk(files.length===95&&names.size===95&&sitePaths.length===13&&
-  sitePaths.every(p=>names.has(p))&&new Set(sitePaths).size===13&&
+ requireOk(files.length===97&&names.size===97&&sitePaths.length===15&&
+  sitePaths.every(p=>names.has(p))&&new Set(sitePaths).size===15&&
   files.filter(f=>f.path.startsWith("portal-worker/")).length===67&&
   !files.some(f=>/membership[-_]consent/.test(f.path)),"SCOPE");
  const isSite=(_,i)=>sitePaths.includes(files[i].path);
@@ -88,17 +95,19 @@ export function reviewedFiles(rows,app,site){
 }
 export function applicationScope(base,candidate,read=git){
  requireOk(valid(base)&&valid(candidate)&&base!==candidate,"REF_FORMAT");
- if(base===refreshFrom)requireOk(candidate===siteReviewed,"REVIEW");
+ if(base===siteBase)requireOk(candidate===siteReviewed,"REVIEW");
  else {
   assertBootstrap(base,read);
-  requireOk(read("show","-s","--format=%P",candidate)===siteReviewed+" "+base,"PARENTS");
+  // Preserve the previous release head (fast-forward), the checked main
+  // (HEAD^2 for the offline job), and the exact site revision in order.
+  requireOk(read("show","-s","--format=%P",candidate)===priorRelease+" "+base+" "+siteReviewed,"PARENTS");
  }
  checkPublished(base,read);
  checkPublished(candidate,read);
  requireOk(read("merge-base",base,candidate)===base&&
   read("merge-base",previousCandidate,siteReviewed)===previousCandidate,"ANCESTRY");
  const rows=raw(read,base,candidate);
- requireOk(rows===raw(read,refreshFrom,siteReviewed),"APPLICATION_DRIFT");
+ requireOk(rows===raw(read,siteBase,siteReviewed),"APPLICATION_DRIFT");
  const files=reviewedFiles(rows,raw(read,original,reviewed),raw(read,previousCandidate,siteReviewed));
  const modules=read("ls-tree","-r",candidate,"portal-worker").split("\n")
   .filter(line=>/^100644 blob [a-f0-9]{40}\tportal-worker\/(?:index\.js|[a-z0-9-]+\.mjs)$/.test(line));
