@@ -1,0 +1,151 @@
+name: POPPOO 0123 release and recovery
+on:
+  push:
+    branches: [development/consolidated-0123-apply]
+    paths: ['.github/workflows/production-consolidated-0123.yml']
+  workflow_dispatch:
+    inputs:
+      phase:
+        description: Fixed operation
+        type: choice
+        options: [preflight, apply, recovery-review, recovery-exit]
+        required: true
+      base:
+        description: Approved main SHA before release
+        type: string
+        required: true
+      candidate:
+        description: Approved 97-file candidate SHA
+        type: string
+        required: true
+      source:
+        description: Integrated CI run-id.attempt or failed APPLY run ID for recovery
+        type: string
+        required: true
+      proof:
+        description: Successful preflight or recovery-review run ID for a write
+        type: string
+      review:
+        description: Fresh recovery fingerprint for recovery-exit only
+        type: string
+      paused:
+        description: Other operators and external writers are paused
+        type: boolean
+        default: false
+      confirm:
+        description: For a write enter the phase, 0123 and full candidate SHA separated by spaces
+        type: string
+permissions:
+  contents: read
+  actions: read
+env:
+  RUNNER_SHA: 17c7ac23ec4d7e2ccd18f81b7735d96541abdc06
+jobs:
+  safety:
+    name: Offline 97-file integration
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 17c7ac23ec4d7e2ccd18f81b7735d96541abdc06
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - name: Validate immutable runner and activation graph in a local index
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$RUNNER_SHA"
+          export GIT_INDEX_FILE="$RUNNER_TEMP/activation-index"
+          export GIT_AUTHOR_NAME=fixture GIT_COMMITTER_NAME=fixture
+          export GIT_AUTHOR_EMAIL=fixture@example.invalid GIT_COMMITTER_EMAIL=fixture@example.invalid
+          node --experimental-sqlite --input-type=module <<'JS'
+          import {B,R,workflow,checkOverlay} from "./scripts/consolidated-0123-apply.mjs";
+          import {git} from "./scripts/release-renewal.mjs";
+          import assert from "node:assert/strict";
+          const {RUNNER_SHA,GITHUB_SHA}=process.env;
+          const blob=git("rev-parse",GITHUB_SHA+":"+workflow);
+          function overlay(commit,...parents){
+            git("read-tree",commit);
+            git("update-index","--add","--cacheinfo","100644,"+blob+","+workflow);
+            return git("commit-tree",git("write-tree"),"-p",commit,...parents.flatMap(x=>["-p",x]),"-m","offline only");
+          }
+          const main=overlay(B),candidate=overlay(R,main);
+          checkOverlay(main,candidate,RUNNER_SHA);
+          assert.throws(()=>checkOverlay(main,overlay(R),RUNNER_SHA));
+          assert.throws(()=>checkOverlay(main,candidate,B));
+          JS
+      - name: Replay reviewed SQL and exercise interrupted release and recovery
+        run: |
+          node --experimental-sqlite --experimental-test-module-mocks --test \
+            scripts/check-consolidated-production-plan.mjs portal-worker/tests/consolidated_0123.mjs \
+            portal-worker/tests/db_release_control.mjs portal-worker/tests/db_release_recovery.mjs \
+            portal-worker/tests/db_release_execute.mjs portal-worker/tests/db_release_adapter.mjs
+      - name: Verify isolated Pages artifact for the exact HP and GA4 candidate
+        run: |
+          set -euo pipefail
+          export ARTIFACT="$RUNNER_TEMP/artifact"
+          mkdir "$ARTIFACT"
+          git archive a710fa0dbe4628a594d0c034181bf27b79c1a663 | tar -x -C "$ARTIFACT"
+          (
+            cd "$ARTIFACT"
+            python3 scripts/generate-seo.py
+            python3 scripts/prepare-custom-domain.py . --portal
+            python3 scripts/inject-public-analytics.py .
+            python3 scripts/stamp-public-assets.py .
+          )
+          node --experimental-sqlite --input-type=module <<'JS'
+          import {readFileSync} from "node:fs";
+          import {publicSite} from "./scripts/consolidated-0123-runner.mjs";
+          await publicSite(async p=>readFileSync(process.env.ARTIFACT+(p==="/"?"/index.html":p.split("?")[0]),"utf8"));
+          JS
+  production:
+    needs: safety
+    if: >-
+      github.event_name == 'workflow_dispatch' && github.repository == 'rinseishirasu/poppoo-official' &&
+      github.ref == 'refs/heads/main' && github.actor == 'rinseishirasu' &&
+      github.triggering_actor == github.actor && github.run_attempt == 1 &&
+      (inputs.phase == 'preflight' || inputs.phase == 'recovery-review' ||
+      (inputs.paused && inputs.confirm == format('{0} 0123 {1}', inputs.phase, inputs.candidate)))
+    name: ${{ inputs.phase }} / ${{ inputs.candidate }} / ${{ inputs.source }}
+    environment: ${{ inputs.phase == 'preflight' && 'production-release-plan' || 'production-db-release' }}
+    concurrency:
+      group: poppoo-production-release
+      cancel-in-progress: false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 80
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 17c7ac23ec4d7e2ccd18f81b7735d96541abdc06
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - name: Run fixed profile
+        env:
+          PHASE: ${{ inputs.phase }}
+          BASE: ${{ inputs.base }}
+          CANDIDATE: ${{ inputs.candidate }}
+          SOURCE: ${{ inputs.source }}
+          PROOF: ${{ inputs.proof }}
+          REVIEW: ${{ inputs.review }}
+          PAUSED: ${{ inputs.paused }}
+          CONFIRM: ${{ inputs.confirm }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          POPPOO_D1_DATABASE_ID: ${{ secrets.POPPOO_D1_DATABASE_ID }}
+          POPPOO_RELEASE_CONTROL_DB_ID: ${{ secrets.POPPOO_RELEASE_CONTROL_DB_ID }}
+          GITHUB_TOKEN: ${{ inputs.phase == 'preflight' && github.token || '' }}
+          CLOUDFLARE_API_TOKEN: ${{ inputs.phase == 'preflight' && secrets.CLOUDFLARE_API_TOKEN || '' }}
+          DB_RELEASE_ENABLED: ${{ (inputs.phase == 'apply' || inputs.phase == 'recovery-exit') && vars.POPPOO_DB_RELEASE_ENABLED || '' }}
+          DB_CONTROL_TOKEN: ${{ inputs.phase != 'preflight' && secrets.DB_CONTROL_TOKEN || '' }}
+          DB_WORKER_TOKEN: ${{ inputs.phase != 'preflight' && secrets.DB_WORKER_TOKEN || '' }}
+          DB_D1_TOKEN: ${{ inputs.phase != 'preflight' && secrets.DB_D1_TOKEN || '' }}
+          DB_RECOVERY_TOKEN: ${{ inputs.phase != 'preflight' && secrets.DB_RECOVERY_TOKEN || '' }}
+          DB_RECOVERY_KEY: ${{ inputs.phase != 'preflight' && secrets.DB_RECOVERY_KEY || '' }}
+          DB_RECOVERY_REPOSITORY_ID: ${{ inputs.phase != 'preflight' && secrets.DB_RECOVERY_REPOSITORY_ID || '' }}
+          RELEASE_GITHUB_TOKEN: ${{ inputs.phase != 'preflight' && secrets.RELEASE_GITHUB_TOKEN || '' }}
+        run: node --experimental-sqlite scripts/consolidated-0123-runner.mjs
