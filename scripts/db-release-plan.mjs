@@ -47,7 +47,14 @@ const liveMigrationPins=Object.freeze({
   "0109_streaming_session_lifecycle.sql": "0c6fab2e2d8d8da3386192c1abca7e7d0f31d3b6",
   "0110_streaming_session_account.sql": "4b9f89007c339138373ec9dacf0f0b6471a6ab6f",
   "0111_streaming_recurring_authority.sql": "49aaaa1db18f991815d2392d808e667adfb1ef42",
-  "0114_social_link_jobs.sql": "0edfd51a00d3a18434658c97bc1ec076d31281ce"
+  "0114_social_link_jobs.sql": "0edfd51a00d3a18434658c97bc1ec076d31281ce",
+  "0117_security_mfa_state.sql": "3ba30e5287233b01c3f120f42570dc72b3e5d5a4",
+  "0118_security_mfa_admission.sql": "70d44e682184dbd475b13adc0f1903abc4943487",
+  "0119_security_mfa_revocation.sql": "b657415b69c06b43dd2344d77ce26c0c94a485f8",
+  "0120_security_mfa_integrity.sql": "1a9bd4beb5d34aefd0f0bc450d9a7974eb973026",
+  "0121_security_passkey_state.sql": "ca4c76e5d4e0a7999375c8df75fb992a35c18ec1",
+  "0122_security_passkey_integrity.sql": "c17d53b47185eefdef83118337ba0f94c12befa7",
+  "0123_security_mfa_replacement.sql": "28af5d5ab407bd090dc8282a9dbe353dfe434844"
 });
 export function classifyReviewedMigration(m){
  if(!Object.hasOwn(liveMigrationPins,m.name))return classifyAdditive(m.sql);

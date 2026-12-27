@@ -1,7 +1,7 @@
 // Phase 3-D: production API adapter; no CLI or secret-bearing workflow yet.
 import {attemptRef} from "./db-release-restart.mjs";
 import {createHash} from "node:crypto";
-import {request,bindingList,validateReleaseBindings,multipart,signature,schemaSql,ensureNotBusy,normalHealth,waitPublished,poll,bindingDigest,isPortalSender} from "./release-renewal.mjs";
+import {request,bindingList,validateReleaseBindings,multipart,signature,schemaSql,ensureNotBusy,normalHealth,waitPublished,poll,bindingDigest,isPortalSender,publicLimitSnapshot} from "./release-renewal.mjs";
 import {controlSnapshot} from "./release-automation.mjs";
 import {assertDbRead,verifyLedger,validateBookmark} from "./db-release-inspect.mjs";
 import {approvedBatches,assertExactBatch,strictControls} from "./db-release-execute.mjs";
@@ -70,7 +70,11 @@ const countsSql="SELECT role,status,COUNT(*) AS n FROM accounts GROUP BY role,st
 const tableSql="SELECT name FROM sqlite_master WHERE type='table' AND name='d1_migrations'",ledgerSql="SELECT name FROM d1_migrations ORDER BY name";
 const busyExtra="SELECT COUNT(*) AS n FROM private_media_objects WHERE state='reserved'";
 const normalControls=c=>c.PORTAL_MAINTENANCE==="false"&&c.PORTAL_PRODUCTION_ENABLED==="true"&&c.PORTAL_PUBLICATION_ENABLED==="true"&&c.PORTAL_TEST_MODE==="false"&&c.PORTAL_RECOVERY_ENABLED==="false";
-const frozenBindings=b=>digest(JSON.stringify(b.filter(x=>!Object.hasOwn(strictControls,x.name)).map(x=>[x.name,x.type,x.type==="plain_text"?x.text:x.type==="json"?x.json:x.type==="d1"?x.id:x.type==="kv_namespace"?x.namespace_id:null]).sort((a,b)=>a[0].localeCompare(b[0]))));
+// Preserve prior checkpoint hashes for all environments without a limiter.
+export const frozenBindings=b=>{
+ const limit=publicLimitSnapshot(b);
+ return digest(JSON.stringify(b.filter(x=>!Object.hasOwn(strictControls,x.name)).map(x=>[x.name,x.type,x.type==="plain_text"?x.text:x.type==="json"?x.json:x.type==="d1"?x.id:x.type==="kv_namespace"?x.namespace_id:x.type==="ratelimit"?limit:null]).sort((a,b)=>a[0].localeCompare(b[0]))));
+};
 // /settings may describe the failed newest upload instead of the deployed
 // rollback. Never accept differences outside the six reviewed controls.
 // Preserve the legacy frozenBindings digest for the encrypted old snapshot.
@@ -658,7 +662,7 @@ export function assertRecoveryRequest({path,method="GET",body,candidate,runId}){
 }
 // Transport boundary: exact target, fixed reads, ordered approved batch writes.
 // Adapter independently validates live state, metadata and reviewed modules.
-export function makeTransports({account,workerToken,d1Token,githubToken,recoveryToken,prepared,database,runId,ledger}){
+export function makeTransports({account,workerToken,d1Token,githubToken,recoveryToken,prepared,database,runId,ledger,requestJson=request,send=fetch}){
  const {plan,migrations,branch}=prepared||{},base=plan?.base,candidate=plan?.candidate;
  // A partially connected third-attempt adapter must never fall back to the old
  // Worker PATCH or enable live DDL. Remove only after all three transitions are certified.
@@ -667,13 +671,13 @@ export function makeTransports({account,workerToken,d1Token,githubToken,recovery
  demand(UUID.test(database||"")&&SHA.test(base||"")&&SHA.test(candidate||"")&&branch==="development/db-release-"+String(plan.targetVersion).padStart(4,"0")&&/^[1-9][0-9]{0,19}$/.test(runId||""),"DB_TRANSPORT_CONTEXT");
  const batches=approvedBatches(plan,migrations,ledger),dp="/d1/database/"+database;
  let next=0,workerStage=prepared.restart?1:0,locked=false,published=false;
- const cf=(token,p,o)=>request("https://api.cloudflare.com/client/v4",token,"/accounts/"+account+p,o);
+ const cf=(token,p,o)=>requestJson("https://api.cloudflare.com/client/v4",token,"/accounts/"+account+p,o);
  const read=o=>(o?.method||"GET")==="GET"&&o?.body===undefined;
  return {
   worker:(p,o={})=>{
    if(read(o)&&(["/settings","/versions","/deployments","/schedules"].some(s=>p===WP+s)||(prepared.reapply&&reapplyWorkerVersionRead(p))))return cf(workerToken,p,o);
    demand(locked&&o.body instanceof FormData&&((workerStage===0&&p===WP+"/settings"&&o.method==="PATCH")||(workerStage===1&&next===batches.length&&p===WP&&o.method==="PUT")||(workerStage===2&&published&&p===WP+"/settings"&&o.method==="PATCH")),"DB_TRANSPORT_WORKER_WRITE_FORBIDDEN");
-   workerStage++;return requestWorkerMutation(account,workerToken,p,o);
+   workerStage++;return requestWorkerMutation(account,workerToken,p,o,send);
   },
   d1:(p,o={})=>{
    if(o.method==="POST"&&p===dp+"/query"&&o.body?.batch){
