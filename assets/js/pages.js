@@ -90,12 +90,9 @@ function publicFavoriteMembers(members,ids){const selected=new Set(validFavorite
  const relatedNews=(items,id)=>published(items).filter(n=>newsMemberIds(n).includes(id)).sort((a,b)=>String(b.date||"").localeCompare(String(a.date||"")));
  const newsImage=n=>/^assets\/images\/news\/[A-Za-z0-9_-]+\.(png|jpg|webp|gif)$/.test(n.thumbnailImage||"")?n.thumbnailImage:"";
  const newsCard=n=>`<article class="card article-card news-card">${newsImage(n)?`<a class="pop-news-image" href="news-detail.html?id=${encodeURIComponent(n.id)}" aria-label="${escapeHtml(n.title)}"><img src="${escapeHtml(newsImage(n))}" alt="" loading="lazy"></a>`:""}<div class="card-body"><div class="news-meta"><time class="small" datetime="${escapeHtml(n.date||"")}">${dateLabel(n.date)}</time><span class="pill">${escapeHtml(publicText(newsCategory(n.category)))}</span></div><h3>${escapeHtml(n.title)}</h3>${newsExcerpt(n)?`<p>${escapeHtml(newsExcerpt(n))}</p>`:""}<p class="card-action"><a class="text-link" href="news-detail.html?id=${encodeURIComponent(n.id)}">${publicText("記事を読む →")}</a></p></div></article>`;
- const mosaicPlaceholder=t=>'<span class="home-mosaic-placeholder" aria-hidden="true"><span class="home-mosaic-monogram">'+escapeHtml(Array.from(t.name||"P")[0]||"P")+'</span><span class="home-mosaic-placeholder-label">POPPŌ MEMBER</span></span>';
- const mosaicPortrait=t=>{const src=safeExternalLink(t.iconImage);return '<div class="pop-member-art'+(src?'':' home-mosaic-empty')+'">'+(src?'<img src="'+escapeHtml(src)+'" alt="" loading="eager" decoding="async">':mosaicPlaceholder(t))+'</div>'};
- const attachMosaicFallback=(grid,batch)=>{[...grid.querySelectorAll(".home-mosaic-member")].forEach((card,i)=>{const img=card.querySelector("img");if(!img)return;const fail=()=>{if(!img.isConnected)return;const art=img.parentElement;art.classList.add("home-mosaic-empty");art.innerHTML=mosaicPlaceholder(batch[i])};img.addEventListener("error",fail,{once:true});if(img.complete&&!img.naturalWidth)fail()})};
  const heroColors=document.querySelector("#home-member-colors");
  if(heroColors){const colors=[...new Set(published(talents).map(t=>typeof t.imageColor==="string"&&/^#[0-9a-f]{6}$/i.test(t.imageColor)?t.imageColor.toLowerCase():"").filter(Boolean))];heroColors.replaceChildren(...colors.map(color=>{const span=document.createElement("span");span.style.setProperty("--identity-color",color);return span}));heroColors.hidden=!colors.length;}
- const featured=document.querySelector("#home-featured"),heroMemberIds=new Set();
+ const featured=document.querySelector("#home-featured");
  const home=featured?(await loadPublicData("data/home.json")).find(x=>x?.published===true):null;
  if(home){const set=(selector,value)=>{const el=document.querySelector(selector);if(el&&typeof value==="string"&&value.trim())el.textContent=value};const h=document.querySelector(".pop-hero-copy h1");if(h&&(home.headline1||home.headline2)){const span=h.querySelector("span");if(home.headline1&&h.firstChild?.nodeType===3)h.firstChild.textContent=home.headline1;if(span&&home.headline2)span.textContent=home.headline2}set(".pop-hero-copy p",home.lead);set(".pop-about-grid p",home.aboutText);set(".pop-join h2",home.joinText);if(home.notice?.trim()){const p=document.createElement("p");p.className="container pop-home-notice";p.textContent=home.notice;document.querySelector(".pop-hero").after(p)}}
  const homeMain=document.querySelector("main.renewal-home");
@@ -129,10 +126,34 @@ function publicFavoriteMembers(members,ids){const selected=new Set(validFavorite
    card.append(when,info);todayList.append(card)}
   }
  }
- const heroImage=home&&/^assets\/images\/home\/[A-Za-z0-9_-]+\.(png|jpg|webp|gif)$/.test(home.heroImage||"")?home.heroImage:"";
- if(featured&&heroImage){const label=document.querySelector(".pop-stage-label");if(label)label.textContent=publicText("メインビジュアル");const img=document.createElement("img");img.src=heroImage;img.alt="ぽっぽー メインビジュアル";img.className="pop-custom-hero";img.addEventListener("error",()=>{img.src="assets/image/poppoo-icon.png";img.alt="ぽっぽー公式アイコン";img.classList.remove("pop-custom-hero");if(label)label.textContent="ぽっぽー"},{once:true});featured.replaceChildren(img)}
- if(featured&&!heroImage){const ids=Array.isArray(home?.featuredIds)?home.featuredIds:[];const list=orderedMembers(published(talents).filter(t=>t.isRetired!==true&&(!ids.length||ids.includes(t.id))));if(!ids.length)list.sort((a,b)=>Number(!!safeExternalLink(b.iconImage))-Number(!!safeExternalLink(a.iconImage)));const label=document.querySelector(".pop-stage-label");if(!list.length){if(label)label.textContent="ぽっぽー";}else{list.forEach(t=>heroMemberIds.add(t.id));const stageCount=document.querySelector("#home-featured-count");if(stageCount){stageCount.textContent=publicCount(list.length,"members");stageCount.hidden=false;}featured.classList.add("home-member-mosaic");let index=0;const size=4;featured.innerHTML='<div class="home-mosaic-grid"></div><div class="pop-spotlight-controls"><button type="button" aria-label="'+escapeHtml(publicText("前のメンバーを表示"))+'">←</button><span aria-live="polite"></span><button type="button" aria-label="'+escapeHtml(publicText("次のメンバーを表示"))+'">→</button></div>';const grid=featured.querySelector(".home-mosaic-grid"),controls=featured.querySelector(".pop-spotlight-controls"),counter=controls.querySelector("span"),buttons=controls.querySelectorAll("button");const render=()=>{const batch=list.slice(index,index+size);grid.innerHTML=batch.map(t=>'<a class="home-mosaic-member" style="--member-color:'+memberColor(t)+'" href="talent.html?id='+encodeURIComponent(t.id)+'">'+mosaicPortrait(t)+'<div class="home-mosaic-caption"><strong>'+escapeHtml(t.name)+'</strong>'+newBadge(t)+(cohorts(t).length?'<small>'+escapeHtml(cohorts(t).filter(Boolean).map(publicCohort).join("・"))+'</small>':"")+rankSlot(t)+streamSlot(t,true)+'<span class="home-mosaic-arrow" aria-hidden="true">↗</span></div></a>').join("");attachMosaicFallback(grid,batch);paintStreaming();counter.textContent=(index+1)+"〜"+Math.min(index+size,list.length)+" / "+publicCount(list.length,"members");buttons[0].disabled=index===0;buttons[1].disabled=index+size>=list.length};controls.hidden=list.length<=size;buttons[0].onclick=()=>{index=Math.max(0,index-size);render()};buttons[1].onclick=()=>{index=Math.min(Math.floor((list.length-1)/size)*size,index+size);render()};render()}}
- if(datasetFailed("data/talents.json")){const controls=document.querySelector("#home-member-controls");if(controls)controls.hidden=true;}
+ const heroImage=typeof home?.heroImage==="string"&&/^assets\/images\/home\/[A-Za-z0-9_-]+\.(png|jpg|webp|gif)$/.test(home.heroImage)?home.heroImage:"";
+ if(featured){
+  // Keep the static brand visible until a published illustration actually loads.
+  featured.className="home-group-art";
+  if(heroImage){
+   const art=new Image();
+   art.alt=publicLanguage==="ja"?"ぽっぽー 全メンバーの集合絵":publicText("ぽっぽーの仲間たち");
+   art.fetchPriority="high";
+   art.addEventListener("load",()=>{
+    const open=document.createElement("button"),frame=document.createElement("span"),caption=document.createElement("span");
+    open.type="button";open.className="home-group-open";open.setAttribute("aria-haspopup","dialog");
+    caption.textContent=publicText("画像を拡大");
+    frame.className="home-group-frame";frame.append(art);caption.className="home-group-caption";
+    open.append(frame,caption);featured.replaceChildren(open);
+    open.onclick=()=>{
+     const dialog=document.createElement("dialog"),close=document.createElement("button");
+     dialog.className="home-group-viewer";dialog.setAttribute("aria-label",art.alt);
+     close.type="button";close.textContent=publicText("閉じる");close.autofocus=true;
+     close.onclick=()=>dialog.close();
+     dialog.onclick=e=>{if(e.target===dialog)dialog.close()};
+     dialog.onclose=()=>{frame.append(art);dialog.remove();open.focus({preventScroll:true})};
+     // Move the loaded image to avoid a second download. The frame keeps its dimensions.
+     dialog.append(close,art);document.body.append(dialog);dialog.showModal();
+    };
+   },{once:true});
+   art.src=heroImage;
+  }
+ }
  const tg=document.querySelector("#talent-grid");
  if(tg&&!markUnavailable(tg,"talents","参加メンバー情報")){
  const q=document.querySelector("#talent-search"),filter=document.querySelector("#cohort-filter"),activity=document.querySelector("#activity-filter"),genre=document.querySelector("#genre-filter"),sort=document.querySelector("#member-sort"),reset=document.querySelector("#member-reset"),count=document.querySelector("#member-count"),active=document.querySelector("#member-active-filters"),viewButtons=[...document.querySelectorAll("[data-member-view]")],all=orderedMembers(published(talents).filter(t=>t.isRetired!==true));
@@ -173,9 +194,16 @@ function publicFavoriteMembers(members,ids){const selected=new Set(validFavorite
  render();
  }
  if(todayList)addPublicRail(todayList);
- const homeT=document.querySelector("#home-talents");if(homeT&&!markUnavailable(homeT,"talents","参加メンバー情報")){const all=orderedMembers(published(talents)),remaining=all.filter(t=>!heroMemberIds.has(t.id)),list=remaining.length?remaining:all,limit=4,section=homeT.closest(".pop-members");if(section)section.hidden=false;{homeT.innerHTML=list.length?list.slice(0,limit).map(talentCard).join(""):'<div class="empty-state">'+publicText("参加メンバー情報は準備中です。公開準備が整い次第、こちらでご紹介します。")+'</div>';if(heroMemberIds.size&&remaining.length){const title=section?.querySelector("h2");if(title)title.textContent=publicText("ほかのメンバー")}}}
+ const homeT=document.querySelector("#home-talents");
+ if(homeT&&!markUnavailable(homeT,"talents","参加メンバー情報")){
+  const picks=new Set(Array.isArray(home?.featuredIds)?home.featuredIds:[]);
+  const list=orderedMembers(published(talents).filter(t=>t.isRetired!==true));
+  const priority=t=>picks.has(t.id)?2:safeExternalLink(t.iconImage)?1:0;
+  list.sort((a,b)=>priority(b)-priority(a));
+  homeT.innerHTML=list.length?list.map(talentCard).join(""):'<div class="empty-state">'+publicText("参加メンバー情報は準備中です。公開準備が整い次第、こちらでご紹介します。")+'</div>';
+  addPublicRail(homeT);
+ }
  if(homeT)homeT.querySelectorAll(".pop-member-art img").forEach(img=>{const fallback=()=>{const node=document.createElement("span");node.className="pop-member-placeholder";node.setAttribute("aria-hidden","true");node.textContent=img.alt?.slice(0,1)||"P";img.replaceWith(node)};img.addEventListener("error",fallback,{once:true});if(img.complete&&!img.naturalWidth)fallback()});
- const rail=document.querySelector("#home-talents");if(rail&&!datasetFailed("data/talents.json")){const controls=document.querySelector("#home-member-controls");if(controls){const buttons=controls.querySelectorAll("button");const move=dir=>rail.scrollBy({left:dir*rail.clientWidth*.8,behavior:matchMedia("(prefers-reduced-motion: reduce)").matches?"auto":"smooth"});buttons[0].onclick=()=>move(-1);buttons[1].onclick=()=>move(1);const update=()=>{buttons[0].disabled=rail.scrollLeft<2;buttons[1].disabled=rail.scrollLeft+rail.clientWidth>=rail.scrollWidth-2};rail.addEventListener("scroll",update,{passive:true});window.addEventListener("resize",update);update()}}
  if((homeT||featured||tg||document.querySelector("#talent-profile,#schedule-list"))&&!datasetFailed("data/talents.json")){
   import("./streaming.mjs").then(mod=>{
    streamingModule=mod;

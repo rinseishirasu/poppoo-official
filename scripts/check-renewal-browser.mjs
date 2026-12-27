@@ -105,44 +105,99 @@ try{
   ];
   let liveRows=[{memberId:"lf-estimated",scheduleId:"lf-1",state:"estimated"},{memberId:"lf-reported",scheduleId:"lf-2",state:"self-reported",watchUrl:"https://reality.app/viewer/123"}];
   const rankRows=[{memberId:"lf-estimated",rank:"A",confirmedDate:today},{memberId:"lf-reported",rank:"D3",confirmedDate:today}];
+  let homeRows=[];
+  const sample=await liveContext.newPage();
+  const groupImages=await sample.evaluate(()=>[[1600,700],[640,1080]].map(([w,h])=>{
+   const canvas=document.createElement("canvas");canvas.width=w;canvas.height=h;
+   const ctx=canvas.getContext("2d");ctx.fillStyle="#28aedd";ctx.fillRect(0,0,w,h);
+   return canvas.toDataURL().split(",")[1];
+  }));
+  await sample.close();
   await liveContext.route("**/*",route=>{
    const u=new URL(route.request().url()),json=value=>route.fulfill({json:value,headers:{"Access-Control-Allow-Origin":"*"}});
    if(u.pathname==="/public/streaming")return json({ok:true,generatedAt:Date.now(),streams:liveRows});
    if(u.pathname==="/public/liver-ranks")return json({ok:true,generatedAt:Date.now(),ranks:rankRows});
    if(u.origin!==base)return route.abort();
    if(u.pathname.endsWith("/data/talents.json"))return json(liveMembers);
-   if(u.pathname.endsWith("/data/home.json")||u.pathname.endsWith("/data/settings.json")||u.pathname.endsWith("/data/schedule.json"))return json([]);
+   if(u.pathname.endsWith("/data/home.json"))return json(homeRows);
+   if(u.pathname.endsWith("/data/settings.json")||u.pathname.endsWith("/data/schedule.json"))return json([]);
+   if(u.pathname.endsWith("/assets/images/home/broken.png"))return route.fulfill({status:404,body:""});
+   for(const [i,src] of groupImages.entries())if(u.pathname.endsWith("/assets/images/home/group-"+i+".png"))return route.fulfill({contentType:"image/png",body:Buffer.from(src,"base64")});
    return route.continue();
   });
   const lp=await liveContext.newPage(),liveErrors=[],visit=createNavigator(lp,liveErrors);
   for(const [width,lang,scheme] of [[320,"ja","light"],[375,"en","dark"],[390,"ja","light"],[430,"ja","dark"],[768,"en","light"],[1280,"ja","dark"]]){
    await lp.emulateMedia({colorScheme:scheme});
    await visit("index.html",width,lang);
-   const mosaic=lp.locator("#home-featured .home-mosaic-grid");
-   await mosaic.locator(".pop-streaming-tag.is-estimated").waitFor();
-   await mosaic.locator(".pop-streaming-tag.is-reported").waitFor();
-   await mosaic.locator(".pop-liver-rank").first().waitFor();
-   const stats=await mosaic.evaluate(el=>Array.from(el.querySelectorAll(".home-mosaic-caption")).map(cap=>{
-    const bounds=cap.getBoundingClientRect(),arrow=cap.querySelector(".home-mosaic-arrow").getBoundingClientRect(),name=cap.querySelector("strong").getBoundingClientRect();
-    const children=Array.from(cap.querySelectorAll(":scope > :not(strong):not(.home-mosaic-arrow):not([hidden])")).map(node=>{const r=node.getBoundingClientRect();return {width:r.width,left:r.left,right:r.right,top:r.top,bottom:r.bottom,col:getComputedStyle(node).gridColumn};});
-    const slot=cap.querySelector(".pop-streaming-slot"),tag=slot?.querySelector(".pop-streaming-tag"),note=slot?.querySelector(".pop-streaming-note");
-    return {bounds:{left:bounds.left,right:bounds.right},nameRight:name.right,arrowLeft:arrow.left,arrowBottom:arrow.bottom,children,active:!slot?.hidden,tagWidth:tag?.getBoundingClientRect().width||0,noteWidth:note?.getBoundingClientRect().width||0,watch:slot?.querySelectorAll("a").length||0};
+   const cards=lp.locator("#home-talents");
+   await cards.locator(".pop-streaming-tag.is-estimated").waitFor();
+   await cards.locator(".pop-streaming-tag.is-reported").waitFor();
+   await cards.locator(".pop-liver-rank").first().waitFor();
+   assert.equal(await lp.locator("#home-featured :is(.home-mosaic-grid,.pop-spotlight-controls,.home-group-open)").count(),0);
+   assert.equal(await lp.locator("#home-featured>img").getAttribute("src"),"assets/image/poppoo-icon.png");
+   const stats=await cards.evaluate(el=>Array.from(el.querySelectorAll(".pop-member-card")).map(card=>{
+    const bounds=card.getBoundingClientRect(),arrow=card.querySelector(".pop-member-arrow").getBoundingClientRect();
+    const children=Array.from(card.querySelectorAll("h3,.talent-badges,.pop-liver-rank,.pop-streaming-slot:not([hidden])")).map(node=>{
+     const r=node.getBoundingClientRect();return {left:r.left,right:r.right,top:r.top};
+    });
+    const slot=card.querySelector(".pop-streaming-slot"),tag=slot?.querySelector(".pop-streaming-tag"),note=slot?.querySelector(".pop-streaming-note");
+    return {bounds:{left:bounds.left,right:bounds.right},arrowBottom:arrow.bottom,children,active:!slot?.hidden,tagWidth:tag?.getBoundingClientRect().width||0,noteWidth:note?.getBoundingClientRect().width||0,watch:slot?.querySelectorAll("a").length||0,nested:card.querySelectorAll("a a").length};
    }));
    assert.equal(stats.length,3);
    for(const s of stats){
-    assert.ok(s.nameRight<=s.arrowLeft+1,JSON.stringify(s));
     assert.ok(s.children.every(x=>x.left>=s.bounds.left-1&&x.right<=s.bounds.right+1&&x.top>=s.arrowBottom-1),JSON.stringify(s));
     if(s.active)assert.ok(s.tagWidth>=65&&s.noteWidth>=65,JSON.stringify(s));
-    assert.equal(s.watch,0,"no nested watch anchor");
+    assert.equal(s.nested,0,"no nested watch anchor");
    }
    assert.equal(stats.filter(s=>s.active).length,2);
+   assert.equal(stats.filter(s=>s.watch===1).length,1);
    assert.deepEqual(liveErrors,[]);
-   console.log("PASS LF07 live + rank mosaic "+width+"px "+lang+" "+scheme);
+   console.log("PASS LF07 live + rank member cards "+width+"px "+lang+" "+scheme);
   }
   liveRows=[];await visit("index.html",375);
-  await lp.locator("#home-featured .pop-liver-rank").first().waitFor();
-  assert.equal(await lp.locator("#home-featured .pop-streaming-slot:not([hidden])").count(),0);
+  await lp.locator("#home-talents .pop-liver-rank").first().waitFor();
+  assert.equal(await lp.locator("#home-talents .pop-streaming-slot:not([hidden])").count(),0);
   console.log("PASS LF07 inactive live slots hidden; rank retained");
+
+  for(const [i,width,scheme] of [[0,320,"dark"],[1,1440,"light"],[0,1440,"dark"],[1,375,"light"]]){
+   const src="assets/images/home/group-"+i+".png";
+   homeRows=[{published:true,heroImage:src,featuredIds:["lf-idle"]}];
+   await lp.emulateMedia({colorScheme:scheme});await visit("index.html",width);
+   const group=lp.locator("#home-featured"),openArt=group.locator(".home-group-open");
+   await openArt.waitFor();
+   assert.equal(await group.locator("img").count(),1);
+   assert.equal(await group.locator("img").getAttribute("src"),src);
+   assert.match(await group.locator("img").getAttribute("alt"),/全メンバー/);
+   assert.equal(await group.locator("a,.pop-spotlight-controls,.home-mosaic-member").count(),0);
+   assert.equal(await lp.locator("#home-talents h3").first().textContent(),"配信なし");
+   assert.equal(await lp.locator("#home-talents .pop-member-card").count(),3);
+   const checkImage=async locator=>{
+    const box=await locator.evaluate(async img=>{
+     await img.decode();
+     const r=img.getBoundingClientRect();
+     return {fit:getComputedStyle(img).objectFit,natural:img.naturalWidth,width:r.width,height:r.height,left:r.left,right:r.right,viewport:innerWidth};
+    });
+    assert.ok(box.natural>0&&box.fit==="contain"&&box.width>0&&box.height>0&&box.left>=-1&&box.right<=box.viewport+1,JSON.stringify(box));
+   };
+   await checkImage(openArt.locator("img"));
+   const frameHeight=await openArt.evaluate(el=>el.offsetHeight);
+   await openArt.focus();await lp.keyboard.press("Enter");
+   const viewer=lp.locator("dialog.home-group-viewer[open]");
+   await viewer.waitFor();await checkImage(viewer.locator("img"));
+   assert.equal(await openArt.evaluate(el=>el.offsetHeight),frameHeight);
+   assert.equal(await lp.locator('img[src="'+src+'"]').count(),1);
+   if(i===0)await lp.keyboard.press("Escape");else await viewer.locator("button").click();
+   await viewer.waitFor({state:"detached"});
+   await checkImage(openArt.locator("img"));
+   assert.ok(await openArt.evaluate(b=>document.activeElement===b));
+   assert.deepEqual(liveErrors,[]);
+  }
+  for(const row of [{published:true,heroImage:"assets/images/home/broken.png"},{published:true,heroImage:"https://example.invalid/group.png"},{published:false,heroImage:"assets/images/home/group-0.png"}]){
+   homeRows=[row];await visit("index.html",390);
+   assert.equal(await lp.locator("#home-featured>img").getAttribute("src"),"assets/image/poppoo-icon.png");
+   assert.equal(await lp.locator("#home-featured button").count(),0);
+  }
+  console.log("PASS TOP group art, uncropped wide and tall images, viewer, focus, picks and safe fallback");
  }finally{await liveContext.close();}
 
  await open("index.html",320);
