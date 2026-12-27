@@ -7,7 +7,7 @@ import {inspectDatabase,publicResult} from "./db-release-inspect.mjs";
 import {assertControlBinding,inspectFifthRetainedEight,retainedControlSql} from "./db-release-control.mjs";
 import {selectWorkerVersion} from "./db-release-adapter.mjs";
 import {createCloudflareRequestGuard,makePlanTransports} from "./db-release-runner.mjs";
-import {branch,original,applicationScope,rehearseScope,certify} from "./consolidated-0123-scope.mjs";
+import {branch,original,refreshFrom,applicationScope,rehearseScope,certify} from "./consolidated-0123-scope.mjs";
 
 const repo="rinseishirasu/poppoo-official",wp="/workers/scripts/poppoo-member-portal";
 const cf="https://api.cloudflare.com/client/v4";
@@ -16,12 +16,12 @@ const cfid=/^[a-f0-9]{32}$/;
 const required=(ok,code)=>{if(!ok)throw Error("C123_"+code)};
 const sha=x=>typeof x==="string"&&/^[0-9a-f]{40}$/.test(x);
 export function assertInvocation(e){
- const oneTime=e.GITHUB_EVENT_NAME==="push"&&e.PLAN_BEFORE===original;
+ const oneTime=e.GITHUB_EVENT_NAME==="push"&&e.PLAN_BEFORE===refreshFrom;
  required(e.GITHUB_ACTIONS==="true"&&e.GITHUB_REPOSITORY===repo&&e.GITHUB_REPOSITORY_ID==="1467589467"&&
   e.GITHUB_REF==="refs/heads/main"&&e.GITHUB_WORKFLOW_REF===repo+"/.github/workflows/production-consolidated-plan.yml@refs/heads/main"&&
   e.GITHUB_ACTOR==="rinseishirasu"&&e.GITHUB_TRIGGERING_ACTOR===e.GITHUB_ACTOR&&e.GITHUB_RUN_ATTEMPT==="1"&&
   /^[1-9][0-9]{0,19}$/.test(e.GITHUB_RUN_ID||"")&&(oneTime||e.GITHUB_EVENT_NAME==="workflow_dispatch"),"MAIN_ONLY");
- required(sha(e.GITHUB_SHA)&&e.GITHUB_SHA!==original&&sha(e.PLAN_CANDIDATE)&&e.GITHUB_SHA!==e.PLAN_CANDIDATE,"INPUT");
+ required(sha(e.GITHUB_SHA)&&e.GITHUB_SHA!==original&&e.GITHUB_SHA!==refreshFrom&&sha(e.PLAN_CANDIDATE)&&e.GITHUB_SHA!==e.PLAN_CANDIDATE,"INPUT");
  required(!e.DB_RELEASE_ENABLED&&!e.DB_WORKER_TOKEN&&!e.DB_D1_TOKEN&&!e.DB_CONTROL_TOKEN&&
   !e.RELEASE_GITHUB_TOKEN&&!e.DB_RECOVERY_TOKEN&&!e.DB_RECOVERY_KEY,"READ_ONLY");
 }

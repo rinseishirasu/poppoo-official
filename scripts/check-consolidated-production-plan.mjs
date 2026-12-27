@@ -3,7 +3,7 @@ import {test,mock} from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
 import {schemaSql} from "./release-renewal.mjs";
-import {original,reviewed,branch,controls,assertBootstrap,applicationScope,requireGreen,certify} from "./consolidated-0123-scope.mjs";
+import {original,reviewed,refreshFrom,previousCandidate,published,branch,controls,assertBootstrap,applicationScope,requireGreen,certify} from "./consolidated-0123-scope.mjs";
 import * as real from "./db-release-control.mjs";
 globalThis.fetch=async()=>{throw Error("Unexpected connection")};
 // Only the isolated test process substitutes a synthetic retention result.
@@ -16,23 +16,43 @@ const repo="rinseishirasu/poppoo-official";
 const env={GITHUB_ACTIONS:"true",GITHUB_REPOSITORY:repo,GITHUB_REPOSITORY_ID:"1467589467",GITHUB_REF:"refs/heads/main",
  GITHUB_WORKFLOW_REF:repo+"/.github/workflows/production-consolidated-plan.yml@refs/heads/main",
  GITHUB_ACTOR:"rinseishirasu",GITHUB_TRIGGERING_ACTOR:"rinseishirasu",GITHUB_RUN_ATTEMPT:"1",GITHUB_RUN_ID:"123",
- GITHUB_EVENT_NAME:"push",PLAN_BEFORE:original,PLAN_CANDIDATE:candidate,GITHUB_SHA:base,
+ GITHUB_EVENT_NAME:"push",PLAN_BEFORE:refreshFrom,PLAN_CANDIDATE:candidate,GITHUB_SHA:base,
  GITHUB_TOKEN:"github-test",CLOUDFLARE_ACCOUNT_ID:account,CLOUDFLARE_API_TOKEN:"cloudflare-test",POPPOO_D1_DATABASE_ID:database,POPPOO_RELEASE_CONTROL_DB_ID:control};
-const controlFiles=controls.map(p=>":000000 100644 "+"0".repeat(40)+" "+base+" A\t"+p).join("\n");
+const controlFiles=controls.map(p=>":100644 100644 "+"3".repeat(40)+" "+base+" M\t"+p).join("\n");
 test("only trusted main, its single bootstrap push or a fresh manual PLAN",()=>{
  assertInvocation(env);assertInvocation({...env,GITHUB_EVENT_NAME:"workflow_dispatch",PLAN_BEFORE:undefined});
- for(const patch of [{GITHUB_RUN_ATTEMPT:"2"},{GITHUB_EVENT_NAME:"pull_request"},{PLAN_BEFORE:reviewed},{GITHUB_REF:"refs/heads/"+branch},
-  {GITHUB_SHA:original},{GITHUB_REPOSITORY_ID:"1"},{GITHUB_WORKFLOW_REF:"another.yml"},{GITHUB_ACTOR:"other"},
+ for(const patch of [{GITHUB_RUN_ATTEMPT:"2"},{GITHUB_EVENT_NAME:"pull_request"},{PLAN_BEFORE:original},{PLAN_BEFORE:reviewed},{GITHUB_REF:"refs/heads/"+branch},
+  {GITHUB_SHA:original},{GITHUB_SHA:refreshFrom},{GITHUB_REPOSITORY_ID:"1"},{GITHUB_WORKFLOW_REF:"another.yml"},{GITHUB_ACTOR:"other"},
   {GITHUB_TRIGGERING_ACTOR:"other"},{PLAN_CANDIDATE:"HEAD"},{DB_RELEASE_ENABLED:"true"},{DB_D1_TOKEN:"example"}])
   assert.throws(()=>assertInvocation({...env,...patch}),/C123_/);
 });
-test("main may add only the five controls and must preserve the exact application diff",()=>{
- const read=(cmd,...args)=>cmd==="merge-base"?args[0]:cmd==="show"?reviewed+" "+base:
-  args.at(-1)===base?controlFiles:args.at(-1)===reviewed?"before":"changed";
- assertBootstrap(base,read);
- assert.throws(()=>assertBootstrap(base,cmd=>cmd==="merge-base"?original:controlFiles.replace(controls[0],"data/schedule.json")),/CONTROL_FILES/);
- assert.throws(()=>applicationScope(base,candidate,read),/APPLICATION_DRIFT/);
- assert.throws(()=>applicationScope(base,candidate,(cmd,...args)=>cmd==="show"?base:read(cmd,...args)),/PARENTS/);
+function fixtureRead(fault=""){
+ return (cmd,...args)=>{
+  if(cmd==="show")return args.at(-1)===base?(fault==="stale"?original:refreshFrom):
+   (fault==="old-parent"?reviewed:previousCandidate)+" "+base;
+  if(cmd==="merge-base")return args[0];
+  if(cmd==="ls-tree"){
+   const path=args.at(-1),sha=fault===args[0]+":"+path?"0".repeat(40):published[path];
+   return "100644 blob "+sha+"\t"+path;
+  }
+  if(cmd==="diff"&&args.at(-1)===base)return fault==="extra"?controlFiles.replace(controls[0],"data/schedule.json"):
+   fault==="mode"?controlFiles.replace("100644","100755"):controlFiles;
+  if(cmd==="diff")return args.at(-1)===reviewed?"before":"changed";
+  throw Error("Unexpected read");
+ };
+}
+test("only the five PLAN files on the pinned main, with the reviewed application unchanged",()=>{
+ assertBootstrap(base,fixtureRead());
+ for(const [fault,error] of [["stale",/C123_BASE/],["extra",/CONTROL_FILES/],["mode",/CONTROL_MODE/]])
+  assert.throws(()=>assertBootstrap(base,fixtureRead(fault)),error);
+ assert.throws(()=>applicationScope(base,candidate,fixtureRead()),/APPLICATION_DRIFT/);
+ assert.throws(()=>applicationScope(base,candidate,fixtureRead("old-parent")),/PARENTS/);
+});
+test("neither side may replace the current schedules, member data, share pages or sitemap",()=>{
+ assert.equal(Object.keys(published).length,5);
+ for(const ref of [base,candidate])for(const path of Object.keys(published)){
+  assert.throws(()=>applicationScope(base,candidate,fixtureRead(ref+":"+path)),/C123_PUBLISHED_DATA/);
+ }
 });
 test("only fixed D1 reads, inventory and refs are reachable",async()=>{
  const calls=[],r=makeReaders(env,base,candidate,(...args)=>calls.push(args));
@@ -135,7 +155,7 @@ test("no production credentials in safety and no deployment interface",()=>{
  const [safety,read]=wf.split("\n  read:\n");
  assert.ok(read);assert.doesNotMatch(safety,/secrets\.|environment:|write/);
  assert.match(read,/refs\/heads\/main/);assert.match(read,/production-release-plan/);
- assert.match(read,/github\.event\.before == 'f8102b05e796ac6b45bea055f460699042b4c901'/);
+ assert.match(read,/github\.event\.before == 'e0c4af44eb9ce6eb98ab8ddcf1e0acc823340b75'/);
  assert.doesNotMatch(wf,/production-db-release|RELEASE_GITHUB_TOKEN|DB_(?:WORKER|CONTROL|D1)_TOKEN|DB_RECOVERY|DB_RELEASE_ENABLED|: write|pull_request_target/);
  assert.equal((wf.match(/persist-credentials: false/g)||[]).length,2);
 });

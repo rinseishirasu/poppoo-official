@@ -68,7 +68,7 @@ jobs:
       github.ref == 'refs/heads/main' && github.actor == 'rinseishirasu' &&
       github.triggering_actor == github.actor && github.run_attempt == 1 &&
       (github.event_name == 'workflow_dispatch' ||
-       (github.event_name == 'push' && github.event.before == 'f8102b05e796ac6b45bea055f460699042b4c901'))
+       (github.event_name == 'push' && github.event.before == 'e0c4af44eb9ce6eb98ab8ddcf1e0acc823340b75'))
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     environment: production-release-plan
