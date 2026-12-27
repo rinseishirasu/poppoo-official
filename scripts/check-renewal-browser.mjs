@@ -171,16 +171,24 @@ try{
    assert.equal(await group.locator("a,.pop-spotlight-controls,.home-mosaic-member").count(),0);
    assert.equal(await lp.locator("#home-talents h3").first().textContent(),"配信なし");
    assert.equal(await lp.locator("#home-talents .pop-member-card").count(),3);
-   const checkImage=async locator=>assert.ok(await locator.evaluate(img=>{
-    const r=img.getBoundingClientRect(),css=getComputedStyle(img);
-    return img.naturalWidth>0&&css.objectFit==="contain"&&r.width>0&&r.height>0&&r.left>=-1&&r.right<=innerWidth+1;
-   }));
+   const checkImage=async locator=>{
+    const box=await locator.evaluate(async img=>{
+     await img.decode();
+     const r=img.getBoundingClientRect();
+     return {fit:getComputedStyle(img).objectFit,natural:img.naturalWidth,width:r.width,height:r.height,left:r.left,right:r.right,viewport:innerWidth};
+    });
+    assert.ok(box.natural>0&&box.fit==="contain"&&box.width>0&&box.height>0&&box.left>=-1&&box.right<=box.viewport+1,JSON.stringify(box));
+   };
    await checkImage(openArt.locator("img"));
+   const frameHeight=await openArt.evaluate(el=>el.offsetHeight);
    await openArt.focus();await lp.keyboard.press("Enter");
    const viewer=lp.locator("dialog.home-group-viewer[open]");
    await viewer.waitFor();await checkImage(viewer.locator("img"));
+   assert.equal(await openArt.evaluate(el=>el.offsetHeight),frameHeight);
+   assert.equal(await lp.locator('img[src="'+src+'"]').count(),1);
    if(i===0)await lp.keyboard.press("Escape");else await viewer.locator("button").click();
    await viewer.waitFor({state:"detached"});
+   await checkImage(openArt.locator("img"));
    assert.ok(await openArt.evaluate(b=>document.activeElement===b));
    assert.deepEqual(liveErrors,[]);
   }

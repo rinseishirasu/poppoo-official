@@ -135,18 +135,20 @@ function publicFavoriteMembers(members,ids){const selected=new Set(validFavorite
    art.alt=publicLanguage==="ja"?"ぽっぽー 全メンバーの集合絵":publicText("ぽっぽーの仲間たち");
    art.fetchPriority="high";
    art.addEventListener("load",()=>{
-    const open=document.createElement("button"),caption=document.createElement("span");
+    const open=document.createElement("button"),frame=document.createElement("span"),caption=document.createElement("span");
     open.type="button";open.className="home-group-open";open.setAttribute("aria-haspopup","dialog");
     caption.textContent=publicText("画像を拡大");
-    open.append(art,caption);featured.replaceChildren(open);
+    frame.className="home-group-frame";frame.append(art);caption.className="home-group-caption";
+    open.append(frame,caption);featured.replaceChildren(open);
     open.onclick=()=>{
-     const dialog=document.createElement("dialog"),close=document.createElement("button"),large=art.cloneNode();
+     const dialog=document.createElement("dialog"),close=document.createElement("button");
      dialog.className="home-group-viewer";dialog.setAttribute("aria-label",art.alt);
      close.type="button";close.textContent=publicText("閉じる");close.autofocus=true;
      close.onclick=()=>dialog.close();
      dialog.onclick=e=>{if(e.target===dialog)dialog.close()};
-     dialog.onclose=()=>{dialog.remove();open.focus({preventScroll:true})};
-     dialog.append(close,large);document.body.append(dialog);dialog.showModal();
+     dialog.onclose=()=>{frame.append(art);dialog.remove();open.focus({preventScroll:true})};
+     // Move the loaded image to avoid a second download. The frame keeps its dimensions.
+     dialog.append(close,art);document.body.append(dialog);dialog.showModal();
     };
    },{once:true});
    art.src=heroImage;

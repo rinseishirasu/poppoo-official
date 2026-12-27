@@ -388,18 +388,19 @@ html[data-poppoo-design="renewal"] main.renewal-home .home-stage-heading{positio
  display:grid;grid-template-columns:minmax(0,1fr);justify-items:center;gap:12px;width:100%;padding:0;min-width:0;
  color:inherit;cursor:zoom-in;background:transparent;border:0;font:inherit;
 }
-.home-group-open img{
- display:block;width:100%;height:auto;aspect-ratio:4/3;object-fit:contain;object-position:center;
+.home-group-frame{display:block;width:100%;min-width:0;aspect-ratio:4/3}
+.home-group-frame img{
+ display:block;width:100%;height:100%;object-fit:contain;object-position:center;
  max-width:100%;min-width:0;border:0;border-radius:0;filter:drop-shadow(0 12px 16px #002f5833);
 }
-.home-group-open span,.home-group-viewer button{
+.home-group-open .home-group-caption,.home-group-viewer button{
  display:inline-flex;align-items:center;justify-content:center;min-height:44px;box-sizing:border-box;
  gap:8px;padding:8px 18px;border:2px solid #fff;border-radius:30px;background:#0e3158;color:#fff;
  font-family:inherit;font-weight:700;font-size:.88rem;line-height:1.35;box-shadow:0 5px 12px #002a5326;
 }
-.home-group-open span::before{content:"⤢";font:700 1.3rem/1 sans-serif}
-.home-group-open:is(:hover,:focus-visible) span,.home-group-viewer button:hover{background:#006997}
-.home-group-open:focus-visible span,.home-group-viewer button:focus-visible{outline:3px solid #ffcf39;outline-offset:3px}
+.home-group-open .home-group-caption::before{content:"⤢";font:700 1.3rem/1 sans-serif}
+.home-group-open:is(:hover,:focus-visible) .home-group-caption,.home-group-viewer button:hover{background:#006997}
+.home-group-open:focus-visible .home-group-caption,.home-group-viewer button:focus-visible{outline:3px solid #ffcf39;outline-offset:3px}
 .home-group-viewer{
  position:fixed;inset:0;box-sizing:border-box;margin:auto;border:0;padding:0;max-width:none;max-height:none;
  width:96vw;height:94vh;height:94dvh;background:transparent;overflow:visible;
@@ -407,7 +408,7 @@ html[data-poppoo-design="renewal"] main.renewal-home .home-stage-heading{positio
 .home-group-viewer::backdrop{background:rgba(4,20,39,.93)}
 .home-group-viewer[open]{display:grid;grid-template-columns:minmax(0,1fr);justify-items:center;grid-template-rows:auto minmax(0,1fr);gap:12px;cursor:zoom-out}
 .home-group-viewer button{justify-self:end;margin:6px;cursor:pointer}
-.home-group-viewer img{align-self:center;display:block;max-width:100%;max-height:100%;object-fit:contain;cursor:default;min-width:0;min-height:0}
+.home-group-viewer img{align-self:center;display:block;width:100%;height:100%;max-width:100%;max-height:100%;object-fit:contain;cursor:default;min-width:0;min-height:0}
 body:has(.home-group-viewer[open]){overflow:hidden}
 html[data-poppoo-design="renewal"] .air-controls button{border:0;background:#0e3158;color:#fff;border-radius:50%;width:44px;height:44px;min-width:44px;cursor:pointer;font:700 1.15rem/1 sans-serif}
 html[data-poppoo-design="renewal"] .air-controls button:disabled{opacity:.5;cursor:default}
