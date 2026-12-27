@@ -1,13 +1,13 @@
 import {pathToFileURL} from "node:url";
 import {git,source,health,request,publishedMain} from "./release-renewal.mjs";
-import {makeReaders,inspectPlan} from "./consolidated-production-plan.mjs";
+import {makeReaders,inspectPlan,checkSettings} from "./consolidated-production-plan.mjs";
 import {certify} from "./consolidated-0123-scope.mjs";
 import {createCloudflareRequestGuard,validateApplyCredentials} from "./db-release-runner.mjs";
 import {createDbAdapter,makeTransports,requestWorkerMutation,assertRecoveryRequest} from "./db-release-adapter.mjs";
 import {createRetainedEightControl} from "./db-release-control.mjs";
 import {verifyRecoveryAccess} from "./db-release-recovery.mjs";
 import {R,workflow,require97 as ok,numeric,sha,prepare97,apply97,verifyPlan,verifyAssets} from "./consolidated-0123-apply.mjs";
-import {recoveryBarrier,review97,recover97} from "./consolidated-0123-recovery.mjs";
+import {recoveryBarrier,review97,recover97,healthy} from "./consolidated-0123-recovery.mjs";
 
 const repo="rinseishirasu/poppoo-official",owner="rinseishirasu";
 const wp="/workers/scripts/poppoo-member-portal",tag="/git/ref/tags/poppoo-db-release-attempt/0123";
@@ -133,8 +133,21 @@ export async function main(e){
   await proof();
   const db=(p,o)=>p===wp+"/settings"?transport.worker(p,o):transport.d1(p,o);
   const plan=await inspect({database,control,gh:transport.gh,worker:transport.worker,controlRead:cf,db});
+  // Recheck the deployed target at the last reversible point, while the
+  // gate still owns every new writer. Do not permit an implicit feature launch.
+  const readHealth=async()=>{
+   const h=await health();
+   if(h.hotfixRevision===prepared.targetRevision)
+    ok(h.socialLinkSchemaReady===true&&h.socialLinkConfigured===false,"TARGET_FEATURES");
+   return h;
+  };
+  const writerBarrier={...barrier,open:async proof=>{
+   const normal=checkSettings((await transport.worker(wp+"/settings")).bindings,control,database);
+   ok(healthy(await readHealth(),prepared.targetRevision,false,normal),"FINAL_HEALTH");
+   await barrier.open(proof);
+  }};
   const io=await createDbAdapter({...prepared,ledger:"absent",database,controlDatabase:control,runId,key,repositoryId,transport,
-   readHealth:health,probeBlocked,writerBarrier:barrier,retainedControl:true,
+   readHealth,probeBlocked,writerBarrier,retainedControl:true,
    log:(step,detail={})=>{ok(/^DB_[A-Z0-9_]+$/.test(step),"LOG");console.log(step,detail.name??"",detail.runId??"")}});
   return apply97({prepared,database,io,plan,certify:()=>certify(transport.gh,scope),verifyPages:()=>publicSite(),authorize:proof});
  }

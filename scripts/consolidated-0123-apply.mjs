@@ -33,8 +33,9 @@ export function prepare97(base,candidate,runner){
  const history=all.slice(0,113),migrations=all.slice(113);
  const modules=git("ls-tree","-r","--name-only",R,"portal-worker").split("\n")
   .filter(p=>/^portal-worker\/(index\.js|[a-z0-9-]+\.mjs)$/.test(p)).map(path=>({path,content:source(R,path)}));
+ const batches=approvedBatches(plan,migrations,"absent");
  require97(scope.files.length===97&&modules.length===89&&plan.baselineVersion===113&&plan.targetVersion===123&&
-  approvedBatches(plan,migrations,"absent").length===10,"INVENTORY");
+  batches.length===10&&batches.reduce((n,b)=>n+b.body.batch.length,0)===35,"INVENTORY");
  return {...scope,plan,history,migrations,modules,baseline,baseRevision:"renewal-hotfix27",targetRevision:"renewal-hotfix29"};
 }
 

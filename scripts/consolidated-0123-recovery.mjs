@@ -54,7 +54,10 @@ export function recoveryBarrier({checkTarget,cf,control,owner}){
  }};
 }
 
-const healthy=(h,revision,strict,controls,closed=true)=>h?.ok===true&&h.stage==="production"&&
+// Both pinned Workers derive stage from productionReady(), which is false
+// while strict maintenance is in effect. The live DB identity is checked separately.
+export const healthy=(h,revision,strict,controls,closed=true)=>h?.ok===true&&h.stage===(strict?"release-validation":"production")&&
+ (revision!=="renewal-hotfix29"||(h.socialLinkSchemaReady===true&&h.socialLinkConfigured===false))&&
  h.dbReleaseTrackingVersion===1&&h.dbReleaseTrackingReady===true&&h.dbReleaseTrackingClosed===closed&&
  h.dbReleaseGateVersion===1&&h.dbReleaseGateActive===strict&&h.hotfixRevision===revision&&
  h.featureConfigurationValid===true&&h.schemaReady===true&&h.authenticationEnabled===true&&h.testModeEnabled===false&&
@@ -88,7 +91,8 @@ export async function review97(ctx){
  const cron=(await worker(wp+"/schedules")).schedules.map(s=>s.cron).sort();
  ok(cron.length&&digest(JSON.stringify(cron))===saved.cronDigest,"CRON");
  const h=await readHealth(),revision=h.hotfixRevision;
- ok(healthy(h,revision,strict,saved.controls)&&(!strict||await probeBlocked()===true),"HEALTH");
+ ok([ctx.prepared.baseRevision,ctx.prepared.targetRevision].includes(revision)&&
+  healthy(h,revision,strict,saved.controls)&&(!strict||await probeBlocked()===true),"HEALTH");
  const old=schema===113&&revision===ctx.prepared.baseRevision&&main===plan.base;
  const published=schema===123&&revision===ctx.prepared.targetRevision&&main===plan.candidate;
  if(published)await verifyPages();
@@ -96,7 +100,7 @@ export async function review97(ctx){
  ok(main===await refs()&&versionId===await version()&&same(proof,await barrier.held()),"REVIEW_DRIFT");
  const summary={schema,revision,strict,main,epoch:proof.epoch,hasCheckpoint,action:ready?(strict?"restore-controls-and-open":"open-only"):"hold"};
  const fingerprint=digest(JSON.stringify([summary,versionId,proof,counts,records.runId,records.settings,records.checkpoint]));
- return {summary:{...summary,fingerprint},proof,bindings,saved};
+ return {summary:{...summary,fingerprint},proof,bindings,saved,versionId,counts};
 }
 
 // Requires independent review plus a matching fresh observation. No catch/finally
@@ -116,7 +120,7 @@ export async function recover97(ctx,{fingerprint,restore,authorize}){
    matches:(h,strict)=>healthy(h,s.revision,strict,saved.controls)});
   const after=await read();
   ok(after.summary.action==="open-only"&&after.summary.schema===s.schema&&after.summary.main===s.main&&
-   same(after.proof,proof)&&same(after.saved,saved),"EXIT_DRIFT");
+   after.versionId!==first.versionId&&same(after.counts,first.counts)&&same(after.proof,proof)&&same(after.saved,saved),"EXIT_DRIFT");
  }
  await ctx.barrier.open(proof);
  ok(healthy(await ctx.readHealth(),s.revision,false,saved.controls,false),"REOPEN_HEALTH");

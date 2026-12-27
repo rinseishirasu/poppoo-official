@@ -26,7 +26,7 @@ function fixture(fault="",ledger="absent"){
  }
  const version=()=>String(ver).repeat(8)+"-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
  const touch=s=>{writes.push(s);if(fault===s)throw Error("fixture:"+s);};
- const readHealth=async()=>({ok:true,stage:"production",authenticationEnabled:true,testModeEnabled:false,revision:"renewal-update-rc1",hotfixRevision:revision,dbReleaseGateVersion:1,dbReleaseTrackingVersion:1,dbReleaseTrackingReady:true,dbReleaseTrackingClosed:barrierClosed,dbReleaseGateActive:maintenance,schemaReady:true,featureConfigurationValid:true,productionEnabled:!maintenance,publicationEnabled:!maintenance,maintenanceEnabled:maintenance,scheduledPublicationEnabled:!maintenance,auditDiffSchemaReady:true,passwordKdfConfigValid:true,discordEnabled:!maintenance});
+ const readHealth=async()=>({ok:true,stage:maintenance?"release-validation":"production",socialLinkSchemaReady:true,socialLinkConfigured:false,authenticationEnabled:true,testModeEnabled:false,revision:"renewal-update-rc1",hotfixRevision:revision,dbReleaseGateVersion:1,dbReleaseTrackingVersion:1,dbReleaseTrackingReady:true,dbReleaseTrackingClosed:barrierClosed,dbReleaseGateActive:maintenance,schemaReady:true,featureConfigurationValid:true,productionEnabled:!maintenance,publicationEnabled:!maintenance,maintenanceEnabled:maintenance,scheduledPublicationEnabled:!maintenance,auditDiffSchemaReady:true,passwordKdfConfigValid:true,discordEnabled:!maintenance});
  const worker=async(p,o={})=>{
   if(p===wp+"/settings"&&!o.method)return {bindings:structuredClone(bindings),compatibility_date:"2026-01-01",compatibility_flags:[]};
   if(p===wp+"/versions")return {items:[{id:version()}]};
@@ -227,4 +227,107 @@ test("missing recovery checkpoint or altered database cannot release a held barr
  assert.equal((await review97(ctx)).summary.action,"hold");
  await assert.rejects(review97({...ctx,database:controlId}),/RECORD_CONTEXT/);
  assert.equal(x.writes.at(-1),"sql");
+});
+
+import {mkdtempSync,writeFileSync,rmSync} from "node:fs";
+import {tmpdir} from "node:os";
+import {join} from "node:path";
+import {pathToFileURL} from "node:url";
+import {barrierSchema} from "../db-release-barrier.mjs";
+import {strictControls} from "../../scripts/db-release-execute.mjs";
+import {healthy} from "../../scripts/consolidated-0123-recovery.mjs";
+import {source} from "../../scripts/release-renewal.mjs";
+
+// Run real /health and gate handlers only in this offline test process.
+function binding(db){
+ const wrap={withSession:mode=>{assert.equal(mode,"first-primary");return wrap},prepare(sql){
+  const q=db.prepare(sql);
+  let args=[];
+  return {bind(...a){args=a;return this},all:async()=>({success:true,results:q.all(...args)}),first:async()=>q.get(...args)};
+ }};
+ return wrap;
+}
+for(const [ref,revision] of [[B,prepared.baseRevision],[R,prepared.targetRevision]]){
+ test("actual "+revision+" health with writer gate held, both control states",async t=>{
+  const dir=mkdtempSync(join(tmpdir(),"release97-")),x=fixture(),control=new DatabaseSync(":memory:");
+  t.after(()=>{control.close();x.db.close();rmSync(dir,{recursive:true,force:true})});
+  for(const sql of barrierSchema)control.exec(sql);
+  control.exec("UPDATE release_barrier SET owner='123',epoch=3");
+  if(ref===R)for(const m of prepared.migrations)x.db.exec(m.sql);
+  writeFileSync(join(dir,"package.json"),'{"type":"module"}');
+  for(const name of ["index.js","db-release-barrier.mjs"])writeFileSync(join(dir,name),source(ref,"portal-worker/"+name));
+  const {default:worker}=await import(pathToFileURL(join(dir,"index.js")).href);
+  const environment={DB:binding(x.db),RELEASE_CONTROL_DB:binding(control),PASSWORD_PEPPER:"b".repeat(64),
+   PORTAL_OFFICIAL_PROJECTS_ENABLED:"true",PORTAL_SCHEDULED_PUBLICATION_ENABLED:"true",GITHUB_PUBLISH_TOKEN:"fixture"};
+  const controls={...normal,PORTAL_DISCORD_ENABLED:"false"};
+  const get=(path,mode)=>worker.fetch(new Request("https://test.invalid"+path),{...environment,...mode},{});
+  for(const path of ["/","/admin","/cms/events","/account"]){
+   const response=await get(path,strictControls);
+   assert.equal(response.status,503);assert.equal((await response.json()).dbReleaseGateActive,true);
+  }
+  for(const strict of [true,false]){
+   const response=await get("/health",strict?strictControls:controls),h=await response.json();
+   assert.equal(response.status,200);
+   assert.equal(h.hotfixRevision,revision);assert.equal(h.dbReleaseTrackingClosed,true);
+   assert.equal(h.stage,strict?"release-validation":"production");
+   assert.equal(healthy(h,revision,strict,controls),true);
+   assert.equal(healthy({...h,stage:"unknown"},revision,strict,controls),false);
+   if(ref===R)assert.equal(healthy({...h,socialLinkConfigured:true},revision,strict,controls),false);
+  }
+ });
+}
+
+import {makeTransports} from "../../scripts/db-release-adapter.mjs";
+import {verifyRecoveryAccess} from "../../scripts/db-release-recovery.mjs";
+import {recoveryBarrier} from "../../scripts/consolidated-0123-recovery.mjs";
+import {retainedControlSql} from "../../scripts/db-release-control.mjs";
+
+test("wire protocol uses separate credentials and only the ordered 35 SQL statements",async t=>{
+ const x=fixture("limit-valid");t.after(()=>x.db.close());
+ const account="a".repeat(32),prefix="/client/v4/accounts/"+account,requests=[];
+ let count=0;
+ t.mock.method(globalThis,"fetch",async(url,o)=>{
+  const {origin,pathname,search}=new URL(url),p=pathname+search,token=o.headers.Authorization;
+  const body=typeof o.body==="string"?JSON.parse(o.body):o.body;
+  const options={body,method:o.method==="GET"?undefined:o.method};
+  if(o.method!=="GET"&&(o.method!=="POST"||body?.batch||p.endsWith("/git/refs")))requests.push(o.method+" "+pathname);
+  if(origin==="https://api.github.com"){
+   if(p.startsWith("/repos/"+repo+"/")){
+    assert.equal(token,"Bearer repository");
+    return Response.json(await x.gh(p.slice(("/repos/"+repo).length),options));
+   }
+   assert.equal(token,"Bearer recovery");assert.ok(p.startsWith("/repos/rinseishirasu/poppoo-release-recovery"));
+   const r=await x.recovery(p,options);
+   if(r.id===repoId)r.permissions={push:true};
+   return Response.json(r);
+  }
+  assert.equal(origin,"https://api.cloudflare.com");assert.ok(p.startsWith(prefix));
+  const path=p.slice(prefix.length);
+  assert.equal(token,path.startsWith(wp)?"Bearer worker":"Bearer database");
+  if(body?.batch)count+=body.batch.length;
+  const result=await (path.startsWith(wp)?x.worker:x.d1)(path,options);
+  return Response.json({success:true,result});
+ });
+ const transport=makeTransports({account,workerToken:"worker",d1Token:"database",githubToken:"repository",recoveryToken:"recovery",
+  prepared,database:id,runId,ledger:"absent"});
+ await verifyRecoveryAccess({key,repositoryId:repoId,gh:transport.recovery});
+ const io=await createDbAdapter({...prepared,retainedControl:true,ledger:"absent",database:id,controlDatabase:controlId,runId,key,
+  repositoryId:repoId,transport,readHealth:x.readHealth,probeBlocked:async()=>x.maintenance,writerBarrier:x.writerBarrier,log:()=>{}});
+ assert.equal((await run(x,{io})).status,"applied");
+ assert.equal(count,35);
+ assert.equal(requests.filter(s=>s.startsWith("PATCH ")).length,3);
+ assert.equal(requests.filter(s=>s.startsWith("PUT ")).length,3);
+ assert.throws(()=>transport.gh("/git/refs/heads/main",{method:"PATCH",body:{sha:R,force:false}}),/PUBLISH/);
+ assert.throws(()=>transport.d1(dp+"/query",{method:"POST",body:{batch:[]}}),/BATCH_STAGE/);
+});
+test("recovery cannot issue a control UPDATE without a primary pinned eight-row proof",async()=>{
+ for(const [owner,total,primary] of [["999",8,true],[runId,9,true],[runId,8,false],[runId,8,true]]){
+  const calls=[];
+  const b=recoveryBarrier({checkTarget:async()=>{},control:controlId,owner:runId,cf:async(p,o)=>{
+   calls.push(o.body.sql);
+   return [{success:true,meta:{served_by_primary:primary},results:[{epoch:3,owner,retained:8,total,items:"[]"}]}];
+  }});
+  await assert.rejects(b.open({owner:runId,epoch:3,items:"[]"}));
+  assert.deepEqual(calls,[retainedControlSql.status]);
+ }
 });
