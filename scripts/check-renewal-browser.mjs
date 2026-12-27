@@ -640,6 +640,8 @@ try{
  assert.equal(new URL(page.url()).searchParams.get("member"),fixtureMember.id);
  await page.locator("#works-reset").click();assert.equal(await worksCards.count(),3);
  await page.locator("#works-search").fill("Fixture video");assert.equal(await worksCards.count(),1);
+ assert.equal(await worksCards.locator('a[target="_blank"]').getAttribute("rel"),"noopener noreferrer");
+ assert.equal(await worksCards.locator('a[target="_blank"]').getAttribute("href"),video.url);
  await worksCards.locator("a.btn").click();
  assert.match(await page.locator("dialog[open]").textContent(),/Fixture video/);
  const workExternal=page.locator('dialog[open] a[target="_blank"]');assert.equal(await workExternal.getAttribute("rel"),"noopener noreferrer");

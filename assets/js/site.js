@@ -1426,13 +1426,20 @@ function catalogUrl(w){
  query.set("category",w.category);query.set("item",catalogId(w));
  return "contents.html?"+query;
 }
-function catalogCard(w){
+function catalogCard(w,detail=false){
  const card=publicWorkCard(w);
  card.dataset.channel=w.category;
  for(const el of card.querySelectorAll(".work-card-media span,.work-card-meta span"))el.textContent=catalogLabel(w.category);
  const member=card.querySelector(".work-card-member");
  if(!w.memberId){const label=document.createElement("span");label.textContent=w.memberName;member.replaceWith(label)}
  const link=card.querySelector("a.btn");
+ if(!detail){
+  const direct=link.cloneNode(true);
+  direct.className="text-link";
+  if(w.category==="goods")direct.textContent=catalogText(4)+" ↗";
+  if(w.category==="special")direct.textContent=catalogText(5)+" ↗";
+  link.before(direct);
+ }
  link.href=catalogUrl(w);link.removeAttribute("target");link.textContent=catalogText(2)+" →";
  if(w.price){const price=document.createElement("strong");price.textContent=w.price;link.before(price)}
  return card;

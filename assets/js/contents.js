@@ -39,7 +39,7 @@
  function sync(){try{history.replaceState(null,"",urlFor(active))}catch{}}
  function show(item){
   active=item;
-  const card=catalogCard(item),btn=card.querySelector("a.btn");card.querySelector("h3").id="air-detail-title";
+  const card=catalogCard(item,true),btn=card.querySelector("a.btn");card.querySelector("h3").id="air-detail-title";
   btn.href=item.url;btn.target="_blank";btn.rel="noopener noreferrer";btn.referrerPolicy="no-referrer";
   btn.textContent=(item.category==="goods"?catalogText(4):item.category==="special"?catalogText(5):publicText("作品を見る（外部サイト）"))+" ↗";
   if(item.until)card.querySelector("time").append(" – "+publicDateLabel(item.until));
@@ -54,6 +54,33 @@
  }
  dialog.addEventListener("close",()=>{active=null;sync()});
  dialog.addEventListener("click",event=>{if(event.target===dialog)dialog.close()});
+ // Keep real, public channel and project links available before the first release.
+ const related=document.createElement("aside");related.className="air-tabs";grid.after(related);
+ function showRelated(key){
+  related.replaceChildren();
+  if(q.value.trim()||member.value)return;
+  const add=(title,url,external=false)=>{
+   const a=document.createElement("a");a.href=url;a.textContent=title;a.className="btn secondary";
+   if(external){a.target="_blank";a.rel="noopener noreferrer";a.referrerPolicy="no-referrer"}
+   related.append(a);
+  };
+  if(key==="special"){
+   for(const [label,path] of [["projects","projects.html"],["events","events.html"],["anniversary","anniversary.html"]])add(publicUiText(label,publicLanguage)+" →",path);
+  }
+  if(key!=="video")return;
+  const seen=new Set();
+  for(const m of members){
+   if(m?.published!==true||m.isRetired||!m.name||!Array.isArray(m.links)||m.hiddenSections?.some?.(s=>s==="links"||s==="works"))continue;
+   for(const l of m.links){
+    if(typeof l?.url!=="string")continue;
+    let u;try{u=new URL(l.url)}catch{continue}
+    if(u.protocol!=="https:"||u.username||u.password||u.port||seen.has(u.href))continue;
+    const youtube=["www.youtube.com","youtube.com"].includes(u.hostname)&&/^\/(@[^/]+|channel\/[A-Za-z0-9_-]+)\/?$/.test(u.pathname);
+    const tiktok=["www.tiktok.com","tiktok.com"].includes(u.hostname)&&/^\/@[\w.-]+\/?$/.test(u.pathname);
+    if(youtube||tiktok){seen.add(u.href);add(m.name+" · "+(youtube?"YouTube":"TikTok")+" ↗",u.href,true)}
+   }
+  }
+ }
  function render(){
   const key=category.value,section=catalogLinks().find(([,code])=>key===code);
   heading.textContent=key?catalogLabel(key):baseTitle;
@@ -74,7 +101,7 @@
   }));
   status.textContent=rows.length?String(Math.min(limit,rows.length))+" / "+rows.length:key&&!q.value&&!member.value?catalogText(6):publicText(all.length?"条件に一致する作品はありません。":"作品はまだありません。");
   if(datasetFailed("data/showcase.json"))status.append(" "+catalogText(10));
-  more.hidden=limit>=rows.length;sync();
+  showRelated(key);more.hidden=limit>=rows.length;sync();
  }
  function refresh(){limit=12;render()}
  for(const control of [q,category,member,sort])control.addEventListener(control===q?"input":"change",refresh);

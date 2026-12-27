@@ -111,7 +111,7 @@ function publicFavoriteMembers(members,ids){const selected=new Set(validFavorite
  const homeWorks=document.getElementById("home-contents");
  if(homeWorks&&!homeLayout?.hidden.includes("contents")&&!datasetFailed("data/talents.json")){
   const rows=publicCatalog(talents,await loadData("data/showcase.json"),todayJST).slice(0,8);
-  if(rows.length){homeWorks.classList.add("pop-section","home-renewal-section");const wrap=document.createElement("div");wrap.className="container";const head=document.createElement("div");head.className="pop-heading";const title=document.createElement("h2");title.textContent=publicText("作品一覧");const link=document.createElement("a");link.className="home-section-link";link.href="contents.html";link.textContent=publicText("一覧を見る →");head.append(title,link);const grid=document.createElement("div");grid.className="works-grid";grid.append(...rows.map(catalogCard));wrap.append(head,grid);homeWorks.replaceChildren(wrap);homeWorks.hidden=false;addPublicRail(grid);}
+  if(rows.length){homeWorks.classList.add("pop-section","home-renewal-section");const wrap=document.createElement("div");wrap.className="container";const head=document.createElement("div");head.className="pop-heading";const title=document.createElement("h2");title.textContent=publicText("作品一覧");const link=document.createElement("a");link.className="home-section-link";link.href="contents.html";link.textContent=publicText("一覧を見る →");head.append(title,link);const grid=document.createElement("div");grid.className="works-grid";grid.append(...rows.map(w=>catalogCard(w)));wrap.append(head,grid);homeWorks.replaceChildren(wrap);homeWorks.hidden=false;addPublicRail(grid);}
  }
  const todayList=document.getElementById("home-today-list");
  if(todayList){
