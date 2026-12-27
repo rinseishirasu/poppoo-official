@@ -8,6 +8,17 @@ import {verifyRemoteCandidate} from "./db-release-runner.mjs";
 
 export const original="f8102b05e796ac6b45bea055f460699042b4c901";
 export const reviewed="c4074bf98981ef26609c6b6eaa57f2ee0662d882";
+// The admin changes are already published. Only the five PLAN files may
+// change on top of this exact main. Never publish an older data snapshot.
+export const refreshFrom="e0c4af44eb9ce6eb98ab8ddcf1e0acc823340b75";
+export const previousCandidate="bbd2cb83b00922ae502327202b1b610212fd7a10";
+export const published=Object.freeze({
+  "data/schedule.json": "a2a3c44386b8f6056ea86b4ece15e29d607d6c64",
+  "data/talents.json": "6b085d3d50bd1be8a10d2f95f58ee9a3ccad858e",
+  "share-member-bakkania.html": "ea399c26860688b2629a963992ab6c80dde1c92f",
+  "share-member-hujinohana_momo.html": "5482fc98f835993caf00aead35e54b362e014c33",
+  "sitemap.xml": "6011acb07fbbefb30800273775fe65c7019066c2"
+});
 export const branch="development/db-release-0123";
 export const controls=[
  ".github/workflows/production-consolidated-plan.yml",
@@ -24,20 +35,27 @@ const valid=s=>typeof s==="string"&&/^[a-f0-9]{40}$/.test(s);
 const requireOk=(ok,code)=>{if(!ok)throw Error("C123_"+code)};
 const raw=(read,a,b)=>read("diff","--raw","--no-abbrev","--no-renames",a,b);
 
+export function checkPublished(ref,read=git){
+ for(const [path,sha] of Object.entries(published)){
+  requireOk(read("ls-tree",ref,"--",path)==="100644 blob "+sha+"\t"+path,"PUBLISHED_DATA");
+ }
+}
 export function assertBootstrap(base,read=git){
- requireOk(valid(base)&&base!==original&&read("merge-base",original,base)===original,"BASE");
- const changed=raw(read,original,base).split("\n").map(line=>{
-  const row=/^:000000 100644 0{40} [a-f0-9]{40} A\t(.+)$/.exec(line);
+ requireOk(valid(base)&&base!==refreshFrom&&read("show","-s","--format=%P",base)===refreshFrom,"BASE");
+ const changed=raw(read,refreshFrom,base).split("\n").map(line=>{
+  const row=/^:100644 100644 [a-f0-9]{40} [a-f0-9]{40} M\t(.+)$/.exec(line);
   requireOk(row,"CONTROL_MODE");return row[1];
  });
  requireOk(JSON.stringify(changed.sort())===JSON.stringify([...controls].sort()),"CONTROL_FILES");
+ checkPublished(base,read);
 }
 export function applicationScope(base,candidate,read=git){
  requireOk(valid(base)&&valid(candidate)&&base!==candidate,"REF_FORMAT");
  if(base===original)requireOk(candidate===reviewed,"REVIEW");
  else {
   assertBootstrap(base,read);
-  requireOk(read("show","-s","--format=%P",candidate)===reviewed+" "+base,"PARENTS");
+  requireOk(read("show","-s","--format=%P",candidate)===previousCandidate+" "+base,"PARENTS");
+  checkPublished(candidate,read);
  }
  requireOk(read("merge-base",base,candidate)===base,"ANCESTRY");
  const rows=raw(read,base,candidate);
@@ -49,7 +67,7 @@ export function applicationScope(base,candidate,read=git){
  requireOk(files.length===82&&new Set(files.map(f=>f.path)).size===82&&
   files.filter(f=>f.path.startsWith("portal-worker/")).length===67&&
   !files.some(f=>/membership[-_]consent|^data\//.test(f.path)),"SCOPE");
- for(const rev of [base,candidate])requireOk(read("rev-parse",rev+":data/schedule.json")===schedule,"SCHEDULE");
+ if(base===original)for(const rev of [base,candidate])requireOk(read("rev-parse",rev+":data/schedule.json")===schedule,"SCHEDULE");
  const modules=read("ls-tree","-r",candidate,"portal-worker").split("\n")
   .filter(line=>/^100644 blob [a-f0-9]{40}\tportal-worker\/(?:index\.js|[a-z0-9-]+\.mjs)$/.test(line));
  requireOk(modules.length===89,"MODULES");
