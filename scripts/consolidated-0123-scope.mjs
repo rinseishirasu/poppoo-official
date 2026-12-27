@@ -10,8 +10,24 @@ export const original="f8102b05e796ac6b45bea055f460699042b4c901";
 export const reviewed="c4074bf98981ef26609c6b6eaa57f2ee0662d882";
 // The admin changes are already published. Only the five PLAN files may
 // change on top of this exact main. Never publish an older data snapshot.
-export const refreshFrom="e0c4af44eb9ce6eb98ab8ddcf1e0acc823340b75";
-export const previousCandidate="bbd2cb83b00922ae502327202b1b610212fd7a10";
+export const refreshFrom="57a6cc84b30429b9b17e8238d913152105f9333e";
+export const previousCandidate="8b9b57b5f98c0627ed210488b18cb36ff50b7dd4";
+export const siteReviewed="2bc96459ef8668e41292c087c6e6f902a191de1d";
+export const sitePaths=Object.freeze([
+  "about.html",
+  "assets/css/appearance.css",
+  "assets/js/contents.js",
+  "assets/js/management.js",
+  "assets/js/pages.js",
+  "assets/js/search.js",
+  "assets/js/site.js",
+  "data/showcase.json",
+  "docs/public-hp-catalog.md",
+  "scripts/check-member-update.mjs",
+  "scripts/check-public-rc2.mjs",
+  "scripts/check-renewal-browser.mjs",
+  "talents.html"
+]);
 export const published=Object.freeze({
   "data/schedule.json": "a2a3c44386b8f6056ea86b4ece15e29d607d6c64",
   "data/talents.json": "6b085d3d50bd1be8a10d2f95f58ee9a3ccad858e",
@@ -27,7 +43,6 @@ export const controls=[
  "scripts/consolidated-0123-scope.mjs",
  "scripts/consolidated-production-plan.mjs"
 ];
-const schedule="1cab48f1f004e06e769bd7f8450eded8fc295b3f";
 const schema113="23747734c23846a69b38f51dd040949e48d9eff36bc5a21e660958fff7d7e182";
 const schema123="15eeafb791d9a33eabf1744e10edb3daf1fa02d46fa8ea87526d7cf2616edbe3";
 const hash=s=>createHash("sha256").update(s).digest("hex");
@@ -49,25 +64,42 @@ export function assertBootstrap(base,read=git){
  requireOk(JSON.stringify(changed.sort())===JSON.stringify([...controls].sort()),"CONTROL_FILES");
  checkPublished(base,read);
 }
-export function applicationScope(base,candidate,read=git){
- requireOk(valid(base)&&valid(candidate)&&base!==candidate,"REF_FORMAT");
- if(base===original)requireOk(candidate===reviewed,"REVIEW");
- else {
-  assertBootstrap(base,read);
-  requireOk(read("show","-s","--format=%P",candidate)===previousCandidate+" "+base,"PARENTS");
-  checkPublished(candidate,read);
- }
- requireOk(read("merge-base",base,candidate)===base,"ANCESTRY");
- const rows=raw(read,base,candidate);
- requireOk(rows===raw(read,original,reviewed),"APPLICATION_DRIFT");
- const files=rows.split("\n").map(line=>{
+// Compare raw Git records including both blob IDs, both modes, status and path.
+// Neither an additional name nor a replacement under a reviewed name is allowed.
+export function reviewedFiles(rows,app,site){
+ const lines=rows.split("\n");
+ const files=lines.map(line=>{
   const r=/^:(?:100644|000000) 100644 [a-f0-9]{40} ([a-f0-9]{40}) ([AM])\t([A-Za-z0-9_./-]+)$/.exec(line);
   requireOk(r,"FILE_MODE");return {path:r[3],status:r[2],sha:r[1]};
  });
- requireOk(files.length===82&&new Set(files.map(f=>f.path)).size===82&&
+ const names=new Set(files.map(f=>f.path));
+ requireOk(files.length===95&&names.size===95&&sitePaths.length===13&&
+  sitePaths.every(p=>names.has(p))&&new Set(sitePaths).size===13&&
   files.filter(f=>f.path.startsWith("portal-worker/")).length===67&&
-  !files.some(f=>/membership[-_]consent|^data\//.test(f.path)),"SCOPE");
- if(base===original)for(const rev of [base,candidate])requireOk(read("rev-parse",rev+":data/schedule.json")===schedule,"SCHEDULE");
+  !files.some(f=>/membership[-_]consent/.test(f.path)),"SCOPE");
+ const isSite=(_,i)=>sitePaths.includes(files[i].path);
+ const core=lines.filter((line,i)=>!isSite(line,i));
+ requireOk(core.length===82&&core.join("\n")===app,"APPLICATION_DRIFT");
+ requireOk(lines.filter(isSite).join("\n")===site,"SITE_DRIFT");
+ const data=files.filter(f=>f.path.startsWith("data/"));
+ requireOk(data.length===1&&data[0].path==="data/showcase.json"&&data[0].status==="A"&&
+  data[0].sha==="fe51488c7066f6687ef680d6bfaa4f7768ef205c","CATALOG");
+ return files;
+}
+export function applicationScope(base,candidate,read=git){
+ requireOk(valid(base)&&valid(candidate)&&base!==candidate,"REF_FORMAT");
+ if(base===refreshFrom)requireOk(candidate===siteReviewed,"REVIEW");
+ else {
+  assertBootstrap(base,read);
+  requireOk(read("show","-s","--format=%P",candidate)===siteReviewed+" "+base,"PARENTS");
+ }
+ checkPublished(base,read);
+ checkPublished(candidate,read);
+ requireOk(read("merge-base",base,candidate)===base&&
+  read("merge-base",previousCandidate,siteReviewed)===previousCandidate,"ANCESTRY");
+ const rows=raw(read,base,candidate);
+ requireOk(rows===raw(read,refreshFrom,siteReviewed),"APPLICATION_DRIFT");
+ const files=reviewedFiles(rows,raw(read,original,reviewed),raw(read,previousCandidate,siteReviewed));
  const modules=read("ls-tree","-r",candidate,"portal-worker").split("\n")
   .filter(line=>/^100644 blob [a-f0-9]{40}\tportal-worker\/(?:index\.js|[a-z0-9-]+\.mjs)$/.test(line));
  requireOk(modules.length===89,"MODULES");
