@@ -812,5 +812,42 @@
     "tags": [],
     "links": [],
     "profileFormat": 2
+  },
+  {
+    "id": "bakkania",
+    "published": true,
+    "name": "ばっかにあ",
+    "nameEn": "",
+    "imageColor": "",
+    "cohort": [
+      "2期生"
+    ],
+    "memberDisplayOrder": "",
+    "hideNewMemberBadge": false,
+    "isRetired": false,
+    "isManagement": false,
+    "managementSortOrder": "",
+    "roles": [],
+    "affiliationAgency": "",
+    "iconImage": "",
+    "avatarImages": [],
+    "catchphrase": "",
+    "bio": "",
+    "achievements": [],
+    "hiddenSections": [],
+    "birthday": "5月21日",
+    "debutDate": "2026-08-16",
+    "joinDate": "2026-12-27",
+    "anniversaries": [],
+    "activityStatus": "活動中",
+    "regularSchedule": "",
+    "fanName": "#カリブ会",
+    "oshiMark": "🔙🦀",
+    "streamTag": "",
+    "fanArtTag": "",
+    "likes": "",
+    "tags": [],
+    "links": [],
+    "profileFormat": 2
   }
 ]
