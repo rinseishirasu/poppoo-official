@@ -527,5 +527,22 @@
     "endTime": "22:00",
     "id": "6b7fc4fe-7a6d-424b-a542-f2e7e3de68d8",
     "scheduleSource": "admin"
+  },
+  {
+    "date": "2027-01-09",
+    "time": "23:00",
+    "endDate": "2027-01-10",
+    "endTime": "01:00",
+    "title": "白栖 凜生の土曜日は眠れない！",
+    "platform": "REALITY",
+    "url": "",
+    "memberId": "rinsei_shirasu",
+    "talent": "白栖 凜生",
+    "published": true,
+    "scheduleSource": "recurring",
+    "recurrenceKey": "a271a068-2216-4d01-815c-4c7b2582feda:2027-01-09",
+    "recurrenceRuleRevision": 1,
+    "id": "13010fb4-b56f-43e0-bd00-570d562d1e4a",
+    "recurrenceAuthorityEpoch": 0
   }
 ]
