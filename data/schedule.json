@@ -508,5 +508,24 @@
     "endTime": "23:00",
     "id": "438bc9b7-89ab-4e12-8469-3fb495ce5d40",
     "scheduleSource": "admin"
+  },
+  {
+    "published": true,
+    "memberId": "itsumin",
+    "talent": "いつみん",
+    "date": "2026-12-27",
+    "time": "10:00",
+    "title": "唐突の12時間配信〜🎉（多分）",
+    "platform": "REALITY",
+    "url": "",
+    "memberIds": [
+      "itsumin"
+    ],
+    "guests": [],
+    "format": "solo",
+    "endDate": "2026-12-27",
+    "endTime": "22:00",
+    "id": "6b7fc4fe-7a6d-424b-a542-f2e7e3de68d8",
+    "scheduleSource": "admin"
   }
 ]
