@@ -39,7 +39,7 @@ permissions:
   contents: read
   actions: read
 env:
-  RUNNER_SHA: 17c7ac23ec4d7e2ccd18f81b7735d96541abdc06
+  RUNNER_SHA: cf3bd22e0de6e0b526d8c29d7e23bcac859d9d64
 jobs:
   safety:
     name: Offline 97-file integration
@@ -48,7 +48,7 @@ jobs:
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          ref: 17c7ac23ec4d7e2ccd18f81b7735d96541abdc06
+          ref: cf3bd22e0de6e0b526d8c29d7e23bcac859d9d64
           fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
@@ -119,7 +119,7 @@ jobs:
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          ref: 17c7ac23ec4d7e2ccd18f81b7735d96541abdc06
+          ref: cf3bd22e0de6e0b526d8c29d7e23bcac859d9d64
           fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
