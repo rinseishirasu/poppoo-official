@@ -36,19 +36,19 @@ jobs:
       - name: Test scope, D1 and Cloudflare read restrictions without credentials
         run: node --experimental-sqlite --experimental-test-module-mocks --test scripts/check-consolidated-production-plan.mjs
       - id: scope
-        name: Replay fixed 0113 to 0123 SQL in memory and verify the 82-file diff
+        name: Replay fixed 0113 to 0123 SQL in memory and verify the 95-file diff
         env:
           REQUESTED: ${{ inputs.approved_commit }}
         run: |
           node --experimental-sqlite --input-type=module <<'NODE'
           import {appendFileSync} from "node:fs";
           import {git} from "./scripts/release-renewal.mjs";
-          import {original,reviewed,branch,assertBootstrap,applicationScope,rehearseScope} from "./scripts/consolidated-0123-scope.mjs";
+          import {refreshFrom,siteReviewed,branch,assertBootstrap,applicationScope,rehearseScope} from "./scripts/consolidated-0123-scope.mjs";
           const e=process.env;
           let base=e.GITHUB_SHA, candidate;
           if(e.GITHUB_REF_NAME==="development/consolidated-plan-bootstrap"){
             assertBootstrap(base);
-            base=original;candidate=reviewed;
+            base=refreshFrom;candidate=siteReviewed;
           }else if(e.GITHUB_REF_NAME===branch){
             candidate=base;base=git("rev-parse","HEAD^2");
           }else if(e.GITHUB_REF_NAME==="main"){
@@ -68,7 +68,7 @@ jobs:
       github.ref == 'refs/heads/main' && github.actor == 'rinseishirasu' &&
       github.triggering_actor == github.actor && github.run_attempt == 1 &&
       (github.event_name == 'workflow_dispatch' ||
-       (github.event_name == 'push' && github.event.before == 'e0c4af44eb9ce6eb98ab8ddcf1e0acc823340b75'))
+       (github.event_name == 'push' && github.event.before == '57a6cc84b30429b9b17e8238d913152105f9333e'))
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     environment: production-release-plan

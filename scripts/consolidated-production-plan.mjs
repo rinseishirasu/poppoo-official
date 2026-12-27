@@ -7,7 +7,7 @@ import {inspectDatabase,publicResult} from "./db-release-inspect.mjs";
 import {assertControlBinding,inspectFifthRetainedEight,retainedControlSql} from "./db-release-control.mjs";
 import {selectWorkerVersion} from "./db-release-adapter.mjs";
 import {createCloudflareRequestGuard,makePlanTransports} from "./db-release-runner.mjs";
-import {branch,original,refreshFrom,applicationScope,rehearseScope,certify} from "./consolidated-0123-scope.mjs";
+import {branch,original,refreshFrom,siteReviewed,previousCandidate,applicationScope,rehearseScope,certify} from "./consolidated-0123-scope.mjs";
 
 const repo="rinseishirasu/poppoo-official",wp="/workers/scripts/poppoo-member-portal";
 const cf="https://api.cloudflare.com/client/v4";
@@ -21,7 +21,8 @@ export function assertInvocation(e){
   e.GITHUB_REF==="refs/heads/main"&&e.GITHUB_WORKFLOW_REF===repo+"/.github/workflows/production-consolidated-plan.yml@refs/heads/main"&&
   e.GITHUB_ACTOR==="rinseishirasu"&&e.GITHUB_TRIGGERING_ACTOR===e.GITHUB_ACTOR&&e.GITHUB_RUN_ATTEMPT==="1"&&
   /^[1-9][0-9]{0,19}$/.test(e.GITHUB_RUN_ID||"")&&(oneTime||e.GITHUB_EVENT_NAME==="workflow_dispatch"),"MAIN_ONLY");
- required(sha(e.GITHUB_SHA)&&e.GITHUB_SHA!==original&&e.GITHUB_SHA!==refreshFrom&&sha(e.PLAN_CANDIDATE)&&e.GITHUB_SHA!==e.PLAN_CANDIDATE,"INPUT");
+ required(sha(e.GITHUB_SHA)&&e.GITHUB_SHA!==original&&e.GITHUB_SHA!==refreshFrom&&sha(e.PLAN_CANDIDATE)&&e.GITHUB_SHA!==e.PLAN_CANDIDATE&&
+  ![siteReviewed,previousCandidate].includes(e.PLAN_CANDIDATE),"INPUT");
  required(!e.DB_RELEASE_ENABLED&&!e.DB_WORKER_TOKEN&&!e.DB_D1_TOKEN&&!e.DB_CONTROL_TOKEN&&
   !e.RELEASE_GITHUB_TOKEN&&!e.DB_RECOVERY_TOKEN&&!e.DB_RECOVERY_KEY,"READ_ONLY");
 }
@@ -163,8 +164,9 @@ async function run(){
  const zone=await read.zone();
  console.log("C123_ZONE_OBSERVATION",JSON.stringify(zone));
  const result=await inspectPlan({scope,baseline,read,runId:e.GITHUB_RUN_ID});
+ required(result.files===95&&result.modules===89&&result.migrations===10,"RESULT_SCOPE");
  const partial=Object.values(zone).some(v=>["unknown","unreadable"].includes(v));
- console.log("C123_DATABASE_PLAN_OK",JSON.stringify({...result,zoneObservation:partial?"incomplete":"available"}));
+ console.log("C123_DATABASE_PLAN_OK",JSON.stringify({...result,applicationFiles:82,publicSiteFiles:13,zoneObservation:partial?"incomplete":"available"}));
  if(partial)console.log("::warning::Some zone settings could not be read. Review separately before release.");
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href)run().catch(e=>{
