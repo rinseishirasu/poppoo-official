@@ -102,7 +102,7 @@ function publicFavoriteMembers(members,ids){const selected=new Set(validFavorite
  const homeSettings=homeMain?await loadPublicData("data/settings.json"):[];
  const homeLayout=homeMain?renewalHomeLayout(homeSettings,home):null;
  if(homeMain&&homeLayout){applyRenewalHomeLayout(homeMain,homeLayout);renderRenewalBanners(homeSettings)}
- if(homeMain)installHomeHighlights(homeLayout);
+ if(homeMain&&!datasetFailed("data/settings.json")&&!homeSettings.some(s=>s?.published===true&&s.renewalCms!==undefined))installHomeHighlights(homeLayout);
  const homeProjects=document.getElementById("home-projects");
  if(homeProjects&&!homeLayout?.hidden.includes("projects")){
   const rows=publicOfficialProjects(await loadPublicData("data/projects.json"),todayJST).slice(0,4);
