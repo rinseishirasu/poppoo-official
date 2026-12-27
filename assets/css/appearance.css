@@ -335,7 +335,7 @@ html[data-poppoo-design="renewal"] #site-header+main.renewal-home:has(>.pop-hero
 html[data-poppoo-design="renewal"] #site-header+main>.page-hero:first-child,
 html[data-poppoo-design="renewal"] #site-header+main.renewal-home>.pop-hero:first-child{padding-top:calc(var(--public-header-height,80px) + clamp(22px,2.8vw,54px))}
 
-/* Main illustration and linked member portraits. */
+/* Main illustration and group portrait viewer. */
 html[data-poppoo-design="renewal"] main.renewal-home .pop-hero.pop-hero-expanded{
  position:relative;isolation:isolate;overflow:hidden;padding:clamp(28px,4vw,82px) 0 clamp(50px,5.7vw,92px);border:0;
  background:linear-gradient(119deg,var(--air-soft) 0%,var(--air-white) 39%,var(--air-soft) 39% 43%,var(--air-sky) 43% 79%,#23bdef 79% 80%,var(--air-blue) 80%);
@@ -374,28 +374,43 @@ html[data-poppoo-design="renewal"] main.renewal-home :is(.pop-about,.pop-join) .
 html[data-poppoo-design="renewal"] main.renewal-home .pop-hero-actions .pop-link.outline{background:#fff;color:#0e3158}
 html[data-poppoo-design="renewal"] main.renewal-home .pop-hero-actions .pop-link:hover{background:#006997;color:white}
 html[data-poppoo-design="renewal"] main.renewal-home .pop-hero-grid .pop-stage:has(>#home-featured){
- width:100%;max-width:620px;min-height:0;padding:0;display:block;background:none;border:0;border-radius:0;box-shadow:none;
+ width:100%;min-width:0;max-width:none;min-height:0;padding:0;display:block;background:none;border:0;border-radius:0;box-shadow:none;
 }
 html[data-poppoo-design="renewal"] main.renewal-home .home-stage-heading{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
-html[data-poppoo-design="renewal"] main.renewal-home #home-featured.home-member-mosaic{padding:0;border:0;gap:18px;background:none;box-shadow:none}
-html[data-poppoo-design="renewal"] main.renewal-home #home-featured .home-mosaic-grid{gap:12px;grid-template-rows:auto auto}
-html[data-poppoo-design="renewal"] main.renewal-home #home-featured .home-mosaic-grid .home-mosaic-member{
- display:flex;flex-direction:column;align-self:stretch;justify-content:flex-start;border-radius:32px 8px 32px 8px;
- background:var(--air-white);border:5px solid var(--air-white);box-shadow:0 8px 24px #003e7930;overflow:hidden;
+/* The illustration always keeps all four edges. Keep controls below the image. */
+.home-group-art{display:grid;grid-template-columns:minmax(0,1fr);place-items:center;width:100%;min-width:0;position:relative}
+.home-group-art>img{
+ display:block;width:74%;aspect-ratio:1;object-fit:cover;border-radius:50%;background:white;
+ box-shadow:0 0 0 6px #fff,0 0 0 9px #32cdf6,0 0 0 18px #ffffff40,0 20px 44px #00326638;
+ margin:5% auto;
 }
-html[data-poppoo-design="renewal"] main.renewal-home #home-featured .home-mosaic-grid .home-mosaic-member:nth-child(even){translate:0 -14px}
-html[data-poppoo-design="renewal"] main.renewal-home #home-featured .home-mosaic-grid .home-mosaic-member .pop-member-art{aspect-ratio:1.36;flex:none;height:auto}
-html[data-poppoo-design="renewal"] main.renewal-home #home-featured .home-mosaic-caption{background:var(--air-white);min-height:0;grid-template-rows:auto;padding:7px 12px 6px;gap:3px}
-html[data-poppoo-design="renewal"] main.renewal-home #home-featured .home-mosaic-caption strong{font-size:clamp(.82rem,1.15vw,1.13rem);font-weight:800;color:var(--air-ink)}
-html[data-poppoo-design="renewal"] main.renewal-home #home-featured .home-mosaic-caption small{color:var(--air-ink);background:var(--air-soft)}
-html[data-poppoo-design="renewal"] main.renewal-home #home-featured .home-mosaic-arrow{color:var(--air-blue)}
-html[data-poppoo-design="renewal"] main.renewal-home #home-featured .pop-spotlight-controls:not([hidden]){
- display:flex;align-items:center;justify-content:center;gap:12px;flex-wrap:wrap;justify-self:center;margin:0;padding:4px 5px;border-radius:30px;color:var(--air-ink);background:var(--air-white);
+.home-group-open{
+ display:grid;grid-template-columns:minmax(0,1fr);justify-items:center;gap:12px;width:100%;padding:0;min-width:0;
+ color:inherit;cursor:zoom-in;background:transparent;border:0;font:inherit;
 }
-html[data-poppoo-design="renewal"] main.renewal-home #home-featured .pop-spotlight-controls span{color:var(--air-ink);font-weight:700}
-html[data-poppoo-design="renewal"] main.renewal-home #home-featured .pop-spotlight-controls button,
+.home-group-open img{
+ display:block;width:100%;height:auto;aspect-ratio:4/3;object-fit:contain;object-position:center;
+ max-width:100%;min-width:0;border:0;border-radius:0;filter:drop-shadow(0 12px 16px #002f5833);
+}
+.home-group-open span,.home-group-viewer button{
+ display:inline-flex;align-items:center;justify-content:center;min-height:44px;box-sizing:border-box;
+ gap:8px;padding:8px 18px;border:2px solid #fff;border-radius:30px;background:#0e3158;color:#fff;
+ font-family:inherit;font-weight:700;font-size:.88rem;line-height:1.35;box-shadow:0 5px 12px #002a5326;
+}
+.home-group-open span::before{content:"⤢";font:700 1.3rem/1 sans-serif}
+.home-group-open:is(:hover,:focus-visible) span,.home-group-viewer button:hover{background:#006997}
+.home-group-open:focus-visible span,.home-group-viewer button:focus-visible{outline:3px solid #ffcf39;outline-offset:3px}
+.home-group-viewer{
+ position:fixed;inset:0;box-sizing:border-box;margin:auto;border:0;padding:0;max-width:none;max-height:none;
+ width:96vw;height:94vh;height:94dvh;background:transparent;overflow:visible;
+}
+.home-group-viewer::backdrop{background:rgba(4,20,39,.93)}
+.home-group-viewer[open]{display:grid;grid-template-columns:minmax(0,1fr);justify-items:center;grid-template-rows:auto minmax(0,1fr);gap:12px;cursor:zoom-out}
+.home-group-viewer button{justify-self:end;margin:6px;cursor:pointer}
+.home-group-viewer img{align-self:center;display:block;max-width:100%;max-height:100%;object-fit:contain;cursor:default;min-width:0;min-height:0}
+body:has(.home-group-viewer[open]){overflow:hidden}
 html[data-poppoo-design="renewal"] .air-controls button{border:0;background:#0e3158;color:#fff;border-radius:50%;width:44px;height:44px;min-width:44px;cursor:pointer;font:700 1.15rem/1 sans-serif}
-html[data-poppoo-design="renewal"] :is(.air-controls,.pop-spotlight-controls) button:disabled{opacity:.5;cursor:default}
+html[data-poppoo-design="renewal"] .air-controls button:disabled{opacity:.5;cursor:default}
 @media(max-width:850px){
  html[data-poppoo-design="renewal"] main.renewal-home .pop-hero.pop-hero-expanded{background:linear-gradient(156deg,var(--air-soft),var(--air-white) 43%,var(--air-sky) 43% 85%,#139ed2 85%)}
  html[data-poppoo-design="renewal"] main.renewal-home .pop-hero-grid{width:min(92%,540px);grid-template-columns:minmax(0,1fr);gap:32px}
@@ -405,9 +420,6 @@ html[data-poppoo-design="renewal"] :is(.air-controls,.pop-spotlight-controls) bu
  html[data-poppoo-design="renewal"] main.renewal-home .pop-hero-actions{justify-content:center}
  html[data-poppoo-design="renewal"] main.renewal-home .pop-hero-actions .pop-link{padding:8px 11px;min-height:44px;gap:5px;font-size:.76rem}
  html[data-poppoo-design="renewal"] main.renewal-home .home-member-colors{margin-inline:auto}
- html[data-poppoo-design="renewal"] main.renewal-home #home-featured .home-mosaic-grid{gap:9px}
- html[data-poppoo-design="renewal"] main.renewal-home #home-featured .home-mosaic-grid .home-mosaic-member{border-width:3px;border-radius:19px 5px 19px 5px}
- html[data-poppoo-design="renewal"] main.renewal-home #home-featured .home-mosaic-caption{padding:5px 7px}
 }
 
 /* Horizontal feature strips and page headings. */
@@ -417,6 +429,13 @@ html[data-poppoo-design="renewal"] main.renewal-home .air-rail {
  overscroll-behavior-inline:contain;scrollbar-width:thin;scrollbar-color:var(--air-blue) transparent;padding:5px 0 12px;
 }
 html[data-poppoo-design="renewal"] main.renewal-home .air-rail>*{scroll-snap-align:start;min-width:0;box-sizing:border-box}
+html[data-poppoo-design="renewal"] main.renewal-home #home-talents.air-rail{grid-template-columns:none;grid-auto-flow:column;overflow-x:auto;scroll-snap-type:x mandatory;gap:18px;padding:5px 0 12px;grid-auto-columns:calc((100% - 54px)/4)}
+@media(max-width:900px){
+ html[data-poppoo-design="renewal"] main.renewal-home #home-talents.air-rail{grid-auto-columns:calc((100% - 16px)/2);gap:16px}
+}
+@media(max-width:620px){
+ html[data-poppoo-design="renewal"] main.renewal-home #home-talents.air-rail{grid-auto-columns:87%;gap:12px}
+}
 .air-controls:not([hidden]){display:flex;gap:8px;justify-content:flex-end;padding-top:6px}
 html[data-poppoo-design="renewal"] .air-picks{position:relative;width:min(90%,1220px);margin:0 auto;padding:18px 0 24px}
 html[data-poppoo-design="renewal"] .pop-hero+#home-banners .air-picks{margin-top:-44px;padding-top:0}
