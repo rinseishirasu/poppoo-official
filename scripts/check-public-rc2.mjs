@@ -10,7 +10,10 @@ const rows=[{...member,id:"ordinary",isManagement:false,roles:["代表"]},{...me
 assert.deepEqual(managementMembers(rows).map(x=>x.id),["early","late","a"]);
 assert.deepEqual(managementMembers(null),[]);
 assert.match(about,/id="management-team-list"/);
-assert.match(about,/talents\.html\?category=management/);
+assert.match(about,/href="talents\.html"/);
+for(const file of ["talents.html","assets/js/pages.js","assets/js/search.js","assets/js/management.js"]){
+ assert.doesNotMatch(read(file),/\bt\.roles\b|role-filter|role-pill|management-role|member-category-filter|home-mosaic-category/,file);
+}
 assert.match(about,/assets\/js\/management\.js/);
 assert.match(management,/loadPublicData\("data\/talents\.json"\)/);
 assert.match(management,/managementMembers\(talents\)/);

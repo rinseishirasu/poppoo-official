@@ -264,3 +264,265 @@ html[data-poppoo-design="renewal"] main :is(.pop-page-share-disclosure,.profile-
  padding:14px;margin:0;border:0;background:transparent;
 }
 html[data-poppoo-design="renewal"] main .pop-page-share-wrap{padding-top:16px;padding-bottom:24px}
+
+/* POPPŌ public site. Shared tokens preserve CMS colours and the appearance switch. */
+html[data-poppoo-design="renewal"] {
+ --air-ink:#102e52;--air-blue:#006fa2;--air-sky:#82e6fc;--air-soft:#e8faff;
+ --air-lime:#d9f67a;--air-pink:#ffe2eb;--air-white:#fff;--air-shadow:0 10px 28px #003c7720;
+ --air-display:"Arial Black","Avenir Next",Arial,sans-serif;
+}
+html[data-poppoo-design="renewal"][data-poppoo-color-scheme="dark"] {
+ --air-ink:#f1faff;--air-blue:#72dcff;--air-sky:#164766;--air-soft:#14334f;
+ --air-lime:#203f42;--air-pink:#433047;--air-white:#192d46;--air-shadow:0 10px 28px #06112340;
+}
+
+/* Floating masthead and compact, keyboard-accessible navigation drawer. */
+html[data-poppoo-design="renewal"] #site-header[data-renewal-navigation] {
+ position:sticky;top:0;z-index:110;isolation:isolate;background:transparent;border:0;
+ box-shadow:none;backdrop-filter:none;pointer-events:none;
+}
+html[data-poppoo-design="renewal"] #site-header[data-renewal-navigation] .pop-header {
+ box-sizing:border-box;position:relative;display:flex;align-items:center;justify-content:flex-end;
+ width:100%;max-width:none;min-height:0;padding:0 clamp(12px,2.1vw,40px) 0 0;gap:7px;background:none;
+}
+html[data-poppoo-design="renewal"] #site-header[data-renewal-navigation] .pop-header>*{pointer-events:auto}
+html[data-poppoo-design="renewal"] #site-header[data-renewal-navigation] .brand {
+ order:0;align-self:flex-start;flex:0 1 clamp(184px,19vw,305px);display:flex;
+ box-sizing:border-box;height:clamp(68px,6.5vw,105px);padding:5px 3.2vw 8px 1.6vw;margin-right:auto;
+ justify-content:center;align-items:center;position:relative;background:#fff;border-radius:0;
+ clip-path:polygon(0 0,100% 0,calc(100% - 3.1vw) 100%,0 100%);
+}
+html[data-poppoo-design="renewal"] #site-header[data-renewal-navigation] .brand::after{
+ content:"";position:absolute;right:0;top:0;height:100%;width:10px;transform-origin:100% 0;transform:skewX(-25deg);background:#31c9fa;border-left:5px solid #b5f5ff;
+}
+html[data-poppoo-design="renewal"] #site-header[data-renewal-navigation] .brand .pop-wide-logo{display:block;width:100%;max-width:220px;height:100%;object-fit:contain;padding:0}
+html[data-poppoo-design="renewal"] #site-header[data-renewal-navigation] .air-top{
+ order:1;display:flex;align-items:center;justify-content:space-evenly;gap:clamp(10px,1.25vw,26px);
+ border-radius:40px;background:var(--air-white);box-shadow:var(--air-shadow);padding:0 1.65vw;min-height:52px;
+}
+.air-top a{display:grid;place-items:center;min-height:44px;color:var(--air-ink);text-decoration:none;font:900 clamp(11px,.89vw,16px)/1 var(--air-display);letter-spacing:.025em;position:relative}
+.air-top a:is(:hover,[aria-current]){color:var(--air-blue)}
+.air-top a:is(:hover,[aria-current])::after{content:"";position:absolute;bottom:3px;width:22px;height:4px;border-radius:4px;background:#16c4ec}
+html[data-poppoo-design="renewal"] #site-header[data-renewal-navigation] :is(.pop-language-control,.pop-search-link,.menu-toggle){
+ width:46px;min-width:46px;height:46px;min-height:46px;box-sizing:border-box;display:grid;place-items:center;position:relative;
+ padding:0;margin:0;align-self:center;color:var(--air-ink);background:var(--air-white);border:0;border-radius:50%;box-shadow:var(--air-shadow);cursor:pointer;
+}
+html[data-poppoo-design="renewal"] #site-header[data-renewal-navigation] .pop-language-control{order:2}
+html[data-poppoo-design="renewal"] #site-header[data-renewal-navigation] .pop-language-control svg{display:block;width:23px;height:23px}
+html[data-poppoo-design="renewal"] #site-header[data-renewal-navigation] .pop-language-control select{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer}
+html[data-poppoo-design="renewal"] #site-header[data-renewal-navigation] .pop-language-control:focus-within{outline:3px solid var(--pop-ui-focus);outline-offset:2px}
+html[data-poppoo-design="renewal"] #site-header[data-renewal-navigation] .pop-search-link{order:3}
+html[data-poppoo-design="renewal"] #site-header[data-renewal-navigation] .pop-search-link span{display:none}
+html[data-poppoo-design="renewal"] #site-header[data-renewal-navigation] .menu-toggle{order:4;background:#0c3159;color:white;font-size:21px}
+html[data-poppoo-design="renewal"] #site-header[data-renewal-navigation] .nav#main-navigation {
+ position:absolute;top:100%;right:10px;left:auto;display:none;width:min(380px,calc(100% - 20px));box-sizing:border-box;
+ max-height:calc(100dvh - var(--public-header-height,110px) - 12px);overflow:auto;padding:15px;flex-flow:column nowrap;
+ border-radius:18px;background:var(--air-white);box-shadow:0 10px 32px #00286235;align-items:stretch;
+}
+html[data-poppoo-design="renewal"] #site-header[data-renewal-navigation] #main-navigation.open{display:flex}
+html[data-poppoo-design="renewal"] #site-header[data-renewal-navigation] #main-navigation .pop-nav-group-links{position:static;width:100%;box-sizing:border-box;box-shadow:none}
+html[data-poppoo-design="renewal"] #site-header[data-renewal-navigation] #main-navigation .air-channels{display:grid;grid-template-columns:1fr 1fr;gap:4px}
+html[data-poppoo-design="renewal"] #site-header[data-renewal-navigation] #main-navigation .air-channels a{justify-content:center;background:var(--air-soft);color:var(--air-ink);font:900 .81rem var(--air-display)}
+@media(max-width:1150px){html[data-poppoo-design="renewal"] #site-header[data-renewal-navigation] .air-top{display:none}}
+@media(max-width:640px){
+ html[data-poppoo-design="renewal"] #site-header[data-renewal-navigation] .pop-header{gap:4px;padding-right:8px}
+ html[data-poppoo-design="renewal"] #site-header[data-renewal-navigation] .brand{flex-basis:180px;height:62px;padding:4px 22px 5px 6px;clip-path:polygon(0 0,100% 0,calc(100% - 22px) 100%,0 100%)}
+ html[data-poppoo-design="renewal"] #site-header[data-renewal-navigation] .brand::after{width:6px;transform:skewX(-19deg)}
+ html[data-poppoo-design="renewal"] #site-header[data-renewal-navigation] :is(.pop-language-control,.pop-search-link,.menu-toggle){min-width:44px;width:44px;height:44px;min-height:44px}
+}
+html[data-poppoo-design="renewal"] #site-header+main:has(>.page-hero:first-child),
+html[data-poppoo-design="renewal"] #site-header+main.renewal-home:has(>.pop-hero:first-child){margin-top:calc(-1 * var(--public-header-height,80px))}
+html[data-poppoo-design="renewal"] #site-header+main>.page-hero:first-child,
+html[data-poppoo-design="renewal"] #site-header+main.renewal-home>.pop-hero:first-child{padding-top:calc(var(--public-header-height,80px) + clamp(22px,2.8vw,54px))}
+
+/* Main illustration and linked member portraits. */
+html[data-poppoo-design="renewal"] main.renewal-home .pop-hero.pop-hero-expanded{
+ position:relative;isolation:isolate;overflow:hidden;padding:clamp(28px,4vw,82px) 0 clamp(50px,5.7vw,92px);border:0;
+ background:linear-gradient(119deg,var(--air-soft) 0%,var(--air-white) 39%,var(--air-soft) 39% 43%,var(--air-sky) 43% 79%,#23bdef 79% 80%,var(--air-blue) 80%);
+}
+html[data-poppoo-design="renewal"] main.renewal-home .pop-wave-decoration{
+ display:block;position:absolute;inset:0;opacity:1;mask-image:none;pointer-events:none;z-index:-1;
+ background:radial-gradient(circle,#fff6 1.35px,transparent 1.8px) 0 0/13px 13px,linear-gradient(160deg,transparent 73%,#fff3 73% 81%,transparent 81%);
+}
+html[data-poppoo-design="renewal"] main.renewal-home .pop-wave-decoration::after{
+ content:"✦";position:absolute;left:45%;top:21%;color:#ffcf39;font:700 clamp(40px,6vw,120px)/1 var(--air-display);
+ text-shadow:3vw 24vw 0 white,49vw 6vw 0 #fff,44vw 23vw 0 #ffc93e,-41vw 29vw 0 #07bdeb;
+}
+html[data-poppoo-design="renewal"] main.renewal-home .pop-hero-grid{
+ width:min(89%,1450px);max-width:none;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.02fr);
+ align-items:center;gap:5%;padding:0;margin-inline:auto;min-height:0;
+}
+html[data-poppoo-design="renewal"] main.renewal-home .pop-hero-copy{position:relative;min-width:0;text-align:left;margin:0;padding:0;max-width:none}
+html[data-poppoo-design="renewal"] main.renewal-home .pop-hero-copy .pop-kicker{
+ display:inline-block;font-size:clamp(.72rem,1.05vw,1rem);background:#103661;color:white;letter-spacing:.09em;
+ padding:7px 20px;border:0;border-radius:2px;transform:rotate(-3deg);box-shadow:5px 5px 0 #34cef6;
+}
+html[data-poppoo-design="renewal"] main.renewal-home .pop-hero-copy h1{
+ font-family:"Hiragino Kaku Gothic ProN","Yu Gothic","Noto Sans CJK JP",sans-serif;
+ color:var(--air-ink);font-size:clamp(2rem,4.24vw,4.5rem);font-weight:950;letter-spacing:-.062em;
+ line-height:1.39;margin:26px 0 14px;overflow-wrap:anywhere;text-shadow:3px 4px var(--air-white);transform:rotate(-3deg);
+}
+html[data-poppoo-design="renewal"] main.renewal-home .pop-hero-copy h1 span{color:var(--air-blue);background:linear-gradient(transparent 82%,#ffda42 82% 96%,transparent 96%)}
+html[data-poppoo-design="renewal"] main.renewal-home .pop-hero-copy .pop-hero-description{font-size:clamp(.89rem,1.14vw,1.15rem);line-height:1.95;max-width:30em;color:var(--air-ink);font-weight:600;margin:20px 0}
+html[data-poppoo-design="renewal"] main.renewal-home .home-member-colors{max-width:85%;margin:20px 0 0}
+html[data-poppoo-design="renewal"] main.renewal-home .pop-hero-actions{display:flex;flex-wrap:wrap;gap:9px;justify-content:flex-start}
+html[data-poppoo-design="renewal"] main.renewal-home .pop-hero-actions .pop-link,
+html[data-poppoo-design="renewal"] main.renewal-home :is(.pop-about,.pop-join) .pop-link{
+ display:inline-flex;align-items:center;justify-content:center;width:auto;box-sizing:border-box;font-size:clamp(.79rem,1vw,1rem);
+ min-height:48px;border-radius:50px;padding:10px 18px;background:#0e3158;color:white;border:2px solid #0e3158;box-shadow:0 4px 0 #13c7ee;
+}
+html[data-poppoo-design="renewal"] main.renewal-home .pop-hero-actions .pop-link.outline{background:#fff;color:#0e3158}
+html[data-poppoo-design="renewal"] main.renewal-home .pop-hero-actions .pop-link:hover{background:#006997;color:white}
+html[data-poppoo-design="renewal"] main.renewal-home .pop-hero-grid .pop-stage:has(>#home-featured){
+ width:100%;max-width:620px;min-height:0;padding:0;display:block;background:none;border:0;border-radius:0;box-shadow:none;
+}
+html[data-poppoo-design="renewal"] main.renewal-home .home-stage-heading{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
+html[data-poppoo-design="renewal"] main.renewal-home #home-featured.home-member-mosaic{padding:0;border:0;gap:18px;background:none;box-shadow:none}
+html[data-poppoo-design="renewal"] main.renewal-home #home-featured .home-mosaic-grid{gap:12px;grid-template-rows:auto auto}
+html[data-poppoo-design="renewal"] main.renewal-home #home-featured .home-mosaic-grid .home-mosaic-member{
+ display:flex;flex-direction:column;align-self:stretch;justify-content:flex-start;border-radius:32px 8px 32px 8px;
+ background:var(--air-white);border:5px solid var(--air-white);box-shadow:0 8px 24px #003e7930;overflow:hidden;
+}
+html[data-poppoo-design="renewal"] main.renewal-home #home-featured .home-mosaic-grid .home-mosaic-member:nth-child(even){translate:0 -14px}
+html[data-poppoo-design="renewal"] main.renewal-home #home-featured .home-mosaic-grid .home-mosaic-member .pop-member-art{aspect-ratio:1.36;flex:none;height:auto}
+html[data-poppoo-design="renewal"] main.renewal-home #home-featured .home-mosaic-caption{background:var(--air-white);min-height:0;grid-template-rows:auto;padding:7px 12px 6px;gap:3px}
+html[data-poppoo-design="renewal"] main.renewal-home #home-featured .home-mosaic-caption strong{font-size:clamp(.82rem,1.15vw,1.13rem);font-weight:800;color:var(--air-ink)}
+html[data-poppoo-design="renewal"] main.renewal-home #home-featured .home-mosaic-caption small{color:var(--air-ink);background:var(--air-soft)}
+html[data-poppoo-design="renewal"] main.renewal-home #home-featured .home-mosaic-arrow{color:var(--air-blue)}
+html[data-poppoo-design="renewal"] main.renewal-home #home-featured .pop-spotlight-controls:not([hidden]){
+ display:flex;align-items:center;justify-content:center;gap:12px;flex-wrap:wrap;justify-self:center;margin:0;padding:4px 5px;border-radius:30px;color:var(--air-ink);background:var(--air-white);
+}
+html[data-poppoo-design="renewal"] main.renewal-home #home-featured .pop-spotlight-controls span{color:var(--air-ink);font-weight:700}
+html[data-poppoo-design="renewal"] main.renewal-home #home-featured .pop-spotlight-controls button,
+html[data-poppoo-design="renewal"] .air-controls button{border:0;background:#0e3158;color:#fff;border-radius:50%;width:44px;height:44px;min-width:44px;cursor:pointer;font:700 1.15rem/1 sans-serif}
+html[data-poppoo-design="renewal"] :is(.air-controls,.pop-spotlight-controls) button:disabled{opacity:.5;cursor:default}
+@media(max-width:850px){
+ html[data-poppoo-design="renewal"] main.renewal-home .pop-hero.pop-hero-expanded{background:linear-gradient(156deg,var(--air-soft),var(--air-white) 43%,var(--air-sky) 43% 85%,#139ed2 85%)}
+ html[data-poppoo-design="renewal"] main.renewal-home .pop-hero-grid{width:min(92%,540px);grid-template-columns:minmax(0,1fr);gap:32px}
+ html[data-poppoo-design="renewal"] main.renewal-home .pop-hero-copy{text-align:center}
+ html[data-poppoo-design="renewal"] main.renewal-home .pop-hero-copy h1{font-size:clamp(1.85rem,8.2vw,3rem);line-height:1.26;margin:16px 0 8px}
+ html[data-poppoo-design="renewal"] main.renewal-home .pop-hero-copy .pop-hero-description{font-size:.84rem;margin:14px auto;line-height:1.7}
+ html[data-poppoo-design="renewal"] main.renewal-home .pop-hero-actions{justify-content:center}
+ html[data-poppoo-design="renewal"] main.renewal-home .pop-hero-actions .pop-link{padding:8px 11px;min-height:44px;gap:5px;font-size:.76rem}
+ html[data-poppoo-design="renewal"] main.renewal-home .home-member-colors{margin-inline:auto}
+ html[data-poppoo-design="renewal"] main.renewal-home #home-featured .home-mosaic-grid{gap:9px}
+ html[data-poppoo-design="renewal"] main.renewal-home #home-featured .home-mosaic-grid .home-mosaic-member{border-width:3px;border-radius:19px 5px 19px 5px}
+ html[data-poppoo-design="renewal"] main.renewal-home #home-featured .home-mosaic-caption{padding:5px 7px}
+}
+
+/* Horizontal feature strips and page headings. */
+html[data-poppoo-design="renewal"] main.renewal-home .air-rail {
+ display:grid;grid-template-columns:none;grid-auto-flow:column;grid-auto-columns:calc((100% - 36px)/3);
+ grid-template-rows:auto;align-items:stretch;gap:18px;overflow-x:auto;scroll-snap-type:x mandatory;
+ overscroll-behavior-inline:contain;scrollbar-width:thin;scrollbar-color:var(--air-blue) transparent;padding:5px 0 12px;
+}
+html[data-poppoo-design="renewal"] main.renewal-home .air-rail>*{scroll-snap-align:start;min-width:0;box-sizing:border-box}
+.air-controls:not([hidden]){display:flex;gap:8px;justify-content:flex-end;padding-top:6px}
+html[data-poppoo-design="renewal"] .air-picks{position:relative;width:min(90%,1220px);margin:0 auto;padding:18px 0 24px}
+html[data-poppoo-design="renewal"] .pop-hero+#home-banners .air-picks{margin-top:-44px;padding-top:0}
+.air-picks .air-rail a {
+ display:flex;flex-direction:column;justify-content:center;position:relative;isolation:isolate;overflow:hidden;
+ text-decoration:none;color:#0b2d53;background:linear-gradient(120deg,#7ee8ff 60%,#22c2ee 60%);border:4px solid white;
+ outline-offset:-6px;min-height:clamp(104px,10vw,145px);padding:16px 7%;border-radius:8px;box-shadow:0 4px 8px #08355924;
+}
+.air-picks .air-rail a:nth-child(2n){background:linear-gradient(120deg,#ffdeea 60%,#ff9ecb 60%)}
+.air-picks .air-rail a:nth-child(3n){background:linear-gradient(120deg,#fff09d 60%,#ffda48 60%)}
+.air-picks .air-rail a:nth-child(4n){background:linear-gradient(120deg,#d4f991 60%,#92e690 60%)}
+.air-picks .air-rail span{position:absolute;right:3%;top:50%;transform:translateY(-50%) rotate(-12deg);font:900 clamp(66px,7.8vw,132px)/1 var(--air-display);color:white;z-index:-1}
+.air-picks .air-rail small{font:900 .8rem var(--air-display);letter-spacing:.11em}
+.air-picks .air-rail strong{font-size:clamp(1rem,1.95vw,1.72rem);font-weight:900;line-height:1.4;margin-top:5px;max-width:80%;overflow-wrap:anywhere}
+.air-picks .air-rail a:hover strong{text-decoration:underline;text-underline-offset:5px}
+html[data-poppoo-design="renewal"] main.renewal-home>.pop-section[data-cms-section]{
+ position:relative;isolation:isolate;background:var(--band,var(--air-soft));padding:clamp(40px,4.8vw,90px) 0;
+ margin:0;border:0;color:var(--air-ink);overflow:clip;
+}
+html[data-poppoo-design="renewal"] main.renewal-home>.pop-section[data-cms-section]::before{
+ content:"";position:absolute;inset:0;pointer-events:none;z-index:-1;background:radial-gradient(#ffffff48 1.4px,transparent 1.7px) 0 0/13px 13px;
+}
+html[data-poppoo-design="renewal"] main.renewal-home>.pop-section:is(.pop-members,.pop-about,#home-contents)::before{background:repeating-linear-gradient(124deg,#ffffff1a 0 42px,transparent 42px 100px)}
+.renewal-home>[data-cms-section="today"]{--band:var(--air-sky);--word:"SCHEDULE"}
+.renewal-home>[data-cms-section="events"]{--band:var(--air-pink);--word:"EVENTS"}
+.renewal-home>.pop-members{--band:var(--air-lime);--word:"TALENT"}
+.renewal-home>.pop-news{--word:"NEWS";--band:var(--air-white)}
+.renewal-home>.pop-schedule{--word:"UPCOMING";--band:var(--air-soft)}
+.renewal-home>#home-contents{--word:"CONTENTS";--band:var(--air-lime)}
+.renewal-home>#home-projects{--word:"PROJECTS";--band:var(--air-pink)}
+.renewal-home>.pop-about{--word:"ABOUT";--band:var(--air-sky)}
+.renewal-home>.pop-join{--word:"AUDITION";--band:var(--air-pink)}
+html[data-poppoo-design="renewal"] main.renewal-home>.pop-section>.container{width:min(90%,1220px);max-width:none;padding:0;margin-inline:auto}
+html[data-poppoo-design="renewal"] main.renewal-home .home-update-panel{background:none;border:0;box-shadow:none;padding:0}
+html[data-poppoo-design="renewal"] main.renewal-home .pop-section .pop-heading{
+ position:relative;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;
+ padding:12px 20px 12px 0;margin:0 0 28px;border:0;text-align:left;isolation:isolate;
+}
+html[data-poppoo-design="renewal"] main.renewal-home .pop-section .pop-heading::before{
+ content:"";position:absolute;inset:0 0 0 -50vw;z-index:-1;background:var(--air-white);border-radius:0 60px 60px 0;opacity:.88;
+}
+html[data-poppoo-design="renewal"] main.renewal-home .pop-section .pop-heading h2{
+ color:var(--air-ink);font-size:clamp(.87rem,1.25vw,1.15rem);font-weight:800;
+ display:flex;align-items:center;flex-wrap:wrap;gap:6px 18px;margin:0;padding:0;
+}
+html[data-poppoo-design="renewal"] main.renewal-home .pop-section .pop-heading h2::before,
+html[data-poppoo-design="renewal"] main.renewal-home :is(.pop-about,.pop-join) h2::before,
+html[data-poppoo-design="renewal"] main .page-heading>:is(.eyebrow),
+html[data-poppoo-design="renewal"] main .page-heading[data-title]::before{
+ display:block;content:var(--word);font:1000 clamp(2rem,4.15vw,4.7rem)/1 var(--air-display);letter-spacing:-.04em;
+ color:var(--air-ink);padding:0;border:0;background:none;overflow-wrap:anywhere;
+}
+html[data-poppoo-design="renewal"] main.renewal-home .pop-section .pop-heading a{
+ display:inline-flex;align-items:center;justify-content:center;min-height:44px;border-radius:30px;background:#10345b;
+ color:white;border:none;text-decoration:none;padding:8px 19px;font-weight:750;font-size:.85rem;
+}
+html[data-poppoo-design="renewal"] main.renewal-home .pop-section .pop-heading a:hover{background:#006897}
+html[data-poppoo-design="renewal"] main.renewal-home :is(#news-list,#schedule-list,.home-today-card,.empty-state,.work-card,.project-public-card){
+ background:var(--pop-ui-surface);color:var(--pop-ui-text);border:0;border-radius:16px;box-shadow:var(--air-shadow);
+}
+html[data-poppoo-design="renewal"] main.renewal-home :is(#news-list,#schedule-list){padding:8px clamp(12px,2.5vw,38px)}
+html[data-poppoo-design="renewal"] main.renewal-home .home-news-row{padding:20px 0}
+html[data-poppoo-design="renewal"] main.renewal-home .home-today-card{position:relative;display:flex;align-items:center;flex-wrap:wrap;gap:14px;padding:20px}
+.home-today-card .air-portrait{width:64px;height:64px;object-fit:cover;border-radius:50%}
+html[data-poppoo-design="renewal"] main.renewal-home .home-today-card>div:last-child{flex:1 0 100%;min-width:0}
+html[data-poppoo-design="renewal"] main.renewal-home .home-today-card h3 a{color:inherit;text-decoration:none}
+html[data-poppoo-design="renewal"] main.renewal-home .home-today-card h3 a:hover{text-decoration:underline}
+html[data-poppoo-design="renewal"] main.renewal-home :is(.pop-about,.pop-join) :is(p,h2){color:var(--air-ink)}
+html[data-poppoo-design="renewal"] main.renewal-home :is(.pop-about,.pop-join) h2::before{margin-bottom:12px}
+html[data-poppoo-design="renewal"] main .page-hero:has(.page-heading){
+ background:linear-gradient(121deg,var(--air-soft) 0 67%,var(--air-sky) 67% 83%,#25bfea 83%);
+ position:relative;border:0;padding-bottom:clamp(36px,4vw,72px);
+}
+html[data-poppoo-design="renewal"] main .page-heading{position:relative;text-align:left;padding-left:0}
+html[data-poppoo-design="renewal"] main .page-heading[data-title]::before{content:attr(data-title);margin:10px 0}
+html[data-poppoo-design="renewal"] main .page-heading h1{color:var(--air-ink);font-weight:900;margin:8px 0;font-size:clamp(1.4rem,2.1vw,2.25rem)}
+html[data-poppoo-design="renewal"] main .page-heading :is(p,.breadcrumbs){color:var(--air-ink);max-width:72%}
+html[data-poppoo-design="renewal"] main :is(.pop-member-card,.news-card,.work-card,.talent-profile-card,.management-member,.project-public-card){box-shadow:var(--air-shadow);border-radius:20px 6px}
+html[data-poppoo-design="renewal"] main :is(.member-cohort-quick,.air-tabs,.news-category-shortcuts) button{border-radius:28px}
+.air-tabs{display:flex;flex-wrap:wrap;gap:7px;padding:4px 0 22px}
+.air-tabs button{border:1px solid var(--pop-ui-line);color:var(--air-ink);background:var(--air-white);padding:8px 17px;min-height:44px;font-weight:900;cursor:pointer}
+.air-tabs button:is(:hover,[aria-pressed=true]){background:#0f3459;color:white}
+.air-detail{box-sizing:border-box;border:0;border-radius:22px;width:min(92vw,620px);max-height:85dvh;padding:18px;color:var(--air-ink);background:var(--air-white);box-shadow:var(--air-shadow)}
+.air-detail::backdrop{background:#091e39b8}
+.air-detail>.btn:first-child{display:flex;margin-left:auto}
+.air-detail .work-card{margin-block:10px;background:var(--air-white);color:var(--air-ink);box-shadow:none}
+.air-detail .work-card-description{display:block;white-space:pre-line;max-height:none;overflow:visible;-webkit-line-clamp:unset}
+.air-detail :is(h3,p,.work-card-meta,.work-card-member){color:inherit;overflow-wrap:anywhere}
+html[data-poppoo-design="renewal"] .work-card[data-channel] .work-card-media{background:var(--air-sky);color:var(--air-ink)}
+html[data-poppoo-design="renewal"] .work-card[data-channel=music] .work-card-media{background:var(--air-lime)}
+html[data-poppoo-design="renewal"] .work-card[data-channel=goods] .work-card-media{background:var(--air-pink)}
+html[data-poppoo-design="renewal"] #site-footer[data-renewal-navigation]{background:#0c2b50;border-top:7px solid #25c6ed}
+@media(max-width:900px){
+ html[data-poppoo-design="renewal"] main.renewal-home .air-rail{grid-auto-columns:calc((100% - 16px)/2);gap:16px}
+}
+@media(max-width:620px){
+ html[data-poppoo-design="renewal"] main.renewal-home .air-rail{grid-auto-columns:87%;gap:12px}
+ html[data-poppoo-design="renewal"] main.renewal-home .pop-section .pop-heading{padding:10px 10px 10px 0;margin-bottom:18px}
+ html[data-poppoo-design="renewal"] main.renewal-home .pop-section .pop-heading h2{display:block;font-size:.78rem;flex:1;min-width:118px}
+ html[data-poppoo-design="renewal"] main.renewal-home .pop-section .pop-heading h2::before{font-size:clamp(1.26rem,6.45vw,2.5rem);margin-bottom:4px}
+ html[data-poppoo-design="renewal"] main.renewal-home .pop-section .pop-heading a{padding:6px 10px;font-size:.74rem;max-width:42%;box-sizing:border-box}
+ html[data-poppoo-design="renewal"] main .page-hero:has(.page-heading){background:linear-gradient(139deg,var(--air-soft) 0 85%,var(--air-sky) 85%);padding-bottom:30px}
+ html[data-poppoo-design="renewal"] main .page-heading :is(p,.breadcrumbs){max-width:98%}
+ .air-tabs button{padding:6px 12px;font-size:.8rem}
+}
+@media(prefers-reduced-motion:no-preference) and (hover:hover){
+ .air-top a,.air-tabs button,.air-rail a,.home-section-link{transition:color .18s,background-color .18s}
+ .air-picks .air-rail a:hover span{transform:translateY(-50%) rotate(2deg) scale(1.1)}
+}

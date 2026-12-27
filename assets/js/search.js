@@ -14,7 +14,7 @@ function buildIndex(sets,today){
  const members=displayPublicMembers(published(sets.talents).filter(t=>validId(t.id)&&text(t.name)));
  const names=new Map(members.map(t=>[t.id,t.name]));
  for(const t of members){
- const href="talent.html?id="+encodeURIComponent(t.id),cohorts=strings(t.cohort),roles=strings(t.roles),tags=visible(t,"activity")?strings(t.tags):[],keywords=[...cohorts,...roles,...tags,...originalContentText(t,["name","catchphrase",...(visible(t,"bio")?["bio"]:[]),...(visible(t,"facts")?["affiliationAgency"]:[]),...(visible(t,"personality")?["likes"]:[]),...(visible(t,"fan")?["fanName"]:[]),...(visible(t,"activity")?["activityStatus","regularSchedule"]:[])])];
+ const href="talent.html?id="+encodeURIComponent(t.id),cohorts=strings(t.cohort),tags=visible(t,"activity")?strings(t.tags):[],keywords=[...cohorts,...tags,...originalContentText(t,["name","catchphrase",...(visible(t,"bio")?["bio"]:[]),...(visible(t,"facts")?["affiliationAgency"]:[]),...(visible(t,"personality")?["likes"]:[]),...(visible(t,"fan")?["fanName"]:[]),...(visible(t,"activity")?["activityStatus","regularSchedule"]:[])])];
  if(visible(t,"bio"))keywords.push(text(t.bio));
  if(visible(t,"facts"))keywords.push(text(t.affiliationAgency));
  if(visible(t,"personality"))keywords.push(text(t.likes));
@@ -22,7 +22,7 @@ function buildIndex(sets,today){
  if(visible(t,"activity"))for(const key of ["activityStatus","regularSchedule"])keywords.push(text(t[key]));
  if(visible(t,"achievements"))for(const a of Array.isArray(t.achievements)?t.achievements:[])if(a)keywords.push(text(a.title),text(a.description));
 
- const detail=[...cohorts,...roles,text(t.catchphrase),visible(t,"bio")?text(t.bio).slice(0,140):""].filter(Boolean).join(" ・ ");
+ const detail=[...cohorts,text(t.catchphrase),visible(t,"bio")?text(t.bio).slice(0,140):""].filter(Boolean).join(" ・ ");
  add("member",t.name,detail||publicText("参加メンバーのプロフィール"),href,keywords);
 
  }
@@ -36,7 +36,7 @@ function buildIndex(sets,today){
  add("schedule",text(s.title)||publicText("配信"),[s.date,text(s.time)||publicText("時間未定"),name,platform,publicText(format)].join(" ・ "),href,[...people.map(p=>p.name),...people.filter(p=>p.id).map(p=>originalPublicRecord(members.find(t=>t.id===p.id))?.name||""),...originalContentText(s,["title"]),platform,format],s.date);
  }
  for(const r of publicActivityRecords(members,sets.events))add("activity",r.title,[r.name,r.date,r.description].filter(Boolean).join(" ・ "),"activity.html?member="+encodeURIComponent(r.memberId)+"&q="+encodeURIComponent(r.title),[r.name,r.description],r.dateKey);
- for(const w of publicMemberWorks(members,today))add("work",w.title,[w.memberName,publicText(MEMBER_WORK_CATEGORIES[w.category]),w.description.slice(0,140)].filter(Boolean).join(" ・ "),"contents.html?member="+encodeURIComponent(w.memberId)+"&q="+encodeURIComponent(w.title),[w.memberName,MEMBER_WORK_CATEGORIES[w.category],w.description],w.date);
+ for(const w of publicCatalog(members,sets.showcase,today))add("work",w.title,[w.memberName,catalogLabel(w.category),w.description.slice(0,140)].filter(Boolean).join(" ・ "),catalogUrl(w),[w.memberName,catalogLabel(w.category),w.description],w.date);
  if(typeof publicActiveEvents==="function"){
  const eventGroups=new Map();
  for(const e of publicActiveEvents(sets.events||[],members,Date.now())){const key=publicEventKey(e);if(!eventGroups.has(key))eventGroups.set(key,[]);eventGroups.get(key).push(e);}
@@ -74,7 +74,7 @@ async function start(){
  const form=document.getElementById("site-search-form");if(!form)return;
  const input=document.getElementById("site-search-input"),status=document.getElementById("site-search-status"),result=document.getElementById("site-search-results"),more=document.getElementById("site-search-more"),wrap=document.getElementById("site-search-more-wrap"),buttons=[...document.querySelectorAll("[data-search-kind]")];
  const params=new URLSearchParams(location.search);input.value=(params.get("q")||"").slice(0,160);let query=input.value.trim(),kind="all",limit=15;
- const keys=["talents","news","schedule","settings","events","projects"],sets={},failures=[];
+ const keys=["talents","news","schedule","settings","events","projects","showcase"],sets={},failures=[];
  await Promise.all(keys.map(async key=>{try{const r=await fetch("data/"+key+".json",{cache:"no-cache"});if(!r.ok)throw Error();const a=await r.json();if(!Array.isArray(a))throw Error();sets[key]=a}catch{sets[key]=[];failures.push(key)}}));
  // Search uses public data only, even if a CMS preview is open elsewhere.
  const today=new Date(Date.now()+9*3600000).toISOString().slice(0,10),index=buildIndex(sets,today);

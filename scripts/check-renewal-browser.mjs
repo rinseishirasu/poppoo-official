@@ -190,6 +190,7 @@ try{
  const other=await context.newPage();
  await other.goto(base+"/index.html",{waitUntil:"networkidle"});
  assert.equal(await other.locator("html").getAttribute("data-poppoo-color-scheme"),"dark");
+ await page.locator("#site-header .menu-toggle").click();
  await page.locator("#main-navigation [data-poppoo-appearance-select]").selectOption("system");
  await other.waitForFunction(()=>document.documentElement.dataset.poppooAppearance==="system");
  await other.close();
@@ -639,7 +640,34 @@ try{
  assert.equal(new URL(page.url()).searchParams.get("member"),fixtureMember.id);
  await page.locator("#works-reset").click();assert.equal(await worksCards.count(),3);
  await page.locator("#works-search").fill("Fixture video");assert.equal(await worksCards.count(),1);
- const workExternal=worksCards.locator('a[target="_blank"]');assert.equal(await workExternal.getAttribute("rel"),"noopener noreferrer");
+ await worksCards.locator("a.btn").click();
+ assert.match(await page.locator("dialog[open]").textContent(),/Fixture video/);
+ const workExternal=page.locator('dialog[open] a[target="_blank"]');assert.equal(await workExternal.getAttribute("rel"),"noopener noreferrer");
+ assert.equal(await workExternal.getAttribute("href"),video.url);
+ await page.keyboard.press("Escape");await page.locator("dialog[open]").waitFor({state:"detached"});
+ const goods={...fixtureWork,title:"Test goods",category:"goods",price:"500 JPY",until:jstToday};
+ const special={...video,title:"Test special",category:"special",memberId:fixtureMember.id};
+ const releases=[goods,special,{...privateWork,category:"goods"},{...futureWork,category:"goods"},{...work2,category:"goods",until:yesterday},
+  {...fixtureWork,id:"00000000-0000-4000-8000-000000000008",category:"goods",url:"javascript:alert(1)"},
+  {...fixtureWork,id:"00000000-0000-4000-8000-000000000009",category:"goods",memberId:"no-such-member"}];
+ const showcaseFixture=route=>route.fulfill({json:releases});
+ await context.route("**/data/showcase.json",showcaseFixture);
+ await open("contents.html?category=goods",320);
+ assert.equal(await worksCards.count(),1);assert.match(await worksCards.textContent(),/500 JPY/);
+ await worksCards.locator("a.btn").click();
+ const detail=new URL(page.url());assert.ok(detail.searchParams.has("item"));
+ await open("contents.html"+detail.search,1440);
+ assert.match(await page.locator("dialog[open]").textContent(),/Test goods/);
+ await page.keyboard.press("Escape");
+ await page.locator('.air-tabs [data-key="special"]').click();
+ assert.equal(await worksCards.count(),1);assert.match(await worksCards.textContent(),/Test special/);
+ await open("index.html",1440);
+ assert.equal(await page.locator(".air-top a:visible").count(),10);
+ assert.ok(await page.locator(".air-top").evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+ await open("search.html?q=Test%20goods",320);await page.locator('[data-search-kind="work"]').click();
+ assert.equal(await page.locator(".pop-search-result").count(),1);
+ await context.unroute("**/data/showcase.json",showcaseFixture);
+ console.log("PASS public goods, specials, invalid records, detail permalinks and quick navigation");
  await open("contents.html?member="+fixtureMember.id,1440,"en");assert.equal(await worksCards.count(),2);
  await open("talent.html?id="+fixtureMember.id+"#profile-works",320);
  assert.equal(await page.locator("#profile-tab-works").getAttribute("aria-selected"),"true");
@@ -800,7 +828,7 @@ try{
  upcomingMembers=identityMembers;
  await page.locator("#site-footer [data-poppoo-appearance-select]").selectOption("system");
  console.log("PASS HF18 dark identity contrast across four member accents and two viewport widths");
- // HF20-HF23: actual role/department badges and representative public chips.
+ // Public roles remain absent across the directory, profile, About and search.
  const badgeMembers=upcomingMembers;
  upcomingMembers=[
   {...fixtureMember,isManagement:true,roles:["代表","企画・調整部"],cohort:["1期生"],joinDate:jstToday,activityStatus:"活動中",tags:["雑談","歌"],imageColor:"#142F56"},
@@ -814,21 +842,28 @@ try{
   await page.locator("#site-footer [data-poppoo-appearance-select]").selectOption(scheme);
   for(const width of [320,1440]){
    await open("about.html",width);
-   await page.locator("#about-management .management-role").first().waitFor();
+   await page.locator("#about-management .management-member").first().waitFor();
    assert.equal(await page.locator("#about-management .management-member").count(),3);
-   assert.equal(await page.locator("#about-management .management-role").count(),4);
-   assert.doesNotMatch(await page.locator("#management-team-list").textContent(),/非公開役職|退会済み役職/);
-   for(const selector of [".management-role",".management-info h3",".management-more",".management-placeholder"])await checkRenderedContrast("#about-management "+selector);
+   assert.equal(await page.locator("#about-management .management-role").count(),0);
+   assert.doesNotMatch(await page.locator("#management-team-list").textContent(),/代表|盛り上げ会長|企画・調整部|広報・IT部門|非公開役職|退会済み役職/);
+   for(const selector of [".management-info h3",".management-more",".management-placeholder"])await checkRenderedContrast("#about-management "+selector);
    await open("talents.html",width);
-   for(const selector of [".member-category-pill",".cohort-pill",".role-pill",".member-new-pill",".pop-member-status",".member-card-genres span"])await checkRenderedContrast("#talent-grid "+selector);
+   assert.equal(await page.locator("#role-filter,.role-pill,.member-category-pill").count(),0);
+   assert.doesNotMatch(await page.locator("#talent-grid").textContent(),/盛り上げ会長|企画・調整部|広報・IT部門/);
+   for(const selector of [".cohort-pill",".member-new-pill",".pop-member-status",".member-card-genres span"])await checkRenderedContrast("#talent-grid "+selector);
    await open("talent.html?id="+encodeURIComponent(fixtureMember.id),width);
-   for(const selector of [".profile-intro .member-category-pill",".profile-intro .cohort-pill",".profile-intro .role-pill",".profile-intro .member-new-pill",".profile-intro .pop-member-status"])await checkRenderedContrast(selector);
+   assert.equal(await page.locator(".profile-intro .role-pill,.profile-intro .member-category-pill").count(),0);
+   assert.doesNotMatch(await page.locator(".profile-intro").textContent(),/企画・調整部/);
+   for(const selector of [".profile-intro .cohort-pill",".profile-intro .member-new-pill",".profile-intro .pop-member-status"])await checkRenderedContrast(selector);
    if(scheme==="dark")await checkRenderedContrast(".profile-color-label strong");
   }
  }
+ await open("search.html?q="+encodeURIComponent("盛り上げ会長"),320);
+ await page.locator('[data-search-kind="member"]').click();
+ assert.equal(await page.locator(".pop-search-result").count(),0);
  upcomingMembers=badgeMembers;
  await page.locator("#site-footer [data-poppoo-appearance-select]").selectOption("system");
- console.log("PASS HF20-HF23 management roles and representative member badges in both schemes and viewports");
+ console.log("PASS HF20-HF23 hidden public roles and remaining member badges in both schemes and viewports");
  // HF34: actual icon geometry, including non-square originals and empty icons.
  const hf34Members=upcomingMembers;
  const hf34Config=config;

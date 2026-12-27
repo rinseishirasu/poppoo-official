@@ -488,6 +488,13 @@ if (header) {
   const languageSelect=header.querySelector("#pop-language-select");
   languageSelect?.addEventListener("change",()=>{const lang=languageSelect.value;if(!supportedPublicLanguage(lang)||lang===publicLanguage)return;try{publicLanguageStorage?.setItem(PUBLIC_LANGUAGE_KEY,lang)}catch{}location.assign(publicLanguageUrl(localeHome?new URL("index.html",location.href):new URL(location.href),lang).href)});
   const btn = header.querySelector(".menu-toggle"), nav = header.querySelector(".nav");
+  if(current!=="admin.html"){
+   btn.before(publicTopLinks(false));
+   nav.prepend(publicTopLinks(true));
+   const heading=document.querySelector("main .page-heading");
+   const titles={"talents.html":"TALENT","news.html":"NEWS","about.html":"ABOUT","schedule.html":"SCHEDULE","audition.html":"AUDITION","events.html":"EVENTS","contact.html":"CONTACT","anniversary.html":"ANNIVERSARY","projects.html":"PROJECTS","activity.html":"ACTIVITY","favorites.html":"FAVORITES","search.html":"SEARCH","policy.html":"POLICY"};
+   if(heading&&titles[navCurrent]&&!heading.querySelector(".eyebrow"))heading.dataset.title=titles[navCurrent];
+  }
   const groups=[...nav.querySelectorAll("details.pop-nav-group")];
   const closeGroups=(except=null)=>groups.forEach(group=>{if(group!==except)group.open=false});
   const setMenu=(open)=>{nav.classList.toggle("open",open);btn.setAttribute("aria-expanded",String(open));btn.textContent=open?"✕":"☰";btn.setAttribute("aria-label",ui(open?"menuClose":"menuOpen"));if(!open)closeGroups();};
@@ -684,12 +691,12 @@ function publicMemberWorks(members,today){
 function publicWorkCard(work){
  const card=document.createElement("article");card.className="work-card";
  const media=document.createElement("div");media.className="work-card-media";
- const fallback=document.createElement("span");fallback.textContent=publicText(MEMBER_WORK_CATEGORIES[work.category]);media.append(fallback);
+ const fallback=document.createElement("span");fallback.textContent=catalogLabel(work.category);media.append(fallback);
  if(memberWorkThumbnailValid(work.thumbnailImage)){
   const img=document.createElement("img");img.alt="";img.loading="lazy";img.decoding="async";img.addEventListener("error",()=>img.remove(),{once:true});img.src=work.thumbnailImage;media.append(img);
  }
  const body=document.createElement("div");body.className="work-card-body";
- const meta=document.createElement("div");meta.className="work-card-meta";const category=document.createElement("span");category.textContent=publicText(MEMBER_WORK_CATEGORIES[work.category]);const date=document.createElement("time");date.dateTime=work.date;date.textContent=publicDateLabel(work.date);meta.append(category,date);
+ const meta=document.createElement("div");meta.className="work-card-meta";const category=document.createElement("span");category.textContent=catalogLabel(work.category);const date=document.createElement("time");date.dateTime=work.date;date.textContent=publicDateLabel(work.date);meta.append(category,date);
  const title=document.createElement("h3");title.textContent=work.title;
  const member=document.createElement("a");member.className="work-card-member";member.href="talent.html?id="+encodeURIComponent(work.memberId);member.textContent=work.memberName;
  body.append(meta,title,member);
@@ -1220,7 +1227,7 @@ function renderRenewalBanners(settings){
   const img=document.createElement("img");img.src=b.image;img.alt=b.alt;img.loading="lazy";img.decoding="async";img.addEventListener("error",()=>{img.hidden=true},{once:true});
   const title=document.createElement("strong");title.textContent=b.title;const action=document.createElement("small");action.textContent=words[1]+" →";link.append(img,title,action);grid.append(link);
  }
- wrap.append(heading,grid);root.append(wrap);root.hidden=false;
+ wrap.append(heading,grid);root.append(wrap);root.hidden=false;addPublicRail(grid);
 }
 
 const renewalHomeLabels={
@@ -1365,3 +1372,106 @@ for(const el of document.querySelectorAll("[data-info-label]"))el.textContent=pu
  }
  set(".pop-footer .footer-grid>div:first-child p","footerText");if(s.footerText?.trim()){const customFooter=document.querySelector(".pop-footer .footer-grid>div:first-child p");if(customFooter)customFooter.lang=contentLanguage("settings",s,"footerText")}
 })();
+
+
+// Public navigation and catalogue. Keep the CMS member-work contract unchanged.
+const catalogWords={
+ ja:["グッズ","特集","詳細を見る","閉じる","販売ページへ","公式サイトへ","このカテゴリーにはまだ公開情報がありません。","前へ","次へ","すべて","一部の情報を取得できませんでした。","リンクをコピー","コピーしました"],
+ en:["Goods","Special features","Details","Close","Visit store","Official page","No releases in this category yet.","Previous","Next","All","Some information is unavailable.","Copy link","Copied"],
+ ko:["굿즈","특집","자세히 보기","닫기","판매 페이지","공식 사이트","이 카테고리에는 아직 공개된 정보가 없습니다.","이전","다음","전체","일부 정보를 불러오지 못했습니다.","링크 복사","복사됨"],
+ "zh-Hant":["周邊商品","特輯","查看詳情","關閉","購買頁面","官方網站","此分類尚無公開資訊。","上一個","下一個","全部","部分資訊暫時無法取得。","複製連結","已複製"],
+ "zh-Hans":["周边商品","专题","查看详情","关闭","购买页面","官方网站","此分类暂无公开信息。","上一个","下一个","全部","部分信息暂时无法获取。","复制链接","已复制"],
+ id:["Merchandise","Spesial","Detail","Tutup","Ke toko","Situs resmi","Belum ada rilis dalam kategori ini.","Sebelumnya","Berikutnya","Semua","Beberapa informasi tidak tersedia.","Salin tautan","Disalin"],
+ th:["สินค้า","พิเศษ","รายละเอียด","ปิด","ไปที่ร้านค้า","เว็บไซต์ทางการ","ยังไม่มีรายการในหมวดนี้","ก่อนหน้า","ถัดไป","ทั้งหมด","ไม่สามารถโหลดข้อมูลบางส่วนได้","คัดลอกลิงก์","คัดลอกแล้ว"]
+};
+function catalogText(i){return (catalogWords[publicLanguage]||catalogWords.ja)[i]}
+function catalogLabel(k){return k==="goods"?catalogText(0):k==="special"?catalogText(1):publicText(MEMBER_WORK_CATEGORIES[k])}
+function catalogLinks(){
+ return [["VIDEOS","video"],["MUSIC","music"],["GOODS","goods"],["SPECIAL","special"]];
+}
+function publicTopLinks(inMenu){
+ const bar=document.createElement(inMenu?"div":"nav");
+ bar.className=inMenu?"air-channels":"air-top";
+ bar.setAttribute("lang","en");
+ const links=inMenu?[]:[["TOP","index.html"],["NEWS","news.html"],["ABOUT","about.html"],["TALENT","talents.html"],["SCHEDULE","schedule.html"],["EVENTS","events.html"]];
+ for(const [title,href] of [...links,...catalogLinks().map(([label,key])=>[label,"contents.html?category="+key])]){
+  const a=document.createElement("a");a.textContent=title;a.href=href;
+  if(href===(navCurrent==="contents.html"?"contents.html?category="+new URLSearchParams(location.search).get("category"):navCurrent))a.setAttribute("aria-current","page");
+  bar.append(a);
+ }
+ return bar;
+}
+function publicCatalog(members,items,today){
+ const result=publicMemberWorks(members,today);
+ if(!scheduleCalendarDate(today)||!Array.isArray(items))return result;
+ const people=new Map((Array.isArray(members)?members:[]).filter(t=>t?.published===true&&!t.isRetired&&!t.hiddenSections?.includes?.("works")&&/^[a-zA-Z0-9_-]{1,100}$/.test(t.id)&&typeof t.name==="string"&&t.name.trim()).map(t=>[t.id,t.name]));
+ const seen=new Set(),duplicates=new Set();
+ for(const row of items){if(seen.has(row?.id))duplicates.add(row?.id);seen.add(row?.id)}
+ for(const row of items){
+  if(!row||row.published!==true||duplicates.has(row.id)||!catalogLinks().some(([,k])=>row.category===k))continue;
+  const {memberId,until,price,category,...record}=row;
+  // Reuse existing identifier, date, thumbnail, HTTPS and text validation.
+  if(memberWorkError({...record,category:"other"})||row.date>today)continue;
+  if(until!==undefined&&(!scheduleCalendarDate(until)||until<today||until<row.date))continue;
+  if(memberId!==undefined&&(!people.has(memberId)||typeof memberId!=="string"))continue;
+  if(price!==undefined&&(category!=="goods"||typeof price!=="string"||!price.trim()||price.length>60))continue;
+  result.push({...record,category,memberId:memberId||"",memberName:people.get(memberId)||"POPPŌ",official:true,price,until});
+ }
+ return result.sort((a,b)=>b.date.localeCompare(a.date));
+}
+function catalogId(w){return (w.official?"official":"member-"+w.memberId)+"."+w.id}
+function catalogUrl(w){
+ const query=new URLSearchParams();
+ if(w.memberId)query.set("member",w.memberId);
+ query.set("category",w.category);query.set("item",catalogId(w));
+ return "contents.html?"+query;
+}
+function catalogCard(w){
+ const card=publicWorkCard(w);
+ card.dataset.channel=w.category;
+ for(const el of card.querySelectorAll(".work-card-media span,.work-card-meta span"))el.textContent=catalogLabel(w.category);
+ const member=card.querySelector(".work-card-member");
+ if(!w.memberId){const label=document.createElement("span");label.textContent=w.memberName;member.replaceWith(label)}
+ const link=card.querySelector("a.btn");
+ link.href=catalogUrl(w);link.removeAttribute("target");link.textContent=catalogText(2)+" →";
+ if(w.price){const price=document.createElement("strong");price.textContent=w.price;link.before(price)}
+ return card;
+}
+function addPublicRail(list){
+ if(!list||list.children.length<2)return;
+ list.classList.add("air-rail");
+ const controls=document.createElement("div");controls.className="air-controls";
+ const [back,next]=[-1,1].map(direction=>{
+  const button=document.createElement("button");button.type="button";
+  button.setAttribute("aria-label",catalogText(direction===1?8:7));button.textContent=direction===1?"→":"←";
+  button.onclick=()=>list.scrollBy({left:direction*(list.children[1].offsetLeft-list.children[0].offsetLeft),behavior:matchMedia("(prefers-reduced-motion: reduce)").matches?"instant":"smooth"});
+  controls.append(button);return button;
+ });
+ function update(){
+  const end=list.scrollWidth-list.clientWidth;
+  controls.hidden=end<2;back.disabled=list.scrollLeft<2;next.disabled=list.scrollLeft>=end-2;
+ }
+ list.after(controls);list.addEventListener("scroll",update,{passive:true});
+ if(typeof ResizeObserver==="function")new ResizeObserver(update).observe(list);
+ else window.addEventListener("resize",update);
+ update();
+}
+function installHomeHighlights(layout){
+ const target=document.getElementById("home-banners");
+ if(!target||!target.hidden||layout?.hidden.includes("banners"))return;
+ const wrap=document.createElement("div");wrap.className="air-picks";
+ const list=document.createElement("div");wrap.append(list);
+ for(const [label,key,link,mark] of [
+  ["SCHEDULE","schedule","schedule.html","◷"],["AUDITION","join","audition.html","✦"],["ANNIVERSARY","anniversary","anniversary.html","♡"],
+  ["PROJECTS","projects","projects.html","✺"],["FAVORITES","favorites","favorites.html","☆"]
+ ]){
+  if(layout?.hidden.includes(key))continue;
+  const a=document.createElement("a");a.href=link;
+  const small=document.createElement("small");small.lang="en";small.textContent=label;
+  const strong=document.createElement("strong");strong.textContent=publicUiText(key,publicLanguage);
+  const icon=document.createElement("span");icon.setAttribute("aria-hidden","true");icon.textContent=mark;
+  a.append(small,strong,icon);list.append(a);
+ }
+ target.replaceChildren(wrap);target.hidden=false;
+ addPublicRail(list);
+}
