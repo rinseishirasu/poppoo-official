@@ -558,5 +558,19 @@
     "scheduleSource": "member",
     "endDate": "2026-12-29",
     "endTime": "00:00"
+  },
+  {
+    "date": "2026-12-29",
+    "time": "09:00",
+    "title": "【ねこうさDay.02】初見さん歓迎！朝のゆる雑枠【〜11:00】",
+    "platform": "REALITY",
+    "url": "",
+    "id": "d69daaad-4613-4338-b472-8fcdb4a574d6",
+    "memberId": "rinsei_shirasu",
+    "talent": "白栖 凜生",
+    "published": true,
+    "scheduleSource": "member",
+    "endDate": "2026-12-29",
+    "endTime": "11:00"
   }
 ]
