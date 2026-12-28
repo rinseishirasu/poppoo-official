@@ -544,5 +544,19 @@
     "recurrenceRuleRevision": 1,
     "id": "13010fb4-b56f-43e0-bd00-570d562d1e4a",
     "recurrenceAuthorityEpoch": 0
+  },
+  {
+    "date": "2026-12-28",
+    "time": "22:00",
+    "title": "【ねこうさDay.01】開幕決戦Day！三本勝負＆リクエストライブ【〜24:00】",
+    "platform": "REALITY",
+    "url": "",
+    "id": "89888357-54eb-484b-b9d1-504f742ca888",
+    "memberId": "rinsei_shirasu",
+    "talent": "白栖 凜生",
+    "published": true,
+    "scheduleSource": "member",
+    "endDate": "2026-12-29",
+    "endTime": "00:00"
   }
 ]
