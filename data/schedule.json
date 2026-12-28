@@ -572,5 +572,19 @@
     "scheduleSource": "member",
     "endDate": "2026-12-29",
     "endTime": "11:00"
+  },
+  {
+    "date": "2026-12-29",
+    "time": "13:00",
+    "title": "【ねこうさDay.02】激辛そうめん地獄【〜16:00】",
+    "platform": "REALITY",
+    "url": "",
+    "id": "222bd23d-5ec9-4fce-b906-ad6274646d99",
+    "memberId": "rinsei_shirasu",
+    "talent": "白栖 凜生",
+    "published": true,
+    "scheduleSource": "member",
+    "endDate": "2026-12-29",
+    "endTime": "16:00"
   }
 ]
