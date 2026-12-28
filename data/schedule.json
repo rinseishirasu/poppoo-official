@@ -600,5 +600,39 @@
     "scheduleSource": "member",
     "endDate": "2026-12-30",
     "endTime": "00:00"
+  },
+  {
+    "date": "2027-01-11",
+    "time": "00:30",
+    "endDate": "2027-01-11",
+    "endTime": "01:00",
+    "title": "白栖 凜生の真夜中のよりみち",
+    "platform": "REALITY",
+    "url": "",
+    "memberId": "rinsei_shirasu",
+    "talent": "白栖 凜生",
+    "published": true,
+    "scheduleSource": "recurring",
+    "recurrenceKey": "c8df2b4f-558e-4d29-b6e5-94786b68509f:2027-01-11",
+    "recurrenceRuleRevision": 2,
+    "id": "8a869992-d54b-4e24-940a-f8a0008df768",
+    "recurrenceAuthorityEpoch": 0
+  },
+  {
+    "date": "2027-01-11",
+    "time": "08:00",
+    "endDate": "2027-01-11",
+    "endTime": "08:25",
+    "title": "【朝活】あさのよりみち",
+    "platform": "REALITY",
+    "url": "",
+    "memberId": "rinsei_shirasu",
+    "talent": "白栖 凜生",
+    "published": true,
+    "scheduleSource": "recurring",
+    "recurrenceKey": "9d393433-3457-4a92-9855-36d90055e159:2027-01-11",
+    "recurrenceRuleRevision": 1,
+    "id": "6f767849-14c4-437f-ac53-91fb9291bdca",
+    "recurrenceAuthorityEpoch": 0
   }
 ]
