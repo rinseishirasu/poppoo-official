@@ -634,5 +634,19 @@
     "recurrenceRuleRevision": 1,
     "id": "6f767849-14c4-437f-ac53-91fb9291bdca",
     "recurrenceAuthorityEpoch": 0
+  },
+  {
+    "date": "2026-12-30",
+    "time": "09:00",
+    "title": "【ねこうさDay.03】カタカナ禁止？！朝のゆる雑＆激辛そうめん（うどん）実食！",
+    "platform": "REALITY",
+    "url": "",
+    "id": "486c1bd1-b06c-4806-9a42-fc1d718a83bd",
+    "memberId": "rinsei_shirasu",
+    "talent": "白栖 凜生",
+    "published": true,
+    "scheduleSource": "member",
+    "endDate": "2026-12-30",
+    "endTime": "12:00"
   }
 ]
