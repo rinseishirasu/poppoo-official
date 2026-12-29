@@ -648,5 +648,19 @@
     "scheduleSource": "member",
     "endDate": "2026-12-30",
     "endTime": "12:00"
+  },
+  {
+    "date": "2026-12-30",
+    "time": "15:00",
+    "title": "【ねこうさDay.03】凜生改造計画！筋トレチャレンジ【～18:00】",
+    "platform": "REALITY",
+    "url": "",
+    "id": "57836299-2765-4101-b4c2-5301184cdce7",
+    "memberId": "rinsei_shirasu",
+    "talent": "白栖 凜生",
+    "published": true,
+    "scheduleSource": "member",
+    "endDate": "2026-12-30",
+    "endTime": "18:00"
   }
 ]
