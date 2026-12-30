@@ -679,5 +679,19 @@
     "recurrenceRuleRevision": 1,
     "id": "55a89534-f8d4-46ca-be8e-5d67cb792875",
     "recurrenceAuthorityEpoch": 0
+  },
+  {
+    "date": "2026-12-31",
+    "time": "09:00",
+    "title": "【ねこうさDAY.04】大晦日だけど激辛に挑む朝枠【〜12:00】",
+    "platform": "REALITY",
+    "url": "",
+    "id": "8cd1a6f9-88b0-4cec-84e5-dcd89b463864",
+    "memberId": "rinsei_shirasu",
+    "talent": "白栖 凜生",
+    "published": true,
+    "scheduleSource": "member",
+    "endDate": "2026-12-31",
+    "endTime": "12:00"
   }
 ]
