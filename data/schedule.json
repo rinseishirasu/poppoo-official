@@ -745,5 +745,19 @@
     "recurrenceRuleRevision": 1,
     "id": "73bced3e-a5a4-4727-b5de-d49e45ec02d7",
     "recurrenceAuthorityEpoch": 0
+  },
+  {
+    "date": "2027-01-02",
+    "time": "14:00",
+    "title": "【1周年】【ねこうさDAY.05】周年記念ゆる雑【〜15:00】",
+    "platform": "REALITY",
+    "url": "",
+    "id": "c9f12c8c-c1d5-4b53-af66-9954fe7de585",
+    "memberId": "rinsei_shirasu",
+    "talent": "白栖 凜生",
+    "published": true,
+    "scheduleSource": "member",
+    "endDate": "2027-01-02",
+    "endTime": "15:00"
   }
 ]
