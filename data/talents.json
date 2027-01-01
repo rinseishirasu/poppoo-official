@@ -634,7 +634,7 @@
   },
   {
     "id": "yukichika_solt",
-    "published": true,
+    "published": false,
     "name": "雪愛そると",
     "imageColor": "",
     "cohort": [
@@ -662,7 +662,12 @@
     "tags": [],
     "links": [],
     "profileFormat": 2,
-    "isManagement": false
+    "isManagement": false,
+    "nameEn": "",
+    "memberDisplayOrder": "",
+    "hideNewMemberBadge": false,
+    "isRetired": true,
+    "managementSortOrder": ""
   },
   {
     "id": "whitekuma",
