@@ -759,5 +759,19 @@
     "scheduleSource": "member",
     "endDate": "2027-01-02",
     "endTime": "15:00"
+  },
+  {
+    "date": "2027-01-02",
+    "time": "21:00",
+    "title": "【1周年】【ねこうさDAY.06】周年記念歌雑＆白栖凜生リニューアルPJ【〜24:00】",
+    "platform": "REALITY",
+    "url": "",
+    "id": "0123d026-d3e2-4681-8031-1fe9aaa023f4",
+    "memberId": "rinsei_shirasu",
+    "talent": "白栖 凜生",
+    "published": true,
+    "scheduleSource": "member",
+    "endDate": "2027-01-03",
+    "endTime": "00:00"
   }
 ]
